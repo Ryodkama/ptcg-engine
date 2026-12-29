@@ -25,7 +25,7 @@ pub use attack_text::{
     minus_damage, times_damage, unprinted, usable_from_bench, usable_on_first_turn, usable_when,
     vstar_power, without_weakness,
 };
-pub use text::{ParamError, Params, Placeholder, Template, TemplateError, WITH_EX, normalize};
+pub use text::{NAME_QUOTES, ParamError, Params, Placeholder, Template, TemplateError, normalize};
 
 /// 鍵の空間。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

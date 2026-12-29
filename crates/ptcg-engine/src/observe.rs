@@ -464,6 +464,8 @@ pub enum PokemonEffect {
     Continuous(ContinuousEffect),
     /// 期間のあいだに出来事が起きると働く効果。
     Listener(Box<Trigger>),
+    /// 場をはなれるまで持つ特性。
+    Ability(Box<Passive>),
 }
 
 impl PokemonEffectView {
@@ -844,6 +846,7 @@ impl GameState {
             let effect = match recorded.kind {
                 AppliedKind::Continuous(effect) => PokemonEffect::Continuous(*effect),
                 AppliedKind::Listener(trigger) => PokemonEffect::Listener(trigger.clone()),
+                AppliedKind::Ability(ability) => PokemonEffect::Ability(ability.clone()),
                 #[cfg(test)]
                 AppliedKind::Test(_) => continue,
             };

@@ -11,15 +11,15 @@ use ptcg_cards::parts::{
     triggered,
 };
 use ptcg_engine::{
-    Ability, AbilityLimit, AttachedTo, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition,
-    Declared, DeclaredWhen, Effect, Expr, FieldFilter, KnockOutCondition, MovedPokemon, Passive,
-    PassiveCondition, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTraits, Recipients,
-    SpecialEnergyDef, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost,
-    UseEffect, Whose,
+    Ability, AbilityLimit, AttachedTo, CardSource, CardZone, Cmp, Cond, ContinuousEffect,
+    DamageCondition, Declared, DeclaredWhen, Effect, Expr, FieldFilter, KnockOutCondition,
+    MovedPokemon, Passive, PassiveCondition, PlayerSpec, PokemonFilter, PokemonGroup,
+    PokemonTraits, Recipients, SpecialEnergyDef, Target, TrainerKind, Trigger, TriggerPokemon,
+    TriggerWhen, UseCost, UseEffect, Whose,
 };
 
 use crate::assemble::{
-    State, Words, find, or_reworded, rule, split_vstar_note, unsupported, use_of,
+    State, Words, any_instruction, find, or_reworded, rule, split_vstar_note, unsupported, use_of,
 };
 use crate::matcher::{Matched, Matcher};
 use crate::phrase::energy::{
@@ -35,6 +35,25 @@ use crate::phrase::{
 };
 use crate::sentence::{Unit, split};
 use crate::{Assembler, CardContext, PhraseUse, Rejection, Rule, Scope, Step, slot, whole};
+
+/// 使うためにトラッシュしたカードは、その効果でトラッシュから選べない（公式 Q&A のダウジングマシン）。[`UseCost`] で
+/// トラッシュしたカードは効果から指せないので、全体の型で、トラッシュするところから効果として書く。
+const TAKES_BACK_COST: &str = "使うためにトラッシュしたカードを、トラッシュから選べてしまう";
+
+fn may_take_back_cost(text: &TrainerText) -> bool {
+    let (TrainerText::Use(usage) | TrainerText::UseWithPassives(usage, _)) = text else {
+        return false;
+    };
+    let own_discard = CardSource::Zone {
+        player: YOU,
+        zone: CardZone::Discard,
+    };
+    matches!(usage.cost, Some(UseCost::DiscardFromHand { .. }))
+        && any_instruction(
+            &usage.effect,
+            &|e| matches!(e, Effect::ChooseCards { from, .. } if *from == own_discard),
+        )
+}
 
 /// 組み立てた特性かトレーナーズの定義。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -818,7 +837,7 @@ impl Assembler {
         kind: TrainerKind,
         card: CardContext<'_>,
     ) -> Result<UsageAssembly<TrainerText>, Rejection> {
-        or_reworded(
+        let assembly = or_reworded(
             &normalize(text),
             false,
             |text| {
@@ -831,7 +850,11 @@ impl Assembler {
                 )
             },
             |assembly| &mut assembly.steps,
-        )
+        )?;
+        if may_take_back_cost(&assembly.definition) {
+            return Err(rule(text, TAKES_BACK_COST));
+        }
+        Ok(assembly)
     }
 
     fn trainer_by_sentence(

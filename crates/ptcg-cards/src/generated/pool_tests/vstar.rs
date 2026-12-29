@@ -1159,3 +1159,152 @@ fn evolving_into_vmax_heals() {
     game.decision();
     assert_eq!(evolve(&mut game, OPPONENT, SECOND), 2);
 }
+
+// --- ワザの効果で持つ特性（#286） ---
+
+const CIPHER: &str = "このポケモンは、場をはなれるまで「相手の場のポケモン全員の弱点は、すべて超タイプになる。」という効果の特性を持つ。［弱点は「×2」で計算する。］［対戦中、自分はVSTARパワーを1回しか使えない。］";
+const FUSION_ENERGY: &str = "このカードは「フュージョン」のポケモンにしかつけられず、「フュージョン」のポケモン以外についているなら、トラッシュする。このカードは、ポケモンについているかぎり、すべてのタイプのエネルギー1個ぶんとしてはたらき、このカードをつけているポケモンは、相手のポケモンから特性の効果を受けない。";
+
+/// 0 番が `text`、1 番が 30 ダメージのワザの、超タイプの VSTAR。
+fn granting(text: &str) -> CardData {
+    let mut user = vstar(THIRD);
+    user.attacks = vec![attack(None, text), attack(Some((30, None)), "")];
+    CardData::Pokemon(user)
+}
+
+/// 自分の番に 0 番のワザを使い、次の自分の番まで進める。
+fn grant(game: &mut Game) {
+    hit(game);
+    game.end_turn();
+    main_phase(game);
+}
+
+/// 弱点が超タイプになり、「×2」で計算する。特性の効果なので、「フュージョンエネルギー」のついたポケモンには
+/// 届かない（公式 Q&A のアンノーンVSTAR）。
+#[effect_test(
+    "このポケモンは、場をはなれるまで「相手の場のポケモン全員の弱点は、すべて超タイプになる。」という効果の特性を持つ。［弱点は「×2」で計算する。］［対戦中、自分はVSTARパワーを1回しか使えない。］"
+)]
+fn an_attack_gives_an_ability_that_changes_weaknesses() {
+    for (energy, damage) in [(None, 6), (Some(FOURTH), 3)] {
+        let mut target = named(SECOND, "ねらわれるポケモン", 300);
+        target.weakness = Some(Weakness {
+            energy_type: EnergyType::Fire,
+            modifier: WeaknessModifier::Times(2),
+        });
+        let target = tagged(target, [CardTag::FusionStrike]);
+        let cards = vec![
+            CardData::Pokemon(v(FIRST)),
+            granting(CIPHER),
+            CardData::Pokemon(target),
+            super::attaching::special(FOURTH, "フュージョンエネルギー", FUSION_ENERGY),
+        ];
+        let opponent = Side::new().active(pokemon(SECOND).energies(energy));
+        let you = Side::new().active(THIRD).deck([FIRE; 6]);
+        let mut game = place(cards, holder(), no_card(), you, opponent).build();
+        grant(&mut game);
+        assert_eq!(game.offered_attacks(), [1]);
+        game.use_attack(1);
+        game.decision();
+        assert_eq!(counters(&game, OPPONENT), damage);
+    }
+}
+
+/// 相手のワザを写して使っても、特性を持つのは使ったポケモン（公式 Q&A のアンノーンVSTAR とプテラVSTAR の、
+/// 「ダイヘンシン」との組み合わせ）。
+#[test]
+fn a_copied_attack_gives_the_ability_to_its_user() {
+    let mut copier = with_text(
+        None,
+        "相手のバトルポケモンが持っているワザを1つ選び、このワザとして使う。",
+    );
+    copier.pokemon_type = EnergyType::Psychic;
+    copier.attacks.push(attack(Some((30, None)), ""));
+    let CardData::Pokemon(mut lender) = granting(CIPHER) else {
+        unreachable!()
+    };
+    lender.weakness = Some(Weakness {
+        energy_type: EnergyType::Fire,
+        modifier: WeaknessModifier::Times(2),
+    });
+    let more = vec![CardData::Pokemon(v(FIRST)), CardData::Pokemon(lender)];
+    let you = Side::new().active(HOLDER).deck([FIRE; 6]);
+    let opponent = Side::new().active(THIRD);
+    let mut game = place(more, copier, no_card(), you, opponent).build();
+    game.use_attack(0);
+    let copied = game.decision().choices()[0];
+    game.apply(copied);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    game.end_turn();
+    game.use_attack(1);
+    game.decision();
+    assert_eq!(counters(&game, OPPONENT), 6);
+}
+
+/// 効果で特性を持ったポケモンは「特性を持つポケモン」（公式 Q&A のアップリュー「きょうさんねんえき」と
+/// プテラVSTAR）。
+#[test]
+fn a_pokemon_given_an_ability_counts_as_having_one() {
+    for (grants, damage) in [(true, 5), (false, 0)] {
+        let counter = with_text(
+            Some((50, TIMES)),
+            "相手の場の特性を持つポケモンの数×50ダメージ。",
+        );
+        let more = vec![CardData::Pokemon(v(FIRST)), granting(CIPHER)];
+        let you = Side::new().active(THIRD).deck([FIRE; 6]);
+        let opponent = Side::new().active(HOLDER);
+        let mut game = place(more, counter, no_card(), you, opponent).build();
+        if grants {
+            hit(&mut game);
+        } else {
+            game.end_turn();
+        }
+        hit(&mut game);
+        assert_eq!(counters(&game, YOU), damage);
+    }
+}
+
+const ANCIENT: &str = "このポケモンは、場をはなれるまで「相手の場の『ポケモンV』（『プテラVSTAR』をのぞく）の特性は、すべてなくなる。」という効果の特性を持つ。［対戦中、自分はVSTARパワーを1回しか使えない。］";
+
+/// 特性がなくなるのは「ポケモンV」だけで、「プテラVSTAR」はのぞく。「フュージョンエネルギー」のついたポケモンには
+/// 届かない（公式 Q&A のゲノセクトV）。
+#[effect_test(
+    "このポケモンは、場をはなれるまで「相手の場の『ポケモンV』（『プテラVSTAR』をのぞく）の特性は、すべてなくなる。」という効果の特性を持つ。［対戦中、自分はVSTARパワーを1回しか使えない。］"
+)]
+fn an_attack_gives_an_ability_that_negates_the_abilities_of_v() {
+    for (name, is_v, energy, damage) in [
+        ("ねらわれるポケモン", true, None, 3),
+        ("ねらわれるポケモン", false, None, 1),
+        ("プテラVSTAR", true, None, 1),
+        ("ねらわれるポケモン", true, Some(FOURTH), 1),
+    ] {
+        let mut target = named(SECOND, name, 300);
+        target.abilities.push(ability(
+            "このポケモンが受けるワザのダメージは「-20」される。",
+        ));
+        let mut tags = vec![CardTag::FusionStrike];
+        if is_v {
+            tags.extend([CardTag::V, CardTag::RuleBox]);
+        }
+        let mut user = granting(ANCIENT);
+        if let CardData::Pokemon(user) = &mut user {
+            user.name = "プテラVSTAR".to_owned();
+        }
+        let cards = vec![
+            CardData::Pokemon(v(FIRST)),
+            user,
+            CardData::Pokemon(tagged(target, tags)),
+            super::attaching::special(FOURTH, "フュージョンエネルギー", FUSION_ENERGY),
+        ];
+        let opponent = Side::new().active(pokemon(SECOND).energies(energy));
+        let you = Side::new().active(THIRD).deck([FIRE; 6]);
+        let mut game = place(cards, holder(), no_card(), you, opponent).build();
+        grant(&mut game);
+        game.use_attack(1);
+        game.decision();
+        assert_eq!(
+            counters(&game, OPPONENT),
+            damage,
+            "{name} {is_v} {energy:?}"
+        );
+    }
+}
