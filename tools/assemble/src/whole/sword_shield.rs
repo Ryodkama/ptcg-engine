@@ -1927,6 +1927,28 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             Ok(activated_when(AbilityLimit::Unlimited, usage))
         },
     },
+    // 山札が無くても、必ずコインを投げる（公式 Q&A のオーダイル）。
+    Whole {
+        key: "自分の番に、このカードを手札から出して進化させたとき、必ず1回使う。\
+              コインを1回投げオモテなら、相手の山札を上から{n}枚トラッシュする。\
+              ウラなら、自分の山札を上から{n}枚トラッシュする。",
+        build: |p, v| {
+            let coin = v.fresh()?;
+            let theirs = mill(OPPONENT, Expr::Const(p.n(0)?), v.fresh()?);
+            let mine = mill(YOU, Expr::Const(p.n(1)?), v.fresh()?);
+            Ok(triggered(Trigger {
+                when: TriggerWhen::EvolvedFromHand(TriggerPokemon::This),
+                effect: Effect::seq([
+                    flip(times(1), coin),
+                    Effect::If {
+                        cond: Cond::heads(coin),
+                        then: Box::new(theirs),
+                        otherwise: Some(Box::new(mine)),
+                    },
+                ]),
+            }))
+        },
+    },
 ];
 
 /// トレーナーズの効果文の全体の型。

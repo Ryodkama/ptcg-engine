@@ -2586,3 +2586,35 @@ fn any_number_of_five_named_pokemon_are_searched() {
         assert_eq!(deck_size(&game, YOU), 7 - picks.len());
     }
 }
+
+/// 公式 Q&A のオーダイル「あばれんぼう」：山札が無くても、必ずコインを投げる。
+#[effect_test(
+    "自分の番に、このカードを手札から出して進化させたとき、必ず1回使う。コインを1回投げオモテなら、相手の山札を上から5枚トラッシュする。ウラなら、自分の山札を上から5枚トラッシュする。"
+)]
+fn evolving_mills_either_deck() {
+    const TEXT: &str = "自分の番に、このカードを手札から出して進化させたとき、必ず1回使う。コインを1回投げオモテなら、相手の山札を上から5枚トラッシュする。ウラなら、自分の山札を上から5枚トラッシュする。";
+    for (coin, decks, discards) in [
+        (Heads, [7, 7], [0, 5]),
+        (Tails, [7, 7], [5, 0]),
+        (Heads, [7, 0], [0, 0]),
+        (Tails, [0, 7], [0, 0]),
+        (Tails, [3, 7], [3, 0]),
+    ] {
+        let mut holder = with_ability(TEXT);
+        holder.stage = Stage::Stage1;
+        holder.evolves_from = Some("ふつうのポケモン".to_owned());
+        let [you, opponent] = decks.map(|count| Side::new().active(PLAIN).deck(vec![FIRE; count]));
+        let scenario = place(vec![], holder, no_card(), Side::new(), Side::new());
+        let scenario = scenario.you(you.hand([HOLDER])).opponent(opponent);
+        let mut game = scenario.coins([coin]).build();
+        evolve(&mut game, HOLDER);
+        assert_eq!(ability_offered(&mut game), None);
+        let milled = [YOU, OPPONENT].map(|player| discard(&game, player).len());
+        assert_eq!(milled, discards);
+        let events = game.state_mut().take_events();
+        let coins = events
+            .events()
+            .filter(|event| matches!(event, ptcg_engine::Event::EffectCoinFlipped { .. }));
+        assert_eq!(coins.count(), 1);
+    }
+}
