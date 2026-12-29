@@ -137,6 +137,7 @@ fn setup_choice(pending: &PendingDecision) -> Choice {
         | DecisionKind::TriggerOrder { .. }
         | DecisionKind::CheckupBefore
         | DecisionKind::DeclaredAbility
+        | DecisionKind::DrawnCard { .. }
         | DecisionKind::SecondAttack
         | DecisionKind::EffectChoice { .. } => pending.choices()[0],
     }
@@ -516,6 +517,7 @@ fn shape(event: Event) -> String {
         | Event::ToolAttached { .. }
         | Event::AbilityUsed { .. }
         | Event::HandAbilityUsed { .. }
+        | Event::UsedOutsidePlay { .. }
         | Event::AbilitiesNegatedEachOther { .. }
         | Event::EnergyDiscarded { .. }
         | Event::Evolved { .. }

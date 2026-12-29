@@ -6,7 +6,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::trigger::{Declared, Trigger};
-use super::{Activated, CardTag, CardTags, Catalog, EnergyType, Hp, Stage, TrainerKind, UseEffect};
+use super::{
+    Activated, CardTag, CardTags, Catalog, EnergyType, Hp, Stage, TrainerKind, UseEffect, UseFrom,
+};
 use crate::condition::{SpecialCondition, SpecialConditions};
 use crate::effect::Cond;
 use crate::ids::{AttackIndex, AttackRef, CardId, NamePartId, PlayerId, Skill, SkillNameId};
@@ -49,10 +51,29 @@ pub struct Ability {
     /// 使わなければ手札に加える。使ったあともサイドに残っていれば、手札に加える。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activated_as_prize: Option<UseEffect>,
+    /// 「このカードがトラッシュにあるなら、自分の番に1回使えて」の効果。使ったカードはトラッシュを離れるので、回数は
+    /// 数えず、もう一度トラッシュされたら同じ番に使える（公式 Q&A のタマタマ「ぞうしょく」）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activated_in_discard: Option<UseEffect>,
+    /// 「自分の番のはじめに、山札からこのカードを引いたとき、手札に加える前に1回使える」の効果。場にも手札にも
+    /// 無いので、特性をなくす効果ではなくならない（公式 Q&A のメタグロス「きんきゅうエントリー」とダストダス
+    /// 「ダストオキシン」）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activated_when_drawn: Option<UseEffect>,
     /// 「この効果は、この特性を持つポケモンが何匹いても、重ならない」。同じ出来事に合わせて働く
     /// [`Ability::triggers`] は、持ち主ごとに 1 匹ぶんだけ働く。
     #[serde(default)]
     pub triggers_once: bool,
+}
+
+impl Ability {
+    /// 場にも手札にも無いとき、`from` から使う効果。
+    pub(crate) fn used_from(&self, from: UseFrom) -> Option<&UseEffect> {
+        match from {
+            UseFrom::Discard => self.activated_in_discard.as_ref(),
+            UseFrom::Drawn => self.activated_when_drawn.as_ref(),
+        }
+    }
 }
 
 /// 出どころが場にあるかぎり働く効果 1 つ。

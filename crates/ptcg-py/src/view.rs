@@ -250,6 +250,11 @@ impl<'a> Visible<'a> {
                 vec![("card", card(idx))],
                 format!("{} を使う", label(idx)),
             ),
+            Choice::UseInDiscard { card: idx } => (
+                "UseInDiscard",
+                vec![("card", card(idx))],
+                format!("トラッシュの {} を使う", label(idx)),
+            ),
             Choice::AttachTool { tool, to } => (
                 "AttachTool",
                 vec![("to", card(to)), ("tool", card(tool))],

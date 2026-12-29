@@ -294,6 +294,7 @@ names! {
         Mulligan "Mulligan" = DecisionKind::Mulligan,
         EffectChoice "EffectChoice" = DecisionKind::EffectChoice { .. },
         TrimTools "TrimTools" = DecisionKind::TrimTools { .. },
+        DrawnCard "DrawnCard" = DecisionKind::DrawnCard { .. },
     }
 }
 
@@ -395,6 +396,7 @@ names! {
         BenchAttack "BenchAttack" = Choice::BenchAttack { .. },
         Number "Number" = Choice::Number(_),
         OtherNumber "OtherNumber" = Choice::OtherNumber,
+        UseInDiscard "UseInDiscard" = Choice::UseInDiscard { .. },
     }
 }
 

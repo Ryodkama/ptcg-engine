@@ -106,6 +106,7 @@ pub(crate) fn used_by(state: &GameState, player: PlayerId, choice: Choice) -> Op
         | Choice::No
         | Choice::Option(_)
         | Choice::Number(_)
+        | Choice::UseInDiscard { .. }
         | Choice::OtherNumber => None,
     }
 }
@@ -116,8 +117,10 @@ pub(crate) fn wanted(db: &CardDb, id: CardId) -> Vec<Use> {
         Some(CardData::Pokemon(pokemon)) => {
             let attacks = (0..).take(pokemon.attacks.len()).map(AttackIndex);
             let abilities = db.abilities(id).iter().zip(0..).map(|(ability, index)| {
-                let used_off_field =
-                    ability.activated_in_hand.is_some() || ability.activated_as_prize.is_some();
+                let used_off_field = ability.activated_in_hand.is_some()
+                    || ability.activated_as_prize.is_some()
+                    || ability.activated_in_discard.is_some()
+                    || ability.activated_when_drawn.is_some();
                 if used_off_field || ability.activated.is_some() || ability.declared.is_some() {
                     Use::Ability(id, AbilityIndex(index))
                 } else {

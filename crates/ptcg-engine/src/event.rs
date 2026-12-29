@@ -12,7 +12,7 @@ use std::mem;
 use arrayvec::ArrayVec;
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::Hp;
+use crate::catalog::{Hp, UseFrom};
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
 use crate::decision::Outcome;
@@ -171,6 +171,17 @@ pub enum Event {
         card: CardView,
         /// 特性の並び順。
         ability: AbilityIndex,
+    },
+    /// 場にも手札にも無いカードの、特性かトレーナーズの効果を使った。
+    UsedOutsidePlay {
+        /// 使ったプレイヤー。
+        player: PlayerId,
+        /// 使ったカード。両者に見える。
+        card: CardView,
+        /// カードのあった所。
+        from: UseFrom,
+        /// 特性なら、その並び順。トレーナーズの効果なら `None`。
+        ability: Option<AbilityIndex>,
     },
     /// 特性をなくす特性どうしで、互いの特性をなくしあうようになった。ガイドに規定が無く、両方とも
     /// なくなるとした扱い（docs/design-effects.md 8.3）が働いたことを示す。きぜつの確認のたびに
@@ -414,6 +425,7 @@ impl Event {
             | Event::ToolAttached { .. }
             | Event::AbilityUsed { .. }
             | Event::HandAbilityUsed { .. }
+            | Event::UsedOutsidePlay { .. }
             | Event::AbilitiesNegatedEachOther { .. }
             | Event::Evolved { .. }
             | Event::Switched { .. }

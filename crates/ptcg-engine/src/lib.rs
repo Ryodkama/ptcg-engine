@@ -45,7 +45,7 @@ pub use catalog::{
     Passive, PassiveCondition, PassiveCount, PokemonAction, PokemonStats, Position, PrizeCount,
     PrizeSource, Provides, ProvidesWhen, Provision, RareTraits, Recipients, Resistance,
     RetreatCost, SpecialEnergyDef, Stacking, Stage, TagFilter, TrainerKind, Trigger,
-    TriggerPokemon, TriggerWhen, UseCost, UseEffect, Weakness, WeaknessModifier, Whose,
+    TriggerPokemon, TriggerWhen, UseCost, UseEffect, UseFrom, Weakness, WeaknessModifier, Whose,
 };
 pub use condition::{SpecialCondition, SpecialConditions};
 pub use config::{ChanceMode, GameConfig, RuleSet};

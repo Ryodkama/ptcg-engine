@@ -31,6 +31,7 @@ use crate::rng::GameRng;
 use crate::setup::SetupFrame;
 use crate::stack::Frame;
 use crate::state::GameState;
+use crate::turn::TurnFrame;
 use crate::zones::{FieldPokemon, PlayerZones};
 
 /// 見えない相手のカードに、仮定で埋めるまで入れておくカード ID。
@@ -244,9 +245,14 @@ impl GameState {
         seen.sort_unstable();
         *self.rng_mut() = GameRng::from_seed([0; 32]);
         let hand_rule = self.hand_rule(me);
+        let is_opponents_turn = self.turn().is_some_and(|turn| turn.player() == opponent);
         for frame in self.frames_mut() {
             if let Frame::Setup(SetupFrame::OpeningHands { hands }) = frame {
                 of_mut(hands, opponent).clear();
+            }
+            // 相手が引いたカードを使うかを聞かれていることは、見えない。番の中の行動を選んでいるのと同じに見える。
+            if is_opponents_turn && matches!(frame, Frame::Turn(TurnFrame::Drawn { .. })) {
+                *frame = Frame::Turn(TurnFrame::Main);
             }
         }
         let stack = self.stack_mut();

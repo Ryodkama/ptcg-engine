@@ -18,12 +18,83 @@ use super::{
     owned_by, sub,
 };
 use crate::registry::{
-    Entry, activated_as_prize, activated_in_hand, activated_when, active_in_setup,
-    benched_from_hand, declared, declared_and_triggered, only_by_replacing, passives, triggered,
-    triggered_once,
+    Entry, activated_as_prize, activated_in_discard, activated_in_hand, activated_when,
+    activated_when_drawn, active_in_setup, benched_from_hand, declared, declared_and_triggered,
+    only_by_replacing, passives, triggered, triggered_once,
 };
 
 pub(super) const ABILITIES: &[Entry<Ability>] = &[
+    // 全体 このカードがトラッシュにあるなら、自分の番に1回使えて、使ったなら、自分の番は終わる。このカードをベンチに出す。その後、自分のトラッシュから基本エネルギーを{n}枚まで選び、このポケモンにつける。（値 4）
+    Entry {
+        key: "このカードがトラッシュにあるなら、自分の番に1回使えて、使ったなら、\
+              自分の番は終わる。このカードをベンチに出す。\
+              その後、自分のトラッシュから基本エネルギーを4枚まで選び、\
+              このポケモンにつける。",
+        build: |_| {
+            Ok(activated_in_discard(
+                UseEffect::new(Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::ThisCard,
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Bench,
+                    },
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Discard,
+                        },
+                        filter: CardFilter::BasicEnergy,
+                        selection: Selection::UpTo(n(4)),
+                        store: Var(1),
+                    },
+                    Effect::AttachEnergy {
+                        cards: Var(1),
+                        to: Target::Chosen(Var(0)),
+                    },
+                    Effect::EndTurn,
+                ]))
+                .when(Cond::Compare(
+                    Expr::BenchRoom(PlayerSpec::You),
+                    Cmp::Ge,
+                    n(1),
+                )),
+            ))
+        },
+    },
+    // 全体 このカードがトラッシュにあるなら、自分の番に1回使える。このカードをベンチに出す。その後、このポケモンにダメカンを{n}個のせる。（値 3）
+    Entry {
+        key: "このカードがトラッシュにあるなら、自分の番に1回使える。\
+              このカードをベンチに出す。その後、このポケモンにダメカンを3個のせる。",
+        build: |_| {
+            Ok(activated_in_discard(
+                UseEffect::new(Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::ThisCard,
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Bench,
+                    },
+                    Effect::PlaceDamageCounters {
+                        target: Target::Chosen(Var(0)),
+                        count: n(3),
+                    },
+                ]))
+                .when(Cond::Compare(
+                    Expr::BenchRoom(PlayerSpec::You),
+                    Cmp::Ge,
+                    n(1),
+                )),
+            ))
+        },
+    },
     // 規則 このカードが手札にあるなら、自分の番に1回使えて、使ったなら、このカードをトラッシュする。
     // 句 自分の山札を上から{n}枚見て、もとにもどす。（値 1）
     Entry {
@@ -5535,6 +5606,24 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )]))
         },
     },
+    // 全体 この特性は、このカードがトラッシュにあるなら、自分の番に1回使える。このカードを、自分の手札にもどす。
+    Entry {
+        key: "この特性は、このカードがトラッシュにあるなら、自分の番に1回使える。\
+              このカードを、自分の手札にもどす。",
+        build: |_| {
+            Ok(activated_in_discard(UseEffect::new(Effect::seq([
+                Effect::CollectCards {
+                    from: CardSource::ThisCard,
+                    filter: CardFilter::Any,
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Hand,
+                },
+            ]))))
+        },
+    },
     // 規則 自分の番に1回使える。 ＋ 規則 〜なら、：この番、手札から「{card_name}」を出して使っていた
     // 句 自分の手札が{n}枚になるように、山札を引く。（値 8）
     Entry {
@@ -10738,6 +10827,41 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ))
         },
     },
+    // 全体 自分の番に、このカードがトラッシュにあり、自分の手札が1枚もないなら、1回使える。このカードをベンチに出す。その後、自分の山札を{n}枚引く。（値 3）
+    Entry {
+        key: "自分の番に、このカードがトラッシュにあり、自分の手札が1枚もないなら、\
+              1回使える。このカードをベンチに出す。その後、自分の山札を3枚引く。",
+        build: |_| {
+            Ok(activated_in_discard(
+                UseEffect::new(Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::ThisCard,
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Bench,
+                    },
+                    Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: n(3),
+                    },
+                ]))
+                .when(Cond::And(vec![
+                    Cond::Compare(Expr::BenchRoom(PlayerSpec::You), Cmp::Ge, n(1)),
+                    Cond::Compare(
+                        Expr::CardsIn {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Hand,
+                        },
+                        Cmp::Eq,
+                        n(0),
+                    ),
+                ])),
+            ))
+        },
+    },
     // 全体 自分の番に、このカードが手札にあり、相手の場に2進化ポケモンがいるなら、1回使える。このカードをベンチに出す。
     Entry {
         key: "自分の番に、このカードが手札にあり、相手の場に2進化ポケモンがいるなら、\
@@ -14971,6 +15095,62 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         player: PlayerSpec::You,
                         zone: CardZone::Hand,
                     },
+                    Cmp::Ge,
+                    n(1),
+                )),
+            ))
+        },
+    },
+    // 全体 自分の番のはじめに、山札からこのカードを引いたとき、自分のベンチに空きがあるなら、手札に加える前に1回使える。このカードを自分のベンチに出す。
+    Entry {
+        key: "自分の番のはじめに、山札からこのカードを引いたとき、\
+              自分のベンチに空きがあるなら、手札に加える前に1回使える。\
+              このカードを自分のベンチに出す。",
+        build: |_| {
+            Ok(activated_when_drawn(
+                UseEffect::new(Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::ThisCard,
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Bench,
+                    },
+                ]))
+                .when(Cond::Compare(
+                    Expr::BenchRoom(PlayerSpec::You),
+                    Cmp::Ge,
+                    n(1),
+                )),
+            ))
+        },
+    },
+    // 全体 自分の番のはじめに、山札からこのカードを引いたとき、自分のベンチに空きがあるなら、手札に加える前に1回使える。このカードを自分のベンチに出す。その後、自分の山札を{n}枚引く。（値 3）
+    Entry {
+        key: "自分の番のはじめに、山札からこのカードを引いたとき、\
+              自分のベンチに空きがあるなら、手札に加える前に1回使える。\
+              このカードを自分のベンチに出す。その後、自分の山札を3枚引く。",
+        build: |_| {
+            Ok(activated_when_drawn(
+                UseEffect::new(Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::ThisCard,
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Bench,
+                    },
+                    Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: n(3),
+                    },
+                ]))
+                .when(Cond::Compare(
+                    Expr::BenchRoom(PlayerSpec::You),
                     Cmp::Ge,
                     n(1),
                 )),

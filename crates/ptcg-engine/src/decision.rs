@@ -313,6 +313,12 @@ pub enum DecisionKind {
     /// ポケモンがベンチからバトル場に出たときや、サイドをとったときなど。[`Choice::UseAbility`] で使い、[`Choice::Done`] で
     /// 使わずに進む。
     DeclaredAbility,
+    /// 番のはじめに山札から引いたカードを、手札に加える前に使うか。[`Choice::UseAbility`] か [`Choice::Play`] で使い、
+    /// [`Choice::Done`] で使わずに手札に加える。相手には、この判断を待っていることは分からない。
+    DrawnCard {
+        /// 引いたカード。
+        card: CardIdx,
+    },
     /// ワザを 2 回連続で使えるポケモンが、2 回目のワザを使うか。[`Choice::Attack`] か
     /// [`Choice::AttackOf`] で使い、[`Choice::Done`] で番を終える。
     SecondAttack,
@@ -407,8 +413,13 @@ pub enum Choice {
         /// つける先のポケモン。
         to: CardIdx,
     },
-    /// 手札のグッズかサポートを使うか、スタジアムを出す。
+    /// 手札か、番のはじめに引いたグッズかサポートを使うか、手札のスタジアムを出す。
     Play {
+        /// 使うカード。
+        card: CardIdx,
+    },
+    /// トラッシュにあるグッズかサポートの、トラッシュで使う効果を使う。
+    UseInDiscard {
         /// 使うカード。
         card: CardIdx,
     },
@@ -446,9 +457,10 @@ pub enum Choice {
     /// 場か手札のポケモンの特性を使う。番の中の行動として使う起動の特性（docs/design-effects.md 2.4）と、
     /// 宣言して使う「〜したとき、1 回使える」特性（docs/design-effects.md 6.3）、手札にあるときに使う特性
     /// （[`Ability::activated_in_hand`](crate::Ability::activated_in_hand)）、サイドをとったときに使う特性
-    /// （[`Ability::activated_as_prize`](crate::Ability::activated_as_prize)）がある。
+    /// （[`Ability::activated_as_prize`](crate::Ability::activated_as_prize)）、トラッシュにあるときと番のはじめに
+    /// 引いたときに使う特性（[`UseFrom`](crate::UseFrom)）がある。
     UseAbility {
-        /// 特性を持つ、場か手札かサイドのポケモン。どうぐに書かれている特性なら、そのどうぐ。
+        /// 特性を持つ、場か手札かサイドかトラッシュのポケモン。どうぐに書かれている特性なら、そのどうぐ。
         pokemon: CardIdx,
         /// 特性の並び順。
         ability: AbilityIndex,

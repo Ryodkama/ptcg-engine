@@ -39,7 +39,7 @@ pub use tag::{CardTag, CardTags, CardTagsError};
 pub use trigger::{
     AttachedTo, Declared, DeclaredWhen, MovedPokemon, Trigger, TriggerPokemon, TriggerWhen,
 };
-pub use usage::{AbilityLimit, Activated, FirstTurn, UseCost, UseEffect};
+pub use usage::{AbilityLimit, Activated, FirstTurn, UseCost, UseEffect, UseFrom};
 
 /// カードの中の効果の位置。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -166,6 +166,11 @@ pub trait CardCatalog: Send + Sync {
         None
     }
 
+    /// `id` のグッズかサポートを、`from` から使うときの定義。無いか、知らない ID なら `None`。
+    fn trainer_effect_from(&self, _id: CardId, _from: UseFrom) -> Option<&UseEffect> {
+        None
+    }
+
     /// どうぐか特殊エネルギー `card` を、ポケモン `pokemon`（いちばん上のカード）につけられるか。
     /// `has_type` は、そのポケモンが今持つタイプか（足されたタイプも含む）を答える。
     /// 既定では、特殊エネルギーの定義がつけられるポケモンを限っていなければ、どのポケモンにもつけられる。
@@ -250,6 +255,9 @@ pub trait CardCatalog: Send + Sync {
                 .chain(self.trainer_passives(id))
                 .chain(energy.flat_map(|def| &def.passives)),
         )
+        .with_uses(self.abilities(id), |from| {
+            self.trainer_effect_from(id, from).is_some()
+        })
     }
 }
 
@@ -260,6 +268,10 @@ pub struct RareTraits {
     pub attacks_from_bench: bool,
     /// 場にあるかぎり、コインをウラにする（[`ContinuousEffect::CoinsAreTails`]）。
     pub makes_coins_tails: bool,
+    /// トラッシュから使える（[`UseFrom::Discard`]）。
+    pub used_from_discard: bool,
+    /// 番のはじめに引いたとき、手札に加える前に使える（[`UseFrom::Drawn`]）。
+    pub used_when_drawn: bool,
 }
 
 impl RareTraits {
@@ -272,6 +284,19 @@ impl RareTraits {
         Self {
             attacks_from_bench: attacks.into_iter().any(|def| def.usable_from_bench),
             makes_coins_tails: passives.any(|p| p.effect == ContinuousEffect::CoinsAreTails),
+            ..Self::default()
+        }
+    }
+
+    /// 特性 `abilities` か、`from` から使えるかを `trainer` が答えるトレーナーズの効果を、場にも手札にも無いときに
+    /// 使えるかを足す。
+    #[must_use]
+    pub fn with_uses(self, abilities: &[Ability], trainer: impl Fn(UseFrom) -> bool) -> Self {
+        let used = |from| trainer(from) || abilities.iter().any(|a| a.used_from(from).is_some());
+        Self {
+            used_from_discard: used(UseFrom::Discard),
+            used_when_drawn: used(UseFrom::Drawn),
+            ..self
         }
     }
 
@@ -281,6 +306,8 @@ impl RareTraits {
         Self {
             attacks_from_bench: self.attacks_from_bench || other.attacks_from_bench,
             makes_coins_tails: self.makes_coins_tails || other.makes_coins_tails,
+            used_from_discard: self.used_from_discard || other.used_from_discard,
+            used_when_drawn: self.used_when_drawn || other.used_when_drawn,
         }
     }
 }
@@ -654,6 +681,11 @@ impl Catalog {
     /// `id` のグッズかサポートを使うときの定義。スタジアムなら、番ごとに 1 回使える効果。
     pub(crate) fn trainer_effect(&self, id: CardId) -> Option<&UseEffect> {
         self.0.trainer_effect(id)
+    }
+
+    /// `id` のグッズかサポートを、`from` から使うときの定義。
+    pub(crate) fn trainer_effect_from(&self, id: CardId, from: UseFrom) -> Option<&UseEffect> {
+        self.0.trainer_effect_from(id, from)
     }
 
     /// `card` を `pokemon` につけられるか。

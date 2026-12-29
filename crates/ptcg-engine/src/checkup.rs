@@ -222,6 +222,7 @@ impl CheckupFrame {
             | Choice::No
             | Choice::Option(_)
             | Choice::Number(_)
+            | Choice::UseInDiscard { .. }
             | Choice::OtherNumber => return Err(unexpected),
         }
         Ok(())

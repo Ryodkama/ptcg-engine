@@ -59,6 +59,7 @@ fn decision_kinds() -> Vec<DecisionKind> {
         DecisionKind::TrimBench { count: 2 },
         DecisionKind::Mulligan,
         DecisionKind::TrimTools { count: 1 },
+        DecisionKind::DrawnCard { card: CARD },
     ];
     let reasons = [NewActiveReason::Retreat, NewActiveReason::KnockedOut];
     kinds.extend(reasons.map(|reason| DecisionKind::NewActive { reason }));
@@ -141,6 +142,7 @@ fn choices(card: CardIdx, target: CardIdx) -> Vec<Choice> {
         },
         Choice::Number(120),
         Choice::OtherNumber,
+        Choice::UseInDiscard { card },
     ]
 }
 
@@ -537,9 +539,10 @@ fn every_decision_and_action_is_encoded() {
         .zip(rows.chunks_exact(Table::Actions.width()))
     {
         let expected = match choice {
-            Choice::Card(_) | Choice::PlayBasic { .. } | Choice::Play { .. } => {
-                [hand_row, NO_ROW, hand_card, 0, -1]
-            }
+            Choice::Card(_)
+            | Choice::PlayBasic { .. }
+            | Choice::Play { .. }
+            | Choice::UseInDiscard { .. } => [hand_row, NO_ROW, hand_card, 0, -1],
             Choice::Evolve { .. } | Choice::Attach { .. } | Choice::AttachTool { .. } => {
                 [hand_row, 0, hand_card, active_card, -1]
             }

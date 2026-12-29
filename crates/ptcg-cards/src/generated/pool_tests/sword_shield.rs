@@ -1,0 +1,199 @@
+//! 剣盾期のカードのうち、大きな仕組みを使う効果文の、全体の型（#294）。
+
+use super::*;
+
+/// トラッシュの [`HOLDER`] の特性。
+fn in_discard(game: &Game) -> Choice {
+    let mut cards = game.state().zones(YOU).discard().iter().copied();
+    Choice::UseAbility {
+        pokemon: cards.find(|&card| game.id_of(card) == HOLDER).unwrap(),
+        ability: AbilityIndex(0),
+    }
+}
+
+/// `text` の特性を持つカードがトラッシュにある場面。
+fn discarded(text: &str, you: Side) -> Game {
+    scenario(with_ability(text), no_card(), you, plain()).build()
+}
+
+/// `text` の特性を持つカードを、番のはじめに引く場面。
+fn drawn(text: &str, you: Side) -> Game {
+    let you = you.deck([HOLDER, FIRE, GRASS, LEAF, WATER]);
+    let scenario = scenario(with_ability(text), no_card(), you, plain());
+    scenario.from_turn_start().build()
+}
+
+fn full_bench() -> Side {
+    (0..5).fold(plain(), |side, _| side.bench(LEAF))
+}
+
+/// 使ったあとも番は続く。ベンチに空きが無ければ使えない（公式 Q&A のゲンガー「やみよのいざない」）。
+#[effect_test(
+    "このカードがトラッシュにあるなら、自分の番に1回使える。このカードをベンチに出す。その後、このポケモンにダメカンを3個のせる。"
+)]
+fn a_discarded_pokemon_enters_the_bench_damaged() {
+    const TEXT: &str = "このカードがトラッシュにあるなら、自分の番に1回使える。このカードをベンチに出す。その後、このポケモンにダメカンを3個のせる。";
+    let mut game = discarded(TEXT, plain().discard([FIRE, HOLDER]));
+    let ability = in_discard(&game);
+    game.apply(ability);
+    main_phase(&mut game);
+    assert_eq!(game.id_of(game.bench(YOU, 0).card()), HOLDER);
+    assert_eq!(on_bench(&game, YOU), [3]);
+    assert_eq!(discard(&game, YOU), [FIRE]);
+
+    let mut full = discarded(TEXT, full_bench().discard([HOLDER]));
+    let ability = in_discard(&full);
+    assert!(!full.offers(ability));
+}
+
+/// トラッシュに基本エネルギーが無くても使え、番が終わる（公式 Q&A のホウオウV「しんかのほのお」）。
+#[effect_test(
+    "このカードがトラッシュにあるなら、自分の番に1回使えて、使ったなら、自分の番は終わる。このカードをベンチに出す。その後、自分のトラッシュから基本エネルギーを4枚まで選び、このポケモンにつける。"
+)]
+fn a_discarded_pokemon_enters_the_bench_with_energies_and_ends_the_turn() {
+    const TEXT: &str = "このカードがトラッシュにあるなら、自分の番に1回使えて、使ったなら、自分の番は終わる。このカードをベンチに出す。その後、自分のトラッシュから基本エネルギーを4枚まで選び、このポケモンにつける。";
+    for energies in [0, 5] {
+        let mut trash = vec![HOLDER, SPECIAL];
+        trash.extend(vec![FIRE; energies]);
+        let mut game = discarded(TEXT, plain().discard(trash));
+        let ability = in_discard(&game);
+        game.apply(ability);
+        let count = energies.min(4);
+        answer(&mut game, &vec![FIRE; count]);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(attached(&game, YOU), [0, count]);
+    }
+}
+
+/// 山札が無くても使える（公式 Q&A のエンペルト「きんきゅうふじょう」）。
+#[effect_test(
+    "自分の番に、このカードがトラッシュにあり、自分の手札が1枚もないなら、1回使える。このカードをベンチに出す。その後、自分の山札を3枚引く。"
+)]
+fn a_discarded_pokemon_enters_the_bench_with_an_empty_hand_and_draws() {
+    const TEXT: &str = "自分の番に、このカードがトラッシュにあり、自分の手札が1枚もないなら、1回使える。このカードをベンチに出す。その後、自分の山札を3枚引く。";
+    for (deck, drawn) in [(5, 3), (0, 0)] {
+        let you = plain().discard([HOLDER]).deck(vec![FIRE; deck]);
+        let mut game = discarded(TEXT, you);
+        let ability = in_discard(&game);
+        game.apply(ability);
+        main_phase(&mut game);
+        assert_eq!(hand(&game, YOU), vec![FIRE; drawn]);
+        assert_eq!(on_bench(&game, YOU), [0]);
+    }
+    let mut holding = discarded(TEXT, plain().discard([HOLDER]).hand([FIRE]));
+    let ability = in_discard(&holding);
+    assert!(!holding.offers(ability));
+}
+
+#[effect_test(
+    "この特性は、このカードがトラッシュにあるなら、自分の番に1回使える。このカードを、自分の手札にもどす。"
+)]
+fn a_discarded_pokemon_returns_to_the_hand() {
+    const TEXT: &str = "この特性は、このカードがトラッシュにあるなら、自分の番に1回使える。このカードを、自分の手札にもどす。";
+    let mut game = discarded(TEXT, plain().discard([HOLDER, FIRE]));
+    let ability = in_discard(&game);
+    game.apply(ability);
+    main_phase(&mut game);
+    assert_eq!(hand(&game, YOU), [HOLDER]);
+    assert_eq!(discard(&game, YOU), [FIRE]);
+}
+
+#[effect_test(
+    "自分の番のはじめに、山札からこのカードを引いたとき、自分のベンチに空きがあるなら、手札に加える前に1回使える。このカードを自分のベンチに出す。"
+)]
+fn a_pokemon_drawn_for_the_turn_enters_the_bench() {
+    const TEXT: &str = "自分の番のはじめに、山札からこのカードを引いたとき、自分のベンチに空きがあるなら、手札に加える前に1回使える。このカードを自分のベンチに出す。";
+    let mut game = drawn(TEXT, plain());
+    activate(&mut game);
+    main_phase(&mut game);
+    assert_eq!(on_bench(&game, YOU), [0]);
+    assert_eq!(hand(&game, YOU), []);
+
+    let mut kept = drawn(TEXT, plain());
+    kept.done();
+    main_phase(&mut kept);
+    assert_eq!(hand(&kept, YOU), [HOLDER]);
+
+    main_phase(&mut drawn(TEXT, full_bench()));
+}
+
+#[effect_test(
+    "自分の番のはじめに、山札からこのカードを引いたとき、自分のベンチに空きがあるなら、手札に加える前に1回使える。このカードを自分のベンチに出す。その後、自分の山札を3枚引く。"
+)]
+fn a_pokemon_drawn_for_the_turn_enters_the_bench_and_draws() {
+    const TEXT: &str = "自分の番のはじめに、山札からこのカードを引いたとき、自分のベンチに空きがあるなら、手札に加える前に1回使える。このカードを自分のベンチに出す。その後、自分の山札を3枚引く。";
+    let mut game = drawn(TEXT, plain());
+    activate(&mut game);
+    main_phase(&mut game);
+    assert_eq!(on_bench(&game, YOU), [0]);
+    assert_eq!(hand(&game, YOU), sorted(vec![FIRE, GRASS, LEAF]));
+}
+
+/// 「ザクロ」は、コストでトラッシュできない。手札に加えても、サポートを使ったことにならない（公式 Q&A のザクロ）。
+#[effect_test(
+    "この番、自分の闘ポケモンが使うワザの、相手のバトルポケモンへのダメージは「+30」される。自分の番に、自分の手札（「ザクロ」をのぞく）を2枚トラッシュするなら、この「ザクロ」を自分のトラッシュから、相手に見せて、手札に加える。（この効果は、自分の番に使えるサポートの枚数にふくまない。）"
+)]
+fn a_supporter_returns_from_the_discard_for_two_other_cards() {
+    const TEXT: &str = "この番、自分の闘ポケモンが使うワザの、相手のバトルポケモンへのダメージは「+30」される。自分の番に、自分の手札（「ザクロ」をのぞく）を2枚トラッシュするなら、この「ザクロ」を自分のトラッシュから、相手に見せて、手札に加える。（この効果は、自分の番に使えるサポートの枚数にふくまない。）";
+    let mut card = trainer(CARD.0, TrainerKind::Supporter, TEXT);
+    if let CardData::Trainer(card) = &mut card {
+        card.name = "ザクロ".to_owned();
+    }
+    let mut fighter = named(FIRST, "たたかうポケモン", 300);
+    fighter.pokemon_type = EnergyType::Fighting;
+    let table = |hand: &[CardId]| {
+        let more = vec![CardData::Pokemon(fighter.clone())];
+        let you = Side::new().active(FIRST).discard([CARD]);
+        let you = you.hand(hand.iter().copied());
+        place(more, holder(), card.clone(), you, plain()).build()
+    };
+    let from_discard = |game: &Game| Choice::UseInDiscard {
+        card: game.state().zones(YOU).discard()[0],
+    };
+    let mut game = table(&[FIRE, GRASS]);
+    let choice = from_discard(&game);
+    game.apply(choice);
+    answer(&mut game, &[FIRE, GRASS]);
+    main_phase(&mut game);
+    assert_eq!(hand(&game, YOU), [CARD]);
+    play(&mut game);
+    hit(&mut game);
+    assert_eq!(counters(&game, OPPONENT), 13);
+
+    let mut short = table(&[FIRE, CARD]);
+    let choice = from_discard(&short);
+    assert!(!short.offers(choice));
+}
+
+/// 使わずに手札に加えたら、使えない（公式 Q&A のきんのたま）。
+#[effect_test(
+    "このカードは、自分の番のはじめに、山札からこのカードを引いたとき、手札に加える前に使う。自分の山札を3枚引く。"
+)]
+fn an_item_is_used_only_when_drawn_for_the_turn() {
+    const TEXT: &str = "このカードは、自分の番のはじめに、山札からこのカードを引いたとき、手札に加える前に使う。自分の山札を3枚引く。";
+    let game = || {
+        let card = trainer(CARD.0, TrainerKind::Item, TEXT);
+        let you = plain().hand([CARD]).deck([CARD, FIRE, GRASS, LEAF]);
+        let scenario = scenario(holder(), card, you, plain());
+        scenario.from_turn_start().build()
+    };
+    let mut used = game();
+    let choice = used.decision().choices()[0];
+    assert!(matches!(choice, Choice::Play { .. }));
+    used.apply(choice);
+    main_phase(&mut used);
+    assert_eq!(hand(&used, YOU), sorted(vec![CARD, FIRE, GRASS, LEAF]));
+    assert_eq!(discard(&used, YOU), [CARD]);
+    assert!(!playable(&mut used));
+
+    let mut kept = game();
+    kept.done();
+    main_phase(&mut kept);
+    assert_eq!(hand(&kept, YOU), [CARD, CARD]);
+    assert!(!playable(&mut kept));
+}
+
+fn playable(game: &mut Game) -> bool {
+    let card = game.in_hand(YOU, CARD);
+    game.offers(Choice::Play { card })
+}

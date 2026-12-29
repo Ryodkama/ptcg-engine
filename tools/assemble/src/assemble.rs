@@ -407,6 +407,7 @@ impl Assembler {
                 whole::older::ABILITIES,
                 whole::violet::ABILITIES,
                 whole::vstar::ABILITIES,
+                whole::sword_shield::ABILITIES,
             ])
             .map_err(table_error)?,
             whole_trainers: Matcher::of_tables(&[
@@ -420,6 +421,7 @@ impl Assembler {
                 whole::older::TRAINERS,
                 whole::violet::TRAINERS,
                 whole::vstar::TRAINERS,
+                whole::sword_shield::TRAINERS,
             ])
             .map_err(table_error)?,
             phrases: Matcher::of_tables(phrase::TABLES).map_err(table_error)?,

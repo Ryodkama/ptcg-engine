@@ -524,7 +524,7 @@ def decision(view, paths, active, stadium):
     prompt, option = split(detail["prompt"]) if "prompt" in detail else (None, {})
     count = {**detail, **option}
     number = count.get("count", count.get("max", count.get("cost", 0)))
-    source = paths.get(detail.get("source"))
+    source = paths.get(detail.get("source", detail.get("card")))
     picks = view["picks"]
 
     def action(choice):

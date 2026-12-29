@@ -304,6 +304,7 @@ impl Agent<'_> {
             | Choice::BenchAttack { .. }
             | Choice::UseAbility { .. }
             | Choice::UseStadium
+            | Choice::UseInDiscard { .. }
             | Choice::DiscardFossil { .. }
             | Choice::EndTurn
             | Choice::Done

@@ -1,7 +1,7 @@
 //! 起動の特性を使う（上級ガイド p.56〜58、docs/design-effects.md 9.1）。
 
 use crate::applied::{Origin, Phase};
-use crate::catalog::{Ability, AbilityLimit, Activated, EffectSlot, UseEffect};
+use crate::catalog::{Ability, AbilityLimit, Activated, EffectSlot, UseEffect, UseFrom};
 use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
 use crate::effect::{EffectFrame, holds_now};
@@ -12,6 +12,7 @@ use crate::state::{GameState, ZoneError};
 use crate::turn::TurnInfo;
 use crate::zones::FieldPokemon;
 
+use super::outside::use_from;
 use super::{UsedAbilities, User, start, usable};
 
 /// 手番のプレイヤーが使える起動の特性。バトル場、ベンチの順に、特性の並び順で並べる。どうぐの特性は、
@@ -240,7 +241,7 @@ pub(crate) fn is_declared(state: &GameState, pokemon: CardIdx, index: AbilityInd
     })
 }
 
-/// 場か手札のポケモンか、場のポケモンに付いているどうぐ `card` の、`index` 番目の特性を使う。
+/// 場か手札かトラッシュのポケモンか、場のポケモンに付いているどうぐ `card` の、`index` 番目の特性を使う。
 pub(crate) fn use_ability(
     state: &mut GameState,
     player: PlayerId,
@@ -250,6 +251,9 @@ pub(crate) fn use_ability(
     let id = state.card(card).ok_or(ZoneError::UnknownCard(card))?.id();
     if state.zones(player).hand().contains(&card) {
         return use_in_hand(state, player, card, id, index);
+    }
+    if state.zones(player).discard().contains(&card) {
+        return use_from(state, player, card, Some(index), UseFrom::Discard);
     }
     let activated = state
         .catalog()

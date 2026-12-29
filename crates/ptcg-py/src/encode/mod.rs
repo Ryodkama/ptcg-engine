@@ -648,6 +648,7 @@ impl Encoding {
                 row.decision_timing = v::timing_code(timing);
                 return;
             }
+            DecisionKind::DrawnCard { card } => card,
             DecisionKind::UseCost { source, count } => {
                 row.decision_number = i32::from(count);
                 source
@@ -718,9 +719,10 @@ impl Encoding {
                     let card = prize(slot).map_or(NOWHERE, |card| self.place(card));
                     (card, NOWHERE, Some(slot.into()))
                 }
-                Choice::Card(card) | Choice::PlayBasic { card } | Choice::Play { card } => {
-                    (self.place(card), NOWHERE, None)
-                }
+                Choice::Card(card)
+                | Choice::PlayBasic { card }
+                | Choice::Play { card }
+                | Choice::UseInDiscard { card } => (self.place(card), NOWHERE, None),
                 Choice::Evolve { card, target }
                 | Choice::Attach {
                     energy: card,

@@ -110,6 +110,7 @@ fn prompt(game: &mut Game) -> EffectPrompt {
         | DecisionKind::TriggerOrder { .. }
         | DecisionKind::CheckupBefore
         | DecisionKind::DeclaredAbility
+        | DecisionKind::DrawnCard { .. }
         | DecisionKind::SecondAttack) => panic!("効果の中の判断ではない：{other:?}"),
     }
 }

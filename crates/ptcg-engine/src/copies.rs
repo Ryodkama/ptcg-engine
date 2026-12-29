@@ -169,6 +169,7 @@ fn mergeable_card(choice: Choice) -> Option<CardIdx> {
         Choice::GoFirst
         | Choice::GoSecond
         | Choice::Count(_)
+        | Choice::UseInDiscard { .. }
         | Choice::PrizeSlot(_)
         | Choice::Retreat
         | Choice::Attack { .. }
@@ -202,6 +203,7 @@ fn with_card(choice: Choice, card: CardIdx) -> Choice {
         Choice::GoFirst
         | Choice::GoSecond
         | Choice::Count(_)
+        | Choice::UseInDiscard { .. }
         | Choice::PrizeSlot(_)
         | Choice::Retreat
         | Choice::Attack { .. }
