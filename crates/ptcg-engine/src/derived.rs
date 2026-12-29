@@ -20,12 +20,13 @@ use crate::applied::{Origin, Phase};
 use crate::cached::Forget;
 use crate::card::CardInstance;
 use crate::catalog::{
-    Ability, AttackLender, AttackerKind, AttackerTraits, BaseDamageChange, CardKind, CardTag,
-    CardTags, Catalog, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
-    DamageCondition, DamageSize, EnergyFilter, EnergyType, FieldFilter, FieldState, HandCondition,
-    Hp, KnockOutCondition, Passive, PassiveCondition, PassiveCount, PokemonAction, PokemonStats,
-    Position, PrizeSource, Provides, ProvidesWhen, Recipients, Resistance, RetreatCost, Stacking,
-    Stage, TagFilter, TrainerKind, UseCost, Weakness, WeaknessModifier, Whose,
+    Ability, AbilityHolder, AttackLender, AttackerKind, AttackerTraits, BaseDamageChange, CardKind,
+    CardTag, CardTags, Catalog, ConditionImmunity, ContinuousEffect, CounterChange,
+    CounterCondition, DamageCondition, DamageSize, EnergyFilter, EnergyType, FieldFilter,
+    FieldState, HandCondition, Hp, KnockOutCondition, Passive, PassiveCondition, PassiveCount,
+    PokemonAction, PokemonStats, Position, PrizeSource, Provides, ProvidesWhen, Recipients,
+    Resistance, RetreatCost, Stacking, Stage, TagFilter, TrainerKind, UseCost, Weakness,
+    WeaknessModifier, Whose,
 };
 use crate::condition::{SpecialCondition, SpecialConditions};
 use crate::damage::DamageCounters;
@@ -757,6 +758,8 @@ pub(crate) struct Derived {
     bench: BenchCapacities,
     /// プレイヤー 0 と 1 の、手札のほかのことについての効果。
     rules: [PlayerRules; 2],
+    /// プレイヤー 0 と 1 の、手札とトラッシュにあるポケモンの特性をなくす効果の相手。
+    negated_out_of_play: [Vec<AbilityHolder>; 2],
     /// 定義のある特殊エネルギーが、どちらかの場のポケモンに付いているか。無ければ、特殊エネルギーの確認を省く。
     special_energy_in_play: bool,
     /// 特性どうしで互いの特性をなくしあう 2 匹（docs/design-effects.md 8.3）。
@@ -842,7 +845,34 @@ impl Derived {
     pub(crate) fn may_play_card(&self, state: &GameState, player: PlayerId, card: CardIdx) -> bool {
         let limits = self.hand_limits(player);
         let id = state.card(card).map(CardInstance::id);
-        !id.is_some_and(|id| limits.forbids(state.catalog(), id))
+        let catalog = state.catalog();
+        !id.is_some_and(|id| {
+            limits.forbids(catalog, id, || {
+                self.negates_out_of_play(catalog, player, id)
+            })
+        })
+    }
+
+    /// `player` の手札かトラッシュにあるポケモン `id` の特性が、なくなっているか。
+    pub(crate) fn negates_out_of_play(
+        &self,
+        catalog: &Catalog,
+        player: PlayerId,
+        id: CardId,
+    ) -> bool {
+        let holders = match player {
+            PlayerId::P0 => &self.negated_out_of_play[0],
+            PlayerId::P1 => &self.negated_out_of_play[1],
+        };
+        holders.iter().any(|holder| match *holder {
+            AbilityHolder::OfStage(wanted) => {
+                matches!(catalog.kind(id), Some(CardKind::Pokemon { stage, .. }) if stage == wanted)
+            }
+            AbilityHolder::ExceptType(except) => {
+                (catalog.pokemon(id)).is_some_and(|stats| stats.pokemon_type != except)
+            }
+            AbilityHolder::ExceptSkill(skill) => !catalog.has_skill(id, skill),
+        })
     }
 
     /// `player` が、カード `id` のポケモンを場に出せるか。どこから出すときも同じ。
@@ -1068,11 +1098,24 @@ fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived
     let mut hand_limits: [HandLimits; 2] = Default::default();
     let mut bench = BenchCapacities::default();
     let mut rules = [PlayerRules::default(); 2];
+    let mut negated_out_of_play: [Vec<AbilityHolder>; 2] = Default::default();
     for entry in entries.iter().filter(|entry| negation.is_active(entry)) {
         let ability_active = |card| negation.ability_active(card);
         if let ContinuousEffect::BenchCapacity(capacity) = entry.effect {
             if holds(board, entry, &field, &ability_active, Some(known)) {
                 bench.add(board, entry, &field, capacity);
+            }
+            continue;
+        }
+        if let ContinuousEffect::NegateAbilitiesOutOfPlay(holder) = entry.effect {
+            if let Recipients::Players(whose) = entry.recipients
+                && holds(board, entry, &field, &ability_active, Some(known))
+            {
+                for (player, negated) in PlayerId::ALL.into_iter().zip(&mut negated_out_of_play) {
+                    if whose_matches(whose, entry.owner, player) {
+                        negated.push(holder);
+                    }
+                }
             }
             continue;
         }
@@ -1141,6 +1184,7 @@ fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived
         hand_limits,
         bench,
         rules,
+        negated_out_of_play,
         special_energy_in_play,
         mutual_negation: std::mem::take(&mut negation.mutual),
     }
@@ -1148,8 +1192,7 @@ fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived
 
 /// スタジアムの効果を受けないポケモンに印を付ける。その効果を持つ特性が、スタジアムのほかの効果でなくなって
 /// いなければ、スタジアムでもなくならない。公式 Q&A（ルナトーンとサイレントラボ）では、先に働いていたほうが残り、
-/// 先にサイレントラボが出ていれば、ルナトーンの特性は働かない。ここでは順番を見ず、いつも特性を残す。特性をなくす
-/// スタジアムのうち、これに当たるサイレントラボはまだ使えないので、違いは出ない。
+/// 先にサイレントラボが出ていれば、ルナトーンの特性は働かない。派生値は順番を持たないので、いつも特性を残す。
 fn mark_stadium_free(board: Board<'_>, field: &mut [OnField<'_>], entries: &[Entry]) {
     let protects = |entry: &&Entry| entry.effect == ContinuousEffect::NoStadiumEffects;
     if !entries.iter().any(|entry| protects(&entry)) {
@@ -1523,6 +1566,8 @@ struct OnField<'a> {
     /// 化石か。
     is_fossil: bool,
     abilities: &'a [Ability],
+    /// 効果で場のポケモンが持つようになった特性。ほかのポケモンのものも含む。
+    all_granted: &'a [(CardIdx, Passive)],
     energies: &'a [Placed],
     tools: &'a [Placed],
     /// ダメカンと特殊状態。読む効果があるときだけ持つ。
@@ -1536,6 +1581,12 @@ struct OnField<'a> {
 }
 
 impl OnField<'_> {
+    /// 効果で持つようになった特性。
+    fn granted(&self) -> impl Iterator<Item = &Passive> {
+        let granted = self.all_granted.iter();
+        granted.filter_map(|(holder, passive)| (*holder == self.card).then_some(passive))
+    }
+
     /// カードのタイプ。
     fn pokemon_type(&self) -> Option<EnergyType> {
         self.stats.map(|stats| stats.pokemon_type)
@@ -1584,6 +1635,7 @@ fn field_pokemon(board: Board<'_>) -> Vec<OnField<'_>> {
             },
             is_fossil,
             abilities: catalog.abilities(id),
+            all_granted: board.inputs.granted(),
             energies,
             tools,
             condition: condition.as_ref(),
@@ -1653,6 +1705,10 @@ fn entries(board: Board<'_>, field: &[OnField<'_>]) -> (Vec<Entry>, bool) {
                 i,
                 &ability.passives,
             );
+        }
+        for (i, passive) in (pokemon.abilities.len()..).zip(pokemon.granted()) {
+            let passive = std::slice::from_ref(passive);
+            push_passives(source, pokemon.player, anchor, pokemon.id, i, passive);
         }
     }
     // 化石の「特殊状態にならず、にげられない」。特性ではないので、なくならない。
@@ -1872,7 +1928,8 @@ fn blocks_entry(
             ContinuousEffect::NoOpponentsEffects | ContinuousEffect::NoOpponentsAbilityEffects
         )
     };
-    let mut passives = pokemon.abilities.iter().flat_map(|a| &a.passives);
+    let printed = pokemon.abilities.iter().flat_map(|a| &a.passives);
+    let mut passives = printed.chain(pokemon.granted());
     let by_energy = |energy: &Placed| {
         let def = board.catalog.special_energy(energy.id);
         def.is_some_and(|def| def.passives.iter().any(blocks))
@@ -2001,7 +2058,7 @@ impl Negation {
     fn resolve(board: Board<'_>, field: &[OnField<'_>], entries: &[Entry]) -> Self {
         let has_ability: Vec<CardIdx> = field
             .iter()
-            .filter(|pokemon| !pokemon.abilities.is_empty())
+            .filter(|pokemon| !pokemon.abilities.is_empty() || pokemon.granted().next().is_some())
             .map(|pokemon| pokemon.card)
             .collect();
         // ほとんどの盤面には、なくす効果が無い。
@@ -2451,7 +2508,8 @@ impl Received {
             | ContinuousEffect::CannotTakeFromDiscard
             | ContinuousEffect::KeepsTrainersInDiscard
             | ContinuousEffect::CoinsAreTails
-            | ContinuousEffect::PrizesToLostZone => {}
+            | ContinuousEffect::PrizesToLostZone
+            | ContinuousEffect::NegateAbilitiesOutOfPlay(_) => {}
             ContinuousEffect::ReflipAttackCoins => {
                 self.coin_reflips.push(entry.source.printed_on());
             }

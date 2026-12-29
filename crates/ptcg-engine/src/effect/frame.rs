@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::applied::{AppliedKind, Origin};
+use crate::applied::{AppliedKind, Duration, Origin};
 use crate::attachment::can_attach;
 use crate::card::CardInstance;
 use crate::catalog::{
@@ -37,8 +37,8 @@ use crate::zones::{DeckEnd, FieldPokemon, Location, Pile, Zone};
 use super::change::may_change;
 use super::custom::{CustomCtx, CustomStage, CustomStep};
 use super::eval::{
-    Scope, UsedAttacks, Value, Vars, attached_unit, can_skip_stage1, field_pokemon,
-    may_leave_hand_to_evolve,
+    Scope, UsedAttacks, Value, Vars, attached_unit, can_skip_stage1, enters_only_by_replacing,
+    field_pokemon, may_leave_hand_to_evolve,
 };
 use super::purpose::{ChoicePurpose, Purpose, Tracer};
 use super::size::{MAX_WORK, repeated, work};
@@ -1914,6 +1914,17 @@ impl EffectFrame {
                     self.mark_performed();
                 }
             }
+            Effect::GrantAbility { target, ability } => {
+                for card in self.target_cards(state, target) {
+                    if shielded.contains(&card) {
+                        continue;
+                    }
+                    let kind = AppliedKind::Ability(ability.clone());
+                    let duration = Duration::WhileInPlay;
+                    state.apply_effect(card, kind, duration, self.origin, self.owner)?;
+                    self.mark_performed();
+                }
+            }
             Effect::ApplyContinuousToPlayer {
                 player,
                 recipients,
@@ -2156,8 +2167,15 @@ impl EffectFrame {
             }),
             Effect::Devolve { target, to } => {
                 for card in self.target_cards(state, target) {
+                    let id = state.pokemon_id(card);
                     if !shielded.contains(&card) && devolve(state, card, to)? {
                         self.mark_performed();
+                        if let Some(id) = id.filter(|_| state.config().rules == RuleSet::Official) {
+                            // 退化してきぜつしても、ワザのダメージによるきぜつではない（公式 Q&A のディアルガ
+                            // 「ときをけずる」とのろいのスコップ）。
+                            self.knocked_out_by_damage.retain(|&(known, _)| known != id);
+                            state.forget_damage(id);
+                        }
                     }
                 }
             }
@@ -2441,7 +2459,8 @@ impl EffectFrame {
             }
             (None, _) | (_, None) => false,
         };
-        let allowed = may_leave_hand_to_evolve(state, card, target);
+        let allowed =
+            !enters_only_by_replacing(state, card) && may_leave_hand_to_evolve(state, card, target);
         let Some(from) = from.filter(|_| own && evolves && allowed) else {
             return Ok(false);
         };
@@ -2532,6 +2551,23 @@ impl EffectFrame {
             amounts.push((amount, survived));
         }
         // 「ダメージを受けたとき」は段階 6 で照合する（docs/design-effects.md 6.2）。
+        let events = targets
+            .iter()
+            .zip(&results)
+            .filter_map(|(&target, result)| {
+                let by_opponent = |at: &Location| at.player != self.owner;
+                let at = state.find_pokemon(target).filter(by_opponent);
+                Some(TriggerEvent::Damaged {
+                    pokemon: state.pokemon_id(target)?,
+                    received: result.received,
+                    in_active_by_opponent: at.is_some_and(|at| at.zone == Zone::Active),
+                    by_opponent: at.is_some(),
+                    counters: result.amount,
+                    heard_by: None,
+                })
+            });
+        let events = events.collect();
+        trigger::push_damage(state, events);
         for ((target, result), (amount, survived)) in targets.into_iter().zip(results).zip(amounts)
         {
             let max_hp = derived.pokemon(target).and_then(PokemonDerived::max_hp);
@@ -2557,15 +2593,6 @@ impl EffectFrame {
                 self.damage_dealt = self.damage_dealt.saturating_add(damage);
             }
             if let Some(pokemon) = state.pokemon_id(target) {
-                state.push_trigger_event(TriggerEvent::Damaged {
-                    pokemon,
-                    received: result.received,
-                    in_active_by_opponent: to_opponents_active,
-                    by_opponent: state
-                        .find_pokemon(target)
-                        .is_some_and(|at| at.player != self.owner),
-                    counters: result.amount,
-                });
                 // ダメージをのせて初めて残り HP がなくなったときだけ、ワザのダメージによるきぜつ。
                 // 前後の効果でのせたダメカンによるきぜつは含めない。
                 let lethal = alive_before && knocked_out(state);
@@ -3739,8 +3766,9 @@ fn move_card(
                     let (catalog, id) = (state.catalog(), instance.id());
                     catalog.can_be_benched(id)
                         && state.derived().may_put_in_play(catalog, owner, id)
-                }) && (from.zone != Zone::Hand
-                    || state.derived().may_play_card(state, owner, card));
+                }) && !enters_only_by_replacing(state, card)
+                    && (from.zone != Zone::Hand
+                        || state.derived().may_play_card(state, owner, card));
                 if !benchable || !state.zones(owner).has_room(Zone::Bench) {
                     return Ok(false);
                 }
@@ -3798,7 +3826,9 @@ fn put_in_active(state: &mut GameState, card: CardIdx) -> Result<bool, ZoneError
     };
     let owner = instance.owner();
     let (catalog, id) = (state.catalog(), instance.id());
-    let enters = catalog.can_be_benched(id) && state.derived().may_put_in_play(catalog, owner, id);
+    let enters = catalog.can_be_benched(id)
+        && !enters_only_by_replacing(state, card)
+        && state.derived().may_put_in_play(catalog, owner, id);
     let zones = state.zones(owner);
     let from = if zones.bench().iter().any(|pokemon| pokemon.card() == card) {
         Zone::Bench

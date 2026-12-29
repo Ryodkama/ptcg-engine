@@ -190,6 +190,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         // リスナーの効果は、自分の変数で行う。
         Effect::Listen { target, .. }
         | Effect::ApplyContinuous { target, .. }
+        | Effect::GrantAbility { target, .. }
         | Effect::ApplyCondition { target, .. }
         | Effect::KnockOut { target }
         | Effect::ChangePrizes { target, .. }

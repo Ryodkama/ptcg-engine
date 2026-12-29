@@ -10,13 +10,13 @@ const MAGEARNA: &str = "このポケモンがバトル場にいるかぎり、�
 const GENGAR: &str = "このポケモンがいるかぎり、相手は手札からエネルギーをポケモンにつけるたび、そのポケモンにダメカンを2個のせる。";
 const MINUN: &str = "自分の場に「プラスル」がいるなら、はたらく。このポケモンがいるかぎり、相手は手札からエネルギーをポケモンにつけるたび、そのポケモンにダメカンを2個のせる。この効果は、この特性を持つポケモンが何匹いても、重ならない。";
 const METEOR: &str = "自分の番に、このポケモンがベンチにいるなら、自分の手札からエネルギーをこのポケモンにつけるたび、1回使える。このポケモンをバトルポケモンと入れ替える。";
-const CURSED_LAND: &str = "このポケモンがバトル場にいるかぎり、相手の場のダメカンがのっているポケモン（ポケモンexをのぞく）の特性は、すべてなくなる。";
+pub(super) const CURSED_LAND: &str = "このポケモンがバトル場にいるかぎり、相手の場のダメカンがのっているポケモン（ポケモンexをのぞく）の特性は、すべてなくなる。";
 
 const ORDER: DecisionKind = DecisionKind::TriggerOrder {
     timing: TriggerTiming::OnAttachEnergy,
 };
 
-fn special(id: CardId, name: &str, text: &str) -> CardData {
+pub(super) fn special(id: CardId, name: &str, text: &str) -> CardData {
     CardData::SpecialEnergy(SpecialEnergy {
         id,
         name: name.to_owned(),

@@ -595,14 +595,18 @@ fn a_pokemon_is_not_knocked_out_when_the_attack_restores_its_max_hp() {
     assert!(game.ids(OPPONENT, Zone::Discard).contains(&NAMED));
 }
 
-/// どうぐの効果をなくすスタジアムがワザの効果でなくなれば、「ワザのダメージを受けたとき」のどうぐが働く。
-/// 受けたときの効果は、ワザの効果のあとに行う（上級ガイド p.5、62）。
+/// どうぐの効果をなくすスタジアムが、ダメージのあとにワザの効果でなくなっても、「ワザのダメージを受けたとき」の
+/// どうぐは働かない（公式 Q&A のゴツゴツメット、ツールジャマー、れんげきウーラオスV「ひるがえす」）。
 #[test]
-fn a_tool_works_after_the_attack_discards_the_stadium_negating_it() {
-    let stadium =
+fn a_tool_does_not_work_after_the_attack_discards_the_stadium_negating_it() {
+    let negates =
         "おたがいのポケモン全員についている「ポケモンのどうぐ」の効果は、すべてなくなる。";
     let tool = "このカードをつけているポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、自分の山札を2枚引く。";
-    for (discard, drawn) in [(true, 2), (false, 0)] {
+    for (stadium, discard, drawn) in [
+        (negates, true, 0),
+        (negates, false, 0),
+        (NOT_TESTED, true, 2),
+    ] {
         let target = defender(330, Stage::Basic);
         let game = after_calamity(100, discard, stadium, tool, target, 0);
         // 次の番の始めに 1 枚引く。

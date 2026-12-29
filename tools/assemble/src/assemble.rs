@@ -394,6 +394,7 @@ impl Assembler {
                 whole::sv::ATTACKS,
                 whole::older::ATTACKS,
                 whole::violet::ATTACKS,
+                whole::reprints::ATTACKS,
                 whole::vstar::ATTACKS,
                 whole::sword_shield::ATTACKS,
             ])
@@ -407,6 +408,7 @@ impl Assembler {
                 whole::sv::ABILITIES,
                 whole::older::ABILITIES,
                 whole::violet::ABILITIES,
+                whole::reprints::ABILITIES,
                 whole::vstar::ABILITIES,
                 whole::sword_shield::ABILITIES,
             ])
@@ -421,6 +423,7 @@ impl Assembler {
                 whole::sv::TRAINERS,
                 whole::older::TRAINERS,
                 whole::violet::TRAINERS,
+                whole::reprints::TRAINERS,
                 whole::vstar::TRAINERS,
                 whole::sword_shield::TRAINERS,
             ])
@@ -2054,7 +2057,7 @@ fn coin_instructions(effect: &Effect) -> usize {
 }
 
 /// 効果の木の中の命令のどれかが `pred` を満たすか。
-fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
+pub(crate) fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
     let any = |effects: &[Effect]| effects.iter().any(|e| any_instruction(e, pred));
     match effect {
         Effect::Seq(effects)
@@ -2120,6 +2123,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::Listen { .. }
         | Effect::ListenForYou { .. }
         | Effect::ApplyContinuous { .. }
+        | Effect::GrantAbility { .. }
         | Effect::ApplyContinuousToPlayer { .. }
         | Effect::ApplyCondition { .. }
         | Effect::RecoverConditions { .. }

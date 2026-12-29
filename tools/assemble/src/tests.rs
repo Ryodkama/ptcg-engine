@@ -518,6 +518,7 @@ fn every_phrase_type_has_an_example() {
         .chain(whole::promo::ATTACKS.iter().map(|w| w.key))
         .chain(whole::obsidian::ATTACKS.iter().map(|w| w.key))
         .chain(whole::violet::ATTACKS.iter().map(|w| w.key))
+        .chain(whole::reprints::ATTACKS.iter().map(|w| w.key))
         .chain(whole::vstar::ATTACKS.iter().map(|w| w.key))
         .chain(whole::sword_shield::ATTACKS.iter().map(|w| w.key))
         .chain(whole::pool_attacks::ATTACKS.iter().map(|w| w.key))
@@ -1782,6 +1783,7 @@ fn committed_registrations_match_the_phrases() {
         .chain(whole::promo::ATTACKS)
         .chain(whole::obsidian::ATTACKS)
         .chain(whole::violet::ATTACKS)
+        .chain(whole::reprints::ATTACKS)
         .chain(whole::vstar::ATTACKS)
         .chain(whole::sword_shield::ATTACKS)
         .chain(whole::pool_attacks::ATTACKS);
@@ -1907,5 +1909,34 @@ fn old_wordings_are_read_as_current_ones() {
         ),
     ] {
         assert_eq!(def(old, None), def(current, None), "{old}");
+    }
+}
+
+/// スカーレット＆バイオレットより前のカードの、ダメージカウンターや控えポケモンという言い回し（#273）。
+#[test]
+fn wordings_of_reprinted_cards_are_read_as_current_ones() {
+    for (old, current, damage) in [
+        (
+            "コインを投げて「うら」なら、自分にも10ダメージ。",
+            "コインを1回投げウラなら、このポケモンにも10ダメージ。",
+            plain(30),
+        ),
+        (
+            "自分の場にいるポケモンの数ぶんコインを投げ、「おもて」の数×20のダメージ。",
+            "自分の場のポケモンの数ぶんコインを投げ、オモテの数×20ダメージ。",
+            times(20),
+        ),
+        (
+            "お互いの場にいるポケモン全員から、それぞれダメージカウンターを1つずつ、とりのぞく。",
+            "おたがいのポケモン全員のHPを、それぞれ「10」回復する。",
+            None,
+        ),
+        (
+            "相手のベンチポケモンを1匹選び、そのポケモンにも20ダメージ。［ベンチへのダメージは弱点・抵抗力の計算をしない。］",
+            "相手のベンチポケモン1匹にも、20ダメージ。［ベンチは弱点・抵抗力を計算しない。］",
+            plain(100),
+        ),
+    ] {
+        assert_eq!(def(old, damage), def(current, damage), "{old}");
     }
 }

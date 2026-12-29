@@ -759,6 +759,12 @@ fn a_coin_is_flipped_for_each_energy_of_the_opponent() {
     game.choose_option(2);
     game.decision();
     assert!(is(&game, OPPONENT, SpecialCondition::Confused));
+
+    // すでに受けている特殊状態は選べない（公式 Q&A のモルフォン「ミラクルパウダー」と同じ）。
+    let active = pokemon(PLAIN).energies([FIRE]);
+    let opponent = Side::new().active(active.condition(SpecialCondition::Asleep));
+    let mut game = flips([Heads]).attack(NONE, TEXT, me(), opponent, &[]);
+    assert_eq!(game.decision().choices().len(), 2);
 }
 
 #[effect_test(
@@ -770,17 +776,6 @@ fn types_of_discarded_energies_add_up() {
     let game = with([]).attack(per(80), TEXT, you, plain(), &[]);
     assert_eq!(counters(&game, OPPONENT), 16);
     assert_eq!(discard(&game, YOU), [FIRE, FIRE, GRASS]);
-}
-
-#[effect_test(
-    "このポケモンについている炎または雷の基本エネルギーをすべてトラッシュし、トラッシュしたエネルギーの枚数×60ダメージ。"
-)]
-fn two_types_of_energies_are_discarded() {
-    const TEXT: &str = "このポケモンについている炎または雷の基本エネルギーをすべてトラッシュし、トラッシュしたエネルギーの枚数×60ダメージ。";
-    let you = Side::new().active(pokemon(HOLDER).energies([FIRE, LIGHTNING, GRASS]));
-    let game = with([]).attack(per(60), TEXT, you, plain(), &[]);
-    assert_eq!(counters(&game, OPPONENT), 12);
-    assert_eq!(discard(&game, YOU), [FIRE, LIGHTNING]);
 }
 
 #[effect_test(
@@ -968,29 +963,6 @@ fn everyone_recovers_one_counter() {
     let opponent = Side::new().active(pokemon(PLAIN).counters(1));
     let game = with([]).attack(NONE, TEXT, you, opponent, &[]);
     assert_eq!((counters(&game, YOU), counters(&game, OPPONENT)), (2, 0));
-}
-
-#[effect_test("相手にダメージカウンターがのっている時、このワザのダメージは「-30」される。")]
-fn a_damaged_opponent_takes_less() {
-    const TEXT: &str =
-        "相手にダメージカウンターがのっている時、このワザのダメージは「-30」される。";
-    for (before, after) in [(0, 10), (1, 8)] {
-        let opponent = Side::new().active(pokemon(PLAIN).counters(before));
-        let damage = Some((100, Some(DamageMark::Minus)));
-        let game = with([]).attack(damage, TEXT, me(), opponent, &[]);
-        assert_eq!(counters(&game, OPPONENT), after);
-    }
-}
-
-#[effect_test(
-    "自分の控えポケモンを1匹選ぶ。その後、自分についている「水」エネルギーの数ぶんのダメージカウンターを、選んだポケモンからとりのぞく。（自分に控えがいないとき、このワザは失敗する。）"
-)]
-fn water_energies_heal_a_benched_pokemon() {
-    const TEXT: &str = "自分の控えポケモンを1匹選ぶ。その後、自分についている「水」エネルギーの数ぶんのダメージカウンターを、選んだポケモンからとりのぞく。（自分に控えがいないとき、このワザは失敗する。）";
-    let you = Side::new().active(pokemon(HOLDER).energies([WATER, FIRE, WATER]));
-    let you = you.bench(pokemon(PLAIN).counters(5));
-    let game = with([]).attack(NONE, TEXT, you, plain(), &[PLAIN]);
-    assert_eq!(on_bench(&game, YOU), [3]);
 }
 
 #[effect_test(
@@ -1390,27 +1362,6 @@ fn five_named_pokemon_bring_back_energies() {
 }
 
 #[effect_test(
-    "自分の番に1回使える。相手の場のポケモン1匹にのっているダメカンを2個まで選び、相手の別のポケモン1匹にのせ替える。"
-)]
-fn up_to_two_counters_are_moved() {
-    const TEXT: &str = "自分の番に1回使える。相手の場のポケモン1匹にのっているダメカンを2個まで選び、相手の別のポケモン1匹にのせ替える。";
-    let opponent = || Side::new().active(pokemon(PLAIN).counters(3)).bench(EX);
-    let mut game = with([]).used(TEXT, me(), opponent(), &[PLAIN, EX]);
-    game.choose_option(1);
-    main_phase(&mut game);
-    assert_eq!(
-        (counters(&game, OPPONENT), on_bench(&game, OPPONENT)),
-        (1, vec![2])
-    );
-    let one = Side::new().active(pokemon(PLAIN).counters(1)).bench(EX);
-    let game = with([]).used(TEXT, me(), one, &[PLAIN, EX]);
-    assert_eq!(
-        (counters(&game, OPPONENT), on_bench(&game, OPPONENT)),
-        (0, vec![1])
-    );
-}
-
-#[effect_test(
     "自分の番に1回使える。自分のトラッシュからたねポケモンの「ポケモンV」を1枚選び、このポケモンと入れ替える（ついているカード・ダメカン・特殊状態・効果などは、すべて引きつぐ）。このポケモンは、トラッシュする。"
 )]
 fn the_pokemon_is_replaced_from_the_discard_pile() {
@@ -1578,21 +1529,6 @@ fn the_pokemon_attacks_twice() {
     hit(&mut game);
     assert_eq!(counters(&game, OPPONENT), 20);
     assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
-}
-
-#[effect_test(
-    "この特性は、このカードを手札からベンチに出したとき、1回使える。自分のトラッシュからポケモン（「カイリューEX」をのぞく）を2枚選び、相手に見せてから、手札に加える。"
-)]
-fn pokemon_come_back_when_the_card_is_played() {
-    const TEXT: &str = "この特性は、このカードを手札からベンチに出したとき、1回使える。自分のトラッシュからポケモン（「カイリューEX」をのぞく）を2枚選び、相手に見せてから、手札に加える。";
-    let you = plain().hand([HOLDER]).discard([FIRST, LEAF, EX]);
-    let mut game = with([named_card(FIRST, "カイリューEX")]).ability(TEXT, you, plain());
-    let card = game.in_hand(YOU, HOLDER);
-    game.apply(Choice::PlayBasic { card });
-    activate(&mut game);
-    assert_eq!(offered(&mut game), [EX, LEAF]);
-    answer(&mut game, &[LEAF, EX]);
-    assert_eq!(hand(&game, YOU), [EX, LEAF]);
 }
 
 #[effect_test(
@@ -2049,29 +1985,6 @@ fn evolving_ends_the_turn() {
     assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
 }
 
-#[effect_test(
-    "自分の場のポケモン1匹（「ポケモンEX」をのぞく）から進化するカードを、自分の山札から1枚選び、そのポケモンにのせて進化させる。そして山札を切る。（最初の自分の番や、出したばかりのポケモンにも使える。）"
-)]
-fn an_old_ex_does_not_evolve() {
-    const TEXT: &str = "自分の場のポケモン1匹（「ポケモンEX」をのぞく）から進化するカードを、自分の山札から1枚選び、そのポケモンにのせて進化させる。そして山札を切る。（最初の自分の番や、出したばかりのポケモンにも使える。）";
-    let old = has_tag(
-        FIRST,
-        "むかしのポケモン",
-        &[CardTag::OldEx, CardTag::RuleBox],
-    );
-    let next = CardData::Pokemon(evolution(SECOND, "つぎ", Stage::Stage1, "むかしのポケモン"));
-    let you = Side::new().active(FIRST).bench(PLAIN);
-    let you = you.deck([SECOND, STAGE1, FIRE]);
-    let mut game = with([old, next]).item(TEXT, you, plain());
-    game.play(CARD);
-    assert_eq!(offered(&mut game), [STAGE1]);
-    answer(&mut game, &[STAGE1]);
-    assert_eq!(
-        (active_id(&game, YOU), bench_ids(&game, YOU)),
-        (FIRST, vec![STAGE1])
-    );
-}
-
 #[effect_test("エネルギーがついている自分のポケモンを2匹まで選び、HPをそれぞれ「30」回復する。")]
 fn pokemon_with_energies_recover() {
     const TEXT: &str =
@@ -2105,30 +2018,6 @@ fn a_coin_decides_how_deep_to_look() {
         answer(&mut game, &[FIRE]);
         assert_eq!((hand(&game, YOU), deck_size(&game, YOU)), (vec![FIRE], 3));
     }
-}
-
-#[effect_test("場にある「ポケモンのどうぐ」または「スタジアム」を、2枚までトラッシュする。")]
-fn tools_and_stadiums_are_discarded() {
-    const TEXT: &str =
-        "場にある「ポケモンのどうぐ」または「スタジアム」を、2枚までトラッシュする。";
-    let opponent = || {
-        Side::new()
-            .active(pokemon(PLAIN).tools([TOOL]))
-            .stadium(FIELD)
-    };
-    for (picks, discarded) in [
-        (&[TOOL, FIELD][..], vec![FIELD, TOOL]),
-        (&[TOOL], vec![TOOL]),
-    ] {
-        let game = with([]).played(TEXT, plain(), opponent(), picks);
-        assert_eq!(discard(&game, OPPONENT), discarded);
-    }
-    let mut game = with([]).item(TEXT, plain(), opponent());
-    game.play(CARD);
-    game.done();
-    must_pick(&mut game, FIELD);
-    main_phase(&mut game);
-    assert_eq!(discard(&game, OPPONENT), [FIELD]);
 }
 
 #[effect_test(

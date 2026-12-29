@@ -3,7 +3,7 @@
 use ptcg_cards::parts::{
     AttackText, TrainerText, activated_when, also_damage, also_damage_by, before_damage,
     bonus_damage, damage_weakness, declared, declared_and_triggered, effects, ignoring_effects,
-    minus_damage, passives, stadium_use, times_damage, triggered, unprinted, usable_when,
+    passives, stadium_use, times_damage, triggered, unprinted, usable_when,
 };
 use ptcg_cards::{owner_id, skill_name_id};
 use ptcg_engine::{
@@ -110,10 +110,6 @@ fn selectable(from: CardSource, filter: CardFilter) -> Expr {
 
 fn sub(a: Expr, b: Expr) -> Expr {
     Expr::Sub(Box::new(a), Box::new(b))
-}
-
-fn least(a: Expr, b: Expr) -> Expr {
-    Expr::Min(Box::new(a), Box::new(b))
 }
 
 fn compare(count: Expr, cmp: Cmp, n: u16) -> Cond {
@@ -1061,23 +1057,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             Ok(before_damage(flip(count, coins)).and(times_damage(Expr::Heads(coins), p.n(0)?)))
         },
     },
-    Whole {
-        key: "［相手］についている「エネルギー」の数ぶんコインを投げる。1枚でも「おもて」なら、\
-              「どく・ねむり・こんらん」の中から1つを選び、相手をその状態にする。",
-        build: |_, v| {
-            let options = [
-                SpecialCondition::Poisoned,
-                SpecialCondition::Asleep,
-                SpecialCondition::Confused,
-            ];
-            let count = Flips::Times(Expr::Energies(Target::Active(OPPONENT)));
-            Ok(effects(when_heads(
-                count,
-                v.fresh()?,
-                one_condition(&options),
-            )))
-        },
-    },
     // --- ついているカード ---
     Whole {
         key: "このポケモンについている基本エネルギーをすべてトラッシュし、\
@@ -1086,19 +1065,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             let discarded = v.fresh()?;
             let discard = discard_all(THIS_ENERGIES, CardFilter::BasicEnergy, discarded);
             Ok(before_damage(discard).and(times_damage(Expr::TypesOf(discarded), p.n(0)?)))
-        },
-    },
-    Whole {
-        key: "このポケモンについている{type}または{type}の基本エネルギーをすべてトラッシュし、\
-              トラッシュしたエネルギーの枚数×{n}ダメージ。",
-        build: |p, v| {
-            let discarded = v.fresh()?;
-            let basics = |index| {
-                let energy_type = p.params.energy_type(index)?;
-                Ok::<_, BuildError>(CardFilter::BasicEnergyOf(energy_type))
-            };
-            let discard = discard_all(THIS_ENERGIES, basics(0)?.or(basics(1)?), discarded);
-            Ok(before_damage(discard).and(times_damage(Expr::Count(discarded), p.n(0)?)))
         },
     },
     // 選んだ回数で決まるダメージが素点で、修正はそのあと（公式 Q&A のスターミー「れんだんスター」）。
@@ -1280,31 +1246,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
     Whole {
         key: "お互いの場にいるポケモン全員から、それぞれダメージカウンターを1つずつ、とりのぞく。",
         build: |_, _| Ok(effects(heal(Target::BothFields, 10))),
-    },
-    Whole {
-        key: "相手にダメージカウンターがのっている時、このワザのダメージは「-{n}」される。",
-        build: |p, _| {
-            let hurt = Cond::Matches(Target::Active(OPPONENT), PokemonFilter::Damaged);
-            let less = p.params.signed(0)?.unsigned_abs();
-            Ok(minus_damage(mul(indicator(&hurt), less)))
-        },
-    },
-    Whole {
-        key: "自分の控えポケモンを1匹選ぶ。その後、自分についている「{type}」エネルギーの数ぶんの\
-              ダメージカウンターを、選んだポケモンからとりのぞく。\
-              （自分に控えがいないとき、このワザは失敗する。）",
-        build: |p, v| {
-            let chosen = v.fresh()?;
-            let bench = PokemonGroup::Bench(YOU);
-            let energies = Expr::EnergiesOf(Target::This, p.params.energy_type(0)?);
-            Ok(effects(Effect::seq([
-                choose_pokemon(bench, PokemonFilter::Any, 1, chosen),
-                Effect::Heal {
-                    target: Target::Chosen(chosen),
-                    amount: mul(energies, 10),
-                },
-            ])))
-        },
     },
     // --- 特殊状態と次の番 ---
     Whole {
@@ -1637,23 +1578,6 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             Ok(once_a_turn(usage))
         },
     },
-    // 数は、1 から {n} までを選ぶ。別のポケモンがいなければ使えない。
-    Whole {
-        key: "自分の番に1回使える。相手の場のポケモン1匹にのっているダメカンを{n}個まで選び、\
-              相手の別のポケモン1匹にのせ替える。",
-        build: |p, v| {
-            let (from, to) = (v.fresh()?, v.fresh()?);
-            let field = PokemonGroup::Field(OPPONENT);
-            let (removed, amount) = remove_up_to(from, p.n(0)?, v)?;
-            let effect = Effect::seq([
-                choose_pokemon(field, PokemonFilter::Damaged, 1, from),
-                choose_pokemon(field, PokemonFilter::Other(from), 1, to),
-                amount,
-                place(Target::Chosen(to), Expr::Count(removed)),
-            ]);
-            Ok(once_a_turn(UseEffect::new(effect).when(two_on(OPPONENT))))
-        },
-    },
     // 使った回数は、入れ替えたポケモンが引きつぐ（公式 Q&A のネジキ）。
     Whole {
         key: "自分の番に1回使える。自分のトラッシュからたねポケモンの「ポケモンV」を1枚選び、\
@@ -1789,18 +1713,6 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
         build: |_, _| {
             let twice = ContinuousEffect::AttackTwice { own_only: false };
             Ok(passives(vec![this(twice)]))
-        },
-    },
-    Whole {
-        key: "この特性は、このカードを手札からベンチに出したとき、1回使える。\
-              自分のトラッシュからポケモン（「{card_name}」をのぞく）を{n}枚選び、\
-              相手に見せてから、手札に加える。",
-        build: |p, v| {
-            let filter = CardFilter::Pokemon.except(named(p, 0)?);
-            let count = exactly(p.n(0)?);
-            let take = move_chosen(own_discard(), filter, count, Destination::Hand, v)?;
-            let when = DeclaredWhen::PlayedToBench;
-            Ok(declared(Declared::new(when, take)))
         },
     },
     Whole {
@@ -2350,34 +2262,6 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
         },
     },
     Whole {
-        key: "自分の場のポケモン1匹（「ポケモンEX」をのぞく）から進化するカードを、\
-              自分の山札から1枚選び、そのポケモンにのせて進化させる。そして山札を切る。\
-              （最初の自分の番や、出したばかりのポケモンにも使える。）",
-        build: |_, v| {
-            let (bases, card, pokemon) = (v.fresh()?, v.fresh()?, v.fresh()?);
-            let field = PokemonGroup::Field(YOU);
-            let without = traits(PokemonTraits {
-                except_tag: Some(CardTag::OldEx),
-                ..PokemonTraits::default()
-            });
-            let timing = EvolveTiming::AnyTime;
-            let next = CardFilter::EvolvesFrom(Target::Chosen(bases), timing);
-            // 「ポケモンEX」は名前が違うので、選んだカードへは進化しない
-            let into = PokemonFilter::EvolvesInto(card, timing);
-            let evolve = Effect::seq([
-                Effect::CollectPokemonMatching {
-                    from: field,
-                    filter: without,
-                    store: bases,
-                },
-                choose(own_deck(), next, exactly(1), card),
-                choose_pokemon(field, into, 1, pokemon),
-                Effect::Evolve { card, pokemon },
-            ]);
-            Ok(shuffled(evolve).into())
-        },
-    },
-    Whole {
         key: "エネルギーがついている自分のポケモンを{n}匹まで選び、HPをそれぞれ「{n}」回復する。",
         build: |p, v| {
             let chosen = v.fresh()?;
@@ -2415,37 +2299,6 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                 shuffled(take),
             ]))
             .when(at_least_one(all_cards(own_deck())))
-            .into())
-        },
-    },
-    // どうぐを選ばなければ、スタジアムを必ずトラッシュする。
-    Whole {
-        key: "場にある「ポケモンのどうぐ」または「スタジアム」を、{n}枚までトラッシュする。",
-        build: |p, v| {
-            let (tools, stadium) = (v.fresh()?, v.fresh()?);
-            let attached = CardSource::Tools(Target::BothFields);
-            let field = CardSource::Stadium;
-            let any = CardFilter::Any;
-            let no_stadium = Expr::Holds(Box::new(not(at_least_one(all_cards(field)))));
-            let most = Expr::Const(p.n(0)?);
-            let none = Expr::Holds(Box::new(not(paid(tools))));
-            let left = least(Expr::Const(1), sub(most.clone(), Expr::Count(tools)));
-            let possible = Cond::Or(vec![
-                at_least_one(all_cards(attached)),
-                at_least_one(all_cards(field)),
-            ]);
-            Ok(UseEffect::new(Effect::seq([
-                choose(
-                    attached,
-                    any.clone(),
-                    Selection::Between(no_stadium, most),
-                    tools,
-                ),
-                choose(field, any, Selection::Between(none, left), stadium),
-                move_to(tools, Destination::Discard),
-                move_to(stadium, Destination::Discard),
-            ]))
-            .when(possible)
             .into())
         },
     },

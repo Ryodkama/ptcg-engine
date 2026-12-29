@@ -37,13 +37,13 @@ pub use applied::{Duration, EffectPeriod};
 pub use attack::{AttackDef, AttackOrder, AttackPart};
 pub use card::CardInstance;
 pub use catalog::{
-    Ability, AbilityLimit, Activated, AttachTo, AttachedTo, Attack, AttackLender, AttackerKind,
-    BaseDamageChange, CardCatalog, CardKind, CardTag, CardTags, CardTagsError, ConditionImmunity,
-    ContinuousEffect, CounterChange, CounterCondition, Damage, DamageCondition, DamageMark,
-    DamageSize, Declared, DeclaredWhen, EffectSlot, EnergyFilter, EnergyType, FieldFilter,
-    FieldState, FirstTurn, HandCondition, Hp, KnockOutCondition, MovedPokemon, NamedPokemon,
-    Passive, PassiveCondition, PassiveCount, PokemonAction, PokemonStats, Position, PrizeCount,
-    PrizeSource, Provides, ProvidesWhen, Provision, RareTraits, Recipients, Resistance,
+    Ability, AbilityHolder, AbilityLimit, Activated, AttachTo, AttachedTo, Attack, AttackLender,
+    AttackerKind, BaseDamageChange, CardCatalog, CardKind, CardTag, CardTags, CardTagsError,
+    ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, Damage, DamageCondition,
+    DamageMark, DamageSize, Declared, DeclaredWhen, EffectSlot, EnergyFilter, EnergyType,
+    FieldFilter, FieldState, FirstTurn, HandCondition, Hp, KnockOutCondition, MovedPokemon,
+    NamedPokemon, Passive, PassiveCondition, PassiveCount, PokemonAction, PokemonStats, Position,
+    PrizeCount, PrizeSource, Provides, ProvidesWhen, Provision, RareTraits, Recipients, Resistance,
     RetreatCost, SpecialEnergyDef, Stacking, Stage, TagFilter, TrainerKind, Trigger,
     TriggerPokemon, TriggerWhen, UseCost, UseEffect, Weakness, WeaknessModifier, Whose,
 };

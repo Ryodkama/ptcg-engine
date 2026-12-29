@@ -3,14 +3,14 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    Ability, AbilityLimit, AttackLender, AttackerKind, CardFilter, CardSource, CardTag, CardZone,
-    Cmp, Cond, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
-    DamageCondition, DamageSize, DeckEnd, Declared, DeclaredWhen, Destination, Duration, Effect,
-    EnergyFilter, EnergyType, EvolveTiming, Expr, FieldFilter, FieldState, Flips, HandCondition,
-    Hp, KnockOutCondition, MovedPokemon, Passive, PassiveCondition, PassiveCount, PlayerSpec,
-    PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits, Position, PrizeChange, PrizeSource,
-    Recipients, Selection, SpecialCondition, Stage, SwitchReceiver, TagFilter, Target, TrainerKind,
-    Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var, Whose,
+    Ability, AbilityHolder, AbilityLimit, AttackLender, AttackerKind, CardFilter, CardSource,
+    CardTag, CardZone, Cmp, Cond, ConditionImmunity, ContinuousEffect, CounterChange,
+    CounterCondition, DamageCondition, DamageSize, DeckEnd, Declared, DeclaredWhen, Destination,
+    Duration, Effect, EnergyFilter, EnergyType, EvolveTiming, Expr, FieldFilter, FieldState, Flips,
+    HandCondition, Hp, KnockOutCondition, MovedPokemon, Passive, PassiveCondition, PassiveCount,
+    PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits, Position, PrizeChange,
+    PrizeSource, Recipients, Selection, SpecialCondition, Stage, SwitchReceiver, TagFilter, Target,
+    TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var, Whose,
 };
 
 use super::{
@@ -2451,6 +2451,37 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 全体 このポケモンがバトル場にいるかぎり、おたがいの場・手札・トラッシュにあるポケモン（{type}ポケモンはのぞく）の特性は、すべてなくなる。（値 超）
+    Entry {
+        key: "このポケモンがバトル場にいるかぎり、\
+              おたがいの場・手札・トラッシュにあるポケモン（超ポケモンはのぞく）の特性\
+              は、すべてなくなる。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Both, Position::Any)
+                            .except_type(EnergyType::Psychic),
+                    ),
+                    ContinuousEffect::NegateAbilities,
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Active,
+                ))),
+                Passive::new(
+                    Recipients::Players(Whose::Both),
+                    ContinuousEffect::NegateAbilitiesOutOfPlay(AbilityHolder::ExceptType(
+                        EnergyType::Psychic,
+                    )),
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Active,
+                ))),
+            ]))
+        },
+    },
     // 全体 このポケモンがバトル場にいるかぎり、ポケモンチェックのたび、相手のたねポケモン全員に、それぞれダメカンを{n}個のせる。（値 2）
     Entry {
         key: "このポケモンがバトル場にいるかぎり、ポケモンチェックのたび、\
@@ -4641,6 +4672,31 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ))
         },
     },
+    // 全体 このポケモンに「ポケモンのどうぐ」がついているなら、おたがいの場・手札・トラッシュのカードに書かれている特性（「ダストオキシン」をのぞく）は、すべてなくなる。
+    Entry {
+        key: "このポケモンに「ポケモンのどうぐ」がついているなら、\
+              おたがいの場・手札・トラッシュのカードに書かれている特性（「ダストオキシ\
+              ン」をのぞく）は、すべてなくなる。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Both, Position::Any)
+                            .except_skill(ability_named("ダストオキシン")?),
+                    ),
+                    ContinuousEffect::NegateAbilities,
+                )
+                .only_while(PassiveCondition::AnyToolAttached),
+                Passive::new(
+                    Recipients::Players(Whose::Both),
+                    ContinuousEffect::NegateAbilitiesOutOfPlay(AbilityHolder::ExceptSkill(
+                        ability_named("ダストオキシン")?,
+                    )),
+                )
+                .only_while(PassiveCondition::AnyToolAttached),
+            ]))
+        },
+    },
     // 規則 〜なら、：このポケモンに「ポケモンのどうぐ」がついている ＋ 句 相手は手札から「ACE SPEC」のカードを出して使えない。
     Entry {
         key: "このポケモンに「ポケモンのどうぐ」がついているなら、\
@@ -5798,16 +5854,37 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         build: |p| {
             Ok(declared(Declared::new(
                 DeclaredWhen::PlayedToBench,
-                Effect::take_cards(
-                    CardZone::Discard,
-                    CardFilter::AllOf(vec![
-                        CardFilter::Pokemon,
-                        CardFilter::Not(Box::new(CardFilter::SameName(p.card(0)?))),
-                    ]),
-                    Selection::Exactly(n(2)),
-                    Destination::Hand,
-                    Var(0),
-                ),
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Discard,
+                        },
+                        filter: CardFilter::AllOf(vec![
+                            CardFilter::Pokemon,
+                            CardFilter::Not(Box::new(CardFilter::SameName(p.card(0)?))),
+                        ]),
+                        selection: Selection::Exactly(n(2)),
+                        store: Var(0),
+                    },
+                    Effect::MoveCardsRevealed {
+                        cards: Var(0),
+                        to: Destination::Hand,
+                    },
+                ]),
+            )))
+        },
+    },
+    // 全体 この特性は、自分の手札から「プラズマエネルギー」をこのポケモンにつけるたび、1回使える。相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。
+    Entry {
+        key: "この特性は、\
+              自分の手札から「プラズマエネルギー」をこのポケモンにつけるたび、\
+              1回使える。相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::EnergyAttachedNamed(name_part("プラズマエネルギー")?),
+                Effect::gust_opponent(Var(0)),
             )))
         },
     },
@@ -8348,7 +8425,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ))
         },
     },
-    // 全体 自分の番に1回使える。相手の場のポケモン1匹にのっているダメカンを{n}個まで選び、相手の別のポケモン1匹にのせ替える。（値 2）
+    // 全体 自分の番に1回使える。相手の場のポケモン1匹にのっているダメカンを2個まで選び、相手の別のポケモン1匹にのせ替える。
     Entry {
         key: "自分の番に1回使える。\
               相手の場のポケモン1匹にのっているダメカンを2個まで選び、\
@@ -8364,13 +8441,6 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         selection: Selection::Exactly(n(1)),
                         store: Var(0),
                     },
-                    Effect::ChoosePokemon {
-                        chooser: PlayerSpec::You,
-                        from: PokemonGroup::Field(PlayerSpec::Opponent),
-                        filter: PokemonFilter::Other(Var(0)),
-                        selection: Selection::Exactly(n(1)),
-                        store: Var(1),
-                    },
                     Effect::If {
                         cond: Cond::Compare(
                             Expr::DamageCounters(Target::Chosen(Var(0))),
@@ -8383,24 +8453,31 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                                 Effect::RemoveDamageCounters {
                                     target: Target::Chosen(Var(0)),
                                     count: n(1),
-                                    store: Var(2),
+                                    store: Var(1),
                                 },
                                 Effect::RemoveDamageCounters {
                                     target: Target::Chosen(Var(0)),
                                     count: n(2),
-                                    store: Var(2),
+                                    store: Var(1),
                                 },
                             ],
                         }),
                         otherwise: Some(Box::new(Effect::RemoveDamageCounters {
                             target: Target::Chosen(Var(0)),
                             count: n(1),
-                            store: Var(2),
+                            store: Var(1),
                         })),
                     },
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Field(PlayerSpec::Opponent),
+                        filter: PokemonFilter::Other(Var(0)),
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(2),
+                    },
                     Effect::PlaceDamageCounters {
-                        target: Target::Chosen(Var(1)),
-                        count: Expr::Count(Var(2)),
+                        target: Target::Chosen(Var(2)),
+                        count: Expr::Count(Var(1)),
                     },
                 ]))
                 .when(Cond::Compare(

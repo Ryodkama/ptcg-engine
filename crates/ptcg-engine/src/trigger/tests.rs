@@ -10,8 +10,9 @@ use std::sync::Arc;
 use super::*;
 use crate::applied::{AppliedKind, Duration};
 use crate::catalog::{
-    CardCatalog, ContinuousEffect, DeclaredWhen, EnergyType, FieldFilter, Passive, Position,
-    Provides, Recipients, SpecialEnergyDef, Stage, UseEffect,
+    CardCatalog, ContinuousEffect, DamageCondition, DeclaredWhen, EnergyType, FieldFilter,
+    KnockOutCondition, Passive, PassiveCondition, Position, Provides, Recipients, SpecialEnergyDef,
+    Stage, UseEffect,
 };
 use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{AbortReason, Choice, DecisionKind, NewActiveReason, Outcome, StepResult};
@@ -283,6 +284,7 @@ fn damaged(game: &Game, pokemon: CardIdx, received: bool) -> TriggerEvent {
         in_active_by_opponent: received,
         by_opponent: false,
         counters: DamageCounters::default(),
+        heard_by: None,
     }
 }
 
@@ -1171,6 +1173,12 @@ const ATTACKER: CardId = CardId(30);
 const RETALIATES: CardId = CardId(31);
 /// [`ATTACKER`] から進化する。[`YOU`] の手札にある。
 const EVOLVED_ATTACKER: CardId = CardId(32);
+/// バトル場にいるかぎり、相手のバトルポケモンのどうぐの効果をなくすどうぐ。
+const NO_OPPONENTS_TOOLS: CardId = CardId(33);
+/// ダメージを受けたとき、ワザを使ったポケモンにダメカンを 3 個のせるどうぐ。
+const HELMET: CardId = CardId(34);
+/// ワザのダメージできぜつしたとき、相手のバトルポケモンにダメカンを 3 個のせるどうぐ。
+const LAST_WORDS: CardId = CardId(35);
 
 /// [`YOU`] の [`ATTACKER`] が、`damage` のダメージと、段階 5 の `effect` のワザを使い終えたところ。
 fn retaliation(damage: DamageSpec, effect: Effect, target: Side) -> Game {
@@ -1249,6 +1257,183 @@ fn retaliation_works_after_the_damaged_pokemon_is_switched_out() {
     assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
     assert_eq!(game.active(OPPONENT).card(), benched);
     assert_eq!(game.damage_counters(YOU), DamageCounters(3));
+}
+
+/// 特性は、ダメージを受ける前と、照合するときの両方で働いていなければ使えない（公式 Q&A のラッキーエネルギー、
+/// ヨノワール「ゴーストブリーチ」、ディンルーex「じゅばくのだいち」と同じ考え）。
+#[test]
+fn an_ability_negated_before_the_damage_does_not_trigger() {
+    let game = |compatible: bool| {
+        let basic = || TestPokemon::basic(EnergyType::Colorless, 100);
+        let active = FieldFilter::new(Whose::Opponent, Position::Active);
+        let while_active = FieldFilter::new(Whose::Own, Position::Active);
+        // バトル場にいるかぎり相手の特性をなくし、ワザのあとベンチにもどる。
+        let negater = basic()
+            .ability([
+                Passive::new(Recipients::Field(active), ContinuousEffect::NegateAbilities)
+                    .only_while(PassiveCondition::Holder(while_active)),
+            ])
+            .attack(&[], 10)
+            .effect(Effect::switch_own_active(Var(0)));
+        let retaliate = Effect::PlaceDamageCounters {
+            target: Target::AttackUser,
+            count: Expr::Const(3),
+        };
+        let cards = TestCatalog::new()
+            .add_pokemon(PLAIN, basic())
+            .add_pokemon(ATTACKER, negater)
+            .add_pokemon(
+                RETALIATES,
+                basic().trigger(TriggerWhen::DamagedInActiveByOpponent, retaliate),
+            )
+            .build();
+        let side = |side: Side| side.prizes([PLAIN]).deck([PLAIN; 2]);
+        let scenario = Scenario::new(cards)
+            .you(side(Side::new().active(ATTACKER).bench(PLAIN)))
+            .opponent(side(Side::new().active(RETALIATES)));
+        if compatible {
+            scenario.cabt_compatible().build()
+        } else {
+            scenario.build()
+        }
+    };
+    // 互換モードでは、照合するときだけで決める。
+    for (compatible, placed) in [(false, 0), (true, 3)] {
+        let mut game = game(compatible);
+        game.use_attack(0);
+        let benched = game.bench(YOU, 0).card();
+        game.choose(benched);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(game.bench(YOU, 0).damage_counters(), DamageCounters(placed));
+    }
+}
+
+/// 重ならない特性は、2 匹いても、1 つのダメージでは 1 匹ぶんだけ働く。1 つのワザで 2 回ダメージを受けたら、それぞれで
+/// 働く。重なる特性は、2 匹ぶん働く。
+#[test]
+fn an_ability_that_does_not_stack_triggers_once_per_damage() {
+    let placed = |once: bool, hits: usize| {
+        let basic = || TestPokemon::basic(EnergyType::Colorless, 100);
+        let when = TriggerWhen::OwnDamagedInActiveByOpponent(EnergyType::Colorless);
+        let retaliate = Effect::PlaceDamageCounters {
+            target: Target::AttackUser,
+            count: Expr::Const(3),
+        };
+        let guard = basic().trigger(when, retaliate);
+        let guard = if once { guard.triggers_once() } else { guard };
+        let attacker = basic()
+            .attack(&[], 10)
+            .damage(vec![DamageSpec::to_opponent_active(10); hits]);
+        let cards = TestCatalog::new()
+            .add_pokemon(PLAIN, basic())
+            .add_pokemon(ATTACKER, attacker)
+            .add_pokemon(RETALIATES, guard)
+            .build();
+        let side = |side: Side| side.prizes([PLAIN]).deck([PLAIN; 2]);
+        let target = Side::new().active(PLAIN);
+        let mut game = Scenario::new(cards)
+            .you(side(Side::new().active(ATTACKER)))
+            .opponent(side(target.bench(RETALIATES).bench(RETALIATES)))
+            .build();
+        game.use_attack(0);
+        while game.waiting() != (OPPONENT, DecisionKind::MainAction) {
+            let choice = game.decision().choices()[0];
+            game.apply(choice);
+        }
+        game.damage_counters(YOU).0
+    };
+    assert_eq!(placed(false, 1), 6);
+    assert_eq!(placed(true, 1), 3);
+    assert_eq!(placed(true, 2), 6);
+}
+
+/// [`NO_OPPONENTS_TOOLS`] をつけた [`YOU`] の、`damage` と、ダメージの前後の効果のワザを、`tool` をつけた相手が
+/// 受けたあとの、自分のバトルポケモンとベンチポケモンのダメカン。
+fn against_a_tool(
+    tool: CardId,
+    damage: u16,
+    before: Option<Effect>,
+    after: Option<Effect>,
+) -> [u16; 2] {
+    let basic = || TestPokemon::basic(EnergyType::Colorless, 100);
+    let count = |target| Effect::PlaceDamageCounters {
+        target,
+        count: Expr::Const(3),
+    };
+    let mut attacker = basic().attack(&[], damage);
+    attacker = before
+        .into_iter()
+        .fold(attacker, TestPokemon::before_damage);
+    attacker = after.into_iter().fold(attacker, TestPokemon::effect);
+    let theirs = FieldFilter::new(Whose::Opponent, Position::Active);
+    let while_active = FieldFilter::new(Whose::Own, Position::Active);
+    let knocked_out = TriggerWhen::KnockedOut {
+        pokemon: TriggerPokemon::This,
+        when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+    };
+    let cards = TestCatalog::new()
+        .add_pokemon(PLAIN, basic())
+        .add_pokemon(ATTACKER, attacker)
+        .add_tool(
+            NO_OPPONENTS_TOOLS,
+            [
+                Passive::new(Recipients::Field(theirs), ContinuousEffect::NegateTools)
+                    .only_while(PassiveCondition::Holder(while_active)),
+            ],
+        )
+        .add_tool_trigger(
+            HELMET,
+            TriggerWhen::DamagedInActiveByOpponent,
+            count(Target::AttackUser),
+        )
+        .add_tool_trigger(
+            LAST_WORDS,
+            knocked_out,
+            count(Target::Active(PlayerSpec::Opponent)),
+        )
+        .build();
+    let side = |side: Side| side.bench(PLAIN).prizes([PLAIN; 3]).deck([PLAIN; 3]);
+    let mut game = Scenario::new(cards)
+        .you(side(
+            Side::new().active(pokemon(ATTACKER).tools([NO_OPPONENTS_TOOLS])),
+        ))
+        .opponent(side(Side::new().active(pokemon(PLAIN).tools([tool]))))
+        .build();
+    game.use_attack(0);
+    while game.waiting() != (OPPONENT, DecisionKind::MainAction) {
+        let choice = game.decision().choices()[0];
+        game.apply(choice);
+    }
+    [game.active(YOU), game.bench(YOU, 0)].map(|pokemon| pokemon.damage_counters().0)
+}
+
+/// どうぐは、ダメージを受けるときに効果がなくなっていれば、そのあと働くようになっても働かない。ダメージを与える
+/// 前に「ツールジャマー」をトラッシュしたなら働く（公式 Q&A のゴツゴツメット、ツールジャマー、れんげきウーラオスV
+/// 「ひるがえす」と、マルマイン「ボムボムチェイン」）。
+#[test]
+fn a_tool_negated_before_the_damage_does_not_trigger() {
+    let discard = Effect::seq([
+        Effect::CollectCards {
+            from: CardSource::Tools(Target::This),
+            filter: CardFilter::Any,
+            store: Var(0),
+        },
+        Effect::MoveCards {
+            cards: Var(0),
+            to: Destination::Discard,
+        },
+    ]);
+    let switch = || Effect::switch_own_active(Var(0));
+    assert_eq!(against_a_tool(HELMET, 10, None, None), [0, 0]);
+    assert_eq!(against_a_tool(HELMET, 10, Some(discard), None), [3, 0]);
+    assert_eq!(against_a_tool(HELMET, 10, None, Some(switch())), [0, 0]);
+    // きぜつしたときの効果は、きぜつしたときの状態で決める（公式 Q&A のしあわせタマゴとれんげきウーラオスV
+    // 「ひるがえす」）。
+    assert_eq!(against_a_tool(LAST_WORDS, 100, None, None), [0, 0]);
+    assert_eq!(
+        against_a_tool(LAST_WORDS, 100, None, Some(switch())),
+        [3, 0]
+    );
 }
 
 /// 「ワザを使ったポケモン」は、ワザの効果でベンチにもどっていても同じポケモンを指す（公式 Q&A の

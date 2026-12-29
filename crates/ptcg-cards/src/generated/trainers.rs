@@ -3,12 +3,12 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    AttackLender, AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond,
-    ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, DamageCondition, DeckEnd,
-    Destination, Duration, Effect, EnergyFilter, EnergyType, EvolveTiming, Expr, FieldFilter,
-    FieldState, Flips, Hp, KnockOutCondition, Passive, PassiveCondition, PassiveCount, PlayerSpec,
-    PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits, Position, PrizeSource, Recipients,
-    RetreatCost, Selection, SpecialCondition, Stage, SwitchReceiver, TagFilter, Target,
+    AbilityHolder, AttackLender, AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cmp,
+    Cond, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, DamageCondition,
+    DeckEnd, Destination, Duration, Effect, EnergyFilter, EnergyType, EvolveTiming, Expr,
+    FieldFilter, FieldState, Flips, Hp, KnockOutCondition, Passive, PassiveCondition, PassiveCount,
+    PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits, Position, PrizeSource,
+    Recipients, RetreatCost, Selection, SpecialCondition, Stage, SwitchReceiver, TagFilter, Target,
     TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var, Whose,
 };
 
@@ -1836,6 +1836,28 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         FieldFilter::new(Whose::Both, Position::Any).of_stage(Stage::VStar),
                     ),
                     ContinuousEffect::NegateAbilities,
+                ),
+            ]
+            .into())
+        },
+    },
+    // 全体 おたがいの場・手札・トラッシュにあるたねポケモンの特性は、すべてなくなる。
+    Entry {
+        key: "おたがいの場・手札・トラッシュにあるたねポケモンの特性は、\
+              すべてなくなる。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Both, Position::Any).of_stage(Stage::Basic),
+                    ),
+                    ContinuousEffect::NegateAbilities,
+                ),
+                Passive::new(
+                    Recipients::Players(Whose::Both),
+                    ContinuousEffect::NegateAbilitiesOutOfPlay(AbilityHolder::OfStage(
+                        Stage::Basic,
+                    )),
                 ),
             ]
             .into())
@@ -7166,7 +7188,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
-    // 全体 場にある「ポケモンのどうぐ」または「スタジアム」を、{n}枚までトラッシュする。（値 2）
+    // 全体 場にある「ポケモンのどうぐ」または「スタジアム」を、2枚までトラッシュする。
     Entry {
         key: "場にある「ポケモンのどうぐ」または「スタジアム」を、\
               2枚までトラッシュする。",
@@ -7177,32 +7199,46 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     from: CardSource::Tools(Target::BothFields),
                     filter: CardFilter::Any,
                     selection: Selection::Between(
-                        Expr::Holds(Box::new(Cond::Not(Box::new(Cond::Compare(
+                        sub(
+                            n(1),
+                            min(
+                                sub(
+                                    add(
+                                        Expr::CardsMatching {
+                                            from: CardSource::Stadium,
+                                            filter: CardFilter::Any,
+                                        },
+                                        n(1),
+                                    ),
+                                    n(1),
+                                ),
+                                n(1),
+                            ),
+                        ),
+                        n(2),
+                    ),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::And(vec![
+                        Cond::Compare(
                             Expr::CardsMatching {
                                 from: CardSource::Stadium,
                                 filter: CardFilter::Any,
                             },
                             Cmp::Ge,
                             n(1),
-                        ))))),
-                        n(2),
-                    ),
-                    store: Var(0),
-                },
-                Effect::ChooseCards {
-                    chooser: PlayerSpec::You,
-                    from: CardSource::Stadium,
-                    filter: CardFilter::Any,
-                    selection: Selection::Between(
-                        Expr::Holds(Box::new(Cond::Not(Box::new(Cond::Compare(
-                            Expr::Count(Var(0)),
-                            Cmp::Ge,
-                            n(1),
-                        ))))),
-                        min(n(1), sub(n(2), Expr::Count(Var(0)))),
-                    ),
-                    store: Var(1),
-                },
+                        ),
+                        Cond::Compare(sub(n(2), Expr::Count(Var(0))), Cmp::Ge, n(1)),
+                    ]),
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Stadium,
+                        filter: CardFilter::Any,
+                        selection: Selection::Between(sub(n(1), Expr::Count(Var(0))), n(1)),
+                        store: Var(1),
+                    },
+                ),
                 Effect::MoveCards {
                     cards: Var(0),
                     to: Destination::Discard,
@@ -11098,44 +11134,46 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
               ）",
         build: |_| {
             Ok(UseEffect::new(Effect::seq([
-                Effect::seq([
-                    Effect::CollectPokemonMatching {
-                        from: PokemonGroup::Field(PlayerSpec::You),
-                        filter: PokemonFilter::AllOf(PokemonTraits {
-                            except_tag: Some(CardTag::OldEx),
-                            ..PokemonTraits::default()
-                        }),
-                        store: Var(0),
+                Effect::CollectPokemonMatching {
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::AllOf(PokemonTraits {
+                        except_tag: Some(CardTag::OldEx),
+                        ..PokemonTraits::default()
+                    }),
+                    store: Var(0),
+                },
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Deck,
                     },
-                    Effect::ChooseCards {
-                        chooser: PlayerSpec::You,
-                        from: CardSource::Zone {
-                            player: PlayerSpec::You,
-                            zone: CardZone::Deck,
-                        },
-                        filter: CardFilter::EvolvesFrom(
-                            Target::Chosen(Var(0)),
-                            EvolveTiming::AnyTime,
-                        ),
-                        selection: Selection::Exactly(n(1)),
-                        store: Var(1),
-                    },
-                    Effect::ChoosePokemon {
-                        chooser: PlayerSpec::You,
-                        from: PokemonGroup::Field(PlayerSpec::You),
-                        filter: PokemonFilter::EvolvesInto(Var(1), EvolveTiming::AnyTime),
-                        selection: Selection::Exactly(n(1)),
-                        store: Var(2),
-                    },
-                    Effect::Evolve {
-                        card: Var(1),
-                        pokemon: Var(2),
-                    },
-                ]),
+                    filter: CardFilter::EvolvesFrom(Target::Chosen(Var(0)), EvolveTiming::AnyTime),
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(1),
+                },
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::EvolvesInto(Var(1), EvolveTiming::AnyTime),
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(2),
+                },
+                Effect::Evolve {
+                    card: Var(1),
+                    pokemon: Var(2),
+                },
                 Effect::ShuffleDeck {
                     player: PlayerSpec::You,
                 },
             ]))
+            .when(Cond::has_pokemon(
+                PokemonGroup::Field(PlayerSpec::You),
+                PokemonFilter::AllOf(PokemonTraits {
+                    except_tag: Some(CardTag::OldEx),
+                    ..PokemonTraits::default()
+                }),
+            ))
             .into())
         },
     },
