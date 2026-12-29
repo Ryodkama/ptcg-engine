@@ -225,6 +225,8 @@ pub enum EffectError {
     TrainerKind(TrainerKind),
     /// 手札にあるときに使う特性（[`Ability::activated_in_hand`]）のコストが、[`UseCost::DiscardThis`] でない。
     HandAbilityCost,
+    /// サイドからとったときに使う効果に、コストがある。
+    PrizeCost,
 }
 
 impl fmt::Display for EffectError {
@@ -235,6 +237,9 @@ impl fmt::Display for EffectError {
             EffectError::Attack(e) => e.fmt(f),
             EffectError::TrainerKind(kind) => {
                 write!(f, "{kind:?} に合わない形の定義を登録している")
+            }
+            EffectError::PrizeCost => {
+                write!(f, "サイドからとったときに使う効果に、コストがある")
             }
             EffectError::HandAbilityCost => {
                 write!(
@@ -385,6 +390,10 @@ fn attacks_and_abilities(
         if in_hand.is_some_and(|usage| usage.cost != Some(UseCost::DiscardThis)) {
             return Err(fail(EffectError::HandAbilityCost));
         }
+        let as_prize = built.activated_as_prize.as_ref();
+        if as_prize.is_some_and(|usage| usage.cost.is_some()) {
+            return Err(fail(EffectError::PrizeCost));
+        }
         effects.sources.push((slot, source));
         effects.abilities.push(Ability {
             name: ability.name.clone(),
@@ -481,6 +490,9 @@ fn trainer(
     if !fits {
         return Err(fail(EffectError::TrainerKind(t.trainer_kind)));
     }
+    if matches!(&built, TrainerText::WhenTakenAsPrize(usage) if usage.cost.is_some()) {
+        return Err(fail(EffectError::PrizeCost));
+    }
     effects.trainer = Some(built);
     effects.sources.push((EffectSlot::Trainer, source));
     Ok(effects)
@@ -499,9 +511,9 @@ mod tests {
     use crate::generated::GeneratedEntries;
     use crate::registry::{
         AttackText, Entry, Registrations, RegistryError, TemplateError, TextKind,
-        activated_in_hand, also_damage, passives, stadium_use,
+        activated_as_prize, activated_in_hand, also_damage, passives, stadium_use,
     };
-    use crate::testing::{ability as ability_data, attack as attack_data, basic, energy};
+    use crate::testing::{ability as ability_data, attack as attack_data, basic, energy, trainer};
 
     const NOTHING: Registrations = Registrations {
         attacks: GeneratedEntries::NONE,
@@ -879,6 +891,43 @@ mod tests {
                     error,
                     CardDbError::Effect {
                         error: EffectError::HandAbilityCost,
+                        ..
+                    }
+                ),
+                "{error:?}"
+            );
+        }
+    }
+
+    /// サイドからとったときに使う効果は、コストを払う段が無いので、コストがあれば受け付けない。
+    #[test]
+    fn effects_used_as_a_prize_cannot_have_a_cost() {
+        fn usage() -> UseEffect {
+            let draw = Effect::Draw {
+                player: PlayerSpec::You,
+                count: Expr::Const(1),
+            };
+            UseEffect::new(draw).cost(UseCost::LoseFromHand { count: 1 })
+        }
+        const ABILITIES: &[&[Entry<Ability>]] = &[&[Entry {
+            key: "コスト。",
+            build: |_| Ok(activated_as_prize(usage())),
+        }]];
+        const TRAINERS: &[&[Entry<TrainerText>]] = &[&[Entry {
+            key: "コスト。",
+            build: |_| Ok(TrainerText::WhenTakenAsPrize(Box::new(usage()))),
+        }]];
+        let item = trainer(1, TrainerKind::Item, "コスト。");
+        for loaded in [
+            load(holders(&["コスト。"]), abilities_only(ABILITIES)),
+            load(vec![item], trainers_only(TRAINERS)),
+        ] {
+            let error = loaded.unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    CardDbError::Effect {
+                        error: EffectError::PrizeCost,
                         ..
                     }
                 ),
