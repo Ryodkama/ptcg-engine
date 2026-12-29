@@ -9575,7 +9575,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         build: |_| {
             Ok(activated_when(
                 AbilityLimit::OncePerTurnByName,
-                UseEffect::new(Effect::search_deck(
+                UseEffect::new(Effect::search_deck_revealed(
                     CardFilter::WithTag(CardTag::TeamPlasma),
                     Selection::Exactly(n(1)),
                     Destination::Hand,
