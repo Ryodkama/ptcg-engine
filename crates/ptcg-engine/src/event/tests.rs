@@ -138,6 +138,7 @@ fn setup_choice(pending: &PendingDecision) -> Choice {
         | DecisionKind::CheckupBefore
         | DecisionKind::DeclaredAbility
         | DecisionKind::DrawnCard { .. }
+        | DecisionKind::TakenPrizes
         | DecisionKind::SecondAttack
         | DecisionKind::EffectChoice { .. } => pending.choices()[0],
     }

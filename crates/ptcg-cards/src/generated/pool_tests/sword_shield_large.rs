@@ -436,7 +436,96 @@ fn abilities_that_bench_the_card_need_a_card_that_can_enter_play() {
         let mut game = place(vec![dark_only()], holder, no_card(), you, opponent).build();
         game.use_attack(0);
         game.take_prize(0);
-        let asked = matches!(game.decision().kind(), DecisionKind::DeclaredAbility);
+        let asked = matches!(game.decision().kind(), DecisionKind::TakenPrizes);
         assert_eq!(asked, usable);
+    }
+}
+
+/// サイドからとったこのカードを使って、山札のポケモンをベンチに出す。使ったら、トラッシュする。
+#[effect_test(
+    "このカードは、ウラになっている自分のサイドからこのカードをとったとき、手札に加える前に使う。自分の山札からポケモンを1枚選び、ベンチに出す。そして山札を切る。"
+)]
+fn a_ball_taken_as_a_prize_finds_a_pokemon() {
+    const TEXT: &str = "このカードは、ウラになっている自分のサイドからこのカードをとったとき、手札に加える前に使う。\n自分の山札からポケモンを1枚選び、ベンチに出す。そして山札を切る。";
+    // 手札からは使えない。
+    let you = plain().hand([CARD]).deck([STAGE1, FIRE]);
+    let ball = || trainer(CARD.0, TrainerKind::Item, TEXT);
+    let mut game = place(Vec::new(), with_ability(NOT_TESTED), ball(), you, plain()).build();
+    let card = game.in_hand(YOU, CARD);
+    assert!(!game.offers(Choice::Play { card }));
+
+    let you = Side::new().active(FIRST).prizes([CARD, FIRE]);
+    let you = you.deck([STAGE1, FIRE]);
+    let opponent = Side::new().active(LEAF).bench(PLAIN);
+    let cards = vec![named_card(FIRST, "つよいポケモン")];
+    let mut game = place(cards, with_ability(NOT_TESTED), ball(), you, opponent).build();
+    game.use_attack(0);
+    game.take_prize(0);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::TakenPrizes));
+    let card = game.in_hand(YOU, CARD);
+    game.apply(Choice::Play { card });
+    // 進化ポケモンも、そのまま出せる。
+    pick(&mut game, STAGE1);
+    finish_knock_outs(&mut game);
+    assert_eq!(game.id_of(game.bench(YOU, 0).card()), STAGE1);
+    assert_eq!(game.ids(YOU, Zone::Discard), [CARD]);
+}
+
+/// トラッシュの 1 進化ポケモンが、ついているカードごとトラッシュしたこのポケモンのいた場所に出る。出した番には
+/// 進化できない（公式 Q&A のゾロアークとヌマクロー）。
+#[effect_test(
+    "自分の番に1回使える。自分のトラッシュから1進化ポケモン（「ゾロアーク」をのぞく）を1枚選ぶ。その後、このポケモンと、ついているすべてのカードを、トラッシュし、このポケモンがいた場所に、選んだポケモンを出す。"
+)]
+fn a_stage_1_pokemon_in_the_discard_takes_the_place() {
+    const TEXT: &str = "自分の番に1回使える。自分のトラッシュから1進化ポケモン（「ゾロアーク」をのぞく）を1枚選ぶ。その後、このポケモンと、ついているすべてのカードを、トラッシュし、このポケモンがいた場所に、選んだポケモンを出す。";
+    const ONLY_BY_CHANGE: &str =
+        "このカードは、「イルカマン」の特性「マイティチェンジ」の効果によってしか場に出せない。";
+    const ONLY_BY_SHELL: &str = "このカードは、テッカニンの特性「からぬけ」の効果によってしか場に出せない。（このカードは、対戦準備でも場に出せない。）";
+    let changing = |discard: Vec<CardId>, limit: Option<&str>| {
+        let mut holder = with_ability(TEXT);
+        holder.name = "ゾロアーク".to_owned();
+        holder.stage = Stage::Stage1;
+        holder.evolves_from = Some("ふつうのポケモン".to_owned());
+        let mut next = evolution(
+            FIRST,
+            "いれかわるポケモン",
+            Stage::Stage1,
+            "ふつうのポケモン",
+        );
+        next.abilities.extend(limit.map(ability));
+        let cards = vec![CardData::Pokemon(next)];
+        let you = Side::new().active(pokemon(HOLDER).energies([GRASS]).counters(3));
+        let you = you.discard(discard).deck([FIRE; 3]);
+        place(cards, holder, no_card(), you, plain()).build()
+    };
+    let mut changed = changing(vec![HOLDER, LEAF, FIRST], None);
+    let ability = ability_offered(&mut changed).unwrap();
+    changed.apply(ability);
+    assert_eq!(offered(&mut changed), [FIRST]);
+    pick(&mut changed, FIRST);
+    main_phase(&mut changed);
+    assert_eq!(changed.id_of(changed.active(YOU).card()), FIRST);
+    assert_eq!(attached(&changed, YOU), [0]);
+    assert_eq!(counters(&changed, YOU), 0);
+    let mut discard = changed.ids(YOU, Zone::Discard);
+    discard.sort_unstable();
+    let mut expected = [HOLDER, HOLDER, LEAF, GRASS];
+    expected.sort_unstable();
+    assert_eq!(discard, expected);
+
+    // 選べるポケモンが無ければ使えない。
+    let mut none = changing(vec![HOLDER, LEAF], None);
+    assert_eq!(ability_offered(&mut none), None);
+
+    // 場に出せないポケモンを選んだら、このポケモンは場に残り、同じ番にはもう使えない（公式 Q&A のイルカマンex）。
+    for limit in [ONLY_BY_CHANGE, ONLY_BY_SHELL] {
+        let mut stuck = changing(vec![FIRST], Some(limit));
+        let ability = ability_offered(&mut stuck).unwrap();
+        stuck.apply(ability);
+        pick(&mut stuck, FIRST);
+        main_phase(&mut stuck);
+        assert_eq!(stuck.id_of(stuck.active(YOU).card()), HOLDER);
+        assert_eq!(attached(&stuck, YOU), [1]);
+        assert_eq!(ability_offered(&mut stuck), None);
     }
 }

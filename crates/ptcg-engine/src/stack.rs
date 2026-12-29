@@ -189,6 +189,17 @@ impl Stack {
             )
     }
 
+    /// サイドをとり終えたのに判断を待っているなら、先へ進める。
+    pub(crate) fn resume_taken_prizes(&mut self) {
+        let settled = |frame: &Frame| matches!(frame, Frame::KnockOut(f) if f.has_taken_all());
+        if matches!(&self.progress, Progress::Waiting(frame) if settled(frame))
+            && let Progress::Waiting(frame) =
+                std::mem::replace(&mut self.progress, Progress::Running)
+        {
+            self.frames.push(frame);
+        }
+    }
+
     pub(crate) fn is_finished(&self) -> bool {
         matches!(self.progress, Progress::Finished(_))
     }

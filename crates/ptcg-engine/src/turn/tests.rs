@@ -90,6 +90,7 @@ fn finish_setup(state: &mut GameState) -> StepResult {
             | DecisionKind::CheckupBefore
             | DecisionKind::DeclaredAbility
             | DecisionKind::DrawnCard { .. }
+            | DecisionKind::TakenPrizes
             | DecisionKind::SecondAttack
             | DecisionKind::EffectChoice { .. } => choices[0],
         };

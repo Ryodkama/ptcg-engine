@@ -53,8 +53,12 @@ pub(crate) enum KnockOutFrame {
         count: u8,
         /// これまでにとった枚数。
         taken: u8,
+        /// とったサイドのうち、手札に加える前に使うかを、とり終えたあとに選ぶもの。手札に置いてあり、相手からは、
+        /// 手札に加えたあとと見分けられない。
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        usable: Vec<CardIdx>,
     },
-    /// `player` が、とるサイド `card` の「手札に加える前に使える」特性を使うかを選ぶ。使わなければ、手札に加える。
+    /// 前の版の保存データにだけある。`player` が、とるサイド `card` の「手札に加える前に使える」特性を使うかを選ぶ。
     PrizeAbility {
         /// とるプレイヤー。
         player: PlayerId,
@@ -84,7 +88,7 @@ pub(crate) enum KnockOutFrame {
         /// これまでに選んだどうぐ。
         picked: Vec<CardIdx>,
     },
-    /// ベンチかどうぐを減らしたあとで、きぜつの確認を続ける。
+    /// ベンチかどうぐを減らしたあとか、とったサイドを使ったあとで、きぜつの確認を続ける。
     Resume {
         /// ワザのダメージで残り HP がなくなったポケモン。
         damaged: Vec<(PokemonId, AttackKnockOut)>,
@@ -458,6 +462,7 @@ fn finish(state: &mut GameState, owed: Option<Owed>) -> Result<(), InternalError
                 player,
                 count,
                 taken: 0,
+                usable: Vec::new(),
             }));
         }
     }
@@ -583,6 +588,7 @@ pub(crate) fn take_prizes(
             player,
             count,
             taken: 0,
+            usable: Vec::new(),
         }));
     }
 }
@@ -595,6 +601,7 @@ fn take_more(state: &mut GameState, player: PlayerId, more: u8) -> bool {
             player: taker,
             count,
             taken,
+            ..
         }) = frame
             && *taker == player
         {
@@ -817,6 +824,13 @@ impl KnockOutFrame {
                 player,
                 count,
                 taken,
+                ref usable,
+            } if taken == count => ask_taken(state, player, usable),
+            KnockOutFrame::TakePrizes {
+                player,
+                count,
+                taken,
+                ..
             } => {
                 let picks = Picks::exactly(count).with_picked(taken)?;
                 let choices = picks.choices(prize_slots(state, player))?;
@@ -827,11 +841,7 @@ impl KnockOutFrame {
                 player,
                 card,
                 used: false,
-            } => {
-                let picks = Picks::up_to(1);
-                let choices = picks.choices(play::prize_ability_choices(state, player, card))?;
-                PendingDecision::new(player, DecisionKind::DeclaredAbility, choices, picks)
-            }
+            } => ask_taken(state, player, &[card]),
             KnockOutFrame::TrimBench {
                 player,
                 count,
@@ -877,6 +887,7 @@ impl KnockOutFrame {
     /// 選んだサイドか、きぜつしたポケモンの行き先。
     pub(crate) fn choice_purpose(&self, state: &GameState) -> Option<ChoicePurpose> {
         match *self {
+            KnockOutFrame::TakePrizes { count, taken, .. } if taken == count => None,
             KnockOutFrame::TakePrizes { player, .. } => Some(ChoicePurpose::only(
                 if state.derived().loses_prizes(player) {
                     Purpose::ToLostZone
@@ -918,7 +929,7 @@ impl KnockOutFrame {
                 begin(state, &[], Some(owed))?;
             }
             KnockOutFrame::TakePrizes { count, taken, .. } => {
-                // 選び終えて判断が自動で終わった。サイドが尽きて終わったのなら、とる枚数を
+                // 選び終え、使えるカードも無くて判断が自動で終わった。サイドが尽きて終わったのなら、とる枚数を
                 // サイドの残りまでにしたことと食い違っている。
                 if taken != count {
                     return Ok(Progress::Finished(Outcome::Aborted(AbortReason::NoChoices)));
@@ -1009,28 +1020,38 @@ impl KnockOutFrame {
             return Ok(());
         }
         if let KnockOutFrame::PrizeAbility { player, card, .. } = self {
+            put_taken_prize(state, player, card)?;
             if choice == Choice::Done {
-                return put_taken_prize(state, player, card);
+                return Ok(());
             }
-            let Choice::UseAbility { pokemon, ability } = choice else {
-                return Err(InternalError::UnexpectedChoice(choice));
-            };
-            let used = true;
-            state.push_frame(Frame::KnockOut(KnockOutFrame::PrizeAbility {
-                player,
-                card,
-                used,
-            }));
-            return play::use_prize_ability(state, player, pokemon, ability);
+            check_before_judging(state);
+            return play::use_prize(state, player, choice);
         }
         let KnockOutFrame::TakePrizes {
             player,
             count,
             taken,
+            mut usable,
         } = self
         else {
             return Err(InternalError::UnexpectedChoice(choice));
         };
+        if taken == count {
+            if choice == Choice::Done {
+                return Ok(());
+            }
+            // 残りを使うかは、この効果を終えてから聞く（公式 Q&A のドリームボール 2 枚）。
+            let used = used_prize(choice);
+            usable.retain(|&card| Some(card) != used);
+            state.push_frame(Frame::KnockOut(KnockOutFrame::TakePrizes {
+                player,
+                count,
+                taken,
+                usable,
+            }));
+            check_before_judging(state);
+            return play::use_prize(state, player, choice);
+        }
         let Choice::PrizeSlot(slot) = choice else {
             return Err(InternalError::UnexpectedChoice(choice));
         };
@@ -1043,23 +1064,36 @@ impl KnockOutFrame {
         if let Some(turn) = state.turn().filter(|turn| turn.phase() == Phase::Turn) {
             state.history_mut().record_prize(turn, player);
         }
+        if play::has_use_as_prize(state, player, card) {
+            usable.push(card);
+        }
         // 判断はとった枚数が count に届く前にだけ出すので、あふれない。
         state.push_frame(Frame::KnockOut(KnockOutFrame::TakePrizes {
             player,
             count,
             taken: taken.saturating_add(1),
+            usable,
         }));
-        if play::prize_ability_choices(state, player, card).is_empty() {
-            return put_taken_prize(state, player, card);
+        put_taken_prize(state, player, card)
+    }
+
+    /// 相手がとったサイドを使うかを選んでいることを忘れ、手札に加え終えたことにする。忘れたら `true`。
+    pub(crate) fn forget_usable_prizes(&mut self, taker: PlayerId) -> bool {
+        if let KnockOutFrame::TakePrizes { player, usable, .. } = self
+            && *player == taker
+        {
+            let forgot = !usable.is_empty();
+            usable.clear();
+            forgot
+        } else {
+            false
         }
-        // 相手には、手札に加えるまで、いつもと違うことが見えない。
-        state.peek_in_place(card, player);
-        state.push_frame(Frame::KnockOut(KnockOutFrame::PrizeAbility {
-            player,
-            card,
-            used: false,
-        }));
-        Ok(())
+    }
+
+    /// とる枚数をとり終え、使うかを聞くサイドも残っていないか。
+    pub(crate) fn has_taken_all(&self) -> bool {
+        matches!(self, KnockOutFrame::TakePrizes { count, taken, usable, .. }
+            if taken == count && usable.is_empty())
     }
 
     /// `me` に見えないカードについて、相手が選んでいるか。
@@ -1074,7 +1108,14 @@ impl KnockOutFrame {
                 player,
                 count,
                 taken,
-            } => taken <= count && usize::from(count - taken) <= state.zones(player).prizes().len(),
+                ref usable,
+            } => {
+                let own =
+                    |&card: &CardIdx| state.card(card).is_some_and(|card| card.owner() == player);
+                taken <= count
+                    && usize::from(count - taken) <= state.zones(player).prizes().len()
+                    && usable.iter().all(own)
+            }
             KnockOutFrame::PrizeAbility { player, card, used } => {
                 used || state.zones(player).prizes().contains(&card)
             }
@@ -1109,6 +1150,49 @@ impl KnockOutFrame {
             KnockOutFrame::HandOrLostZone { pokemon, .. } => field_card(state, pokemon).is_some(),
             KnockOutFrame::Resume { .. } | KnockOutFrame::Judge | KnockOutFrame::Check => true,
         }
+    }
+}
+
+/// とったサイド `cards` を、手札に加える前に使うかを聞く。使えるものが無ければ聞かない。
+fn ask_taken(state: &GameState, player: PlayerId, cards: &[CardIdx]) -> Option<PendingDecision> {
+    if cards.is_empty() {
+        return None;
+    }
+    let picks = Picks::up_to(1);
+    let choices = picks.choices(play::prize_choices(state, player, cards))?;
+    PendingDecision::new(player, DecisionKind::TakenPrizes, choices, picks)
+}
+
+/// とったサイドを使うので、サイドをとり終えて勝敗を判定する前に、きぜつをもう一度確かめる。
+fn check_before_judging(state: &mut GameState) {
+    // 効果の途中でとったサイドなら、きぜつの確認は、その効果のあとに行う。
+    if state.has_frame(|frame| matches!(frame, Frame::Effect(_) | Frame::Attack(_))) {
+        return;
+    }
+    let next = state.frames_mut().find(|frame| {
+        matches!(
+            frame,
+            Frame::KnockOut(KnockOutFrame::Judge | KnockOutFrame::Resume { .. })
+        )
+    });
+    if let Some(judge) = next.filter(|frame| **frame == Frame::KnockOut(KnockOutFrame::Judge)) {
+        // 判定は、確認のあとに積み直す。
+        *judge = Frame::KnockOut(KnockOutFrame::Resume {
+            damaged: Vec::new(),
+            owed: Some(Owed::default()),
+        });
+    }
+}
+
+/// とったサイドを使う `choice` の、使うカード。
+fn used_prize(choice: Choice) -> Option<CardIdx> {
+    if let Choice::UseAbility { pokemon: card, .. }
+    | Choice::Play { card }
+    | Choice::Attach { energy: card, .. } = choice
+    {
+        Some(card)
+    } else {
+        None
     }
 }
 

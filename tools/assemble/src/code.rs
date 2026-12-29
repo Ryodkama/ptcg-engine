@@ -267,6 +267,11 @@ impl<'a> Writer<'a> {
                 self.registry("TrainerText"),
                 self.usage(usage)?
             ),
+            TrainerText::WhenTakenAsPrize(usage) => format!(
+                "{}::WhenTakenAsPrize(Box::new({}))",
+                self.registry("TrainerText"),
+                self.usage(usage)?
+            ),
             TrainerText::Passives(passives) => format!("{}.into()", self.passives(passives)?),
             TrainerText::ReplacingStadium { replaces, passives } => format!(
                 "{}::ReplacingStadium {{ replaces: {}, passives: {} }}",
@@ -937,6 +942,11 @@ impl<'a> Writer<'a> {
             }
             Effect::ReplaceCard { card, pokemon } => format!(
                 "Effect::ReplaceCard {{ card: {}, pokemon: {} }}",
+                self.var(*card),
+                self.target(*pokemon)
+            ),
+            Effect::PutInPlaceOf { card, pokemon } => format!(
+                "Effect::PutInPlaceOf {{ card: {}, pokemon: {} }}",
                 self.var(*card),
                 self.target(*pokemon)
             ),
@@ -1986,6 +1996,7 @@ impl<'a> Writer<'a> {
             passives,
             triggers,
             discarded_at_end_of_turn,
+            attachable_as_prize,
         } = def;
         let provisions = provisions
             .iter()
@@ -2015,6 +2026,9 @@ impl<'a> Writer<'a> {
         }
         if *discarded_at_end_of_turn {
             fields.push("discarded_at_end_of_turn: true".to_owned());
+        }
+        if *attachable_as_prize {
+            fields.push("attachable_as_prize: true".to_owned());
         }
         let name = self.engine("SpecialEnergyDef");
         fields.push(format!("..{name}::default()"));

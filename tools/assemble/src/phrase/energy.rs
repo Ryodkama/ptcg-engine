@@ -32,6 +32,7 @@ pub(crate) struct EnergyParts {
     pub(crate) provision: Option<Provision>,
     pub(crate) attach_to: Option<AttachTo>,
     pub(crate) discarded_at_end_of_turn: bool,
+    pub(crate) attachable_as_prize: bool,
 }
 
 impl From<Provision> for EnergyParts {
@@ -80,8 +81,17 @@ fn on_holder(p: &Bound) -> Result<ProvidesWhen, BuildError> {
     }
 }
 
-/// 働くタイプと個数、つけられるポケモン、番の終わりのトラッシュを決める文。
+/// 働くタイプと個数、つけられるポケモン、番の終わりのトラッシュ、サイドからとったときの使い方を決める文。
 pub(crate) const ENERGIES: &[EnergyPhrase] = &[
+    EnergyPhrase {
+        key: "自分の番に、ウラになっている自分のサイドからこのカードをとったとき、手札に加える前に、このカードを自分のポケモンにつけてよい。",
+        build: |_| {
+            Ok(EnergyParts {
+                attachable_as_prize: true,
+                ..EnergyParts::default()
+            })
+        },
+    },
     EnergyPhrase {
         key: "このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。",
         build: |p| Ok(typed(p)?.into()),
