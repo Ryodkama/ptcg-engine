@@ -122,6 +122,8 @@ EFFECTS = [
     "CoinsAreTails",
     "KeepsTrainersInDiscard",
     {"SleepCoins": 2},
+    {"NegateAbilitiesOutOfPlay": {"OfStage": "basic"}},
+    {"NegateAbilitiesOutOfPlay": {"ExceptType": "psychic"}},
     {"KeepsEnergies": {"basic_only": True, "returning": False}},
     {"SupportersOnlyDraw": 3},
 ]

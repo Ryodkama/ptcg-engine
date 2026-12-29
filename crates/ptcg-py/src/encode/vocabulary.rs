@@ -521,6 +521,8 @@ names! {
         SleepCoins "SleepCoins" = ContinuousEffect::SleepCoins(_),
         KnockedOutToLostZone "KnockedOutToLostZone" = ContinuousEffect::KnockedOutToLostZone,
         PrizesToLostZone "PrizesToLostZone" = ContinuousEffect::PrizesToLostZone,
+        NegateAbilitiesOutOfPlay "NegateAbilitiesOutOfPlay" =
+            ContinuousEffect::NegateAbilitiesOutOfPlay(_),
         KeepsEnergies "KeepsEnergies" = ContinuousEffect::KeepsEnergies { .. },
         SupportersOnlyDraw "SupportersOnlyDraw" = ContinuousEffect::SupportersOnlyDraw(_),
     }

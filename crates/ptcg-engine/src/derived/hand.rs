@@ -48,6 +48,7 @@ impl HandEffect {
             ContinuousEffect::CannotEvolveByHand => Self::EvolvingPokemon,
             ContinuousEffect::NegateAbilities
             | ContinuousEffect::NegateSelfKnockOutAbilities
+            | ContinuousEffect::NegateAbilitiesOutOfPlay(..)
             | ContinuousEffect::NegateTools
             | ContinuousEffect::NegateSpecialEnergy(..)
             | ContinuousEffect::AddType(..)
@@ -251,8 +252,14 @@ impl HandLimits {
             })
     }
 
-    /// カード `id` を、タグ、特殊エネルギー、特性、タイプによって出せないか。
-    pub(super) fn forbids(&self, catalog: &Catalog, id: CardId) -> bool {
+    /// カード `id` を、タグ、特殊エネルギー、特性、タイプによって出せないか。`negated` は、手札のポケモン `id` の特性が
+    /// なくなっているか。
+    pub(super) fn forbids(
+        &self,
+        catalog: &Catalog,
+        id: CardId,
+        negated: impl FnOnce() -> bool,
+    ) -> bool {
         if self.bars_type_of(catalog, id) {
             return true;
         }
@@ -266,7 +273,7 @@ impl HandLimits {
             Some(CardKind::Pokemon { .. }) => (false, true),
             Some(CardKind::BasicEnergy { .. } | CardKind::Trainer(_)) | None => (false, false),
         };
-        let has_ability = || is_pokemon && !catalog.abilities(id).is_empty();
+        let has_ability = || is_pokemon && !catalog.abilities(id).is_empty() && !negated();
         let mut excepts = self.pokemon_with_ability.iter();
         self.tags.iter().any(|&tag| tags.contains(tag))
             || (self.special_energy && is_special)

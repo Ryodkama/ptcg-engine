@@ -394,6 +394,7 @@ impl Assembler {
                 whole::sv::ATTACKS,
                 whole::older::ATTACKS,
                 whole::violet::ATTACKS,
+                whole::reprints::ATTACKS,
                 whole::vstar::ATTACKS,
                 whole::sword_shield::ATTACKS,
             ])
@@ -407,6 +408,7 @@ impl Assembler {
                 whole::sv::ABILITIES,
                 whole::older::ABILITIES,
                 whole::violet::ABILITIES,
+                whole::reprints::ABILITIES,
                 whole::vstar::ABILITIES,
                 whole::sword_shield::ABILITIES,
             ])
@@ -421,6 +423,7 @@ impl Assembler {
                 whole::sv::TRAINERS,
                 whole::older::TRAINERS,
                 whole::violet::TRAINERS,
+                whole::reprints::TRAINERS,
                 whole::vstar::TRAINERS,
                 whole::sword_shield::TRAINERS,
             ])

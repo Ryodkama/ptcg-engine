@@ -37,8 +37,8 @@ use crate::zones::{DeckEnd, FieldPokemon, Location, Pile, Zone};
 use super::change::may_change;
 use super::custom::{CustomCtx, CustomStage, CustomStep};
 use super::eval::{
-    Scope, UsedAttacks, Value, Vars, attached_unit, can_skip_stage1, field_pokemon,
-    may_leave_hand_to_evolve,
+    Scope, UsedAttacks, Value, Vars, attached_unit, can_skip_stage1, enters_only_by_replacing,
+    field_pokemon, may_leave_hand_to_evolve,
 };
 use super::purpose::{ChoicePurpose, Purpose, Tracer};
 use super::size::{MAX_WORK, repeated, work};
@@ -2547,7 +2547,8 @@ impl EffectFrame {
             }
             (None, _) | (_, None) => false,
         };
-        let allowed = may_leave_hand_to_evolve(state, card, target);
+        let allowed =
+            !enters_only_by_replacing(state, card) && may_leave_hand_to_evolve(state, card, target);
         let Some(from) = from.filter(|_| own && evolves && allowed) else {
             return Ok(false);
         };
@@ -3847,8 +3848,9 @@ fn move_card(
                     let (catalog, id) = (state.catalog(), instance.id());
                     catalog.can_be_benched(id)
                         && state.derived().may_put_in_play(catalog, owner, id)
-                }) && (from.zone != Zone::Hand
-                    || state.derived().may_play_card(state, owner, card));
+                }) && !enters_only_by_replacing(state, card)
+                    && (from.zone != Zone::Hand
+                        || state.derived().may_play_card(state, owner, card));
                 if !benchable || !state.zones(owner).has_room(Zone::Bench) {
                     return Ok(false);
                 }
@@ -3906,7 +3908,9 @@ fn put_in_active(state: &mut GameState, card: CardIdx) -> Result<bool, ZoneError
     };
     let owner = instance.owner();
     let (catalog, id) = (state.catalog(), instance.id());
-    let enters = catalog.can_be_benched(id) && state.derived().may_put_in_play(catalog, owner, id);
+    let enters = catalog.can_be_benched(id)
+        && !enters_only_by_replacing(state, card)
+        && state.derived().may_put_in_play(catalog, owner, id);
     let zones = state.zones(owner);
     let from = if zones.bench().iter().any(|pokemon| pokemon.card() == card) {
         Zone::Bench

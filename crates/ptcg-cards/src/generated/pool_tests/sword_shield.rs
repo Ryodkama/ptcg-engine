@@ -328,3 +328,32 @@ fn winning_the_hand_game_draws_more() {
         assert_eq!(deck_size(&game, YOU), deck - drawn);
     }
 }
+
+/// トラッシュで特性がなくなっているポケモンは、「特性「●●」を持つポケモン」に数えず、その特性で使うこともできない。
+#[test]
+fn pokemon_in_the_discard_without_their_abilities_are_not_counted() {
+    const MANY: &str =
+        "自分のトラッシュに、特性「ばけがくれ」を持つポケモンが4枚以上あるなら、140ダメージ追加。";
+    const SILENT: &str =
+        "おたがいの場・手札・トラッシュにあるたねポケモンの特性は、すべてなくなる。";
+    const RISE: &str = "このカードがトラッシュにあるなら、自分の番に1回使える。このカードをベンチに出す。その後、このポケモンにダメカンを3個のせる。";
+    for stadium in [false, true] {
+        let mut ghost = named(FIRST, "かくれるポケモン", 60);
+        ghost.abilities.push(ability(RISE));
+        ghost.abilities[0].name = "ばけがくれ".to_owned();
+        let you = Side::new().active(HOLDER).discard([FIRST; 4]);
+        let you = if stadium { you.stadium(CARD) } else { you };
+        let attacker = with_text(Some((70, Some(DamageMark::Plus))), MANY);
+        let card = trainer(CARD.0, TrainerKind::Stadium, SILENT);
+        let cards = vec![CardData::Pokemon(ghost)];
+        let mut game = place(cards, attacker, card, you.deck([FIRE]), plain()).build();
+        let pokemon = game.state().zones(YOU).discard()[0];
+        let rise = Choice::UseAbility {
+            pokemon,
+            ability: AbilityIndex(0),
+        };
+        assert_eq!(game.offers(rise), !stadium);
+        hit(&mut game);
+        assert_eq!(counters(&game, OPPONENT), if stadium { 7 } else { 21 });
+    }
+}

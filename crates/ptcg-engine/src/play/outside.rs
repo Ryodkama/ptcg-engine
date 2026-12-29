@@ -50,6 +50,10 @@ fn choices(state: &GameState, player: PlayerId, card: CardIdx, from: UseFrom) ->
     // 手札にもどすだけの効果は、もどせないなら使えない（公式 Q&A のタマタマ「ぞうしょく」とリククラゲ
     // 「ねんきんコロニー」）。
     let stuck = from == UseFrom::Discard && state.derived().cannot_take_from_discard(player);
+    let negated = || {
+        from == UseFrom::Discard
+            && (state.derived()).negates_out_of_play(state.catalog(), player, id)
+    };
     usages(state, id, from)
         .filter(|&(ability, usage)| {
             let user = User {
@@ -58,7 +62,9 @@ fn choices(state: &GameState, player: PlayerId, card: CardIdx, from: UseFrom) ->
                 playing: Some(card),
                 text: (id, ability.map_or(EffectSlot::Trainer, EffectSlot::Ability)),
             };
-            !(stuck && takes_itself_back(&usage.effect)) && usable(state, usage, user)
+            !(stuck && takes_itself_back(&usage.effect))
+                && usable(state, usage, user)
+                && !(ability.is_some() && negated())
         })
         .map(|(ability, _)| match (ability, from) {
             (Some(ability), UseFrom::Discard | UseFrom::Drawn) => Choice::UseAbility {

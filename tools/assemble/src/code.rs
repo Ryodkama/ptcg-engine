@@ -10,11 +10,11 @@ use std::fmt::{self, Write as _};
 use ptcg_cards::parts::{AttackText, TextPart, TrainerText, normalize};
 use ptcg_cards::{NAME_PARTS, OWNERS, SKILL_NAMES};
 use ptcg_engine::{
-    Ability, AttachTo, AttachedTo, AttackIndex, AttackSource, AttackerKind, CardFilter, CardId,
-    CardSource, CardTag, CardZone, Cond, ConditionImmunity, ContinuousEffect, CustomId, DamageSpec,
-    DeckEnd, Declared, DeclaredWhen, Destination, Effect, EnergyFilter, Expr, FieldFilter,
-    FieldState, FirstTurn, Flips, KnockOutCondition, LastAttacker, MovedPokemon, NamePartId,
-    Passive, PassiveCondition, PassiveCount, PlayerSpec, PokemonFilter, PokemonGroup,
+    Ability, AbilityHolder, AttachTo, AttachedTo, AttackIndex, AttackSource, AttackerKind,
+    CardFilter, CardId, CardSource, CardTag, CardZone, Cond, ConditionImmunity, ContinuousEffect,
+    CustomId, DamageSpec, DeckEnd, Declared, DeclaredWhen, Destination, Effect, EnergyFilter, Expr,
+    FieldFilter, FieldState, FirstTurn, Flips, KnockOutCondition, LastAttacker, MovedPokemon,
+    NamePartId, Passive, PassiveCondition, PassiveCount, PlayerSpec, PokemonFilter, PokemonGroup,
     PokemonTraits, PrizeSource, Provides, ProvidesWhen, Provision, Recipients, Selection, Skill,
     SkillNameId, SpecialEnergyDef, Stacking, TagFilter, Target, Trigger, TriggerPokemon,
     TriggerWhen, UseCost, UseEffect, Var, WeaknessRule,
@@ -218,6 +218,13 @@ impl<'a> Writer<'a> {
             | DeclaredWhen::PlayedToBench
             | DeclaredWhen::EnergyAttached
             | DeclaredWhen::MovedToBench => self.name("DeclaredWhen", &when),
+            DeclaredWhen::EnergyAttachedNamed(part) => {
+                self.engine("DeclaredWhen");
+                format!(
+                    "DeclaredWhen::EnergyAttachedNamed({})",
+                    self.name_part(part)?
+                )
+            }
             DeclaredWhen::MovedToActive(moved) => {
                 self.engine("DeclaredWhen");
                 self.engine("MovedPokemon");
@@ -1609,6 +1616,21 @@ impl<'a> Writer<'a> {
                 "ContinuousEffect::IgnoresOpponentsActiveEffects".to_owned()
             }
             ContinuousEffect::NegateAbilities => "ContinuousEffect::NegateAbilities".to_owned(),
+            ContinuousEffect::NegateAbilitiesOutOfPlay(holder) => {
+                self.engine("AbilityHolder");
+                let holder = match holder {
+                    AbilityHolder::OfStage(stage) => {
+                        format!("OfStage({})", self.name("Stage", &stage))
+                    }
+                    AbilityHolder::ExceptType(energy) => {
+                        format!("ExceptType({})", self.name("EnergyType", &energy))
+                    }
+                    AbilityHolder::ExceptSkill(skill) => {
+                        format!("ExceptSkill({})", self.skill(skill)?)
+                    }
+                };
+                format!("ContinuousEffect::NegateAbilitiesOutOfPlay(AbilityHolder::{holder})")
+            }
             ContinuousEffect::NegateSelfKnockOutAbilities => {
                 "ContinuousEffect::NegateSelfKnockOutAbilities".to_owned()
             }
