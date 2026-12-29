@@ -2,8 +2,8 @@
 
 use ptcg_engine::testing::{Game, PokemonSpec, Scenario, Side, YOU, pokemon};
 use ptcg_engine::{
-    CardIdx, CardTags, Choice, CoinFace, DecisionKind, SpecialCondition, Stage, StepResult,
-    TrainerKind, Zone,
+    CardIdx, CardTags, Choice, CoinFace, DecisionKind, Outcome, SpecialCondition, Stage,
+    StepResult, TrainerKind, Zone,
 };
 
 use super::*;
@@ -292,8 +292,10 @@ fn ability_of(game: &mut Game, card: CardIdx) -> Option<Choice> {
 /// 始めの選択肢を選び続けて、番の中の行動か、対戦の終わりまで進める。
 fn finish(game: &mut Game) {
     for _ in 0..50 {
-        let StepResult::Decision(decision) = game.step() else {
-            return;
+        let decision = match game.step() {
+            StepResult::Decision(decision) => decision,
+            StepResult::Finished(Outcome::Aborted(reason)) => panic!("打ち切り: {reason:?}"),
+            StepResult::Chance(_) | StepResult::Finished(_) => return,
         };
         if decision.kind() == DecisionKind::MainAction {
             return;
