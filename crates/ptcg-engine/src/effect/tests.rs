@@ -6,7 +6,9 @@ mod evolution;
 mod field;
 mod flow;
 mod instructions;
+mod prizes;
 mod sources;
+mod telling;
 mod turns;
 
 use std::sync::Arc;

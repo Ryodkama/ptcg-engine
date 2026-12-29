@@ -8,7 +8,9 @@ use crate::catalog::{EnergyType, Hp, Resistance, RetreatCost, Weakness};
 use crate::damage::DamageCounters;
 use crate::effect::{ChoicePurpose, EffectFrame, field_pokemon};
 use crate::history::Happening;
-use crate::ids::{AbilityIndex, AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId};
+use crate::ids::{
+    AbilityIndex, AttackIndex, AttackRef, CardId, CardIdx, CardName, PlayerId, PokemonId,
+};
 use crate::stack::Frame;
 use crate::state::GameState;
 use crate::turn::TurnFrame;
@@ -25,6 +27,8 @@ pub struct ResolvingView {
     using: Option<AttackRef>,
     user: PlayerId,
     held: Vec<CardView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    told_name: Option<CardName>,
 }
 
 impl ResolvingView {
@@ -64,6 +68,13 @@ impl ResolvingView {
     #[must_use]
     pub fn held(&self) -> &[CardView] {
         &self.held
+    }
+
+    /// 相手が HP を答えるのを待っているなら、伝えた名前。どのカードかは、伝えたプレイヤーの観測の
+    /// [`ResolvingView::held`] だけにある。
+    #[must_use]
+    pub fn told_name(&self) -> Option<CardName> {
+        self.told_name
     }
 }
 
@@ -313,6 +324,7 @@ impl GameState {
             using: effect.attack(),
             user: effect.user(),
             held: self.card_views(&held),
+            told_name: effect.told_name(),
         }
     }
 

@@ -184,6 +184,43 @@ fn checkup_goes_poison_burn_sleep_for_both_players_turn_player_first() {
     assert!(has(&game, OPPONENT, Burned) && !has(&game, OPPONENT, Asleep));
 }
 
+/// 効果が決めた数のコインを、途中でウラが出ても投げ、すべてオモテなら回復する。ほかのねむりを受けると、
+/// 投げるコインは 1 回にもどる。
+#[test]
+fn an_effect_sets_how_many_coins_wake_a_pokemon() {
+    let asleep = |counters| Effect::ApplyCondition {
+        target: Target::Active(PlayerSpec::Opponent),
+        condition: Asleep,
+        counters,
+    };
+    for (coins, wakes) in [
+        ([Heads, Heads], true),
+        ([Heads, Tails], false),
+        ([Tails, Heads], false),
+    ] {
+        let mut game = scenario(Side::new().active(MON), Side::new().active(MON))
+            .coins(coins)
+            .build();
+        game.resolve(asleep(Some(2)));
+        game.end_turn();
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        let mut expected = coins.map(|face| format!("OPP Asleep {face:?}")).to_vec();
+        if wakes {
+            expected.push("OPP recovers Asleep".to_owned());
+        }
+        assert_eq!(checkup_log(&mut game), expected);
+        assert_eq!(has(&game, OPPONENT, Asleep), !wakes);
+    }
+    let mut game = scenario(Side::new().active(MON), Side::new().active(MON))
+        .coins([Heads])
+        .build();
+    game.resolve(asleep(Some(2)));
+    game.resolve(asleep(None));
+    game.end_turn();
+    game.decision();
+    assert!(!has(&game, OPPONENT, Asleep));
+}
+
 /// 上級ガイド p.62：番の終わりの効果はポケモンチェックの前に行う。
 #[test]
 fn end_of_turn_effects_come_before_the_checkup() {

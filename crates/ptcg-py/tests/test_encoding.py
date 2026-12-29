@@ -111,6 +111,15 @@ EFFECTS = [
     "HealsDouble",
     {"DamageToOpponentsBench": 30},
     "IgnoresResistance",
+    "NoStadiumEffects",
+    {"NoCountersFromOpponentsAttacks": "Basic"},
+    "KeepsDeck",
+    "CannotTakeFromDiscard",
+    "OnlyInSetup",
+    "CannotEvolveByHand",
+    "CoinsAreTails",
+    "KeepsTrainersInDiscard",
+    {"SleepCoins": 2},
 ]
 """ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
 
@@ -225,6 +234,7 @@ def with_fossils():
     )
     hidden = {"name": "まもり", "text": "このポケモンは、相手のポケモンが使うワザの効果を受けない。"}
     attack = {"name": "かりもの", "cost": ["colorless"], "damage": {"base": 30, "mark": None}}
+    attack["text"] = "このワザは、このポケモンがベンチにいても使える。"
     cards = [
         {"id": 501, "name": "架空の化石", "trainer": "item", "text": fossil}
         | {"fossil": {"hp": 60, "type": "colorless", "abilities": [hidden]}},
@@ -497,7 +507,7 @@ class SameAsTheDictionary(unittest.TestCase):
                 actions |= {a["action"] for a in found["actions"]}
                 game.step(chooser.choose(game.num_actions))
         self.assertEqual(fossils, {60})
-        self.assertLessEqual({"DiscardFossil", "AttackOf"}, actions)
+        self.assertLessEqual({"DiscardFossil", "AttackOf", "BenchAttack"}, actions)
 
     def test_the_present_and_this_turn(self):
         """無作為な対戦の中で、足した配列の列がどれも使われ、辞書と同じになる（中身は `check` で比べる）。"""
@@ -612,6 +622,19 @@ class SameAsTheDictionary(unittest.TestCase):
         self.assertEqual((active["paralyzed"], active["paralyzed_turn"]), (True, turn - 1))
         confused = [(e["side"], e["confusion_counters"]) for e in entities if e["confused"]]
         self.assertEqual(confused, [("opponent", 8)])
+
+    def test_sleep_keeps_how_many_coins_to_flip(self):
+        game = self.main_phase()
+        for exclusive, coins in (("Asleep", -1), ({"AsleepWith": {"coins": 2}}, 2)):
+
+            def change(state, exclusive=exclusive):
+                own = state["players"][game.player]["active"]
+                own["conditions"] = {"poisoned": None, "burned": None, "exclusive": exclusive}
+
+            other = edited(game, change)
+            self.check(other)
+            active = rows(other.encode(game.player))["entities"][0]
+            self.assertEqual((active["asleep"], active["sleep_coins"]), (True, coins))
 
     def test_a_paired_stadium_has_two_rows(self):
         cards = with_trainers()

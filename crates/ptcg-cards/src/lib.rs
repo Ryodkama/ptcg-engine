@@ -36,12 +36,13 @@ pub mod parts {
         generated_wholes,
     };
     pub use crate::registry::{
-        AttackText, Params, Template, TextPart, TrainerText, WITH_EX, activated_in_hand,
-        activated_when, active_in_setup, also_damage, also_damage_by, alternate_cost,
-        become_damage, before_damage, benched_from_hand, bonus_damage, damage_weakness, declared,
-        declared_and_triggered, effects, ignoring_effects, minus_damage, normalize,
-        only_by_replacing, passives, stadium_use, times_damage, triggered, triggered_once,
-        unprinted, usable_on_first_turn, usable_when, vstar_power, without_weakness,
+        AttackText, Params, Template, TextPart, TrainerText, WITH_EX, activated_as_prize,
+        activated_in_hand, activated_when, active_in_setup, also_damage, also_damage_by,
+        alternate_cost, become_damage, before_damage, benched_from_hand, bonus_damage,
+        damage_weakness, declared, declared_and_triggered, effects, ignoring_effects, minus_damage,
+        normalize, only_by_replacing, passives, stadium_use, times_damage, triggered,
+        triggered_once, unprinted, usable_from_bench, usable_on_first_turn, usable_when,
+        vstar_power, without_weakness,
     };
 }
 

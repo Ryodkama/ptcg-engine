@@ -168,7 +168,7 @@ mod tests {
             column.description = "";
         }
         let layout = Fnv1a::of(&serde_json::to_vec(&schema).unwrap()).finish();
-        assert_eq!((SCHEMA_VERSION, layout), (21, 12_597_046_357_247_140_471));
+        assert_eq!((SCHEMA_VERSION, layout), (21, 15_298_884_575_235_258_169));
     }
 
     #[test]

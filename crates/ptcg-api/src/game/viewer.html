@@ -96,10 +96,13 @@ const EVENTS = {
   BasicPokemonAnnounced: (e) => `${PLAYER_NAMES[e.player]}：たねポケモンが${e.has_basic ? "ある" : "ない"}`,
   Mulligan: (e) => `${PLAYER_NAMES[e.player]}が手札を引き直す`,
   DeckShuffled: (e) => `${PLAYER_NAMES[e.player]}の山札を切った`,
+  PrizesShuffled: (e) => `${PLAYER_NAMES[e.player]}のサイドを切った`,
   CardMoved: (e) => `${cardName(e.card)}：${place(e.from)} → ${place(e.to)}`,
   HiddenCardMoved: (e) => `裏向きのカード：${place(e.from)} → ${place(e.to)}`,
   CardRevealed: (e) => `${PLAYER_NAMES[e.owner]}の${cardName(e.card)}を${PLAYER_NAMES[e.to]}が見た`,
   HiddenCardRevealed: (e) => `${PLAYER_NAMES[e.owner]}のカードを${PLAYER_NAMES[e.to]}が見た`,
+  NameTold: (e) => `${PLAYER_NAMES[e.player]}が「${idName(e.name)}」の名前を伝えた`,
+  HpAnswered: (e) => `${PLAYER_NAMES[e.player]}が HP を${e.hp === null ? "ほかの数" : ` ${e.hp} `}と答えた`,
   TurnedFaceUp: (e) => `${cardName(e.card)}を表にした`,
   TurnStarted: (e) => `${e.number} 番目の番（${PLAYER_NAMES[e.player]}）が始まった`,
   EnergyAttached: (e) => `${pokemonName(e.pokemon)}に${cardName(e.energy)}をつけた`,
@@ -151,6 +154,7 @@ const CHOICES = {
   Retreat: () => "にげる",
   Attack: (c, id) => `ワザ「${attackName(id, c.attack)}」`,
   AttackOf: (c) => `${idxName(c.card)}のワザ「${attackName(cardIds.get(c.card), c.attack)}」`,
+  BenchAttack: (c) => `ベンチの${idxName(c.pokemon)}のワザ「${attackName(cardIds.get(c.of ?? c.pokemon), c.attack)}」`,
   UseAbility: (c) => `${idxName(c.pokemon)}の特性「${abilityName(cardIds.get(c.pokemon), c.ability)}」`,
   UseStadium: () => "スタジアムの効果を使う",
   DiscardFossil: (c) => `${idxName(c.pokemon)}をトラッシュする`,
@@ -159,6 +163,8 @@ const CHOICES = {
   Yes: () => "行う",
   No: () => "行わない",
   Option: (option) => `${option + 1} つ目の効果`,
+  Number: (number) => `${number}`,
+  OtherNumber: () => "ほかの数",
 };
 function choiceText(choice, active) {
   const [kind, fields] = unpack(choice);

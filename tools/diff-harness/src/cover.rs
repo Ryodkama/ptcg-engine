@@ -266,7 +266,10 @@ impl Agent<'_> {
                     often(&|c| {
                         !matches!(
                             c,
-                            Choice::EndTurn | Choice::Attack { .. } | Choice::AttackOf { .. }
+                            Choice::EndTurn
+                                | Choice::Attack { .. }
+                                | Choice::AttackOf { .. }
+                                | Choice::BenchAttack { .. }
                         )
                     })
                 })
@@ -298,6 +301,7 @@ impl Agent<'_> {
             | Choice::Retreat
             | Choice::Attack { .. }
             | Choice::AttackOf { .. }
+            | Choice::BenchAttack { .. }
             | Choice::UseAbility { .. }
             | Choice::UseStadium
             | Choice::DiscardFossil { .. }
@@ -305,7 +309,9 @@ impl Agent<'_> {
             | Choice::Done
             | Choice::Yes
             | Choice::No
-            | Choice::Option(_) => None,
+            | Choice::Option(_)
+            | Choice::Number(_)
+            | Choice::OtherNumber => None,
         };
         built.is_some_and(|built| self.is(built))
     }
