@@ -873,7 +873,8 @@ impl Derived {
         self.hand_limits(player).trainer_coin
     }
 
-    /// `player` が手札のエネルギーをつける前に、コインを投げさせる効果の出どころ。効果ごとに 1 回投げる。
+    /// `player` が手札のエネルギーをつける前に、コインを投げさせる効果の出どころ。いくつあっても、最初の
+    /// 1 つだけで、コインは 1 回投げる。
     pub(crate) fn energy_coin(&self, player: PlayerId) -> Option<Source> {
         self.hand_limits(player).energy_coin
     }

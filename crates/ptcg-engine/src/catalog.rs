@@ -694,6 +694,15 @@ impl Catalog {
         abilities.any(|ability| ability.enters_only_by_replacing)
     }
 
+    /// `id` のポケモンを、カード `by` の特性の効果でなら、ベンチに出せるか。
+    pub(crate) fn benched_by_ability_of(&self, id: CardId, by: CardId) -> bool {
+        let mut names = self.abilities(id).iter();
+        names.any(|ability| {
+            let name = ability.benched_by_ability.as_ref();
+            name.is_some_and(|name| self.abilities(by).iter().any(|by| by.name == *name))
+        })
+    }
+
     /// `evolution` を `base` に重ねて、1 進化をとばして進化できるか。場への出し方を限る特性は見ない。
     pub(crate) fn can_evolve_skipping_stage1(&self, evolution: CardId, base: CardId) -> bool {
         self.0.can_evolve_skipping_stage1(evolution, base)

@@ -2,7 +2,7 @@
 
 use ptcg_cards::parts::{
     AttackText, TrainerText, activated_in_hand, activated_when, also_damage, also_damage_by,
-    before_damage, effects, only_by_replacing, passives, triggered, unprinted, usable_when,
+    before_damage, benched_only_by, effects, passives, triggered, unprinted, usable_when,
 };
 use ptcg_engine::{
     Ability, AbilityLimit, AttackLender, AttackSource, AttackerKind, CardFilter, CardSource,
@@ -352,7 +352,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
     Whole {
         key: "このカードは、テッカニンの特性「からぬけ」の効果によってしか場に出せない。\
               （このカードは、対戦準備でも場に出せない。）",
-        build: |_, _| Ok(only_by_replacing()),
+        build: |_, _| Ok(benched_only_by("からぬけ")),
     },
     Whole {
         key: "このポケモンがいるかぎり、相手の{condition}のポケモンは、\

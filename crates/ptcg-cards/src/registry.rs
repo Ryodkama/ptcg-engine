@@ -134,6 +134,15 @@ pub fn only_by_replacing() -> Ability {
     }
 }
 
+/// 「このカードは、〜の特性「`name`」の効果によってしか場に出せない」特性。その効果でベンチに出す。
+#[must_use]
+pub fn benched_only_by(name: &str) -> Ability {
+    Ability {
+        benched_by_ability: Some(name.to_owned()),
+        ..only_by_replacing()
+    }
+}
+
 /// 「自分の番に、このカードが手札にあり、`condition` なら、1回使える。このカードをベンチに出す」特性。
 #[must_use]
 pub fn benched_from_hand(condition: Cond) -> Ability {

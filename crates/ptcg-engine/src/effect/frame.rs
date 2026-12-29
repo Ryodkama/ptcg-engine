@@ -37,8 +37,8 @@ use crate::zones::{DeckEnd, FieldPokemon, Location, Pile, Zone};
 use super::change::may_change;
 use super::custom::{CustomCtx, CustomStage, CustomStep};
 use super::eval::{
-    Scope, UsedAttacks, Value, Vars, attached_unit, can_skip_stage1, enters_only_by_replacing,
-    field_pokemon, may_leave_hand_to_evolve,
+    Scope, UsedAttacks, Value, Vars, attached_unit, can_skip_stage1, enters_by,
+    enters_only_by_replacing, field_pokemon, may_leave_hand_to_evolve,
 };
 use super::purpose::{ChoicePurpose, Purpose, Tracer};
 use super::size::{MAX_WORK, repeated, work};
@@ -767,7 +767,7 @@ impl EffectFrame {
             pokemon: self.pokemon,
             vars: &self.vars,
             playing: None,
-            source: Some(self.origin.card()),
+            source: Some(self.origin),
             knocked_out: &self.knocked_out_by_damage,
             damage_dealt: self.damage_dealt,
             attacks: match &self.using {
@@ -2216,7 +2216,7 @@ impl EffectFrame {
                 for card in self.target_cards(state, Target::Chosen(pokemon)) {
                     let sight = Sight::default();
                     let to = Destination::Discard;
-                    if on_field.contains(&card) && move_card(state, card, to, false, sight)? {
+                    if on_field.contains(&card) && move_card(state, card, to, false, sight, None)? {
                         self.mark_performed();
                     }
                 }
@@ -3084,7 +3084,8 @@ impl EffectFrame {
                             }
                         }
             });
-            let moved = !blocked && !kept && move_card(state, card, to, reveal, sight)?;
+            let moved =
+                !blocked && !kept && move_card(state, card, to, reveal, sight, Some(self.origin))?;
             if let Some(pokemon) = self.pokemon.filter(|_| moved && returns) {
                 let energy = card;
                 state.push_trigger_event(TriggerEvent::EnergyDiscardedByAttack { energy, pokemon });
@@ -3838,12 +3839,14 @@ fn counters(count: u32) -> DamageCounters {
 /// `card` を持ち主の `to` へ動かす。動かせないとき（もう `to` にある、ベンチに空きが無い、
 /// ベンチに出せないカードをベンチに出す、進化前のカード）は何もせず `false` を返す。
 /// `reveal` なら全員に見せて動かす。場のカードと付いているカードは公開なので、見せても変わらない。
+/// `source` は効果の出どころで、ベンチに出すときだけ見る。
 fn move_card(
     state: &mut GameState,
     card: CardIdx,
     to: Destination,
     reveal: bool,
     sight: Sight<'_>,
+    source: Option<Origin>,
 ) -> Result<bool, ZoneError> {
     let Some(owner) = state.card(card).map(|instance| instance.owner()) else {
         return Err(ZoneError::UnknownCard(card));
@@ -3891,7 +3894,7 @@ fn move_card(
                     let (catalog, id) = (state.catalog(), instance.id());
                     catalog.can_be_benched(id)
                         && state.derived().may_put_in_play(catalog, owner, id)
-                }) && !enters_only_by_replacing(state, card)
+                }) && enters_by(state, card, source)
                     && (from.zone != Zone::Hand
                         || state.derived().may_play_card(state, owner, card));
                 if !benchable || !state.zones(owner).has_room(Zone::Bench) {
@@ -4073,7 +4076,7 @@ fn attach_energy(
                 (state.derived().pokemon(pokemon)).is_some_and(PokemonDerived::no_energy_from_hand);
             if refused || (from.zone == Zone::Hand && refuses) {
                 // トラッシュから選んで動かなくても、行えたことにする。
-                move_card(state, card, Destination::Discard, false, sight)?;
+                move_card(state, card, Destination::Discard, false, sight, None)?;
                 return Ok(true);
             }
             state.attach_energy_seen(card, from, pokemon, sight)?;

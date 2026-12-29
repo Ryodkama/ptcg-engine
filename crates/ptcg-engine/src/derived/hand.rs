@@ -229,7 +229,7 @@ pub(super) struct HandLimits {
     pub(super) only_types: Vec<EnergyType>,
     /// トレーナーズを使う前にコインを投げさせる効果の出どころ。
     pub(super) trainer_coin: Option<Source>,
-    /// 手札からエネルギーをつける前にコインを投げさせる効果の出どころ。
+    /// 手札からエネルギーをつける前にコインを投げさせる効果の出どころ。2 つ以上あれば、最初のもの。
     pub(super) energy_coin: Option<Source>,
     /// 番に使えるサポートの枚数。変わっていなければ `None`。
     pub(super) supporters: Option<u8>,

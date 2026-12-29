@@ -29,6 +29,10 @@ pub struct Ability {
     /// でだけ場に出せ、進化でも、ベンチに出す効果でも場に出せない。
     #[serde(default)]
     pub enters_only_by_replacing: bool,
+    /// [`Ability::enters_only_by_replacing`] のカードを、この名前の特性の効果でなら、ベンチに出せる（公式 Q&A の
+    /// テッカニン「からぬけ」とヌケニン）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub benched_by_ability: Option<String>,
     /// 「対戦準備でポケモンをバトル場に出すとき、このカードが手札にあるなら、ウラにしてバトル場に出してよい」。
     /// たねポケモンでなくてもよいが、「手札にたねポケモンがある」ことにはならない。
     #[serde(default)]

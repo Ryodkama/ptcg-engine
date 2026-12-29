@@ -643,7 +643,7 @@ fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pend
             own_turn && except.is_none_or(|except| !is_of_type(state, pokemon, except))
         }
         (TriggerEvent::BasicPutOnBench { from_hand, .. }, TriggerWhen::BasicPlayedToBench) => {
-            own_turn && from_hand
+            from_hand
         }
         (TriggerEvent::Benched { .. }, TriggerWhen::OwnActiveBenched) => own_turn,
         (TriggerEvent::EnergyAttached { .. }, TriggerWhen::EnergyAttachedFromHand(of)) => {
@@ -653,7 +653,30 @@ fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pend
         (TriggerEvent::EvolvedFromHand { .. }, TriggerWhen::EvolvedFromHand(of)) => {
             own_turn && is_about(state, None, user, of, pokemon, owner)
         }
-        _ => false,
+        (
+            _,
+            TriggerWhen::Damaged
+            | TriggerWhen::DamagedInActiveByOpponent
+            | TriggerWhen::DamagedByOpponent
+            | TriggerWhen::OwnDamagedInActiveByOpponent(_)
+            | TriggerWhen::OwnNamedDamagedInActiveByOpponent(_)
+            | TriggerWhen::OpponentsActiveBenched(_)
+            | TriggerWhen::EnergyAttachedFromHand(_)
+            | TriggerWhen::EnergyOfAttachedFromHand(_)
+            | TriggerWhen::EvolvedFromHand(_)
+            | TriggerWhen::BasicPutOnBench { .. }
+            | TriggerWhen::BasicPlayedToBench
+            | TriggerWhen::OwnActiveBenched
+            | TriggerWhen::EnergyAttached(_)
+            | TriggerWhen::AttachedFromHand(_)
+            | TriggerWhen::DiscardedByHoldersAttack(_)
+            | TriggerWhen::DiscardedFromDeckByOpponent
+            | TriggerWhen::DiscardedFromHandByOpponent
+            | TriggerWhen::EndOfTurn(_)
+            | TriggerWhen::Checkup
+            | TriggerWhen::StayedAsleep
+            | TriggerWhen::KnockedOut { .. },
+        ) => false,
     };
     PlayerId::ALL
         .into_iter()
@@ -980,6 +1003,7 @@ impl Listener<'_> {
         }
     }
 
+    /// 出来事が起きた、`owner` の場のポケモン `pokemon` が、`wanted` のポケモンか。
     fn is_about(
         &self,
         state: &GameState,

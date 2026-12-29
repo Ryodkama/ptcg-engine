@@ -125,6 +125,7 @@ impl<'a> Writer<'a> {
             triggers,
             declared,
             enters_only_by_replacing,
+            benched_by_ability,
             triggers_once,
             active_in_setup,
             benched_from_hand,
@@ -148,6 +149,9 @@ impl<'a> Writer<'a> {
         }
         if *active_in_setup {
             return Ok(format!("{}()", self.registry("active_in_setup")));
+        }
+        if let Some(name) = benched_by_ability {
+            return Ok(format!("{}({name:?})", self.registry("benched_only_by")));
         }
         if *enters_only_by_replacing {
             return Ok(format!("{}()", self.registry("only_by_replacing")));

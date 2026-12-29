@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::applied::Origin;
 use crate::attachment::can_attach;
 use crate::attack::{AttackDef, attack_def, cabt_allows, limited_use_left};
 use crate::card::CardInstance;
@@ -234,8 +235,8 @@ pub(crate) struct Scope<'a> {
     pub(crate) vars: &'a Vars,
     /// 手札から使おうとしているトレーナーズ。使うと手札を離れるので、手札のカードに数えない。
     pub(crate) playing: Option<CardIdx>,
-    /// 効果を持つカード。使う前の判定では `None`。
-    pub(crate) source: Option<CardIdx>,
+    /// 効果の出どころ。使う前の判定では、手札から使うトレーナーズのほかは `None`。
+    pub(crate) source: Option<Origin>,
     /// 解決しているワザのダメージできぜつするポケモン。
     pub(crate) knocked_out: &'a [(PokemonId, AttackKnockOut)],
     /// 解決しているワザが、相手のバトルポケモンに与えたダメージの合計。
@@ -802,13 +803,17 @@ impl<'a> Scope<'a> {
                 .into_iter()
                 .flat_map(|pokemon| pokemon.tools().iter().copied())
                 .collect(),
-            CardSource::ThisCard => self.source.into_iter().collect(),
+            CardSource::ThisCard => self.source.map(Origin::card).into_iter().collect(),
             CardSource::Playing => {
                 let used = |card: &CardIdx| {
                     (PlayerId::ALL.into_iter())
                         .any(|player| state.zones(player).contains(Zone::Playing, *card))
                 };
-                self.source.into_iter().filter(used).collect()
+                self.source
+                    .map(Origin::card)
+                    .into_iter()
+                    .filter(used)
+                    .collect()
             }
             CardSource::Stadium => PlayerId::ALL
                 .into_iter()
@@ -1407,7 +1412,7 @@ impl Scope<'_> {
             }),
             CardFilter::CanBeBenched => {
                 catalog.can_be_benched(id)
-                    && !enters_only_by_replacing(state, card)
+                    && enters_by(state, card, self.source)
                     && state.card(card).is_some_and(|instance| {
                         let owner = instance.owner();
                         if !state.derived().may_put_in_play(catalog, owner, id) {
@@ -1527,6 +1532,20 @@ pub(crate) fn enters_only_by_replacing(state: &GameState, card: CardIdx) -> bool
     let id = state.card(card).map(CardInstance::id);
     id.is_some_and(|id| state.catalog().enters_only_by_replacing(id))
         && !ability_negated_out_of_play(state, card)
+}
+
+/// `source` の効果で、`card` をベンチに出すことを、場への出し方を限る特性がさまたげないか。
+pub(crate) fn enters_by(state: &GameState, card: CardIdx, source: Option<Origin>) -> bool {
+    if !enters_only_by_replacing(state, card) {
+        return true;
+    }
+    let Some(Origin::Ability(by)) = source else {
+        return false;
+    };
+    let id = |card| state.card(card).map(CardInstance::id);
+    id(card)
+        .zip(id(by))
+        .is_some_and(|(id, by)| state.catalog().benched_by_ability_of(id, by))
 }
 
 /// カードのタイプ。ポケモンのタイプか、基本エネルギーのタイプ。ほかのカードには無い。

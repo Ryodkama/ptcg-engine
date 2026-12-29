@@ -7,7 +7,7 @@
 //! 分岐は、分岐の前の状態からそれぞれたどって合わせる。判定できないもの（カード固有の処理、
 //! 変数を使う式、使う前に中身が変わる領域の枚数）は、変わるかもしれないとして扱い、使えるほうに倒す。
 
-use crate::applied::Duration;
+use crate::applied::{Duration, Origin};
 use crate::catalog::{ContinuousEffect, EffectSlot, UseCost, UseEffect};
 use crate::config::RuleSet;
 use crate::derived::PokemonDerived;
@@ -42,7 +42,7 @@ pub(crate) fn may_change(
         pokemon,
         vars: &vars,
         playing,
-        source: playing,
+        source: playing.map(Origin::Trainer),
         knocked_out: &[],
         damage_dealt: 0,
         attacks: UsedAttacks::default(),

@@ -20,8 +20,8 @@ use super::{
 };
 use crate::registry::{
     Entry, activated_as_prize, activated_in_hand, activated_when, active_in_setup,
-    benched_from_hand, declared, declared_and_triggered, only_by_replacing, passives, triggered,
-    triggered_once,
+    benched_from_hand, benched_only_by, declared, declared_and_triggered, only_by_replacing,
+    passives, triggered, triggered_once,
 };
 
 pub(super) const ABILITIES: &[Entry<Ability>] = &[
@@ -53,7 +53,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         key: "このカードは、\
               テッカニンの特性「からぬけ」の効果によってしか場に出せない。\
               （このカードは、対戦準備でも場に出せない。）",
-        build: |_| Ok(only_by_replacing()),
+        build: |_| Ok(benched_only_by("からぬけ")),
     },
     // 全体 このポケモンが、バトル場できぜつしたとき、自分はコインを1回投げる。オモテなら、とられるサイドは{n}枚少なくなる。（値 1）
     Entry {

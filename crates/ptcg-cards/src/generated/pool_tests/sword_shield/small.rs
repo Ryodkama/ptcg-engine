@@ -481,6 +481,48 @@ fn the_pokemon_cannot_be_played_from_the_hand() {
     assert!(game.offers(Choice::PlayBasic { card }));
 }
 
+/// 公式 Q&A のテッカニン「からぬけ」とヌケニン：からぬけでは出せ、ほかの特性では出せない。
+#[test]
+fn only_the_named_ability_puts_the_shell_on_the_bench() {
+    const CALL: &str = "自分の番に、このカードを手札から出して進化させたとき、1回使える。自分の山札から「ヌケニン」を1枚選び、ベンチに出す。そして山札を切る。";
+    const ONLY: &str = "このカードは、テッカニンの特性「からぬけ」の効果によってしか場に出せない。（このカードは、対戦準備でも場に出せない。）";
+    for (name, benched) in [("からぬけ", vec![FIRST]), ("よびだす", vec![])] {
+        let mut shell = with_ability(ONLY);
+        shell.id = FIRST;
+        shell.name = "ヌケニン".to_owned();
+        let mut caller = with_ability(CALL);
+        caller.abilities[0].name = name.to_owned();
+        caller.stage = Stage::Stage1;
+        caller.evolves_from = Some("ふつうのポケモン".to_owned());
+        let you = plain().hand([HOLDER]).deck([FIRST, LEAF]);
+        let more = with([CardData::Pokemon(shell)]);
+        let mut game = more.game(caller, no_card(), you, plain());
+        evolve(&mut game, HOLDER);
+        activate(&mut game);
+        assert_eq!(offered(&mut game), benched);
+        answer(&mut game, &benched);
+        assert_eq!(bench_ids(&game, YOU), benched);
+    }
+}
+
+/// 公式 Q&A の大口の沼とベロリンガ「ベロでひきこむ」：相手の番に手札から出されても、ダメカンがのる。
+#[test]
+fn the_swamp_hurts_basics_pulled_from_the_other_hand() {
+    const PULL: &str =
+        "相手の手札を見て、その中からたねポケモンを2枚まで選び、相手のベンチに出す。";
+    const SWAMP: &str = "おたがいのプレイヤーは、それぞれ、手札からたねポケモンをベンチに出すたび、そのポケモンにダメカンを2個のせる。";
+    let you = me().stadium(CARD);
+    let opponent = plain().hand([LEAF, EX]).deck([FIRE; 3]);
+    let mut game = with([]).game(with_text(NONE, PULL), stadium_card(SWAMP), you, opponent);
+    game.use_attack(0);
+    answer(&mut game, &[LEAF, EX]);
+    while game.waiting().1 != DecisionKind::MainAction {
+        let first = game.decision().choices()[0];
+        game.apply(first);
+    }
+    assert_eq!(on_bench(&game, OPPONENT), [2, 2]);
+}
+
 #[effect_test(
     "このポケモンがいるかぎり、相手のやけどのポケモンは、ポケモンチェックのときに投げるコインがオモテでも、やけどは回復しない。"
 )]
