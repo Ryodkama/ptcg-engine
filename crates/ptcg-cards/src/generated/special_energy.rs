@@ -616,6 +616,21 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
             })
         },
     },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    // 句 自分の番に、ウラになっている自分のサイドからこのカードをとったとき、手札に加える前に、このカードを自分のポケモンにつけてよい。
+    Entry {
+        key: "このカードは、ポケモンについているかぎり、\
+              無色エネルギー1個ぶんとしてはたらく。\
+              自分の番に、ウラになっている自分のサイドからこのカードをとったとき、\
+              手札に加える前に、このカードを自分のポケモンにつけてよい。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 1)],
+                attachable_as_prize: true,
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
     // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、2）
     // 句 {holder}についているなら、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1、「ポケモンV・GX」）
     Entry {

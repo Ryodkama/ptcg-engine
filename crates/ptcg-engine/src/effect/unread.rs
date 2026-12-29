@@ -216,7 +216,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         }
         Effect::SwapPrize { prize, card } => Use::reading(*prize == var || *card == var),
         Effect::UseAttack(attack) => Use::reading(*attack == var),
-        Effect::ReplaceCard { card, pokemon } => {
+        Effect::ReplaceCard { card, pokemon } | Effect::PutInPlaceOf { card, pokemon } => {
             Use::reading(*card == var || in_target(*pokemon, var))
         }
         Effect::Evolve { card, pokemon } => Use::reading(*card == var || *pokemon == var),
