@@ -2698,7 +2698,6 @@ impl EffectFrame {
         Some(state.catalog().named_pokemon(card.id())?.name)
     }
 
-    /// 選択を待つ。
     /// `chooser` が選んだ `option` を行う。
     fn run_option(&mut self, chooser: PlayerId, option: Effect) {
         if chooser != self.owner && self.opponents_option.is_none() {
@@ -2707,6 +2706,7 @@ impl EffectFrame {
         self.tasks.push(Task::Run(option));
     }
 
+    /// 選択を待つ。
     fn ask(&mut self, chooser: PlayerSpec, kind: AskKind) {
         let chooser = self.player(chooser);
         self.tasks.push(Task::Ask(Ask { chooser, kind }));
