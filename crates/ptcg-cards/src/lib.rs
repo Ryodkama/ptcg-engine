@@ -1,5 +1,6 @@
 //! カードの定義。基本データと効果、カード固有の処理を置く。
 
+mod cabt;
 mod data;
 mod db;
 mod generated;

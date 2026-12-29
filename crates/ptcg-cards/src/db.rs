@@ -13,11 +13,12 @@ use std::io;
 
 use ptcg_engine::{
     Ability, Attack, AttackDef, AttackIndex, AttackRef, CardCatalog, CardId, CardKind, CardTag,
-    CardTags, DefId, Hp, NameId, NamePartId, OwnerId, Passive, PokemonStats, PrizeCount, Skill,
-    SkillNameId, SpecialEnergyDef, Stage, TrainerKind, Trigger, UseEffect,
+    CardTags, Cond, DefId, Hp, NameId, NamePartId, OwnerId, Passive, PokemonStats, PrizeCount,
+    Skill, SkillNameId, SpecialEnergyDef, Stage, TrainerKind, Trigger, UseEffect,
 };
 use serde::Deserialize;
 
+use crate::cabt;
 use crate::data::{
     BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon, SpecialEnergy, Trainer,
 };
@@ -29,7 +30,8 @@ use effects::CardEffects;
 
 pub use coverage::{Coverage, MissingText, ReplacementForm, TextCount};
 pub use deck::{DECK_SIZE, DeckError, DeckProblem, MAX_COPIES_PER_NAME};
-pub use effects::{EffectError, EffectSlot, EffectSource};
+pub use effects::{EffectError, EffectSource};
+pub use ptcg_engine::EffectSlot;
 
 /// 確かめ終えた、変化しないカードの定義の集まり。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -436,6 +438,10 @@ impl CardCatalog for CardDb {
             .attack_defs
             .get(usize::from(attack.0))?
             .as_ref()
+    }
+
+    fn cabt_condition(&self, id: CardId, slot: EffectSlot) -> Option<&Cond> {
+        cabt::condition(id, slot)
     }
 
     fn abilities(&self, id: CardId) -> &[Ability] {

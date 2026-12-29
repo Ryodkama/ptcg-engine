@@ -1,7 +1,7 @@
 //! 起動の特性を使う（上級ガイド p.56〜58、docs/design-effects.md 9.1）。
 
 use crate::applied::Origin;
-use crate::catalog::{AbilityLimit, Activated};
+use crate::catalog::{AbilityLimit, Activated, EffectSlot};
 use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
 use crate::effect::holds_now;
@@ -41,6 +41,7 @@ pub(crate) fn ability_choices(state: &GameState, turn: TurnInfo, derived: &Deriv
                         player,
                         pokemon: Some(pokemon.id()),
                         playing: None,
+                        text: (id, EffectSlot::Ability(index)),
                     },
                 )
             {
@@ -61,20 +62,22 @@ pub(crate) fn hand_ability_choices(
     card: CardIdx,
     id: CardId,
 ) -> Vec<Choice> {
-    let user = User {
-        player,
-        pokemon: None,
-        playing: Some(card),
-    };
     let abilities = (0..).zip(state.catalog().abilities(id));
     abilities
-        .filter(|(_, ability)| {
+        .map(|(index, ability)| (AbilityIndex(index), ability))
+        .filter(|&(index, ability)| {
+            let user = User {
+                player,
+                pokemon: None,
+                playing: Some(card),
+                text: (id, EffectSlot::Ability(index)),
+            };
             let usage = ability.activated_in_hand.as_ref();
             usage.is_some_and(|usage| usable(state, usage, user))
         })
-        .map(|(index, _)| Choice::UseAbility {
+        .map(|(ability, _)| Choice::UseAbility {
             pokemon: card,
-            ability: AbilityIndex(index),
+            ability,
         })
         .collect()
 }

@@ -3,7 +3,7 @@
 use crate::applied::Origin;
 use crate::attachment::can_attach;
 use crate::card::CardInstance;
-use crate::catalog::{CardKind, FirstTurn, TrainerKind};
+use crate::catalog::{CardKind, EffectSlot, FirstTurn, TrainerKind};
 use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
 use crate::event::Event;
@@ -117,16 +117,17 @@ pub(crate) fn trainer_effect_usable(
     card: CardIdx,
     playing: Option<CardIdx>,
 ) -> bool {
-    let Some(usage) = state
-        .card(card)
-        .and_then(|instance| state.catalog().trainer_effect(instance.id()))
-    else {
+    let Some(id) = state.card(card).map(|instance| instance.id()) else {
+        return false;
+    };
+    let Some(usage) = state.catalog().trainer_effect(id) else {
         return false;
     };
     let user = User {
         player,
         pokemon: None,
         playing,
+        text: (id, EffectSlot::Trainer),
     };
     usable(state, usage, user)
 }
@@ -278,6 +279,7 @@ pub(crate) fn stadium_choice(state: &GameState, turn: TurnInfo) -> Option<Choice
         player: turn.player(),
         pokemon: None,
         playing: None,
+        text: (state.card(card)?.id(), EffectSlot::Trainer),
     };
     usable(state, usage, user).then_some(Choice::UseStadium)
 }
