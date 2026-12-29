@@ -342,6 +342,7 @@ fn a_weakness_is_compared_with_the_types_of_other_pokemon() {
 fn the_compatible_mode_checks_what_the_attack_needs() {
     const CALLER: CardId = CardId(1);
     let flip = || Effect::FlipCoins {
+        player: PlayerSpec::You,
         flips: Flips::Times(Expr::Const(1)),
         store: V0,
     };

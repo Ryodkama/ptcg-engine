@@ -6,6 +6,7 @@
 //! 1 か所だけにするため。
 
 pub(crate) mod decks;
+pub(crate) mod obsidian;
 pub(crate) mod older;
 pub(crate) mod pool_abilities;
 pub(crate) mod pool_attacks;
@@ -14,6 +15,7 @@ pub(crate) mod promo;
 pub(crate) mod shown;
 pub(crate) mod sv;
 pub(crate) mod sword_shield;
+pub(crate) mod violet;
 pub(crate) mod vstar;
 
 use std::fmt;
@@ -220,6 +222,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
                     chosen,
                 ),
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(tauros),
                     store: coins,
                 },
@@ -283,6 +286,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             let sum = |a, b| Expr::Add(Box::new(a), Box::new(b));
             let bonus = sum(sum(when(1, 0)?, when(2, 1)?), when(3, 2)?);
             Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(Expr::Const(3)),
                 store: coins,
             })
@@ -393,6 +397,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             let options = vec![inflict(0)?, inflict(1)?, inflict(2)?];
             let effect = Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(Expr::Const(1)),
                     store: coin,
                 },
@@ -525,6 +530,45 @@ fn draw_up_to(full: u16) -> Effect {
 /// 使うカードを除いた自分の手札が、`count` 枚以上。
 fn other_cards_in_hand(count: u16) -> Cond {
     Cond::Compare(hand(PlayerSpec::You), Cmp::Ge, Expr::Const(count))
+}
+
+/// 自分の手札を 2 枚トラッシュし、トラッシュにもとからあった `filter` のカードを手札に加える。
+fn recover_other_than_cost(
+    filter: CardFilter,
+    selection: Selection,
+    v: &mut Vars,
+) -> Result<TrainerText, BuildError> {
+    let discard = CardSource::Zone {
+        player: PlayerSpec::You,
+        zone: CardZone::Discard,
+    };
+    let (cost, chosen) = (v.fresh()?, v.fresh()?);
+    let choose = |from, filter, selection, store| Effect::ChooseCards {
+        chooser: PlayerSpec::You,
+        from,
+        filter,
+        selection,
+        store,
+    };
+    let others = filter.clone().and(CardFilter::NotChosen(cost));
+    let effect = Effect::seq([
+        choose(hand_of(PlayerSpec::You), CardFilter::Any, exactly(2), cost),
+        Effect::MoveCards {
+            cards: cost,
+            to: Destination::Discard,
+        },
+        choose(discard, others, selection, chosen),
+        Effect::MoveCards {
+            cards: chosen,
+            to: Destination::Hand,
+        },
+    ]);
+    let in_discard = at_least_one(Expr::CardsMatching {
+        from: discard,
+        filter,
+    });
+    let condition = Cond::And(vec![other_cards_in_hand(2), in_discard]);
+    Ok(UseEffect::new(effect).when(condition).into())
 }
 
 /// 自分のバトルポケモンをベンチポケモンと入れ替え、`then` を行う。`then` には、ベンチに入れ替えたポケモンの
@@ -845,6 +889,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             };
             Ok(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(Expr::Const(1)),
                     store: coin,
                 },
@@ -863,39 +908,13 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
         key: "このカードは、自分の手札を2枚トラッシュしなければ使えない。\
               自分のトラッシュから基本エネルギーを{n}枚まで選び、相手に見せて、手札に加える。\
               （このカードの効果でトラッシュしたエネルギーは選べない。）",
-        build: |p, v| {
-            let discard = CardSource::Zone {
-                player: PlayerSpec::You,
-                zone: CardZone::Discard,
-            };
-            let (cost, chosen) = (v.fresh()?, v.fresh()?);
-            let choose = |from, filter, selection, store| Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from,
-                filter,
-                selection,
-                store,
-            };
-            let others = CardFilter::BasicEnergy.and(CardFilter::NotChosen(cost));
-            let effect = Effect::seq([
-                choose(hand_of(PlayerSpec::You), CardFilter::Any, exactly(2), cost),
-                Effect::MoveCards {
-                    cards: cost,
-                    to: Destination::Discard,
-                },
-                choose(discard, others, up_to(p.n(0)?), chosen),
-                Effect::MoveCards {
-                    cards: chosen,
-                    to: Destination::Hand,
-                },
-            ]);
-            let in_discard = at_least_one(Expr::CardsMatching {
-                from: discard,
-                filter: CardFilter::BasicEnergy,
-            });
-            let condition = Cond::And(vec![other_cards_in_hand(2), in_discard]);
-            Ok(UseEffect::new(effect).when(condition).into())
-        },
+        build: |p, v| recover_other_than_cost(CardFilter::BasicEnergy, up_to(p.n(0)?), v),
+    },
+    // コストでトラッシュしたカードは選べない（公式 Q&A のダウジングマシン）。
+    Whole {
+        key: "このカードは、自分の手札を2枚トラッシュしなければ使えない。\
+              自分のトラッシュからトレーナーズを1枚選び、相手に見せてから、手札に加える。",
+        build: |_, v| recover_other_than_cost(CardFilter::AnyTrainer, exactly(1), v),
     },
     // 「（このカードをのぞく）」：使っているカードは、まだトラッシュに無い。
     Whole {
@@ -1018,6 +1037,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             };
             let draws = Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(Expr::Const(1)),
                     store: coin,
                 },

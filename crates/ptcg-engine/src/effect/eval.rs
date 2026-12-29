@@ -290,7 +290,7 @@ impl<'a> Scope<'a> {
 
     /// `from` のカードに書かれているワザ。カードの並びの順で、同じカードはまとめる。
     ///
-    /// 場のポケモンから選んで使う（`to_use`）ときは、すでに使ったワザと同じ定義のワザを除く。盤面が変わらないので、同じ選択を
+    /// 選んで使う（`to_use`）ときは、すでに使ったワザと同じ定義のワザを除く。盤面が変わらないので、同じ選択を
     /// くり返すだけになる（ピクシー「ゆびをふる」どうしなど。ガイドと Q&A に記述なし）。C++ 版も、宣言した
     /// ワザから選ぶときのほかは除く。
     pub(crate) fn attack_options(
@@ -311,18 +311,15 @@ impl<'a> Scope<'a> {
                     .collect()
             }
         };
-        let repeated = |attack: AttackRef| match from {
-            AttackSource::Pokemon(..) if to_use => {
-                if state.config().rules == RuleSet::CabtCompatible
-                    && self.attacks.declaring().is_some()
-                {
-                    return false;
-                }
-                let def = attack_def(state, attack);
-                let mut used = self.attacks.repeating().iter();
-                used.any(|&used| attack_def(state, used) == def)
+        let declaring =
+            state.config().rules == RuleSet::CabtCompatible && self.attacks.declaring().is_some();
+        let repeated = |attack: AttackRef| {
+            if !to_use || declaring {
+                return false;
             }
-            AttackSource::Pokemon(..) | AttackSource::Cards(..) => false,
+            let def = attack_def(state, attack);
+            let mut used = self.attacks.repeating().iter();
+            used.any(|&used| attack_def(state, used) == def)
         };
         // すでに VSTAR パワーを使っていれば、そのワザは選べない（公式 Q&A のレジドラゴVSTAR「りゅうむそう」）。
         let spent = |attack: AttackRef| {
@@ -747,7 +744,7 @@ impl<'a> Scope<'a> {
                     // 山札は上から順にする。
                     CardZone::Deck => zones.deck().iter().rev().copied().filter(keep).collect(),
                     CardZone::Hand => self.hand(player).filter(keep).collect(),
-                    // 動かせないカードは、選べない。
+                    // 手札にも山札にももどせないカードは、選べない。
                     CardZone::Discard => {
                         let id = |card| state.card(card).map(CardInstance::id);
                         let stays = |&card: &CardIdx| {
@@ -758,6 +755,10 @@ impl<'a> Scope<'a> {
                     }
                     CardZone::LostZone => zones.lost_zone().iter().copied().filter(keep).collect(),
                 };
+            }
+            CardSource::WholeDiscard(player) => {
+                let discard = state.zones(self.player(player)).discard();
+                return discard.iter().copied().filter(keep).collect();
             }
             CardSource::Looked(var) => self
                 .vars
@@ -845,7 +846,10 @@ impl<'a> Scope<'a> {
                     CardZone::LostZone => zones.lost_zone().len(),
                 })
             }
-            Expr::CardsMatching { from, filter } => len(self.source_cards(*from, filter).len()),
+            Expr::CardsMatching { from, filter } => {
+                len(self.source_cards(from.counted(), filter).len())
+            }
+            Expr::SelectableCards { from, filter } => len(self.source_cards(*from, filter).len()),
             &Expr::PokemonCount(target) => len(self.targets(target).len()),
             &Expr::PokemonMatching { from, filter } => len(self.pokemon_group(from, filter).len()),
             &Expr::BenchRoom(player) => {
@@ -902,6 +906,18 @@ impl<'a> Scope<'a> {
                     crate::attack::spare_energies(self.state, self.pokemon?, attack, energy_type)
                 });
                 spare.unwrap_or(0)
+            }
+            &Expr::TypesOn(target) => {
+                let mut found = Vec::new();
+                for pokemon in self.targets(target) {
+                    let values = self.state.derived().pokemon(pokemon.card());
+                    for &energy_type in values.map_or(&[][..], PokemonDerived::types) {
+                        if !found.contains(&energy_type) {
+                            found.push(energy_type);
+                        }
+                    }
+                }
+                len(found.len())
             }
             &Expr::RetreatCost(target) => {
                 let derived = self.state.derived();
@@ -1203,11 +1219,11 @@ fn has_tag(state: &GameState, pokemon: CardIdx, tag: CardTag) -> bool {
 pub(crate) fn may_skip_stage1(state: &GameState, card: CardIdx, pokemon: &FieldPokemon) -> bool {
     timing_allows(state, pokemon)
         && can_skip_stage1(state, card, pokemon.card())
-        && may_leave_hand_to_evolve(state, card)
+        && may_leave_hand_to_evolve(state, card, pokemon.card())
 }
 
-/// `card` を場に出せて、手札にあるなら、出して進化させられるか。
-pub(crate) fn may_leave_hand_to_evolve(state: &GameState, card: CardIdx) -> bool {
+/// `card` を場に出せて、手札にあるなら、出して場の `pokemon` を進化させられるか。
+pub(crate) fn may_leave_hand_to_evolve(state: &GameState, card: CardIdx, pokemon: CardIdx) -> bool {
     let Some(instance) = state.card(card) else {
         return false;
     };
@@ -1216,7 +1232,11 @@ pub(crate) fn may_leave_hand_to_evolve(state: &GameState, card: CardIdx) -> bool
     let derived = state.derived();
     derived.may_put_in_play(state.catalog(), owner, instance.id())
         && (!in_hand
-            || (derived.may_evolve_from_hand(owner) && derived.may_play_card(state, owner, card)))
+            || (derived.may_evolve_from_hand(owner)
+                && derived.may_play_card(state, owner, card)
+                && !derived
+                    .pokemon(pokemon)
+                    .is_some_and(PokemonDerived::cannot_evolve_by_hand)))
 }
 
 /// 2 進化 `card` を、場のたねポケモンのいちばん上のカード `base` へ、1 進化をとばして進化できるか。
@@ -1264,7 +1284,7 @@ fn evolves_into(
         && id(card)
             .zip(id(pokemon.card()))
             .is_some_and(|(evolution, base)| state.catalog().can_evolve_from(evolution, base))
-        && may_leave_hand_to_evolve(state, card)
+        && may_leave_hand_to_evolve(state, card, pokemon.card())
 }
 
 /// `card` が持ち主の山札にあるか。

@@ -29,6 +29,8 @@ pub struct AttackText {
     conditions: Vec<Cond>,
     /// 先攻プレイヤーの最初の番に使えるか。
     first_turn: FirstTurn,
+    /// ベンチにいても使えるか。
+    from_bench: bool,
     /// 条件を満たすときに、もとの数のほかに使える、必要なエネルギー。
     alternate_cost: Option<(Cond, Vec<EnergyType>)>,
     /// VSTAR パワーのワザか。
@@ -82,6 +84,8 @@ pub enum TextPart<'a> {
     UsableWhen(&'a Cond),
     /// [`usable_on_first_turn`]
     UsableOnFirstTurn,
+    /// [`usable_from_bench`]
+    UsableFromBench,
     /// [`alternate_cost`]
     AlternateCost(&'a Cond, &'a [EnergyType]),
     /// [`vstar_power`]
@@ -111,8 +115,10 @@ impl AttackText {
         let conditions = self.conditions.iter().map(TextPart::UsableWhen);
         let cost = self.alternate_cost.iter();
         let cost = cost.map(|(cond, cost)| TextPart::AlternateCost(cond, cost));
+        let from_bench = self.from_bench.then_some(TextPart::UsableFromBench);
         first_turn
             .into_iter()
+            .chain(from_bench)
             .chain(conditions)
             .chain(cost)
             .chain(before)
@@ -137,6 +143,7 @@ impl AttackText {
         self.ignores_effects |= other.ignores_effects;
         self.unprinted |= other.unprinted;
         self.vstar_power |= other.vstar_power;
+        self.from_bench |= other.from_bench;
         self.conditions.extend(other.conditions);
         self.alternate_cost = other.alternate_cost.or(self.alternate_cost);
         self.first_turn = match self.first_turn {
@@ -221,6 +228,7 @@ impl AttackText {
             first_turn: self.first_turn,
             alternate_cost: self.alternate_cost,
             vstar_power: self.vstar_power,
+            usable_from_bench: self.from_bench,
             ..AttackDef::default()
         })
     }
@@ -339,6 +347,15 @@ pub fn usable_when(condition: Cond) -> AttackText {
 pub fn usable_on_first_turn() -> AttackText {
     AttackText {
         first_turn: FirstTurn::Allowed,
+        ..AttackText::default()
+    }
+}
+
+/// 「このワザは、このポケモンがベンチにいても使える。」
+#[must_use]
+pub fn usable_from_bench() -> AttackText {
+    AttackText {
+        from_bench: true,
         ..AttackText::default()
     }
 }

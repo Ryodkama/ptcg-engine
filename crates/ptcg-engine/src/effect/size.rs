@@ -96,6 +96,8 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::MoveCards { .. }
         | Effect::MoveCardsRevealed { .. }
         | Effect::Reveal { .. }
+        | Effect::TellName { .. }
+        | Effect::AnswerHp { .. }
         | Effect::ShuffleDeck { .. }
         | Effect::ShuffleHandIntoDeck { .. }
         | Effect::ShuffleToDeckBottom { .. }
@@ -123,9 +125,12 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::ReturnToHand { .. }
         | Effect::LosePokemon { .. }
         | Effect::PutInActive { .. }
+        | Effect::DiscardPokemon { .. }
         | Effect::ChangePrizes { .. }
         | Effect::ReplacePrizes { .. }
         | Effect::ChooseFaceDownPrize { .. }
+        | Effect::LookAtPrizes { .. }
+        | Effect::ShufflePrizes { .. }
         | Effect::ShowPrize { .. }
         | Effect::SwapPrize { .. }
         | Effect::ForbidAttack { .. }
@@ -156,9 +161,9 @@ fn of_expr(expr: &Expr, depth: u32) -> Option<u64> {
             total([of_expr(a, depth), of_expr(b, depth)])
         }
         Expr::Holds(cond) => total([of_cond(cond, depth)]),
-        Expr::CountOf(_, filter) | Expr::CardsMatching { filter, .. } => {
-            total([of_filter(filter, depth)])
-        }
+        Expr::CountOf(_, filter)
+        | Expr::CardsMatching { filter, .. }
+        | Expr::SelectableCards { filter, .. } => total([of_filter(filter, depth)]),
         Expr::Const(_)
         | Expr::Heads(_)
         | Expr::Tails(_)
@@ -176,6 +181,7 @@ fn of_expr(expr: &Expr, depth: u32) -> Option<u64> {
         | Expr::EnergiesOfEither(..)
         | Expr::EnergiesOverCostOf(_)
         | Expr::RetreatCost(_)
+        | Expr::TypesOn(_)
         | Expr::RemainingCounters(_)
         | Expr::DamageDealt
         | Expr::CountersReceived
@@ -269,6 +275,7 @@ fn most(expr: &Expr) -> u64 {
         | Expr::TypesOf(_)
         | Expr::CardsIn { .. }
         | Expr::CardsMatching { .. }
+        | Expr::SelectableCards { .. }
         | Expr::PokemonCount(_)
         | Expr::PokemonMatching { .. }
         | Expr::BenchRoom(_)
@@ -281,6 +288,7 @@ fn most(expr: &Expr) -> u64 {
         | Expr::EnergiesOfEither(..)
         | Expr::EnergiesOverCostOf(_)
         | Expr::RetreatCost(_)
+        | Expr::TypesOn(_)
         | Expr::RemainingCounters(_)
         | Expr::DamageDealt
         | Expr::CountersReceived

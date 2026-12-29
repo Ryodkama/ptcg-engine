@@ -3,6 +3,7 @@
 
 mod borrowed;
 mod energy;
+mod from_bench;
 mod incoming;
 mod prevention;
 mod procedure;

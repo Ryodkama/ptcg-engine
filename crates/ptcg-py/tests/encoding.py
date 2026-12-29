@@ -135,7 +135,12 @@ def decode(cards, encoded, index=0):
             "entered": (e["entered_turn"], e["entered_this_turn"]),
             "poisoned": (e["poisoned"], e["poison_counters"]),
             "burned": (e["burned"], e["burn_counters"]),
-            "exclusive": (*exclusive, e["paralyzed_turn"], e["confusion_counters"]),
+            "exclusive": (
+                *exclusive,
+                e["paralyzed_turn"],
+                e["confusion_counters"],
+                e["sleep_coins"],
+            ),
             "knocked_out": e["knocked_out"],
             "energy_counts": {
                 name: e[f"energy_{name}"]
@@ -351,6 +356,7 @@ def expected(cards, observation):
                 *([exclusive.removesuffix("With").lower()] if exclusive else []),
                 detail.get("since", 0),
                 detail.get("counters", -1),
+                detail.get("coins", -1),
             ),
             "knocked_out": view["knocked_out"],
             "energy_counts": counts,
@@ -519,8 +525,8 @@ def decision(view, paths, active, stadium):
 
     def action(choice):
         name, fields = split(choice)
-        order = ("card", "energy", "tool", "pokemon", "target", "to")
-        cards = [paths[fields[key]] for key in order if key in fields]
+        order = ("card", "energy", "tool", "pokemon", "of", "target", "to")
+        cards = [paths[fields[key]] for key in order if fields.get(key) is not None]
         value = next((fields[key] for key in ("attack", "ability", "value") if key in fields), -1)
         if name == "Card":
             cards, value = [paths[value]], -1

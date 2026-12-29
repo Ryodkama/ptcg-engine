@@ -22,8 +22,8 @@ use crate::generated::GeneratedEntries;
 pub use attack_text::{
     AttackText, AttackTextError, TextPart, also_damage, also_damage_by, alternate_cost,
     become_damage, before_damage, bonus_damage, damage_weakness, effects, ignoring_effects,
-    minus_damage, times_damage, unprinted, usable_on_first_turn, usable_when, vstar_power,
-    without_weakness,
+    minus_damage, times_damage, unprinted, usable_from_bench, usable_on_first_turn, usable_when,
+    vstar_power, without_weakness,
 };
 pub use text::{ParamError, Params, Placeholder, Template, TemplateError, WITH_EX, normalize};
 
@@ -148,6 +148,15 @@ pub fn benched_from_hand(condition: Cond) -> Ability {
 pub fn activated_in_hand(usage: UseEffect) -> Ability {
     Ability {
         activated_in_hand: Some(usage),
+        ..Ability::default()
+    }
+}
+
+/// 「自分の番に、ウラになっている自分のサイドからこのカードをとったとき、手札に加える前に使える」特性。
+#[must_use]
+pub fn activated_as_prize(usage: UseEffect) -> Ability {
+    Ability {
+        activated_as_prize: Some(usage),
         ..Ability::default()
     }
 }

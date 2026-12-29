@@ -444,6 +444,21 @@ impl PokemonDerived {
         self.receives(|received| received.no_energy_from_hand)
     }
 
+    /// 手札から出すポケモンに進化できないか。
+    pub(crate) fn cannot_evolve_by_hand(&self) -> bool {
+        self.receives(|received| received.cannot_evolve_by_hand)
+    }
+
+    /// 手札から出すカードの使い方を減らす効果を受けているか。
+    fn limits_hand(&self) -> bool {
+        self.no_energy_from_hand() || self.cannot_evolve_by_hand()
+    }
+
+    /// ねむりの回復を確かめるコインの数を決める効果があれば、その数。
+    pub(crate) fn sleep_coins(&self) -> Option<u8> {
+        self.received.as_deref()?.sleep_coins
+    }
+
     /// このポケモンと、ついているカードを、手札にもどせないか。
     pub(crate) fn cannot_return_to_hand(&self) -> bool {
         self.receives(|received| received.cannot_return_to_hand)
@@ -521,6 +536,19 @@ impl PokemonDerived {
     /// 相手のワザと特性の効果で、ダメカンがのらないか。
     pub(crate) fn blocks_opponents_counters(&self) -> bool {
         self.receives(|received| received.no_opponents_counters)
+    }
+
+    /// 相手の `attacker` のポケモンが使うワザの効果で、ダメカンがのらないか。
+    pub(crate) fn blocks_counters_from(&self, attacker: AttackerTraits<'_>) -> bool {
+        self.receives(|received| {
+            let mut kinds = received.no_counters_from_attacks.iter();
+            kinds.any(|kind| kind.matches(attacker))
+        })
+    }
+
+    /// スタジアムの効果を受けないか。
+    pub(crate) fn blocks_stadium_effects(&self) -> bool {
+        self.receives(|received| received.no_stadium_effects)
     }
 
     /// のっているダメカンを、別のポケモンにのせ替えられないか。
@@ -727,8 +755,8 @@ pub(crate) struct Derived {
     /// プレイヤー 0 と 1 が、手札から出せないもの。
     hand_limits: [HandLimits; 2],
     bench: BenchCapacities,
-    /// プレイヤー 0 と 1 が、とるサイドを手札に加えず、ロストゾーンに置くか。
-    loses_prizes: [bool; 2],
+    /// プレイヤー 0 と 1 の、手札のほかのことについての効果。
+    rules: [PlayerRules; 2],
     /// 定義のある特殊エネルギーが、どちらかの場のポケモンに付いているか。無ければ、特殊エネルギーの確認を省く。
     special_energy_in_play: bool,
     /// 特性どうしで互いの特性をなくしあう 2 匹（docs/design-effects.md 8.3）。
@@ -745,6 +773,33 @@ impl Derived {
         least.unwrap_or(DEFAULT_BENCH_CAPACITY)
     }
 
+    fn rules(&self, player: PlayerId) -> PlayerRules {
+        match player {
+            PlayerId::P0 => self.rules[0],
+            PlayerId::P1 => self.rules[1],
+        }
+    }
+
+    /// `player` の山札が、相手のスタジアム以外の効果でトラッシュされないか。
+    pub(crate) fn keeps_deck(&self, player: PlayerId) -> bool {
+        self.rules(player).keeps_deck
+    }
+
+    /// `player` が、自身の特性とトレーナーズの効果で、トラッシュのカードを手札に加えられないか。
+    pub(crate) fn cannot_take_from_discard(&self, player: PlayerId) -> bool {
+        self.rules(player).cannot_take_from_discard
+    }
+
+    /// `player` が、自身のグッズとサポートの効果で、トラッシュのトレーナーズを山札にもどせないか。
+    pub(crate) fn keeps_trainers_in_discard(&self, player: PlayerId) -> bool {
+        self.rules(player).keeps_trainers_in_discard
+    }
+
+    /// `player` が投げるコインが、すべてウラになるか。
+    pub(crate) fn coins_are_tails(&self, player: PlayerId) -> bool {
+        self.rules(player).coins_are_tails
+    }
+
     /// ベンチの数を変えているスタジアムの持ち主。
     pub(crate) fn bench_stadium_owner(&self) -> Option<PlayerId> {
         self.bench.stadium_owner
@@ -752,10 +807,7 @@ impl Derived {
 
     /// `player` が、とるサイドを手札に加えず、ロストゾーンに置くか。
     pub(crate) fn loses_prizes(&self, player: PlayerId) -> bool {
-        match player {
-            PlayerId::P0 => self.loses_prizes[0],
-            PlayerId::P1 => self.loses_prizes[1],
-        }
+        self.rules(player).loses_prizes
     }
 
     /// 定義のある特殊エネルギーが、どちらかの場のポケモンに付いているか。
@@ -840,7 +892,7 @@ impl Derived {
     pub(crate) fn hand_limit_sources(&self, catalog: &Catalog) -> Vec<HandLimit> {
         let mut limits = Vec::new();
         let on_player = self.hand_limits.iter().any(HandLimits::forbids_any);
-        if on_player || (self.pokemon.iter()).any(|(_, pokemon)| pokemon.no_energy_from_hand()) {
+        if on_player || (self.pokemon.iter()).any(|(_, pokemon)| pokemon.limits_hand()) {
             let inputs = &self.inputs;
             derive(Board { catalog, inputs }, Some(&mut limits));
         }
@@ -936,6 +988,36 @@ struct Board<'a> {
     inputs: &'a Inputs,
 }
 
+/// プレイヤー 1 人の、手札のほかのことについての効果（層 4）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct PlayerRules {
+    keeps_deck: bool,
+    cannot_take_from_discard: bool,
+    keeps_trainers_in_discard: bool,
+    coins_are_tails: bool,
+    loses_prizes: bool,
+}
+
+impl PlayerRules {
+    /// 当てはまる効果なら足して `true`。
+    fn add(&mut self, effect: ContinuousEffect) -> bool {
+        if effect == ContinuousEffect::KeepsDeck {
+            self.keeps_deck = true;
+        } else if effect == ContinuousEffect::CannotTakeFromDiscard {
+            self.cannot_take_from_discard = true;
+        } else if effect == ContinuousEffect::KeepsTrainersInDiscard {
+            self.keeps_trainers_in_discard = true;
+        } else if effect == ContinuousEffect::CoinsAreTails {
+            self.coins_are_tails = true;
+        } else if effect == ContinuousEffect::PrizesToLostZone {
+            self.loses_prizes = true;
+        } else {
+            return false;
+        }
+        true
+    }
+}
+
 /// ベンチに出せるポケモンの数を変える効果（層 4）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct BenchCapacities {
@@ -985,7 +1067,7 @@ fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived
     let mut applied_once = BTreeSet::new();
     let mut hand_limits: [HandLimits; 2] = Default::default();
     let mut bench = BenchCapacities::default();
-    let mut loses_prizes = [false; 2];
+    let mut rules = [PlayerRules::default(); 2];
     for entry in entries.iter().filter(|entry| negation.is_active(entry)) {
         let ability_active = |card| negation.ability_active(card);
         if let ContinuousEffect::BenchCapacity(capacity) = entry.effect {
@@ -995,11 +1077,13 @@ fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived
             continue;
         }
         if let Recipients::Players(whose) = entry.recipients
-            && entry.effect == ContinuousEffect::PrizesToLostZone
+            && PlayerRules::default().add(entry.effect)
         {
             if holds(board, entry, &field, &ability_active, Some(known)) {
-                for (player, loses) in PlayerId::ALL.into_iter().zip(&mut loses_prizes) {
-                    *loses |= whose_matches(whose, entry.owner, player);
+                for (player, rules) in PlayerId::ALL.into_iter().zip(&mut rules) {
+                    if whose_matches(whose, entry.owner, player) {
+                        rules.add(entry.effect);
+                    }
                 }
             }
             continue;
@@ -1056,20 +1140,53 @@ fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived
         damage_modifiers,
         hand_limits,
         bench,
-        loses_prizes,
+        rules,
         special_energy_in_play,
         mutual_negation: std::mem::take(&mut negation.mutual),
     }
 }
 
+/// スタジアムの効果を受けないポケモンに印を付ける。その効果を持つ特性が、スタジアムのほかの効果でなくなって
+/// いなければ、スタジアムでもなくならない。公式 Q&A（ルナトーンとサイレントラボ）では、先に働いていたほうが残り、
+/// 先にサイレントラボが出ていれば、ルナトーンの特性は働かない。ここでは順番を見ず、いつも特性を残す。特性をなくす
+/// スタジアムのうち、これに当たるサイレントラボはまだ使えないので、違いは出ない。
+fn mark_stadium_free(board: Board<'_>, field: &mut [OnField<'_>], entries: &[Entry]) {
+    let protects = |entry: &&Entry| entry.effect == ContinuousEffect::NoStadiumEffects;
+    if !entries.iter().any(|entry| protects(&entry)) {
+        return;
+    }
+    // 1 回目は、どの特性も働くとして印を付け、2 回目は、それでもなくなる特性を除いて付け直す。
+    let mut negation: Option<Negation> = None;
+    for _ in 0..2 {
+        let mut free = BTreeSet::new();
+        for entry in entries.iter().filter(protects) {
+            let active = |card: CardIdx| match &negation {
+                Some(negation) => negation.ability_active(card),
+                None => true,
+            };
+            if negation.as_ref().is_none_or(|found| found.is_active(entry)) {
+                free.extend(recipients(board, entry, field, active, None));
+            }
+        }
+        for pokemon in &mut *field {
+            pokemon.stadium_free = free.contains(&pokemon.card);
+        }
+        negation = Some(Negation::resolve(board, field, entries));
+    }
+}
+
 /// 層 1：特性、どうぐ、特殊エネルギーの効果をなくす（docs/design-effects.md 8.3）。
 ///
-/// 特殊エネルギーの効果は、まずスタジアム、次に有効な特性がなくす。特性の効果を受けなくする特殊エネルギーが
+/// スタジアムの効果を受けないポケモンに印を付けてから、特殊エネルギーの効果を、まずスタジアム、次に有効な特性が
+/// なくす。特性の効果を受けなくする特殊エネルギーが
 /// なくなると、その持ち主に届く無効化が増えるので、有効な特性を求め直す。
 ///
 /// ガイドに記述なし：求め直して、特殊エネルギーの効果をなくした特性がなくなっても、特殊エネルギーの効果は
 /// なくなったまま。
 fn negate_first(board: Board<'_>, field: &mut [OnField<'_>], entries: &mut Vec<Entry>) -> Negation {
+    if !board.inputs.stadiums.is_empty() {
+        mark_stadium_free(board, field, entries);
+    }
     let mut by_stadium = false;
     let mut by_ability = false;
     for entry in &*entries {
@@ -1252,6 +1369,7 @@ fn needs_remaining_hp(entry: &Entry) -> bool {
         | PassiveCondition::ToolAttached(_)
         | PassiveCondition::SecondPlayersFirstTurn
         | PassiveCondition::AnyToolAttached
+        | PassiveCondition::EnergiesMatchOpponentsActive
         | PassiveCondition::AllInPlay(_)
         | PassiveCondition::Discarded(..)
         | PassiveCondition::OwnLostZoneAtLeast(_)
@@ -1411,6 +1529,8 @@ struct OnField<'a> {
     condition: Option<&'a (DamageCounters, SpecialConditions)>,
     /// 付いている特殊エネルギーの効果がなくなっているなら、1 枚が働く無色エネルギーの個数。
     special_energy_as: Option<u8>,
+    /// スタジアムの効果を受けないか。
+    stadium_free: bool,
     /// 1 枚が 2 個ぶん以上として働く基本エネルギーのタイプと、その個数。
     basic_energy_units: SmallVec<[(EnergyType, u8); 1]>,
 }
@@ -1468,6 +1588,7 @@ fn field_pokemon(board: Board<'_>) -> Vec<OnField<'_>> {
             tools,
             condition: condition.as_ref(),
             special_energy_as: None,
+            stadium_free: false,
             basic_energy_units: SmallVec::new(),
         }
     };
@@ -1660,6 +1781,16 @@ fn holds(
             let mut own = field.iter().filter(|pokemon| pokemon.player == entry.owner);
             own.any(|pokemon| same_name(board, pokemon.id, named))
         }),
+        PassiveCondition::EnergiesMatchOpponentsActive => {
+            let opponents = |pokemon: &&OnField<'_>| {
+                pokemon.player != entry.owner && pokemon.zone == Zone::Active
+            };
+            let holder = field.iter().find(|on| entry.anchor == Some(on.card));
+            let energies = |pokemon| attached_energy(board, pokemon).total();
+            holder
+                .zip(field.iter().find(opponents))
+                .is_some_and(|(holder, active)| energies(holder) == energies(active))
+        }
         PassiveCondition::Discarded(whose, part) => PlayerId::ALL.into_iter().any(|player| {
             whose_matches(whose, entry.owner, player)
                 && board.inputs.counts.has_discarded_part(player, part)
@@ -1713,7 +1844,7 @@ fn excepted(board: Board<'_>, entry: &Entry, pokemon: CardIdx) -> bool {
     on_player.is_some_and(|on_player| on_player.except.contains(&pokemon))
 }
 
-/// `pokemon` が、相手の特性の効果を受けない特性か特殊エネルギーを持っていて、`entry` を受けないか
+/// `pokemon` が、相手の特性かスタジアムの効果を受けない特性か特殊エネルギーを持っていて、`entry` を受けないか
 /// （公式 Q&A の「フュージョンエネルギー」と、アンノーンVSTAR、プテラVSTAR、ヨノワール）。
 fn blocks_entry(
     board: Board<'_>,
@@ -1729,6 +1860,9 @@ fn blocks_entry(
         | Source::Stadium { .. }
         | Source::Applied(_) => false,
     };
+    if pokemon.stadium_free && matches!(entry.source, Source::Stadium { .. }) {
+        return true;
+    }
     if !from_opponents_ability {
         return false;
     }
@@ -2035,11 +2169,15 @@ struct Received {
     no_opponents_counters: bool,
     no_opponents_effects: bool,
     no_opponents_ability_effects: bool,
+    no_stadium_effects: bool,
+    no_counters_from_attacks: Vec<AttackerKind>,
     counters_cannot_move: bool,
     survives_with_tool: bool,
     tool_capacity: Option<u8>,
     coin_reflips: Vec<CardIdx>,
     no_energy_from_hand: bool,
+    cannot_evolve_by_hand: bool,
+    sleep_coins: Option<u8>,
     cannot_return_to_hand: bool,
     keeps_conditions: Vec<SpecialCondition>,
     evolves_from_hand_as: Vec<(CardId, CardTag)>,
@@ -2102,6 +2240,10 @@ impl Received {
             ContinuousEffect::NoOpponentsAbilityEffects => {
                 self.no_opponents_ability_effects = true;
             }
+            ContinuousEffect::NoStadiumEffects => self.no_stadium_effects = true,
+            ContinuousEffect::NoCountersFromOpponentsAttacks(kind) => {
+                self.no_counters_from_attacks.push(kind);
+            }
             ContinuousEffect::CountersCannotMove => self.counters_cannot_move = true,
             ContinuousEffect::SurviveAttackThenDiscard => self.survives_with_tool = true,
             ContinuousEffect::NoColorlessAttackCost => self.no_colorless_cost = true,
@@ -2141,6 +2283,10 @@ impl Received {
                 self.no_attack_damage_of.push((size, when));
             }
             ContinuousEffect::NoEnergyFromHand => self.no_energy_from_hand = true,
+            ContinuousEffect::CannotEvolveByHand => self.cannot_evolve_by_hand = true,
+            ContinuousEffect::SleepCoins(count) => {
+                self.sleep_coins = self.sleep_coins.max(Some(count));
+            }
             ContinuousEffect::CannotReturnToHand => self.cannot_return_to_hand = true,
             ContinuousEffect::KeepsCondition(condition) => self.keeps_conditions.push(condition),
             ContinuousEffect::EvolvesFromHandAs { name, into } => {
@@ -2300,15 +2446,20 @@ impl Received {
             }
             ContinuousEffect::NoPrizesTaken(when) => self.replacements.no_prizes.push(when),
             // プレイヤーが受ける。
-            ContinuousEffect::BenchCapacity(_) | ContinuousEffect::PrizesToLostZone => {}
+            ContinuousEffect::BenchCapacity(_)
+            | ContinuousEffect::KeepsDeck
+            | ContinuousEffect::CannotTakeFromDiscard
+            | ContinuousEffect::KeepsTrainersInDiscard
+            | ContinuousEffect::CoinsAreTails
+            | ContinuousEffect::PrizesToLostZone => {}
             ContinuousEffect::ReflipAttackCoins => {
                 self.coin_reflips.push(entry.source.printed_on());
             }
             ContinuousEffect::ToolCapacity(count) => {
                 self.tool_capacity = self.tool_capacity.max(Some(count));
             }
-            // トラッシュで働く。
-            ContinuousEffect::StaysInDiscard => {}
+            // 場の外で働く。
+            ContinuousEffect::StaysInDiscard | ContinuousEffect::OnlyInSetup => {}
             ContinuousEffect::RetreatEnergyToHand => {
                 self.replacements.retreat_energy_to_hand = true;
             }

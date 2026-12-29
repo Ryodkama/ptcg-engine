@@ -88,7 +88,11 @@ fn collect(target: Target, store: Var) -> Effect {
 }
 
 fn flip(flips: Flips, store: Var) -> Effect {
-    Effect::FlipCoins { flips, store }
+    Effect::FlipCoins {
+        player: YOU,
+        flips,
+        store,
+    }
 }
 
 fn times(n: u16) -> Flips {
@@ -97,6 +101,11 @@ fn times(n: u16) -> Flips {
 
 fn matching(from: CardSource, filter: CardFilter) -> Expr {
     Expr::CardsMatching { from, filter }
+}
+
+/// 選べるカードの枚数。
+fn selectable(from: CardSource, filter: CardFilter) -> Expr {
+    Expr::SelectableCards { from, filter }
 }
 
 fn sub(a: Expr, b: Expr) -> Expr {
@@ -744,11 +753,14 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
                 },
                 move_to(from_hand, Destination::Discard),
             ]);
-            let either = Effect::ChooseOne {
+            // 1 つしか選べないときも、相手が選んだことにする。
+            let either = |options| Effect::ChooseOne {
                 chooser: OPPONENT,
-                options: vec![deck.clone(), discard],
+                options,
             };
-            Ok(effects(if_else(at_least_one(hand(OPPONENT)), either, deck)))
+            let only = either(vec![deck.clone()]);
+            let both = either(vec![deck, discard]);
+            Ok(effects(if_else(at_least_one(hand(OPPONENT)), both, only)))
         },
     },
     // --- 手札 ---
@@ -947,7 +959,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
                 let card = v.fresh()?;
                 let possible = Cond::And(vec![
                     at_least_one(Expr::BenchRoom(player)),
-                    at_least_one(matching(discard_of(player), basics.clone())),
+                    at_least_one(selectable(discard_of(player), basics.clone())),
                 ]);
                 let put = Effect::seq([
                     choose(discard_of(player), basics.clone(), exactly(1), card),
@@ -1545,6 +1557,17 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             }))
         },
     },
+    // 相手の「ポケモンのどうぐ」の効果は防がないが、相手の山札をトラッシュする「ポケモンのどうぐ」は無い。
+    Whole {
+        key: "このポケモンがベンチにいるかぎり、自分の山札は、\
+              相手のワザ・特性・グッズ・サポートによる、山札をトラッシュするカードの効果を受けない。",
+        build: |_, _| {
+            let own = Recipients::Players(Whose::Own);
+            let guard = Passive::new(own, ContinuousEffect::KeepsDeck);
+            let benched = PassiveCondition::Holder(FieldFilter::new(Whose::Own, Position::Bench));
+            Ok(passives(vec![guard.only_while(benched)]))
+        },
+    },
     // 2 匹いれば、それぞれが使える（公式 Q&A のキングドラ「かいていのぬし」）。
     Whole {
         key: "自分のバトルポケモンが、相手のポケモンからワザのダメージを受けてきぜつするたび、1回使える。\
@@ -2024,7 +2047,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             ]);
             let possible = Cond::And(vec![
                 Cond::has_pokemon(field, basic),
-                at_least_one(matching(own_discard(), cards)),
+                at_least_one(selectable(own_discard(), cards)),
             ]);
             Ok(UseEffect::new(swap).when(possible).into())
         },
@@ -2475,7 +2498,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             let (cost, chosen) = (v.fresh()?, v.fresh()?);
             let others = CardFilter::Trainer(TrainerKind::Supporter).except(named(p, 0)?);
             let deck = || at_least_one(all_cards(own_deck()));
-            let has_supporter = at_least_one(matching(own_discard(), others.clone()));
+            let has_supporter = at_least_one(selectable(own_discard(), others.clone()));
             let possible = Cond::Or(vec![
                 has_supporter.clone(),
                 Cond::And(vec![deck(), compare(hand(YOU), Cmp::Ge, p.n(0)?)]),

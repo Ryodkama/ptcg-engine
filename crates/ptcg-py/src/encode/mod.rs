@@ -293,7 +293,7 @@ impl Encoding {
             self.add_history(db, turn, side);
         }
         self.add_resolving(db, observation);
-        self.add_globals(observation, decision);
+        self.add_globals(db, observation, decision);
         if let Some(decision) = decision {
             self.add_actions(observation, decision);
         }
@@ -336,6 +336,7 @@ impl Encoding {
             poison_counters: counters(CounterCondition::Poisoned),
             burn_counters: counters(CounterCondition::Burned),
             confusion_counters: conditions.confusion_counters().map_or(-1, i32::from),
+            sleep_coins: conditions.sleep_coins().map_or(-1, i32::from),
             paralyzed_turn: conditions.paralyzed_since().map_or(0, |t| number(t.get())),
             ..EntityRow::default()
         };
@@ -546,7 +547,12 @@ impl Encoding {
         place.copied().unwrap_or(NOWHERE)
     }
 
-    fn add_globals(&mut self, observation: &Observation, decision: Option<&PendingDecision>) {
+    fn add_globals(
+        &mut self,
+        db: &CardDb,
+        observation: &Observation,
+        decision: Option<&PendingDecision>,
+    ) {
         let me = observation.me();
         let own = observation.player(me);
         let opponent = observation.player(me.opponent());
@@ -596,7 +602,7 @@ impl Encoding {
             row.effect_picked = number(picked.count());
         }
         if let Some(decision) = decision {
-            self.add_decision(&mut row, observation, decision);
+            self.add_decision(db, &mut row, observation, decision);
         }
         if let Some(purpose) = observation.purpose() {
             add_purpose(&mut row, purpose);
@@ -606,6 +612,7 @@ impl Encoding {
 
     fn add_decision(
         &self,
+        db: &CardDb,
         row: &mut GlobalRow,
         observation: &Observation,
         decision: &PendingDecision,
@@ -659,6 +666,10 @@ impl Encoding {
                     | EffectPrompt::Order
                     | EffectPrompt::Attack
                     | EffectPrompt::YesNo => 0,
+                    EffectPrompt::Hp { name } => {
+                        row.decision_name = card_number(db, name.0);
+                        0
+                    }
                 };
                 source
             }
@@ -697,11 +708,15 @@ impl Encoding {
                 | Choice::EndTurn
                 | Choice::Done
                 | Choice::Yes
-                | Choice::No => (NOWHERE, NOWHERE, None),
-                Choice::Count(number) | Choice::Option(number) => (NOWHERE, NOWHERE, Some(number)),
+                | Choice::No
+                | Choice::OtherNumber => (NOWHERE, NOWHERE, None),
+                Choice::Count(number) | Choice::Option(number) => {
+                    (NOWHERE, NOWHERE, Some(number.into()))
+                }
+                Choice::Number(number) => (NOWHERE, NOWHERE, Some(number)),
                 Choice::PrizeSlot(slot) => {
                     let card = prize(slot).map_or(NOWHERE, |card| self.place(card));
-                    (card, NOWHERE, Some(slot))
+                    (card, NOWHERE, Some(slot.into()))
                 }
                 Choice::Card(card) | Choice::PlayBasic { card } | Choice::Play { card } => {
                     (self.place(card), NOWHERE, None)
@@ -716,10 +731,20 @@ impl Encoding {
                     to: target,
                 } => (self.place(card), self.place(target), None),
                 Choice::Retreat => (active, NOWHERE, None),
-                Choice::Attack { attack } => (active, NOWHERE, Some(attack.0)),
-                Choice::AttackOf { card, attack } => (self.place(card), NOWHERE, Some(attack.0)),
+                Choice::Attack { attack } => (active, NOWHERE, Some(attack.0.into())),
+                Choice::AttackOf { card, attack } => {
+                    (self.place(card), NOWHERE, Some(attack.0.into()))
+                }
+                Choice::BenchAttack {
+                    pokemon,
+                    of,
+                    attack,
+                } => {
+                    let of = of.map_or(NOWHERE, |of| self.place(of));
+                    (self.place(pokemon), of, Some(attack.0.into()))
+                }
                 Choice::UseAbility { pokemon, ability } => {
-                    (self.place(pokemon), NOWHERE, Some(ability.0))
+                    (self.place(pokemon), NOWHERE, Some(ability.0.into()))
                 }
                 Choice::UseStadium => (stadium, NOWHERE, None),
                 Choice::DiscardFossil { pokemon } => (self.place(pokemon), NOWHERE, None),

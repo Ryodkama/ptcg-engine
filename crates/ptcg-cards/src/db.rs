@@ -12,12 +12,14 @@ use std::fmt;
 use std::io;
 
 use ptcg_engine::{
-    Ability, Attack, AttackDef, AttackIndex, AttackRef, CardCatalog, CardId, CardKind, CardTag,
-    CardTags, DefId, Hp, NameId, NamePartId, OwnerId, Passive, PokemonStats, PrizeCount, Skill,
-    SkillNameId, SpecialEnergyDef, Stage, TrainerKind, Trigger, UseEffect,
+    Ability, Attack, AttackDef, AttackIndex, AttackRef, CardCatalog, CardId, CardKind, CardName,
+    CardTag, CardTags, Cond, DefId, Hp, NameId, NamePartId, NamedPokemon, OwnerId, Passive,
+    PokemonStats, PrizeCount, RareTraits, Skill, SkillNameId, SpecialEnergyDef, Stage, TrainerKind,
+    Trigger, UseEffect,
 };
 use serde::Deserialize;
 
+use crate::cabt;
 use crate::data::{
     BasicEnergy, CardData, CardDataFile, FORMAT_VERSION, Pokemon, SpecialEnergy, Trainer,
 };
@@ -29,7 +31,8 @@ use effects::CardEffects;
 
 pub use coverage::{Coverage, MissingText, ReplacementForm, TextCount};
 pub use deck::{DECK_SIZE, DeckError, DeckProblem, MAX_COPIES_PER_NAME};
-pub use effects::{EffectError, EffectSlot, EffectSource};
+pub use effects::{EffectError, EffectSource};
+pub use ptcg_engine::EffectSlot;
 
 /// 確かめ終えた、変化しないカードの定義の集まり。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +47,15 @@ pub struct CardDb {
     effects: Vec<CardEffects>,
     /// 1 進化ポケモンの名前ごとの、進化元の名前。1 進化をとばす進化に使う。
     stage1_bases: BTreeMap<NameId, BTreeSet<NameId>>,
+    /// ポケモンの名前ごとの、名前だけから分かること。
+    pokemon_names: BTreeMap<NameId, PokemonName>,
+}
+
+/// 同じ名前のポケモンの、いちばん小さい ID と、カードに書かれている HP（小さい順）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PokemonName {
+    name: CardName,
+    hps: Vec<Hp>,
 }
 
 /// 1 枚のカードが属する、同じ名前と同じ定義のまとまり。
@@ -148,12 +160,14 @@ impl CardDb {
         let groups = group(&cards)?;
         let effects = effects::resolve(&cards, registry)?;
         let stage1_bases = stage1_bases(&cards, &groups);
+        let pokemon_names = pokemon_names(&cards, &groups);
         Ok(Self {
             positions: Positions::new(&cards),
             cards,
             groups,
             effects,
             stage1_bases,
+            pokemon_names,
         })
     }
 
@@ -355,6 +369,11 @@ impl CardCatalog for CardDb {
         CardDb::def_id(self, id)
     }
 
+    fn named_pokemon(&self, id: CardId) -> Option<NamedPokemon<'_>> {
+        let PokemonName { name, hps } = self.pokemon_names.get(&self.groups(id)?.name)?;
+        Some(NamedPokemon { name: *name, hps })
+    }
+
     fn pokemon(&self, id: CardId) -> Option<PokemonStats<'_>> {
         let index = self.index(id)?;
         match self.cards.get(index)? {
@@ -438,6 +457,10 @@ impl CardCatalog for CardDb {
             .as_ref()
     }
 
+    fn cabt_condition(&self, id: CardId, slot: EffectSlot) -> Option<&Cond> {
+        cabt::condition(id, slot)
+    }
+
     fn abilities(&self, id: CardId) -> &[Ability] {
         self.card_effects(id).map_or(&[], |e| &e.abilities)
     }
@@ -459,6 +482,12 @@ impl CardCatalog for CardDb {
     fn reads_counts(&self, id: CardId) -> bool {
         self.card_effects(id)
             .is_some_and(|effects| effects.reads_counts)
+    }
+
+    fn rare_traits(&self, id: CardId) -> RareTraits {
+        self.card_effects(id)
+            .map(|effects| effects.rare_traits)
+            .unwrap_or_default()
     }
 
     fn trainer_effect(&self, id: CardId) -> Option<&UseEffect> {
@@ -655,6 +684,23 @@ fn stage1_bases(cards: &[CardData], groups: &[Groups]) -> BTreeMap<NameId, BTree
         }
     }
     bases
+}
+
+/// ポケモンの名前ごとの、名前だけから分かること。`cards` は ID の昇順で、`groups` は同じ並び。
+fn pokemon_names(cards: &[CardData], groups: &[Groups]) -> BTreeMap<NameId, PokemonName> {
+    let mut names: BTreeMap<NameId, PokemonName> = BTreeMap::new();
+    for (card, group) in cards.iter().zip(groups) {
+        if let CardData::Pokemon(pokemon) = card {
+            let named = names.entry(group.name).or_insert_with(|| PokemonName {
+                name: CardName(pokemon.id),
+                hps: Vec::new(),
+            });
+            if let Err(slot) = named.hps.binary_search(&pokemon.hp) {
+                named.hps.insert(slot, pokemon.hp);
+            }
+        }
+    }
+    names
 }
 
 /// 名前が同じ 2 枚が、同じ効果を持つか。効果は、ポケモンではワザ（効果文を含む）と特性、

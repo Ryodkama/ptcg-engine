@@ -110,7 +110,7 @@ fn determinize_error(py: Python<'_>, message: String, reason: Reason) -> PyErr {
         Reason::HiddenChoice => return HiddenChoiceError::new_err(message),
         Reason::HiddenCardInEffect => return HiddenCardInEffectError::new_err(message),
         Reason::MissingCard(id) | Reason::UndefinedCard(id) => Some(id.0),
-        Reason::DeckSize { .. } | Reason::BasicPokemonMismatch => None,
+        Reason::DeckSize { .. } | Reason::BasicPokemonMismatch | Reason::NamedCard(_) => None,
     };
     let error = DeckMismatchError::new_err(message);
     match error.value(py).setattr("card_id", card_id) {
@@ -143,6 +143,7 @@ fn assumption_error(
         ZoneProblem::Size { .. }
         | ZoneProblem::Position(_)
         | ZoneProblem::BasicPokemon
+        | ZoneProblem::NamedCard(_)
         | ZoneProblem::DeckListNeeded => None,
     };
     let name = ZONE_NAMES.iter().find(|(_, named)| *named == zone);

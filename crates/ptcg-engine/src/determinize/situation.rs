@@ -469,7 +469,8 @@ pub struct PlayerEffectSituation {
     /// 受けたときに場にいて、効果を受けなかったポケモンの番号。
     #[serde(default)]
     pub except: Vec<u8>,
-    /// 効果を使ったポケモンが、バトル場をはなれたら消えるか。`source` は、今のバトルポケモンのワザか特性。
+    /// 効果を使ったポケモンが、バトル場をはなれたら消えるか。使ったポケモンは、`source` の持ち主の今の
+    /// バトルポケモン。退化などで、`source` のカードがそのポケモンに重なっていないこともある。
     #[serde(default)]
     pub while_user_active: bool,
 }

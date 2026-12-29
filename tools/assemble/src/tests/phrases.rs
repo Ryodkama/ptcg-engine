@@ -472,6 +472,7 @@ pub(super) fn up_to(n: u16) -> Selection {
 
 pub(super) fn flip(flips: Flips, store: u8) -> Effect {
     Effect::FlipCoins {
+        player: YOU,
         flips,
         store: Var(store),
     }

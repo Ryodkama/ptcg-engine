@@ -42,6 +42,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -63,6 +64,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -91,6 +93,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -112,6 +115,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -133,6 +137,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -154,6 +159,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -180,6 +186,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(effects(Effect::seq([
                 Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(0),
                     },
@@ -622,6 +629,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 次の相手の番、このポケモンは特性を持つポケモン（「{card_name}」をのぞく）からワザのダメージを受けない。
+    Entry {
+        key: "次の相手の番、\
+              このポケモンは特性を持つポケモン（「{card_name}」をのぞく）か\
+              らワザのダメージを受けない。",
+        build: |p| {
+            Ok(effects(continuous(
+                Target::This,
+                ContinuousEffect::NoAttackDamageFrom(AttackerKind::WithAbilityExcept(p.card(0)?)),
+                Duration::OpponentsNextTurn,
+            )))
+        },
+    },
     // 句 次の相手の番、このポケモンは相手のポケモンが使うワザの効果を受けない。
     Entry {
         key: "次の相手の番、このポケモンは相手のポケモンが使うワザの効果を受けない。",
@@ -930,7 +950,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
-    // 句 次の相手の番、このワザを受けたポケモンは、にげるためのエネルギーが、{n}個ぶん多くなる。（値 1）
+    // 全体 次の相手の番、このワザを受けたポケモンは、にげるためのエネルギーが、{n}個ぶん多くなる。（値 1）
     Entry {
         key: "次の相手の番、このワザを受けたポケモンは、にげるためのエネルギーが、\
               1個ぶん多くなる。",
@@ -1009,6 +1029,18 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 次の相手の番、このワザを受けたポケモンは、手札から出すポケモンに進化できない。
+    Entry {
+        key: "次の相手の番、このワザを受けたポケモンは、\
+              手札から出すポケモンに進化できない。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::Active(PlayerSpec::Opponent),
+                ContinuousEffect::CannotEvolveByHand,
+                Duration::OpponentsNextTurn,
+            )))
+        },
+    },
     // 句 次の相手の番、このワザを受けた{kind}は、ワザが使えない。（値 進化ポケモン）
     Entry {
         key: "次の相手の番、このワザを受けた進化ポケモンは、ワザが使えない。",
@@ -1052,6 +1084,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         .with_energy(EnergyFilter::AtMost(2)),
                 ),
                 effect: ContinuousEffect::Cannot(PokemonAction::Attack),
+                duration: Duration::OpponentsNextTurn,
+                per: None,
+            }))
+        },
+    },
+    // 全体 次の相手の番、相手が投げるコインは、すべてウラとしてあつかう。
+    Entry {
+        key: "次の相手の番、相手が投げるコインは、すべてウラとしてあつかう。",
+        build: |_| {
+            Ok(effects(Effect::ApplyContinuousToPlayer {
+                player: PlayerSpec::Opponent,
+                recipients: Recipients::Players(Whose::Own),
+                effect: ContinuousEffect::CoinsAreTails,
                 duration: Duration::OpponentsNextTurn,
                 per: None,
             }))

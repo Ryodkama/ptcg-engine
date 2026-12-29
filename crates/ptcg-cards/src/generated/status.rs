@@ -428,6 +428,18 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 このポケモンを{condition}にする。この{condition}で投げるコインは2回になり、すべてオモテが出ないと回復しない。（値 ねむり、ねむり）
+    Entry {
+        key: "このポケモンをねむりにする。\
+              このねむりで投げるコインは2回になり、すべてオモテが出ないと回復しない。",
+        build: |_| {
+            Ok(effects(Effect::ApplyCondition {
+                target: Target::This,
+                condition: SpecialCondition::Asleep,
+                counters: Some(2),
+            }))
+        },
+    },
     // 句 {who}を{condition}にする。（値 ねむり、このポケモン）
     // 句 {who}のHPを「{n}」回復する。（値 30、このポケモン）
     Entry {
@@ -625,6 +637,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -644,6 +657,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -664,6 +678,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -705,6 +720,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -745,6 +761,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -764,6 +781,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -789,6 +807,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -817,6 +836,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(effects(Effect::seq([
                 Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(0),
                     },
@@ -850,6 +870,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -871,6 +892,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -891,6 +913,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -913,6 +936,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(effects(Effect::seq([
                 Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(0),
                     },
@@ -940,6 +964,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -959,6 +984,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -979,6 +1005,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(2)),
                     store: Var(1),
                 },
@@ -1138,7 +1165,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
-    // 句 ダメカンがのっている相手のベンチポケモン全員に、それぞれダメカンを{n}個のせる。（値 3）
+    // 全体 ダメカンがのっている相手のベンチポケモン全員に、それぞれダメカンを{n}個のせる。（値 3）
     Entry {
         key: "ダメカンがのっている相手のベンチポケモン全員に、\
               それぞれダメカンを3個のせる。",
@@ -1963,6 +1990,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 ),
                 Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(0),
                     },
@@ -2043,6 +2071,18 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Target::Active(PlayerSpec::Opponent),
                 SpecialCondition::Asleep,
             )))
+        },
+    },
+    // 全体 相手のバトルポケモンを{condition}にする。この{condition}で投げるコインは2回になり、すべてオモテが出ないと回復しない。（値 ねむり、ねむり）
+    Entry {
+        key: "相手のバトルポケモンをねむりにする。\
+              このねむりで投げるコインは2回になり、すべてオモテが出ないと回復しない。",
+        build: |_| {
+            Ok(effects(Effect::ApplyCondition {
+                target: Target::Active(PlayerSpec::Opponent),
+                condition: SpecialCondition::Asleep,
+                counters: Some(2),
+            }))
         },
     },
     // 句 相手のバトルポケモンを{condition}と{condition}にする。（値 やけど、こんらん）
@@ -2611,6 +2651,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     target: Target::Chosen(Var(0)),
                 },
             ])))
+        },
+    },
+    // 全体 相手は相手自身のベンチポケモンを1匹選び、バトルポケモンと入れ替える。その後、新しく出てきたポケモンを{condition}にする。（値 ねむり）
+    Entry {
+        key: "相手は相手自身のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
+              その後、新しく出てきたポケモンをねむりにする。",
+        build: |_| {
+            Ok(effects(Effect::switch_opponent_active(Var(0)).and_then(
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Asleep,
+                ),
+            )))
         },
     },
     // 句 自分の{kind}全員のHPを、それぞれ「{n}」回復する。（値 100、たねポケモン）
@@ -3298,7 +3351,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             }))
         },
     },
-    // 句 自分の場の「{card_name}」の数ぶんのダメカンを、相手のポケモン全員に、それぞれのせる。
+    // 全体 自分の場の「{card_name}」の数ぶんのダメカンを、相手のポケモン全員に、それぞれのせる。
     Entry {
         key: "自分の場の「{card_name}」の数ぶんのダメカンを、\
               相手のポケモン全員に、それぞれのせる。",

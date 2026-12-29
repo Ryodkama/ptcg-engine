@@ -183,6 +183,7 @@ fn cards() -> Arc<dyn CardCatalog> {
     );
     let flip = Effect::seq([
         Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(1)),
             store: V0,
         },

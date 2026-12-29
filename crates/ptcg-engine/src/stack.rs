@@ -10,6 +10,7 @@ use std::mem;
 use serde::{Deserialize, Serialize};
 
 use crate::attack::AttackFrame;
+use crate::card::CardInstance;
 use crate::checkup::CheckupFrame;
 use crate::config::{ChanceMode, GameConfig};
 use crate::decision::{
@@ -18,7 +19,7 @@ use crate::decision::{
 };
 use crate::effect::EffectFrame;
 use crate::event::Event;
-use crate::ids::PlayerId;
+use crate::ids::{CardIdx, PlayerId};
 use crate::knockout::KnockOutFrame;
 use crate::play::PlayFrame;
 use crate::rng::CoinFace;
@@ -420,7 +421,30 @@ impl GameState {
         Ok(())
     }
 
-    /// コインを 1 回投げる。コインはすべてここで投げる。`None` は、結果が外から与えられるのを待つこと。
+    /// `player` がコインを 1 回投げる。対戦のはじめのほかのコインは、すべてここで投げる。投げるコインがすべて
+    /// ウラになる効果を受けていれば、投げずにウラとする。`None` の意味は [`GameState::flip_coin`] と同じ。
+    pub(crate) fn flip_coin_by(&mut self, player: PlayerId) -> Option<CoinFace> {
+        if self.may_make_coins_tails() && self.derived().coins_are_tails(player) {
+            return Some(CoinFace::Tails);
+        }
+        self.flip_coin()
+    }
+
+    /// コインをウラにする効果が、対戦にあるか。無ければ、派生値を求めなおさずに投げる。
+    fn may_make_coins_tails(&self) -> bool {
+        self.catalog().traits_in_game().makes_coins_tails
+            || self.player_effects().make_coins_tails()
+    }
+
+    /// `card` の持ち主が、コインを 1 回投げる（[`GameState::flip_coin_by`]）。
+    pub(crate) fn flip_coin_of(&mut self, card: CardIdx) -> Option<CoinFace> {
+        match self.card(card).map(CardInstance::owner) {
+            Some(owner) => self.flip_coin_by(owner),
+            None => self.flip_coin(),
+        }
+    }
+
+    /// 効果を見ずに、コインを 1 回投げる。`None` は、結果が外から与えられるのを待つこと。
     /// 呼んだフレームは、投げる所から続けられる形で自分をスタックにもどし、[`Progress::Flipping`] を返す。
     pub(crate) fn flip_coin(&mut self) -> Option<CoinFace> {
         if let Some(face) = self.stack().coin {
@@ -519,6 +543,17 @@ impl GameState {
             Progress::Running | Progress::Finished(_) | Progress::Flipping => None,
         };
         waiting.into_iter().chain(frames)
+    }
+
+    /// 次に処理するフレームを、書き換えられる形で借りる。
+    pub(crate) fn innermost_frame_mut(&mut self) -> Option<&mut Frame> {
+        let Stack {
+            frames, progress, ..
+        } = self.stack_mut();
+        match progress {
+            Progress::Waiting(frame) => Some(frame),
+            Progress::Running | Progress::Finished(_) | Progress::Flipping => frames.last_mut(),
+        }
     }
 
     /// 判断待ちのフレームが、今の盤面で判断を出せるか。判断待ちでなければ `true`。
