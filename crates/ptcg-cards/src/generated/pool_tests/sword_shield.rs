@@ -2496,3 +2496,125 @@ fn a_benched_pokemon_is_hit_as_well() {
     assert_eq!(counters(&game, OPPONENT), 5);
     assert_eq!(on_bench(&game, OPPONENT), [0, 2]);
 }
+
+/// 公式 Q&A のバルジーナ「ほねふうじ」：ベンチにもどれば、進化できる。
+#[effect_test("次の相手の番、このワザを受けたポケモンは、手札からポケモンを出して進化できない。")]
+fn a_sealed_pokemon_evolves_after_going_back_to_the_bench() {
+    const TEXT: &str =
+        "次の相手の番、このワザを受けたポケモンは、手札からポケモンを出して進化できない。";
+    let sealed = pokemon(PLAIN).energies([FIRE]);
+    let opponent = Side::new().active(sealed).bench(LEAF).hand([STAGE1]);
+    let opponent = opponent.deck([FIRE; 3]);
+    let mut game = with([]).attack(Some((20, None)), TEXT, me(), opponent, &[]);
+    game.decision();
+    let card = game.in_hand(OPPONENT, STAGE1);
+    let target = game.active(OPPONENT).card();
+    assert!(!game.offers(Choice::Evolve { card, target }));
+    retreat(&mut game, LEAF);
+    assert!(game.offers(Choice::Evolve { card, target }));
+}
+
+/// 公式 Q&A のアギルダー「ニンジャトルネード」：バトル場に出てから進化したときと、前の相手の番に出たときは、
+/// 使えない。
+#[effect_test(
+    "この番、このポケモンがベンチからバトル場に出ていたなら、このワザは草エネルギー1個で使える。"
+)]
+fn a_pokemon_from_the_bench_attacks_for_less() {
+    const TEXT: &str = "この番、このポケモンがベンチからバトル場に出ていたなら、このワザは草エネルギー1個で使える。";
+    let user = || {
+        let mut user = with_text(Some((120, None)), TEXT);
+        user.attacks[0].cost = [
+            EnergyType::Grass,
+            EnergyType::Colorless,
+            EnergyType::Colorless,
+        ]
+        .to_vec();
+        user
+    };
+    for (energy, usable) in [(GRASS, 1), (FIRE, 0)] {
+        let you = Side::new().active(pokemon(LEAF).energies([FIRE]));
+        let you = you.bench(pokemon(HOLDER).energies([energy]));
+        let mut game = with([]).game(user(), no_card(), you, plain());
+        retreat(&mut game, HOLDER);
+        assert_eq!(game.offered_attacks().len(), usable);
+    }
+
+    let mut evolution = user();
+    evolution.stage = Stage::Stage1;
+    evolution.evolves_from = Some("ふつうのポケモン".to_owned());
+    let you = Side::new().active(pokemon(LEAF).energies([FIRE]));
+    let you = you.bench(pokemon(PLAIN).energies([GRASS])).hand([HOLDER]);
+    let mut game = with([]).game(evolution, no_card(), you, plain());
+    retreat(&mut game, PLAIN);
+    evolve(&mut game, HOLDER);
+    assert_eq!(game.id_of(game.active(YOU).card()), HOLDER);
+    assert!(game.offered_attacks().is_empty());
+
+    let mut strong = named(FIRST, "つよいポケモン", 300);
+    strong.attacks[0] = attack(Some((300, None)), "");
+    let opponent = plain().bench(pokemon(HOLDER).energies([GRASS]));
+    let more = with([CardData::Pokemon(strong)]);
+    let you = Side::new().active(FIRST);
+    let mut game = more.game(user(), no_card(), you, opponent.deck([FIRE; 3]));
+    hit(&mut game);
+    finish_knock_outs(&mut game);
+    assert_eq!(game.decision().player(), OPPONENT);
+    assert_eq!(game.id_of(game.active(OPPONENT).card()), HOLDER);
+    assert!(game.offered_attacks().is_empty());
+}
+
+#[effect_test(
+    "自分の山札から「ケムッソ」「カラサリス」「アゲハント」「マユルド」「ドクケイル」を好きなだけ選び、相手に見せて、手札に加える。そして山札を切る。"
+)]
+fn any_number_of_five_named_pokemon_are_searched() {
+    const TEXT: &str = "自分の山札から「ケムッソ」「カラサリス」「アゲハント」「マユルド」「ドクケイル」を好きなだけ選び、相手に見せて、手札に加える。そして山札を切る。";
+    let family = [
+        named_card(FIRST, "ケムッソ"),
+        named_card(SECOND, "カラサリス"),
+        named_card(THIRD, "アゲハント"),
+        named_card(FOURTH, "マユルド"),
+        named_card(FIFTH, "ドクケイル"),
+    ];
+    let all = [FIRST, FIRST, SECOND, THIRD, FOURTH, FIFTH];
+    for picks in [&all[..], &[FIFTH], &[]] {
+        let you = deck(&all).deck([LEAF]);
+        let mut game = with(family.clone()).game(with_text(NONE, TEXT), no_card(), you, plain());
+        game.use_attack(0);
+        assert_eq!(sorted(offered(&mut game)), all[1..]);
+        answer(&mut game, picks);
+        assert_eq!(hand(&game, YOU), sorted(picks.to_vec()));
+        assert_eq!(deck_size(&game, YOU), 7 - picks.len());
+    }
+}
+
+/// 公式 Q&A のオーダイル「あばれんぼう」：山札が無くても、必ずコインを投げる。
+#[effect_test(
+    "自分の番に、このカードを手札から出して進化させたとき、必ず1回使う。コインを1回投げオモテなら、相手の山札を上から5枚トラッシュする。ウラなら、自分の山札を上から5枚トラッシュする。"
+)]
+fn evolving_mills_either_deck() {
+    const TEXT: &str = "自分の番に、このカードを手札から出して進化させたとき、必ず1回使う。コインを1回投げオモテなら、相手の山札を上から5枚トラッシュする。ウラなら、自分の山札を上から5枚トラッシュする。";
+    for (coin, decks, discards) in [
+        (Heads, [7, 7], [0, 5]),
+        (Tails, [7, 7], [5, 0]),
+        (Heads, [7, 0], [0, 0]),
+        (Tails, [0, 7], [0, 0]),
+        (Tails, [3, 7], [3, 0]),
+    ] {
+        let mut holder = with_ability(TEXT);
+        holder.stage = Stage::Stage1;
+        holder.evolves_from = Some("ふつうのポケモン".to_owned());
+        let [you, opponent] = decks.map(|count| Side::new().active(PLAIN).deck(vec![FIRE; count]));
+        let scenario = place(vec![], holder, no_card(), Side::new(), Side::new());
+        let scenario = scenario.you(you.hand([HOLDER])).opponent(opponent);
+        let mut game = scenario.coins([coin]).build();
+        evolve(&mut game, HOLDER);
+        assert_eq!(ability_offered(&mut game), None);
+        let milled = [YOU, OPPONENT].map(|player| discard(&game, player).len());
+        assert_eq!(milled, discards);
+        let events = game.state_mut().take_events();
+        let coins = events
+            .events()
+            .filter(|event| matches!(event, ptcg_engine::Event::EffectCoinFlipped { .. }));
+        assert_eq!(coins.count(), 1);
+    }
+}

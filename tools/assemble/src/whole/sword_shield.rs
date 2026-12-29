@@ -1,9 +1,9 @@
 //! ソード＆シールド期の残りのカードの、効果文の全体の型（[`super`]、#289）。
 
 use ptcg_cards::parts::{
-    AttackText, TrainerText, activated_when, also_damage, also_damage_by, before_damage,
-    bonus_damage, damage_weakness, declared, declared_and_triggered, effects, ignoring_effects,
-    passives, stadium_use, times_damage, triggered, unprinted, usable_when,
+    AttackText, TrainerText, activated_when, also_damage, also_damage_by, alternate_cost,
+    before_damage, bonus_damage, damage_weakness, declared, declared_and_triggered, effects,
+    ignoring_effects, passives, stadium_use, times_damage, triggered, unprinted, usable_when,
 };
 use ptcg_cards::skill_name_id;
 use ptcg_engine::{
@@ -1466,6 +1466,16 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             ])))
         },
     },
+    // ベンチから出たあとに進化したポケモンと、前の相手の番に出たポケモンは、数えない（公式 Q&A のアギルダー）。
+    Whole {
+        key: "この番、このポケモンがベンチからバトル場に出ていたなら、\
+              このワザは{type}エネルギー{n}個で使える。",
+        build: |p, _| {
+            let energy = p.params.energy_type(0)?;
+            let cost = std::iter::repeat_n(energy, p.n(0)?.into());
+            Ok(alternate_cost(Cond::MovedFromBench(Target::This), cost))
+        },
+    },
 ];
 
 /// 特性の効果文の全体の型。
@@ -1915,6 +1925,28 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             ]);
             let usage = UseEffect::new(give).when(Cond::has_pokemon(field, swims));
             Ok(activated_when(AbilityLimit::Unlimited, usage))
+        },
+    },
+    // 山札が無くても、必ずコインを投げる（公式 Q&A のオーダイル）。
+    Whole {
+        key: "自分の番に、このカードを手札から出して進化させたとき、必ず1回使う。\
+              コインを1回投げオモテなら、相手の山札を上から{n}枚トラッシュする。\
+              ウラなら、自分の山札を上から{n}枚トラッシュする。",
+        build: |p, v| {
+            let coin = v.fresh()?;
+            let theirs = mill(OPPONENT, Expr::Const(p.n(0)?), v.fresh()?);
+            let mine = mill(YOU, Expr::Const(p.n(1)?), v.fresh()?);
+            Ok(triggered(Trigger {
+                when: TriggerWhen::EvolvedFromHand(TriggerPokemon::This),
+                effect: Effect::seq([
+                    flip(times(1), coin),
+                    Effect::If {
+                        cond: Cond::heads(coin),
+                        then: Box::new(theirs),
+                        otherwise: Some(Box::new(mine)),
+                    },
+                ]),
+            }))
         },
     },
 ];

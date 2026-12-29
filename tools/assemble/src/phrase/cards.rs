@@ -60,6 +60,16 @@ fn named(p: &Bound, count: usize) -> Result<CardFilter, BuildError> {
     })
 }
 
+/// 自分の山札から、初めの `count` 個の「」の名前のカードを好きなだけ選び、相手に見せて、手札に加える。
+fn take_any_named(p: &Bound, count: usize, v: &mut Vars) -> Result<Piece, BuildError> {
+    effect(Effect::search_deck_revealed(
+        named(p, count)?,
+        Selection::AnyNumber,
+        Destination::Hand,
+        v.fresh()?,
+    ))
+}
+
 /// 相手の手札を見て、`filter` のポケモンを選び、相手のベンチに出す。相手のベンチに空きが無ければ見ない
 /// （公式 Q&A のエリカの招待、バルジーナ「えものをねらう」）。`chosen` は選んだカードを入れる変数。
 pub(crate) fn invite(filter: CardFilter, selection: Selection, chosen: Var) -> Effect {
@@ -652,14 +662,12 @@ pub(crate) const NAMED: &[Phrase] = &[
     },
     Phrase {
         key: "自分の山札から「{card_name}」を好きなだけ選び、相手に見せて、手札に加える。",
-        build: |p, v| {
-            effect(Effect::search_deck_revealed(
-                named(p, 1)?,
-                Selection::AnyNumber,
-                Destination::Hand,
-                v.fresh()?,
-            ))
-        },
+        build: |p, v| take_any_named(p, 1, v),
+        follow: Follow::Shuffle,
+    },
+    Phrase {
+        key: "自分の山札から「{card_name}」「{card_name}」「{card_name}」「{card_name}」「{card_name}」を好きなだけ選び、相手に見せて、手札に加える。",
+        build: |p, v| take_any_named(p, 5, v),
         follow: Follow::Shuffle,
     },
 ];

@@ -4,6 +4,7 @@ mod attaching;
 mod entering;
 mod from_hand;
 mod moves;
+mod returning;
 
 use std::num::NonZeroU32;
 use std::sync::Arc;

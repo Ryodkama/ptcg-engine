@@ -1017,6 +1017,18 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 次の相手の番、このワザを受けたポケモンは、手札から出すポケモンに進化できない。
+    Entry {
+        key: "次の相手の番、このワザを受けたポケモンは、\
+              手札からポケモンを出して進化できない。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::Active(PlayerSpec::Opponent),
+                ContinuousEffect::CannotEvolveByHand,
+                Duration::OpponentsNextTurn,
+            )))
+        },
+    },
     // 句 次の相手の番、このワザを受けたポケモンは、手札から出すエネルギーをつけられない。
     Entry {
         key: "次の相手の番、このワザを受けたポケモンは、\
