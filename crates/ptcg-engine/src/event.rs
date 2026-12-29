@@ -192,9 +192,7 @@ pub enum Event {
         /// 特性なら、その並び順。トレーナーズの効果なら `None`。
         ability: Option<AbilityIndex>,
     },
-    /// 特性をなくす特性どうしで、互いの特性をなくしあうようになった。ガイドに規定が無く、両方とも
-    /// なくなるとした扱い（docs/design-effects.md 8.3）が働いたことを示す。きぜつの確認のたびに
-    /// 盤面を見て、前に見たときに無かった組だけを出す。
+    /// 特性をなくす特性どうしで、互いの特性をなくしあうようになった。前の版の保存を読むために残す。今は出さない。
     AbilitiesNegatedEachOther {
         /// なくしあう 2 匹。
         pokemon: [PokemonRef; 2],
@@ -484,14 +482,11 @@ struct Entry {
 /// 状態の中の、まだ取り出していない出来事。
 ///
 /// 状態の外へ出すための出力で、状態の一部ではない。状態を複製しても複製せず（空になる）、
-/// 比べるときは見ず（いつも等しい）、保存しない。出すかどうかの設定と、前に見た組だけを複製する。
+/// 比べるときは見ず（いつも等しい）、保存しない。出すかどうかの設定だけを複製する。
 #[derive(Debug, Default)]
 pub(crate) struct EventQueue {
     recording: EventRecording,
     entries: Vec<Entry>,
-    /// 前に見たときに、互いの特性をなくしあっていた組。複製では引き継ぎ、`apply_many` の中の
-    /// 複製でも同じ組を出し直さない。保存はしないので、復元した状態では続いている組をもう 1 度出す。
-    mutual_negation: Vec<(CardIdx, CardIdx)>,
 }
 
 impl Clone for EventQueue {
@@ -499,7 +494,6 @@ impl Clone for EventQueue {
         Self {
             recording: self.recording,
             entries: Vec::new(),
-            mutual_negation: self.mutual_negation.clone(),
         }
     }
 }
@@ -609,43 +603,11 @@ impl GameState {
         }
     }
 
-    /// 特性どうしで互いの特性をなくしあう組のうち、前に見たときに無かったものを出来事に出す
-    /// （docs/design-effects.md 8.3）。派生値は状態を変えずに求めるので、出すのはここで行う。
-    /// 出来事を出さない設定では、派生値を求めない。
-    pub(crate) fn report_mutual_negation(&mut self) {
-        if self.events_mut().recording == EventRecording::Off {
-            self.events_mut().mutual_negation.clear();
-            return;
-        }
-        let now = self.derived().mutual_negation().to_vec();
-        for &(a, b) in &now {
-            if self.events_mut().mutual_negation.contains(&(a, b)) {
-                continue;
-            }
-            if let (Some(a), Some(b)) = (self.pokemon_ref(a), self.pokemon_ref(b)) {
-                self.emit(Event::AbilitiesNegatedEachOther { pokemon: [a, b] });
-            }
-        }
-        self.events_mut().mutual_negation = now;
-    }
-
     /// まだ取り出していない出来事を、起きた順に取り出す。キューは空になる。
     pub fn take_events(&mut self) -> EventLog {
         EventLog {
             entries: mem::take(&mut self.events_mut().entries),
         }
-    }
-
-    /// 続いているので、もう [`Event::AbilitiesNegatedEachOther`] を出さない組。状態の保存には入らない。
-    /// 復元したあとの出来事も同じにするときは、合わせて保存し、[`GameState::set_reported_negations`] で戻す。
-    #[must_use]
-    pub fn reported_negations(&self) -> &[(CardIdx, CardIdx)] {
-        &self.events().mutual_negation
-    }
-
-    /// [`GameState::reported_negations`] を戻す。
-    pub fn set_reported_negations(&mut self, pairs: Vec<(CardIdx, CardIdx)>) {
-        self.events_mut().mutual_negation = pairs;
     }
 
     /// 出来事をキューに出すかを変える。`Off` にしても、出してある出来事は残る。

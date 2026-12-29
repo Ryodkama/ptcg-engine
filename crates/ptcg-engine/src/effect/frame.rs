@@ -854,7 +854,12 @@ impl EffectFrame {
         if let Some(Task::Ask(ask)) = self.tasks.pop_if(|task| matches!(task, Task::Ask(_))) {
             self.finish(ask);
         }
-        while let Some(task) = self.tasks.pop() {
+        loop {
+            // 前の段までに働き始めた特性は、この段で働き始めるものより先とする（公式 Q&A のグズマとソーナンス）。
+            state.update_ability_order();
+            let Some(task) = self.tasks.pop() else {
+                return Ok(Advance::Done);
+            };
             if self
                 .opponents_option
                 .is_some_and(|rest| self.tasks.len() < usize::from(rest))
@@ -954,7 +959,6 @@ impl EffectFrame {
                 }
             }
         }
-        Ok(Advance::Done)
     }
 
     /// 出した判断に、検証済みの `choice` で答える。続きを行うため、自分をスタックにもどす。

@@ -194,7 +194,7 @@ fn a_granted_ability_can_be_negated_and_comes_back() {
     assert_eq!(weak_to(&game), PRINTED);
 }
 
-/// 持った特性の条件は、そのときどきのダメカンを読む。同じ特性をなくす効果どうしは、互いになくしあう。
+/// 持った特性の条件は、そのときどきのダメカンを読む。互いになくしあうなら、先に働いていたほうが残る。
 #[test]
 fn a_granted_ability_reads_the_field() {
     let mut game = game(NEGATER);
@@ -207,8 +207,9 @@ fn a_granted_ability_reads_the_field() {
     game.place_damage_counters(negater, 1);
     assert!(!has_ability(&game, negater));
     assert!(has_ability(&game, holder));
+    game.state_mut().update_ability_order();
     game.state_mut().switch_active(OPPONENT, negater).unwrap();
-    assert!(!has_ability(&game, negater) && !has_ability(&game, holder));
+    assert!(!has_ability(&game, negater) && has_ability(&game, holder));
 }
 
 /// 両者に見え、保存と、見えないカードの作り直しのあとも残る。

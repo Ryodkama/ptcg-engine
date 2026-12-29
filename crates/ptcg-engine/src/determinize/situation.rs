@@ -47,6 +47,10 @@ pub struct Situation {
     pub own: OwnSide,
     /// 相手のもの。
     pub opponent: OpponentSide,
+    /// 場で働いている、特性をなくす特性とスタジアム、スタジアムの効果を受けなくする特性、タイプを足す特性。働き始めた順。
+    /// `pokemon` の無いものは、場のスタジアム。空なら、同時に働き始めたとする。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ability_order: Vec<SeenCard>,
     /// これまでに始めたタイブレークの数。
     #[serde(default)]
     pub tiebreaks: u16,

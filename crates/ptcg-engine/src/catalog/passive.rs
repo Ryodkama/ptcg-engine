@@ -110,6 +110,16 @@ pub(crate) struct Reads {
     pub(crate) discarded_part: Option<(Whose, NamePartId)>,
 }
 
+impl ContinuousEffect {
+    /// 場のポケモンの特性をなくす効果か。
+    pub(crate) fn negates_abilities(self) -> bool {
+        matches!(
+            self,
+            ContinuousEffect::NegateAbilities | ContinuousEffect::NegateSelfKnockOutAbilities
+        )
+    }
+}
+
 impl Passive {
     /// 場のカードのほかに、ダメカン、特殊状態、サイドの残り枚数、手札やトラッシュの枚数を読むか。
     #[must_use]
