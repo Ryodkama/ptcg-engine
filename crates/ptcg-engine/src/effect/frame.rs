@@ -831,6 +831,7 @@ impl EffectFrame {
             pokemon: self.pokemon,
             vars: &self.vars,
             playing: None,
+            out_of_reach: self.using.as_ref().map_or(&[], |using| &using.lost),
             source: Some(self.origin),
             knocked_out: &self.knocked_out_by_damage,
             damage_dealt: self.damage_dealt,
@@ -3476,7 +3477,7 @@ impl EffectFrame {
             let watchers = self.watchers_of(var).with(chooser_id);
             self.watchers.insert(var, watchers);
         }
-        let available = self.scope(state).source_cards(from, &filter).len();
+        let available = self.scope(state).selectable_cards(from, &filter, &[]).len();
         let strictness = if !filter.is_any() && self.hidden_from_others(state, from, chooser_id) {
             Strictness::MayChooseFewer
         } else {
@@ -3598,7 +3599,7 @@ impl EffectFrame {
         };
         let scope = self.scope(state);
         let mut later = std::iter::once(second).chain(next);
-        let later = later.any(|filter| !scope.source_cards(from, filter).is_empty());
+        let later = later.any(|filter| !scope.selectable_cards(from, filter, &[]).is_empty());
         // 前の選択で選んでいれば、その変数のまま次へ渡す。
         self.chosen_together = Some(before.unwrap_or(store));
         before.is_none() && !later
@@ -4009,7 +4010,7 @@ fn remaining_cards(
     units: Option<Units>,
     one_of_each: &[EnergyType],
 ) -> (Vec<CardIdx>, Picks) {
-    let mut remaining = scope.source_cards_after(from, filter, picked);
+    let mut remaining = scope.selectable_cards(from, filter, picked);
     remaining.retain(|card| !picked.contains(card));
     if let Some(units) = units {
         return units.narrow(scope.state, picks, picked, &remaining);

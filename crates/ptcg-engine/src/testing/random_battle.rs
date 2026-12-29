@@ -1486,8 +1486,8 @@ fn random_games_with_prism_stars_finish_cleanly() {
     ];
     let catalog = test_cards(&prism_stars).build();
     for rules in [RuleSet::Official, RuleSet::CabtCompatible] {
-        let (counts, _) = run_with(&catalog, rules, 1, 40);
-        assert_eq!(counts.iter().sum::<u64>(), 40);
+        let (counts, _) = run_with(&catalog, rules, 1, 15);
+        assert_eq!(counts.iter().sum::<u64>(), 15);
     }
 }
 

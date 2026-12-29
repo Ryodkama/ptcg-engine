@@ -374,3 +374,44 @@ fn a_card_lost_before_the_damage_cannot_be_attached_after_it() {
         assert_lost(&game, YOU, &lost, &[]);
     }
 }
+
+/// もう動かせないカードは、「トラッシュしたカードから選ぶ」ときの選択肢にも出さない。残りから選べる数にする。
+#[test]
+fn a_card_lost_before_the_damage_is_not_offered_after_it() {
+    let choose = Effect::seq([
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: CardSource::Chosen(V0),
+            filter: CardFilter::Any,
+            selection: Selection::Exactly(Expr::Const(2)),
+            store: V1,
+        },
+        Effect::AttachEnergy {
+            cards: V1,
+            to: Target::This,
+        },
+    ]);
+    let user = TestPokemon::basic(EnergyType::Colorless, 100)
+        .attack(&[], 10)
+        .before_damage(mill(2))
+        .effect(choose);
+    let cards = catalog()
+        .add_pokemon(USER, user)
+        .add_special_energy(STAR_ENERGY, Provides::AllTypes, 1)
+        .tagged(STAR_ENERGY, [CardTag::PrismStar])
+        .build();
+    let side = |active| Side::new().active(active).prizes([OTHER; 3]);
+    let mut game = Scenario::new(cards)
+        .turn(3)
+        .you(side(USER).deck([STAR_ENERGY, FIRE_ENERGY]))
+        .opponent(side(MON).deck([OTHER; 3]))
+        .build();
+    game.use_attack(0);
+    let offered = effect_decision(&mut game);
+    let fire = card_in(&game, YOU, Zone::Discard, FIRE_ENERGY);
+    assert_eq!(offered.choices(), [Choice::Card(fire)]);
+    game.choose(fire);
+    game.decision();
+    assert_eq!(game.active(YOU).energies(), [fire]);
+    assert_lost(&game, YOU, &[STAR_ENERGY], &[]);
+}

@@ -45,6 +45,7 @@ pub(crate) fn may_change(
         source: playing.map(Origin::Trainer),
         knocked_out: &[],
         damage_dealt: 0,
+        out_of_reach: &[],
         attacks: UsedAttacks::default(),
         event: EventFacts::default(),
     };
@@ -73,6 +74,7 @@ pub(crate) fn declared_may_be_used(
             source: None,
             knocked_out: &[],
             damage_dealt: 0,
+            out_of_reach: &[],
             attacks: UsedAttacks::default(),
             event: EventFacts::default(),
         };
@@ -117,6 +119,7 @@ pub(crate) fn cabt_attack_may_change(
         source: None,
         knocked_out: &[],
         damage_dealt: 0,
+        out_of_reach: &[],
         attacks: UsedAttacks {
             used: attacks,
             before_change: 0,
@@ -220,6 +223,7 @@ pub(crate) fn holds_when_playing(
         source: None,
         knocked_out: &[],
         damage_dealt: 0,
+        out_of_reach: &[],
         attacks: UsedAttacks::default(),
         event: EventFacts::default(),
     };
