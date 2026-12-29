@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::catalog::{
     CardCatalog, ContinuousEffect, EnergyType, FieldFilter, Passive, Position, Provides,
-    Recipients, SpecialEnergyDef, UseEffect, UseFrom, Whose,
+    Recipients, SpecialEnergyDef, TriggerPokemon, TriggerWhen, UseEffect, UseFrom, Whose,
 };
 use crate::decision::{Choice, DecisionKind, Outcome};
 use crate::effect::{
@@ -50,9 +50,20 @@ const WEAKENER: CardId = CardId(11);
 const KNOCK_ITEM: CardId = CardId(12);
 /// おたがいのベンチを 3 匹までにする。
 const NARROW: CardId = CardId(13);
+/// 手札からたねポケモンをベンチに出すたび、ダメカンを 2 個のせるスタジアム。
+const SWAMP: CardId = CardId(14);
+/// 手札からポケモンにエネルギーをつけるたび、ダメカンを 2 個のせるスタジアム。
+const GRAVEYARD: CardId = CardId(15);
+/// 相手が手札からエネルギーをつける前に、コインを投げさせる。
+const FLIPPER: CardId = CardId(16);
+/// いちばん上のサイドと、このカードを入れ替えて手札に加えるグッズ。
+const SWAP_ITEM: CardId = CardId(17);
+/// いちばん上のサイドを、山札のいちばん上のカードと入れ替えるグッズ。
+const SWAP_TOP_ITEM: CardId = CardId(18);
 
 const V0: Var = Var(0);
 const V1: Var = Var(1);
+const V2: Var = Var(2);
 
 fn take_one() -> Effect {
     Effect::TakePrizes {
@@ -107,7 +118,41 @@ fn cards() -> Arc<dyn CardCatalog> {
         Recipients::Players(Whose::Both),
         ContinuousEffect::BenchCapacity(3),
     );
+    let flip = Passive::new(
+        Recipients::Players(Whose::Opponent),
+        ContinuousEffect::EnergyFromHandNeedsHeads,
+    );
+    let hurt = Effect::PlaceDamageCounters {
+        target: Target::EventPokemon,
+        count: Expr::Const(2),
+    };
     let one = Selection::Exactly(Expr::Const(1));
+    let choose_prize = Effect::seq([
+        Effect::LookAtPrizes {
+            player: PlayerSpec::You,
+            store: V0,
+        },
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: CardSource::Chosen(V0),
+            filter: CardFilter::Any,
+            selection: one.clone(),
+            store: V1,
+        },
+    ]);
+    let swap = Effect::seq([
+        Effect::CollectCards {
+            from: CardSource::Playing,
+            filter: CardFilter::Any,
+            store: V2,
+        },
+        Effect::SwapPrize {
+            prize: V1,
+            card: V2,
+        },
+    ]);
+    let swap = choose_prize.clone().and_then(swap);
+    let swap_top = choose_prize.and_then(Effect::SwapPrizeWithDeckTop { prize: V1 });
     let find = Effect::search_deck(CardFilter::Pokemon, one, Destination::Bench, V0);
     let treasure = SpecialEnergyDef {
         attachable_as_prize: true,
@@ -132,6 +177,15 @@ fn cards() -> Arc<dyn CardCatalog> {
         .add_item(TAKE_ITEM, UseEffect::new(take_one()))
         .add_pokemon(WEAKENER, basic(100).ability([weaken]))
         .add_pokemon(NARROW, basic(100).ability([narrow]))
+        .add_pokemon(FLIPPER, basic(100).ability([flip]))
+        .add_stadium_trigger(SWAMP, TriggerWhen::BasicPlayedToBench, hurt.clone())
+        .add_stadium_trigger(
+            GRAVEYARD,
+            TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::Field(Whose::Both)),
+            hurt,
+        )
+        .add_item(SWAP_ITEM, UseEffect::new(swap))
+        .add_item(SWAP_TOP_ITEM, UseEffect::new(swap_top))
         .add_item(
             KNOCK_ITEM,
             UseEffect::new(Effect::KnockOut {
@@ -535,6 +589,89 @@ fn a_prize_taken_by_an_effect_can_be_used() {
     assert_eq!(next(&mut game), (YOU, DecisionKind::MainAction));
     assert_eq!(bench(&game), [LUCKY]);
     assert_eq!(game.ids(YOU, Zone::Prizes), [PLAIN]);
+}
+
+/// 自分の番に、グッズでサイドの `prize` をとり、聞かれた場面。
+fn asked_in_turn(prize: CardId, stadium: CardId, opponent: CardId, coins: &[CoinFace]) -> Game {
+    let you = Side::new()
+        .active(ATTACKER)
+        .hand([TAKE_ITEM])
+        .stadium(stadium);
+    let you = you.prizes([prize, PLAIN, PLAIN]);
+    let mut game = game(you, Side::new().active(opponent), coins);
+    game.play(TAKE_ITEM);
+    game.decision();
+    game.take_prize(0);
+    assert_eq!(next(&mut game), ASKED);
+    game
+}
+
+const MAIN: (PlayerId, DecisionKind) = (YOU, DecisionKind::MainAction);
+
+/// サイドから出したポケモンは、手札から出したことにならない。手札に加えてから出せば、手札から出したことになる。
+#[test]
+fn a_pokemon_entering_from_a_prize_does_not_come_from_the_hand() {
+    for (prize, used, counters) in [(LUCKY, true, 0), (BALL, true, 0), (LUCKY, false, 2)] {
+        let mut game = asked_in_turn(prize, SWAMP, PLAIN, &[Tails]);
+        let card = in_hand(&game, prize);
+        if !used {
+            game.done();
+            assert_eq!(next(&mut game), MAIN);
+            game.apply(Choice::PlayBasic { card });
+        } else if prize == LUCKY {
+            game.apply(bonus(card));
+        } else {
+            game.apply(Choice::Play { card });
+            let found = game.decision().choices()[0];
+            game.apply(found);
+        }
+        assert_eq!(next(&mut game), MAIN);
+        assert_eq!(
+            game.bench(YOU, 0).damage_counters().0,
+            counters,
+            "{prize:?}"
+        );
+    }
+}
+
+/// サイドからつけるエネルギーは、手札からつけることにならず、つける前のコインも投げない。
+#[test]
+fn an_energy_taken_as_a_prize_is_not_attached_from_the_hand() {
+    for used in [true, false] {
+        let mut game = asked_in_turn(TREASURE, GRAVEYARD, FLIPPER, &[Heads]);
+        let energy = in_hand(&game, TREASURE);
+        let to = game.active(YOU).card();
+        if !used {
+            game.done();
+            assert_eq!(next(&mut game), MAIN);
+        }
+        game.apply(Choice::Attach { energy, to });
+        assert_eq!(next(&mut game), MAIN);
+        let active = game.active(YOU);
+        assert_eq!(active.energies(), [energy]);
+        assert_eq!(active.damage_counters().0, if used { 0 } else { 2 });
+        assert_eq!(game.coins_left(), usize::from(used));
+    }
+}
+
+/// 入れ替えたサイドは、とったことにならないので使えない。
+#[test]
+fn a_swapped_prize_cannot_be_used() {
+    for (item, to) in [(SWAP_ITEM, Zone::Hand), (SWAP_TOP_ITEM, Zone::Deck)] {
+        for prize in [LUCKY, BALL, TREASURE] {
+            let you = Side::new().active(PLAIN).bench(PLAIN).hand([item]);
+            let mut game = game(you.prizes([prize]), Side::new().active(PLAIN), &[]);
+            let card = lucky_prize(&game);
+            game.play(item);
+            while next(&mut game) != MAIN {
+                assert_ne!(game.waiting(), ASKED);
+                let first = game.decision().choices()[0];
+                game.apply(first);
+            }
+            assert!(game.state().zones(YOU).contains(to, card), "{prize:?}");
+            assert_eq!(game.ids(YOU, Zone::Prizes).len(), 1);
+        }
+    }
 }
 
 /// 最後のサイドなら、使っても使わなくても勝つ。

@@ -480,7 +480,8 @@ fn a_stage_1_pokemon_in_the_discard_takes_the_place() {
     const TEXT: &str = "自分の番に1回使える。自分のトラッシュから1進化ポケモン（「ゾロアーク」をのぞく）を1枚選ぶ。その後、このポケモンと、ついているすべてのカードを、トラッシュし、このポケモンがいた場所に、選んだポケモンを出す。";
     const ONLY_BY_CHANGE: &str =
         "このカードは、「イルカマン」の特性「マイティチェンジ」の効果によってしか場に出せない。";
-    let changing = |discard: Vec<CardId>, stuck: bool| {
+    const ONLY_BY_SHELL: &str = "このカードは、テッカニンの特性「からぬけ」の効果によってしか場に出せない。（このカードは、対戦準備でも場に出せない。）";
+    let changing = |discard: Vec<CardId>, limit: Option<&str>| {
         let mut holder = with_ability(TEXT);
         holder.name = "ゾロアーク".to_owned();
         holder.stage = Stage::Stage1;
@@ -491,15 +492,13 @@ fn a_stage_1_pokemon_in_the_discard_takes_the_place() {
             Stage::Stage1,
             "ふつうのポケモン",
         );
-        if stuck {
-            next.abilities.push(ability(ONLY_BY_CHANGE));
-        }
+        next.abilities.extend(limit.map(ability));
         let cards = vec![CardData::Pokemon(next)];
         let you = Side::new().active(pokemon(HOLDER).energies([GRASS]).counters(3));
         let you = you.discard(discard).deck([FIRE; 3]);
         place(cards, holder, no_card(), you, plain()).build()
     };
-    let mut changed = changing(vec![HOLDER, LEAF, FIRST], false);
+    let mut changed = changing(vec![HOLDER, LEAF, FIRST], None);
     let ability = ability_offered(&mut changed).unwrap();
     changed.apply(ability);
     assert_eq!(offered(&mut changed), [FIRST]);
@@ -515,16 +514,18 @@ fn a_stage_1_pokemon_in_the_discard_takes_the_place() {
     assert_eq!(discard, expected);
 
     // 選べるポケモンが無ければ使えない。
-    let mut none = changing(vec![HOLDER, LEAF], false);
+    let mut none = changing(vec![HOLDER, LEAF], None);
     assert_eq!(ability_offered(&mut none), None);
 
     // 場に出せないポケモンを選んだら、このポケモンは場に残り、同じ番にはもう使えない（公式 Q&A のイルカマンex）。
-    let mut stuck = changing(vec![FIRST], true);
-    let ability = ability_offered(&mut stuck).unwrap();
-    stuck.apply(ability);
-    pick(&mut stuck, FIRST);
-    main_phase(&mut stuck);
-    assert_eq!(stuck.id_of(stuck.active(YOU).card()), HOLDER);
-    assert_eq!(attached(&stuck, YOU), [1]);
-    assert_eq!(ability_offered(&mut stuck), None);
+    for limit in [ONLY_BY_CHANGE, ONLY_BY_SHELL] {
+        let mut stuck = changing(vec![FIRST], Some(limit));
+        let ability = ability_offered(&mut stuck).unwrap();
+        stuck.apply(ability);
+        pick(&mut stuck, FIRST);
+        main_phase(&mut stuck);
+        assert_eq!(stuck.id_of(stuck.active(YOU).card()), HOLDER);
+        assert_eq!(attached(&stuck, YOU), [1]);
+        assert_eq!(ability_offered(&mut stuck), None);
+    }
 }
