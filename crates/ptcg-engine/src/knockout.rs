@@ -88,7 +88,7 @@ pub(crate) enum KnockOutFrame {
         /// これまでに選んだどうぐ。
         picked: Vec<CardIdx>,
     },
-    /// ベンチかどうぐを減らしたあとで、きぜつの確認を続ける。
+    /// ベンチかどうぐを減らしたあとか、とったサイドを使ったあとで、きぜつの確認を続ける。
     Resume {
         /// ワザのダメージで残り HP がなくなったポケモン。
         damaged: Vec<(PokemonId, AttackKnockOut)>,
@@ -1018,11 +1018,11 @@ impl KnockOutFrame {
         }
         if let KnockOutFrame::PrizeAbility { player, card, .. } = self {
             put_taken_prize(state, player, card)?;
-            return if choice == Choice::Done {
-                Ok(())
-            } else {
-                play::use_prize(state, player, choice)
-            };
+            if choice == Choice::Done {
+                return Ok(());
+            }
+            check_before_judging(state);
+            return play::use_prize(state, player, choice);
         }
         let KnockOutFrame::TakePrizes {
             player,
@@ -1046,6 +1046,7 @@ impl KnockOutFrame {
                 taken,
                 usable,
             }));
+            check_before_judging(state);
             return play::use_prize(state, player, choice);
         }
         let Choice::PrizeSlot(slot) = choice else {
@@ -1157,6 +1158,27 @@ fn ask_taken(state: &GameState, player: PlayerId, cards: &[CardIdx]) -> Option<P
     let picks = Picks::up_to(1);
     let choices = picks.choices(play::prize_choices(state, player, cards))?;
     PendingDecision::new(player, DecisionKind::TakenPrizes, choices, picks)
+}
+
+/// とったサイドを使うので、サイドをとり終えて勝敗を判定する前に、きぜつをもう一度確かめる。
+fn check_before_judging(state: &mut GameState) {
+    // 効果の途中でとったサイドなら、きぜつの確認は、その効果のあとに行う。
+    if state.has_frame(|frame| matches!(frame, Frame::Effect(_) | Frame::Attack(_))) {
+        return;
+    }
+    let next = state.frames_mut().find(|frame| {
+        matches!(
+            frame,
+            Frame::KnockOut(KnockOutFrame::Judge | KnockOutFrame::Resume { .. })
+        )
+    });
+    if let Some(judge) = next.filter(|frame| **frame == Frame::KnockOut(KnockOutFrame::Judge)) {
+        // 判定は、確認のあとに積み直す。
+        *judge = Frame::KnockOut(KnockOutFrame::Resume {
+            damaged: Vec::new(),
+            owed: Some(Owed::default()),
+        });
+    }
 }
 
 /// とったサイドを使う `choice` の、使うカード。

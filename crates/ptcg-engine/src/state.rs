@@ -2546,6 +2546,8 @@ impl GameState {
                         KnockOutFrame::TrimBench { .. }
                             | KnockOutFrame::TrimTools { .. }
                             | KnockOutFrame::HandOrLostZone { .. }
+                            // とったサイドを使ったあとの確認が残っている。
+                            | KnockOutFrame::Resume { .. }
                     )
             )
         });

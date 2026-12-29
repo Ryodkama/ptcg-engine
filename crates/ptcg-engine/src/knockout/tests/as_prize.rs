@@ -19,6 +19,7 @@ use crate::rng::GameRng;
 use crate::state::GameState;
 use crate::testing::{
     Checked, Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, check_information_set,
+    pokemon,
 };
 use crate::zones::Zone;
 
@@ -42,6 +43,13 @@ const BALL: CardId = CardId(8);
 const TREASURE: CardId = CardId(9);
 /// 相手の場のポケモンに、手札からエネルギーをつけられなくする。
 const SEAL: CardId = CardId(10);
+
+/// 相手のポケモン全員の最大 HP を 50 小さくする。
+const WEAKENER: CardId = CardId(11);
+/// 相手のバトルポケモンをきぜつさせるグッズ。
+const KNOCK_ITEM: CardId = CardId(12);
+/// おたがいのベンチを 3 匹までにする。
+const NARROW: CardId = CardId(13);
 
 const V0: Var = Var(0);
 const V1: Var = Var(1);
@@ -91,6 +99,14 @@ fn cards() -> Arc<dyn CardCatalog> {
         Recipients::Field(FieldFilter::new(Whose::Opponent, Position::Any)),
         ContinuousEffect::NoEnergyFromHand,
     );
+    let weaken = Passive::new(
+        Recipients::Field(FieldFilter::new(Whose::Opponent, Position::Any)),
+        ContinuousEffect::MaxHp(-50),
+    );
+    let narrow = Passive::new(
+        Recipients::Players(Whose::Both),
+        ContinuousEffect::BenchCapacity(3),
+    );
     let one = Selection::Exactly(Expr::Const(1));
     let find = Effect::search_deck(CardFilter::Pokemon, one, Destination::Bench, V0);
     let treasure = SpecialEnergyDef {
@@ -114,6 +130,14 @@ fn cards() -> Arc<dyn CardCatalog> {
         .add_prize_item(BALL, UseEffect::new(find))
         .add_special_energy_def(TREASURE, treasure)
         .add_item(TAKE_ITEM, UseEffect::new(take_one()))
+        .add_pokemon(WEAKENER, basic(100).ability([weaken]))
+        .add_pokemon(NARROW, basic(100).ability([narrow]))
+        .add_item(
+            KNOCK_ITEM,
+            UseEffect::new(Effect::KnockOut {
+                target: Target::Active(PlayerSpec::Opponent),
+            }),
+        )
         .build()
 }
 
@@ -528,4 +552,105 @@ fn the_last_prize_still_wins() {
         game.apply(if used { bonus(card) } else { Choice::Done });
         assert_eq!(game.outcome(), Outcome::Win(YOU));
     }
+}
+
+/// ボールをとって使い、山札の `found` を出す。
+fn find_with_ball(game: &mut Game, found: CardId) {
+    assert_eq!(next(game), taking(1));
+    game.take_prize(0);
+    assert_eq!(next(game), ASKED);
+    let card = in_hand(game, BALL);
+    game.apply(Choice::Play { card });
+    let choices = game.decision().choices().to_vec();
+    let found = choices
+        .into_iter()
+        .find(|&choice| matches!(choice, Choice::Card(card) if game.id_of(card) == found));
+    game.apply(found.unwrap());
+}
+
+/// 出したポケモンの特性で残り HP がなくなったポケモンもきぜつし、そのサイドもとってから、次のバトルポケモンを出す。
+#[test]
+fn a_pokemon_entering_from_a_prize_can_knock_out_others() {
+    for item in [None, Some(KNOCK_ITEM), Some(TAKE_ITEM)] {
+        let you = Side::new().active(ATTACKER).hand(item);
+        let you = you.prizes([BALL, PLAIN, PLAIN]).deck([WEAKENER]);
+        let opponent = Side::new()
+            .active(PLAIN)
+            .bench(pokemon(PLAIN).counters(6))
+            .bench(ATTACKER)
+            .bench(ATTACKER);
+        let mut game = game(you, opponent, &[]);
+        if let Some(item) = item {
+            game.play(item);
+        } else {
+            game.use_attack(0);
+        }
+        find_with_ball(&mut game, WEAKENER);
+        assert_eq!(next(&mut game), taking(1), "{item:?}");
+        game.take_prize(0);
+        assert_eq!(game.ids(YOU, Zone::Prizes), [PLAIN]);
+        let mut chosen = 0;
+        while next(&mut game).0 == OPPONENT && game.waiting().1 != DecisionKind::MainAction {
+            let choice = game.decision().choices()[0];
+            game.apply(choice);
+            chosen += 1;
+        }
+        // 次のバトルポケモンを選ぶのは 1 回だけ。
+        assert_eq!(chosen, usize::from(item != Some(TAKE_ITEM)), "{item:?}");
+    }
+}
+
+/// 続けてきぜつして、とったサイドが最後なら勝つ。
+#[test]
+fn the_winner_is_judged_after_the_following_knock_outs() {
+    let you = Side::new().active(ATTACKER).prizes([BALL, PLAIN]);
+    let opponent = Side::new().active(PLAIN).bench(ATTACKER);
+    let opponent = opponent.bench(pokemon(PLAIN).counters(6));
+    let mut game = game(you.deck([WEAKENER]), opponent, &[]);
+    game.use_attack(0);
+    find_with_ball(&mut game, WEAKENER);
+    assert_eq!(next(&mut game), taking(1));
+    game.take_prize(0);
+    assert_eq!(game.outcome(), Outcome::Win(YOU));
+}
+
+/// ベンチの上限を減らすポケモンが出たら、次のバトルポケモンを出す前に、ベンチを減らす。
+#[test]
+fn a_pokemon_entering_from_a_prize_can_shrink_the_bench() {
+    let you = Side::new().active(ATTACKER).prizes([BALL, PLAIN]);
+    let opponent = (0..5).fold(Side::new().active(PLAIN), |side, _| side.bench(ATTACKER));
+    let mut game = game(you.deck([NARROW]), opponent, &[]);
+    game.use_attack(0);
+    find_with_ball(&mut game, NARROW);
+    assert_eq!(
+        next(&mut game),
+        (OPPONENT, DecisionKind::TrimBench { count: 2 })
+    );
+    for _ in 0..2 {
+        let choice = game.decision().choices()[0];
+        game.apply(choice);
+    }
+    assert!(matches!(
+        next(&mut game),
+        (OPPONENT, DecisionKind::NewActive { .. })
+    ));
+    assert_eq!(game.state().zones(OPPONENT).bench().len(), 3);
+}
+
+/// サイドから出たポケモンの特性は、先に働いていた相手の特性より後になる（公式 Q&A のソーナンス）。
+#[test]
+fn an_ability_entering_from_a_prize_works_after_the_others() {
+    let you = Side::new().active(ATTACKER).prizes([BALL, PLAIN]);
+    let opponent = Side::new().active(PLAIN).bench(SILENCER);
+    let mut game = game(you.deck([SILENCER]), opponent, &[]);
+    game.use_attack(0);
+    find_with_ball(&mut game, SILENCER);
+    game.decision();
+    let theirs = game
+        .state()
+        .zones(OPPONENT)
+        .field()
+        .next()
+        .map(|p| p.card());
+    assert_eq!(game.state().ability_order(), theirs.as_slice());
 }
