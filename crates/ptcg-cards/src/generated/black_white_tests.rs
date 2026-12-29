@@ -3,8 +3,8 @@
 use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, Side, YOU, pokemon};
 use ptcg_engine::{
-    Choice, CoinFace, CoinFace::Heads, CoinFace::Tails, DamageMark, DecisionKind, SpecialCondition,
-    TrainerKind, Zone,
+    Choice, CoinFace, CoinFace::Heads, CoinFace::Tails, DamageMark, DecisionKind, Event,
+    SpecialCondition, TrainerKind, Zone,
 };
 
 use super::more_tests::{
@@ -171,15 +171,31 @@ fn both_hands_become_five_cards() {
 )]
 fn items_in_the_opponents_hand_go_back_to_the_deck() {
     let text = "相手の手札を見て、その中の「グッズ」をすべて相手の山札にもどし、山札を切る。その後、もどしたカードの枚数ぶん、このカードの持ち主は山札を引く。";
-    let you = side().active(FIGHTER).hand([CARD]).deck([FIRE; 9]);
-    let foe = foe().hand([ITEM, SUPPORTER, ITEM, WATER]);
-    let mut game = supporter(text, you, foe).build();
-    game.play(CARD);
-    finish(&mut game);
-    assert_eq!(count(&game, YOU, Zone::Hand), 2);
-    assert_eq!(count(&game, OPPONENT, Zone::Hand), 2);
-    assert!(!game.ids(OPPONENT, Zone::Hand).contains(&ITEM));
-    assert_eq!(count(&game, OPPONENT, Zone::Deck), 11);
+    for (hand, items) in [
+        (vec![ITEM, SUPPORTER, ITEM, WATER], 2),
+        (vec![SUPPORTER, WATER], 0),
+    ] {
+        let you = side().active(FIGHTER).hand([CARD]).deck([FIRE; 9]);
+        let mut game = supporter(text, you, foe().hand(hand)).build();
+        game.play(CARD);
+        finish(&mut game);
+        assert_eq!(count(&game, YOU, Zone::Hand), items);
+        assert_eq!(count(&game, OPPONENT, Zone::Hand), 2);
+        assert!(!game.ids(OPPONENT, Zone::Hand).contains(&ITEM));
+        assert_eq!(count(&game, OPPONENT, Zone::Deck), 9 + items);
+        let log = game.state_mut().take_events();
+        let shuffled: Vec<_> = log
+            .events()
+            .filter_map(|event| {
+                if let Event::DeckShuffled { player, .. } = event {
+                    Some(player)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(shuffled, [OPPONENT], "グッズ {items} 枚");
+    }
 }
 
 // --- スタジアム ---

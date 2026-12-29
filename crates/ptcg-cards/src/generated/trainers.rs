@@ -10607,10 +10607,10 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Effect::MoveCards {
                     cards: Var(1),
                     to: Destination::DeckTop,
-                }
-                .and_then(Effect::ShuffleDeck {
+                },
+                Effect::ShuffleDeck {
                     player: PlayerSpec::Opponent,
-                }),
+                },
                 Effect::Draw {
                     player: PlayerSpec::You,
                     count: Expr::Count(Var(2)),

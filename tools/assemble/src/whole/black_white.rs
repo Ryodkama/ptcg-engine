@@ -400,7 +400,8 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
               この特性は、自分の番に1回使える。使ったなら、この番に同じ名前の特性は使えない。",
         build: |_, v| {
             let found = CardFilter::WithTag(CardTag::TeamPlasma);
-            let search = Effect::search_deck(found, exactly(1), Destination::Hand, v.fresh()?);
+            let search =
+                Effect::search_deck_revealed(found, exactly(1), Destination::Hand, v.fresh()?);
             let usage = UseEffect::new(search).when(at_least_one(all_cards(own_deck())));
             Ok(activated_when(AbilityLimit::OncePerTurnByName, usage))
         },
@@ -471,6 +472,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             Ok(UseEffect::new(Effect::seq([theirs, hand_to(YOU, count, v)?])).into())
         },
     },
+    // グッズが無くても山札を切る（公式 Q&A のゲーチス）。
     Whole {
         key: "相手の手札を見て、その中の「グッズ」をすべて相手の山札にもどし、山札を切る。\
               その後、もどしたカードの枚数ぶん、このカードの持ち主は山札を引く。",
@@ -484,7 +486,11 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                     value: Expr::Count(items),
                     store: returned,
                 },
-                return_and_shuffle(OPPONENT, items),
+                Effect::MoveCards {
+                    cards: items,
+                    to: Destination::DeckTop,
+                },
+                Effect::ShuffleDeck { player: OPPONENT },
                 draw(YOU, Expr::Count(returned)),
             ]))
             .when(at_least_one(hand(OPPONENT)))

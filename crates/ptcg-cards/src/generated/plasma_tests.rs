@@ -292,7 +292,7 @@ fn a_team_plasma_pokemon_is_knocked_out() {
     }
 }
 
-/// 同じ名前の特性は、別のポケモンのものでも番に 1 回だけ。
+/// 加えるカードは相手に見せる。同じ名前の特性は、別のポケモンのものでも番に 1 回だけ。
 #[effect_test(
     "自分の山札から「プラズマ団」のカードを1枚選び、相手に見せてから、手札に加える。そして山札を切る。この特性は、自分の番に1回使える。使ったなら、この番に同じ名前の特性は使えない。"
 )]
@@ -308,4 +308,8 @@ fn a_team_plasma_card_is_searched_once_a_turn() {
     assert_main(&mut game, YOU);
     assert_eq!(game.ids(YOU, Zone::Hand), [PLASMA_ITEM]);
     assert!(!game.offers(first) && !game.offers(second));
+    let observation = game.state().observe(OPPONENT);
+    let known = observation.player(YOU).hand().known();
+    assert_eq!(known.len(), 1);
+    assert_eq!(known[0].id(), PLASMA_ITEM);
 }
