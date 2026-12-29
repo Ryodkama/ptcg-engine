@@ -129,7 +129,12 @@ impl<'a> Writer<'a> {
             active_in_setup,
             benched_from_hand,
             activated_in_hand,
+            activated_as_prize,
         } = ability;
+        if let Some(usage) = activated_as_prize {
+            let usage = self.usage(usage)?;
+            return Ok(format!("{}({usage})", self.registry("activated_as_prize")));
+        }
         if let Some(usage) = activated_in_hand {
             let usage = self.usage(usage)?;
             return Ok(format!("{}({usage})", self.registry("activated_in_hand")));
@@ -355,6 +360,13 @@ impl<'a> Writer<'a> {
                 let condition = self.engine("PassiveCondition");
                 let _ = write!(code, ".only_while({condition}::AnyToolAttached)");
             }
+            PassiveCondition::EnergiesMatchOpponentsActive => {
+                let condition = self.engine("PassiveCondition");
+                let _ = write!(
+                    code,
+                    ".only_while({condition}::EnergiesMatchOpponentsActive)"
+                );
+            }
             PassiveCondition::AtLeast { filter, count } => {
                 let condition = self.engine("PassiveCondition");
                 let filter = self.field_filter(filter)?;
@@ -565,6 +577,7 @@ impl<'a> Writer<'a> {
             TextPart::UsableWhen(cond) => {
                 format!("{}({})", self.registry("usable_when"), self.cond(cond)?)
             }
+            TextPart::UsableFromBench => format!("{}()", self.registry("usable_from_bench")),
             TextPart::UsableOnFirstTurn => format!("{}()", self.registry("usable_on_first_turn")),
             TextPart::AlternateCost(cond, cost) => {
                 let types = cost.iter().map(|energy| self.name("EnergyType", energy));
@@ -647,14 +660,19 @@ impl<'a> Writer<'a> {
             Effect::AndThen { first, then } => {
                 format!("{}.and_then({})", self.effect(first)?, self.effect(then)?)
             }
-            Effect::FlipCoins { flips, store } => {
+            Effect::FlipCoins {
+                player,
+                flips,
+                store,
+            } => {
+                let player = self.name("PlayerSpec", player);
                 self.engine("Flips");
                 let flips = match flips {
                     Flips::Times(count) => format!("Flips::Times({})", self.expr(count)?),
                     Flips::UntilTails => "Flips::UntilTails".to_owned(),
                 };
                 let store = self.var(*store);
-                format!("Effect::FlipCoins {{ flips: {flips}, store: {store} }}")
+                format!("Effect::FlipCoins {{ player: {player}, flips: {flips}, store: {store} }}")
             }
             Effect::ChooseCards {
                 chooser,
@@ -784,6 +802,19 @@ impl<'a> Writer<'a> {
             Effect::Reveal { cards } => {
                 format!("Effect::Reveal {{ cards: {} }}", self.var(*cards))
             }
+            Effect::TellName { card } => {
+                format!("Effect::TellName {{ card: {} }}", self.var(*card))
+            }
+            Effect::AnswerHp {
+                chooser,
+                card,
+                store,
+            } => format!(
+                "Effect::AnswerHp {{ chooser: {}, card: {}, store: {} }}",
+                self.name("PlayerSpec", chooser),
+                self.var(*card),
+                self.var(*store)
+            ),
             Effect::ChooseAttack {
                 chooser,
                 from,
@@ -1036,6 +1067,15 @@ impl<'a> Writer<'a> {
                 "Effect::ChooseFaceDownPrize {{ player: {}, store: {} }}",
                 self.name("PlayerSpec", player),
                 self.var(*store)
+            ),
+            Effect::LookAtPrizes { player, store } => format!(
+                "Effect::LookAtPrizes {{ player: {}, store: {} }}",
+                self.name("PlayerSpec", player),
+                self.var(*store)
+            ),
+            Effect::ShufflePrizes { player } => format!(
+                "Effect::ShufflePrizes {{ player: {} }}",
+                self.name("PlayerSpec", player)
             ),
             Effect::ShowPrize { prize, face_up } => format!(
                 "Effect::ShowPrize {{ prize: {}, face_up: {face_up} }}",
@@ -1617,6 +1657,10 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::NoStadiumEffects
             | ContinuousEffect::KeepsDeck
             | ContinuousEffect::CannotTakeFromDiscard
+            | ContinuousEffect::KeepsTrainersInDiscard
+            | ContinuousEffect::CoinsAreTails
+            | ContinuousEffect::CannotEvolveByHand
+            | ContinuousEffect::SleepCoins(_)
             | ContinuousEffect::OnlyInSetup
             | ContinuousEffect::NoOpponentsEffects
             | ContinuousEffect::NoOpponentsAbilityEffects

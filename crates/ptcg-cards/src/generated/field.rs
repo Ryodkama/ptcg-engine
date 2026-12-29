@@ -13,7 +13,7 @@ use ptcg_engine::{
 use super::{continuous, mul, n, optional, owned_by};
 use crate::registry::{
     AttackText, Entry, alternate_cost, before_damage, bonus_damage, effects, times_damage,
-    unprinted, usable_on_first_turn, usable_when,
+    unprinted, usable_from_bench, usable_on_first_turn, usable_when,
 };
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
@@ -277,6 +277,11 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 },
             )))
         },
+    },
+    // 全体 このワザは、このポケモンがベンチにいても使える。
+    Entry {
+        key: "このワザは、このポケモンがベンチにいても使える。",
+        build: |_| Ok(usable_from_bench()),
     },
     // 全体 このワザは、このポケモンに「{card_name}」がついているなら、{type}エネルギー{n}個で使える。（値 無色、3）
     Entry {
@@ -704,6 +709,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -718,6 +724,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -739,6 +746,33 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 コインを1回投げオモテなら、相手のバトルポケモンと、ついているすべてのカードを、相手の手札にもどす。
+    Entry {
+        key: "コインを1回投げオモテなら、相手のバトルポケモンと、\
+              ついているすべてのカードを、相手の手札にもどす。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::FlipCoins {
+                    player: PlayerSpec::You,
+                    flips: Flips::Times(n(1)),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::heads(Var(0)),
+                    Effect::seq([
+                        Effect::CollectPokemon {
+                            target: Target::Active(PlayerSpec::Opponent),
+                            store: Var(1),
+                        },
+                        Effect::MoveCards {
+                            cards: Var(1),
+                            to: Destination::Hand,
+                        },
+                    ]),
+                ),
+            ])))
+        },
+    },
     // 規則 コインを1回投げオモテなら、 ＋ 句 相手のバトル場の{kind}をきぜつさせる。（値 たねポケモン）
     // 規則 （同じコインの）ウラなら、 ＋ 句 相手のベンチの{kind}を{n}匹選び、きぜつさせる。（値 1、たねポケモン）
     Entry {
@@ -748,6 +782,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(effects(Effect::seq([
                 Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(0),
                     },
@@ -789,6 +824,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -803,6 +839,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -830,6 +867,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(2)),
                     store: Var(0),
                 },
@@ -849,6 +887,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(3)),
                     store: Var(1),
                 },

@@ -442,6 +442,21 @@ impl PokemonDerived {
         self.receives(|received| received.no_energy_from_hand)
     }
 
+    /// 手札から出すポケモンに進化できないか。
+    pub(crate) fn cannot_evolve_by_hand(&self) -> bool {
+        self.receives(|received| received.cannot_evolve_by_hand)
+    }
+
+    /// 手札から出すカードの使い方を減らす効果を受けているか。
+    fn limits_hand(&self) -> bool {
+        self.no_energy_from_hand() || self.cannot_evolve_by_hand()
+    }
+
+    /// ねむりの回復を確かめるコインの数を決める効果があれば、その数。
+    pub(crate) fn sleep_coins(&self) -> Option<u8> {
+        self.received.as_deref()?.sleep_coins
+    }
+
     /// このポケモンと、ついているカードを、手札にもどせないか。
     pub(crate) fn cannot_return_to_hand(&self) -> bool {
         self.receives(|received| received.cannot_return_to_hand)
@@ -730,8 +745,8 @@ pub(crate) struct Derived {
     /// プレイヤー 0 と 1 が、手札から出せないもの。
     hand_limits: [HandLimits; 2],
     bench: BenchCapacities,
-    /// プレイヤー 0 と 1 の、手札のほかの領域を守る効果。
-    piles: [PileGuards; 2],
+    /// プレイヤー 0 と 1 の、手札のほかのことについての効果。
+    rules: [PlayerRules; 2],
     /// 定義のある特殊エネルギーが、どちらかの場のポケモンに付いているか。無ければ、特殊エネルギーの確認を省く。
     special_energy_in_play: bool,
     /// 特性どうしで互いの特性をなくしあう 2 匹（docs/design-effects.md 8.3）。
@@ -748,21 +763,31 @@ impl Derived {
         least.unwrap_or(DEFAULT_BENCH_CAPACITY)
     }
 
-    fn piles(&self, player: PlayerId) -> PileGuards {
+    fn rules(&self, player: PlayerId) -> PlayerRules {
         match player {
-            PlayerId::P0 => self.piles[0],
-            PlayerId::P1 => self.piles[1],
+            PlayerId::P0 => self.rules[0],
+            PlayerId::P1 => self.rules[1],
         }
     }
 
     /// `player` の山札が、相手のスタジアム以外の効果でトラッシュされないか。
     pub(crate) fn keeps_deck(&self, player: PlayerId) -> bool {
-        self.piles(player).keeps_deck
+        self.rules(player).keeps_deck
     }
 
     /// `player` が、自身の特性とトレーナーズの効果で、トラッシュのカードを手札に加えられないか。
     pub(crate) fn cannot_take_from_discard(&self, player: PlayerId) -> bool {
-        self.piles(player).cannot_take_from_discard
+        self.rules(player).cannot_take_from_discard
+    }
+
+    /// `player` が、自身のグッズとサポートの効果で、トラッシュのトレーナーズを山札にもどせないか。
+    pub(crate) fn keeps_trainers_in_discard(&self, player: PlayerId) -> bool {
+        self.rules(player).keeps_trainers_in_discard
+    }
+
+    /// `player` が投げるコインが、すべてウラになるか。
+    pub(crate) fn coins_are_tails(&self, player: PlayerId) -> bool {
+        self.rules(player).coins_are_tails
     }
 
     /// ベンチの数を変えているスタジアムの持ち主。
@@ -809,7 +834,7 @@ impl Derived {
     pub(crate) fn hand_limit_sources(&self, catalog: &Catalog) -> Vec<HandLimit> {
         let mut limits = Vec::new();
         let on_player = self.hand_limits.iter().any(HandLimits::forbids_any);
-        if on_player || (self.pokemon.iter()).any(|(_, pokemon)| pokemon.no_energy_from_hand()) {
+        if on_player || (self.pokemon.iter()).any(|(_, pokemon)| pokemon.limits_hand()) {
             let inputs = &self.inputs;
             derive(Board { catalog, inputs }, Some(&mut limits));
         }
@@ -905,20 +930,26 @@ struct Board<'a> {
     inputs: &'a Inputs,
 }
 
-/// プレイヤー 1 人の、山札とトラッシュについての効果（層 4）。
+/// プレイヤー 1 人の、手札のほかのことについての効果（層 4）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct PileGuards {
+struct PlayerRules {
     keeps_deck: bool,
     cannot_take_from_discard: bool,
+    keeps_trainers_in_discard: bool,
+    coins_are_tails: bool,
 }
 
-impl PileGuards {
-    /// 山札かトラッシュについての効果なら足して `true`。
+impl PlayerRules {
+    /// 当てはまる効果なら足して `true`。
     fn add(&mut self, effect: ContinuousEffect) -> bool {
         if effect == ContinuousEffect::KeepsDeck {
             self.keeps_deck = true;
         } else if effect == ContinuousEffect::CannotTakeFromDiscard {
             self.cannot_take_from_discard = true;
+        } else if effect == ContinuousEffect::KeepsTrainersInDiscard {
+            self.keeps_trainers_in_discard = true;
+        } else if effect == ContinuousEffect::CoinsAreTails {
+            self.coins_are_tails = true;
         } else {
             return false;
         }
@@ -980,7 +1011,7 @@ fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived
     let mut applied_once = BTreeSet::new();
     let mut hand_limits: [HandLimits; 2] = Default::default();
     let mut bench = BenchCapacities::default();
-    let mut piles = [PileGuards::default(); 2];
+    let mut rules = [PlayerRules::default(); 2];
     for entry in entries.iter().filter(|entry| negation.is_active(entry)) {
         let ability_active = |card| negation.ability_active(card);
         if let ContinuousEffect::BenchCapacity(capacity) = entry.effect {
@@ -990,12 +1021,12 @@ fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived
             continue;
         }
         if let Recipients::Players(whose) = entry.recipients
-            && PileGuards::default().add(entry.effect)
+            && PlayerRules::default().add(entry.effect)
         {
             if holds(board, entry, &field, &ability_active, Some(known)) {
-                for (player, guards) in PlayerId::ALL.into_iter().zip(&mut piles) {
+                for (player, rules) in PlayerId::ALL.into_iter().zip(&mut rules) {
                     if whose_matches(whose, entry.owner, player) {
-                        guards.add(entry.effect);
+                        rules.add(entry.effect);
                     }
                 }
             }
@@ -1053,7 +1084,7 @@ fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived
         damage_modifiers,
         hand_limits,
         bench,
-        piles,
+        rules,
         special_energy_in_play,
         mutual_negation: std::mem::take(&mut negation.mutual),
     }
@@ -1233,6 +1264,7 @@ fn needs_remaining_hp(entry: &Entry) -> bool {
         | PassiveCondition::ToolAttached(_)
         | PassiveCondition::SecondPlayersFirstTurn
         | PassiveCondition::AnyToolAttached
+        | PassiveCondition::EnergiesMatchOpponentsActive
         | PassiveCondition::AllInPlay(_)
         | PassiveCondition::Discarded(..)
         | PassiveCondition::Hand(_) => false,
@@ -1643,6 +1675,16 @@ fn holds(
             let mut own = field.iter().filter(|pokemon| pokemon.player == entry.owner);
             own.any(|pokemon| same_name(board, pokemon.id, named))
         }),
+        PassiveCondition::EnergiesMatchOpponentsActive => {
+            let opponents = |pokemon: &&OnField<'_>| {
+                pokemon.player != entry.owner && pokemon.zone == Zone::Active
+            };
+            let holder = field.iter().find(|on| entry.anchor == Some(on.card));
+            let energies = |pokemon| attached_energy(board, pokemon).total();
+            holder
+                .zip(field.iter().find(opponents))
+                .is_some_and(|(holder, active)| energies(holder) == energies(active))
+        }
         PassiveCondition::Discarded(whose, part) => PlayerId::ALL.into_iter().any(|player| {
             whose_matches(whose, entry.owner, player)
                 && board.inputs.counts.has_discarded_part(player, part)
@@ -2013,6 +2055,8 @@ struct Received {
     tool_capacity: Option<u8>,
     coin_reflips: Vec<CardIdx>,
     no_energy_from_hand: bool,
+    cannot_evolve_by_hand: bool,
+    sleep_coins: Option<u8>,
     cannot_return_to_hand: bool,
     keeps_conditions: Vec<SpecialCondition>,
     evolves_from_hand_as: Vec<(CardId, CardTag)>,
@@ -2115,6 +2159,10 @@ impl Received {
                 self.no_attack_damage_of.push((size, when));
             }
             ContinuousEffect::NoEnergyFromHand => self.no_energy_from_hand = true,
+            ContinuousEffect::CannotEvolveByHand => self.cannot_evolve_by_hand = true,
+            ContinuousEffect::SleepCoins(count) => {
+                self.sleep_coins = self.sleep_coins.max(Some(count));
+            }
             ContinuousEffect::CannotReturnToHand => self.cannot_return_to_hand = true,
             ContinuousEffect::KeepsCondition(condition) => self.keeps_conditions.push(condition),
             ContinuousEffect::EvolvesFromHandAs { name, into } => {
@@ -2271,7 +2319,9 @@ impl Received {
             // プレイヤーが受ける。
             ContinuousEffect::BenchCapacity(_)
             | ContinuousEffect::KeepsDeck
-            | ContinuousEffect::CannotTakeFromDiscard => {}
+            | ContinuousEffect::CannotTakeFromDiscard
+            | ContinuousEffect::KeepsTrainersInDiscard
+            | ContinuousEffect::CoinsAreTails => {}
             ContinuousEffect::ReflipAttackCoins => {
                 self.coin_reflips.push(entry.source.printed_on());
             }

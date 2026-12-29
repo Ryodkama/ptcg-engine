@@ -294,6 +294,7 @@ names! {
         Option "Option" = EffectPrompt::Option { .. },
         Reflip "Reflip" = EffectPrompt::Reflip { .. },
         Prize "Prize" = EffectPrompt::Prize { .. },
+        Hp "Hp" = EffectPrompt::Hp { .. },
     }
 }
 
@@ -377,6 +378,9 @@ names! {
         Yes "Yes" = Choice::Yes,
         No "No" = Choice::No,
         Option "Option" = Choice::Option(_),
+        BenchAttack "BenchAttack" = Choice::BenchAttack { .. },
+        Number "Number" = Choice::Number(_),
+        OtherNumber "OtherNumber" = Choice::OtherNumber,
     }
 }
 
@@ -491,6 +495,11 @@ names! {
         KeepsDeck "KeepsDeck" = ContinuousEffect::KeepsDeck,
         CannotTakeFromDiscard "CannotTakeFromDiscard" = ContinuousEffect::CannotTakeFromDiscard,
         OnlyInSetup "OnlyInSetup" = ContinuousEffect::OnlyInSetup,
+        CannotEvolveByHand "CannotEvolveByHand" = ContinuousEffect::CannotEvolveByHand,
+        CoinsAreTails "CoinsAreTails" = ContinuousEffect::CoinsAreTails,
+        KeepsTrainersInDiscard "KeepsTrainersInDiscard" =
+            ContinuousEffect::KeepsTrainersInDiscard,
+        SleepCoins "SleepCoins" = ContinuousEffect::SleepCoins(_),
     }
 }
 

@@ -456,6 +456,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             };
             let effect = Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: Flips::Times(Expr::Const(1)),
                     store: coin,
                 },

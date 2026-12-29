@@ -332,7 +332,7 @@ impl<'a> Tracer<'a> {
                 each,
                 body,
             } => self.each(self.holds(*pokemon), *each, body),
-            Effect::FlipCoins { flips, store } => {
+            Effect::FlipCoins { flips, store, .. } => {
                 if let Flips::Times(times) = flips {
                     self.measure(times);
                 }
@@ -382,6 +382,9 @@ impl<'a> Tracer<'a> {
                 self.add_if(self.holds(*cards), moved_to(*to));
             }
             Effect::Reveal { cards } => self.add_if(self.holds(*cards), Purpose::Reveal),
+            // 使いみちは、続けて行う命令が決める。
+            Effect::TellName { .. } => {}
+            Effect::AnswerHp { store, .. } => self.store(*store, false),
             Effect::ShuffleToDeckBottom { cards } => {
                 self.add_if(self.holds(*cards), Purpose::ToDeckBottom);
             }
@@ -464,9 +467,12 @@ impl<'a> Tracer<'a> {
                 self.add_if(self.holds(*attack), Purpose::ForbidAttack);
                 self.add_if(self.aims_at(*target), Purpose::ReceiveEffect);
             }
-            Effect::ChooseFaceDownPrize { store, .. } => self.store(*store, false),
-            // どちらも、カードを選ぶ判断では選ばない。
-            Effect::ShowPrize { .. } | Effect::SwapPrize { .. } => {}
+            Effect::ChooseFaceDownPrize { store, .. } | Effect::LookAtPrizes { store, .. } => {
+                self.store(*store, false);
+            }
+            // カードを選ぶ判断では選ばない。
+            Effect::ShowPrize { .. } => {}
+            Effect::SwapPrize { prize, .. } => self.add_if(self.holds(*prize), Purpose::ToHand),
             // 残りは、後の文が使う。
             Effect::Exclude { .. } => {}
             Effect::FailAttack => self.ended = true,
@@ -484,6 +490,7 @@ impl<'a> Tracer<'a> {
             | Effect::WinGame { .. }
             | Effect::ChangePrizes { .. }
             | Effect::TakePrizes { .. }
+            | Effect::ShufflePrizes { .. }
             | Effect::ReplacePrizes { .. } => {}
             Effect::Custom(_) => self.unknown(),
         }
@@ -716,6 +723,7 @@ mod tests {
         assert_eq!(uses(counters(V0, doubled.clone())), placed(Some(6)));
         // まだ投げていないコイン、盤面を数える式、2 通りの量。
         let flip = Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(2)),
             store: V1,
         };

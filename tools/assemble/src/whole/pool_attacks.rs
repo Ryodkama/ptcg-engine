@@ -35,6 +35,7 @@ fn bonus_when(cond: &Cond, amount: u16) -> AttackText {
 pub(super) fn when_heads(flips: Flips, coins: Var, then: Effect) -> Effect {
     Effect::seq([
         Effect::FlipCoins {
+            player: YOU,
             flips,
             store: coins,
         },
@@ -1047,6 +1048,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
         build: |p, v| {
             let coins = v.fresh()?;
             let flip = Effect::FlipCoins {
+                player: OPPONENT,
                 flips: Flips::Times(Expr::PokemonCount(Target::Bench(OPPONENT))),
                 store: coins,
             };

@@ -339,6 +339,12 @@ impl PlayerEffects {
         self.0.retain(|effect| effect.while_active != Some(pokemon));
     }
 
+    /// コインをウラにする効果があるか。条件と期間は見ない。
+    pub(crate) fn make_coins_tails(&self) -> bool {
+        let mut effects = self.0.iter().map(|effect| effect.effect.effect);
+        effects.any(|effect| effect == ContinuousEffect::CoinsAreTails)
+    }
+
     /// 消えていない効果の、バトル場にいるはずのポケモン。
     pub(crate) fn needed_active(&self) -> impl Iterator<Item = PokemonId> + '_ {
         self.0.iter().filter_map(|effect| effect.while_active)

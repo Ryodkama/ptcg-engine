@@ -267,3 +267,15 @@ fn the_page_is_one_file_that_loads_nothing() {
         assert_eq!(data, timeline.unwrap());
     }
 }
+
+/// 伝えた名前も一覧に入る。名前だけの出来事に、`CardView` は無い。
+#[test]
+fn told_names_are_labelled() {
+    let id = CARDS.cards()[0].id();
+    let told = Event::NameTold {
+        player: PlayerId::P0,
+        name: ptcg_engine::CardName(id),
+    };
+    let labels = labels(&[told], label).unwrap();
+    assert_eq!(labels.into_keys().collect::<Vec<_>>(), [id]);
+}

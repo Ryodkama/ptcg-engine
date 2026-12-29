@@ -10,7 +10,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::effect::CustomId;
-use crate::ids::{AbilityIndex, AttackIndex, CardId, CardIdx, PlayerId};
+use crate::ids::{AbilityIndex, AttackIndex, CardId, CardIdx, CardName, PlayerId};
 use crate::state::ZoneError;
 use crate::trigger::TriggerTiming;
 
@@ -310,7 +310,7 @@ pub enum DecisionKind {
     /// 行う（上級ガイド p.14、docs/design-effects.md 7.1）。
     CheckupBefore,
     /// 番の中の行動のほかで得た機会の、宣言して使う特性を使うか。ワザの効果か、きぜつのあとに、
-    /// ポケモンがベンチからバトル場に出たときなど。[`Choice::UseAbility`] で使い、[`Choice::Done`] で
+    /// ポケモンがベンチからバトル場に出たときや、サイドをとったときなど。[`Choice::UseAbility`] で使い、[`Choice::Done`] で
     /// 使わずに進む。
     DeclaredAbility,
     /// ワザを 2 回連続で使えるポケモンが、2 回目のワザを使うか。[`Choice::Attack`] か
@@ -356,6 +356,13 @@ pub enum EffectPrompt {
     Option {
         /// 選べる効果の数。
         count: u8,
+    },
+    /// 名前を伝えられたポケモンの HP を答える。[`Choice::Number`] か [`Choice::OtherNumber`] で答える。
+    ///
+    /// 選択肢の数は、`name` の名前のカードにある HP で、名前だけから決まる。
+    Hp {
+        /// 伝えられた名前。
+        name: CardName,
     },
 }
 
@@ -427,11 +434,21 @@ pub enum Choice {
         /// そのカードの中の並び順。
         attack: AttackIndex,
     },
+    /// ベンチのポケモンが、ベンチにいても使えるワザを使う。
+    BenchAttack {
+        /// ワザを使うベンチポケモン。
+        pokemon: CardIdx,
+        /// ほかのカードに書かれているワザなら、そのカード。
+        of: Option<CardIdx>,
+        /// ワザが書かれているカードの中の並び順。
+        attack: AttackIndex,
+    },
     /// 場か手札のポケモンの特性を使う。番の中の行動として使う起動の特性（docs/design-effects.md 2.4）と、
     /// 宣言して使う「〜したとき、1 回使える」特性（docs/design-effects.md 6.3）、手札にあるときに使う特性
-    /// （[`Ability::activated_in_hand`](crate::Ability::activated_in_hand)）がある。
+    /// （[`Ability::activated_in_hand`](crate::Ability::activated_in_hand)）、サイドをとったときに使う特性
+    /// （[`Ability::activated_as_prize`](crate::Ability::activated_as_prize)）がある。
     UseAbility {
-        /// 特性を持つ、場か手札のポケモン。
+        /// 特性を持つ、場か手札かサイドのポケモン。
         pokemon: CardIdx,
         /// 特性の並び順。
         ability: AbilityIndex,
@@ -454,6 +471,10 @@ pub enum Choice {
     No,
     /// 効果の中から選ぶ 1 つ。並び順（0 から）。
     Option(u8),
+    /// 数を答える。
+    Number(u16),
+    /// 選択肢の [`Choice::Number`] のどれでもない数を答える。必ず不正解になる。
+    OtherNumber,
 }
 
 /// 不正な選択。どちらのときも、状態は変わらない。

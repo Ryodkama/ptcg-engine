@@ -42,7 +42,7 @@ pub(crate) fn may_change(
         pokemon,
         vars: &vars,
         playing,
-        source: None,
+        source: playing,
         knocked_out: &[],
         damage_dealt: 0,
         attacks: UsedAttacks::default(),
@@ -373,7 +373,7 @@ impl<'a> Walker<'a> {
                 self.known.emptied = VarSet::default();
                 changes
             }
-            Effect::FlipCoins { flips, store } => {
+            Effect::FlipCoins { flips, store, .. } => {
                 // コインを投げるだけでは何も変わらない。
                 self.known.chosen.remove(*store);
                 self.known.owners.remove(*store);
@@ -507,7 +507,9 @@ impl<'a> Walker<'a> {
             }
             Effect::ShuffleToDeckBottom { cards } => self.known.filled.contains(*cards),
             // 見せれば、知識が変わる。
-            Effect::Reveal { cards } => self.known.filled.contains(*cards),
+            Effect::Reveal { cards } | Effect::TellName { card: cards } => {
+                self.known.filled.contains(*cards)
+            }
             Effect::Draw { player, count } | Effect::DrawFromBottom { player, count } => {
                 !self.deck(*player).is_empty() && self.count(count) != Some(0)
             }
@@ -622,6 +624,19 @@ impl<'a> Walker<'a> {
                 self.fill(*store, usize::try_from(count).ok(), &one);
                 false
             }
+            // 見れば、知識が変わる。見る前には、どのカードがあるか分からない。
+            Effect::LookAtPrizes { player, store } => {
+                let any = self.scope.eval(&Expr::FaceDownPrizes(*player)) > 0;
+                self.known.chosen.remove(*store);
+                if any {
+                    self.known.filled.insert(*store);
+                } else {
+                    self.known.filled.remove(*store);
+                }
+                any
+            }
+            // 切るだけでは、変えたことにならない。
+            Effect::ShufflePrizes { .. } => false,
             // 見れば、知識が変わる。
             Effect::ShowPrize { prize, .. } => self.known.filled.contains(*prize),
             Effect::SwapPrize { prize, card } => {
@@ -726,7 +741,7 @@ impl<'a> Walker<'a> {
                 self.known.filled.contains(*cards) && self.any_target(*to, |_| true)
             }
             // 数えるだけでは何も変わらない。数は、行うまで分からないとする。
-            Effect::SetNumber { store, .. } => {
+            Effect::SetNumber { store, .. } | Effect::AnswerHp { store, .. } => {
                 self.known.chosen.remove(*store);
                 self.known.owners.remove(*store);
                 self.known.emptied.remove(*store);

@@ -49,6 +49,7 @@ row! {
         decision_coins: Number, "ワザのコインを投げなおすかの判断で、投げた数。ほかでは 0";
         decision_source: Entity, "UseCost と EffectChoice で、効果の出どころ";
         decision_source_card: Card, "decision_source のカード";
+        decision_name: Card, "Hp で、伝えられた名前。その名前のポケモンのうち、ID がいちばん小さいカードで表し、どのカードかは分からない。ほかでは 0";
         picked: Number, "1 つずつ選ぶ判断で、もう選んだ数";
         min_picks: Number, "1 つずつ選ぶ判断で、選ぶ数の最小";
         max_picks: Number, "1 つずつ選ぶ判断で、選ぶ数の最大";
@@ -204,11 +205,11 @@ row! {
     /// 選べる行動 1 つ。行の番号を `step` に渡す。
     ActionRow {
         action: Category(v::ACTION), "行動の種類";
-        source: Entity, "選ぶ、使う、動かすカード。ワザとにげるは自分のバトルポケモン、AttackOf はワザが書かれているカード、スタジアムの効果は場のスタジアム、サイドを選ぶ行動は、見えていればそのサイド";
-        target: Entity, "つける先か、進化させるポケモン";
+        source: Entity, "選ぶ、使う、動かすカード。ワザとにげるは自分のバトルポケモン、AttackOf はワザが書かれているカード、BenchAttack はワザを使うベンチポケモン、スタジアムの効果は場のスタジアム、サイドを選ぶ行動は、見えていればそのサイド";
+        target: Entity, "つける先か、進化させるポケモン。BenchAttack は、ほかのカードに書かれているワザなら、そのカード";
         source_card: Card, "source のカード";
         target_card: Card, "target のカード";
-        number: Number, "数か並び順（枚数、サイドの位置、ワザ、特性、効果）。無ければ -1";
+        number: Number, "数か並び順（枚数、サイドの位置、ワザ、特性、効果、答える HP）。無ければ -1";
     }
 }
 

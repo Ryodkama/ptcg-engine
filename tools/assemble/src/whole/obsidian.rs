@@ -51,6 +51,7 @@ fn look_at_top(count: u16, store: Var) -> Effect {
 
 fn flip_once(store: Var) -> Effect {
     Effect::FlipCoins {
+        player: YOU,
         flips: Flips::Times(Expr::Const(1)),
         store,
     }
@@ -78,19 +79,20 @@ fn deep_sleep(p: &Bound, target: Target) -> Result<AttackText, BuildError> {
     }))
 }
 
-/// 自分の山札の上の 1 枚を見て、手札に加えるか、トラッシュして 1 枚引く。
-fn take_or_redraw(v: &mut Vars) -> Result<Effect, BuildError> {
+/// 自分の山札の上の `looks` 枚を見て、手札に加えるか、トラッシュして `draws` 枚引く。引けなくても、トラッシュを
+/// 選べる（公式 Q&A のヨクバリスex）。
+fn take_or_redraw(looks: u16, draws: u16, v: &mut Vars) -> Result<Effect, BuildError> {
     let top = v.fresh()?;
     let options = vec![
         move_to(top, Destination::Hand),
-        Effect::seq([move_to(top, Destination::Discard), draw(1)]),
+        Effect::seq([move_to(top, Destination::Discard), draw(draws)]),
     ];
     let pick = Effect::ChooseOne {
         chooser: YOU,
         options,
     };
     Ok(Effect::seq([
-        look_at_top(1, top),
+        look_at_top(looks, top),
         Effect::when(at_least_one(Expr::Count(top)), pick),
     ]))
 }
@@ -321,9 +323,9 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
         },
     },
     Whole {
-        key: "自分の山札を上から1枚見る。そのカードを手札に加える。\
-              または、そのカードをトラッシュし、自分の山札を1枚引く。",
-        build: |_, v| Ok(effects(take_or_redraw(v)?)),
+        key: "自分の山札を上から{n}枚見る。そのカードを手札に加える。\
+              または、そのカードをトラッシュし、自分の山札を{n}枚引く。",
+        build: |p, v| Ok(effects(take_or_redraw(p.n(0)?, p.n(1)?, v)?)),
     },
     Whole {
         key: "自分の場のポケモンについている{type}エネルギーを{n}個選び、トラッシュする。",
@@ -650,7 +652,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
     Whole {
         key: "自分の山札を上から1枚見て、そのカードを手札に加える。\
               または、そのカードをトラッシュし、自分の山札を1枚引く。",
-        build: |_, v| Ok(take_or_redraw(v)?.into()),
+        build: |_, v| Ok(take_or_redraw(1, 1, v)?.into()),
     },
     Whole {
         key: "自分の山札を{n}枚引く。\

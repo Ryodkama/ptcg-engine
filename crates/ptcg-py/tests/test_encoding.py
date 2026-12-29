@@ -115,6 +115,10 @@ EFFECTS = [
     "KeepsDeck",
     "CannotTakeFromDiscard",
     "OnlyInSetup",
+    "CannotEvolveByHand",
+    "CoinsAreTails",
+    "KeepsTrainersInDiscard",
+    {"SleepCoins": 2},
 ]
 """ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
 
@@ -229,6 +233,7 @@ def with_fossils():
     )
     hidden = {"name": "まもり", "text": "このポケモンは、相手のポケモンが使うワザの効果を受けない。"}
     attack = {"name": "かりもの", "cost": ["colorless"], "damage": {"base": 30, "mark": None}}
+    attack["text"] = "このワザは、このポケモンがベンチにいても使える。"
     cards = [
         {"id": 501, "name": "架空の化石", "trainer": "item", "text": fossil}
         | {"fossil": {"hp": 60, "type": "colorless", "abilities": [hidden]}},
@@ -498,7 +503,7 @@ class SameAsTheDictionary(unittest.TestCase):
                 actions |= {a["action"] for a in found["actions"]}
                 game.step(chooser.choose(game.num_actions))
         self.assertEqual(fossils, {60})
-        self.assertLessEqual({"DiscardFossil", "AttackOf"}, actions)
+        self.assertLessEqual({"DiscardFossil", "AttackOf", "BenchAttack"}, actions)
 
     def test_the_present_and_this_turn(self):
         """無作為な対戦の中で、足した配列の列がどれも使われ、辞書と同じになる（中身は `check` で比べる）。"""

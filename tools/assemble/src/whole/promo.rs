@@ -143,6 +143,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             };
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: Flips::Times(named),
                     store: coins,
                 },
@@ -248,6 +249,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             );
             Ok(UseEffect::new(Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: Flips::Times(Expr::Const(1)),
                     store: coin,
                 },

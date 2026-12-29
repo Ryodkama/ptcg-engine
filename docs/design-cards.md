@@ -279,6 +279,7 @@ C++ 版のリーリエの決心は、`.effect(ToDeckReverseAndShuffle, Me).targe
 | `CardFilter::HpAtMost(Hp)`、`CardFilter::PokemonOfStage(Stage)`、`CardFilter::AnyTrainer` | 「HPが「70」以下のたねポケモン」「1進化ポケモン」「トレーナーズ」。HP はカードに書かれた最大 HP で比べる | #120 |
 | `Effect::search_deck_one_of_each_revealed(種類と変数の組)` | 「自分の山札から「たねポケモン」「1進化ポケモン」「2進化ポケモン」を1枚ずつ選び、相手に見せて、手札に加える。そして山札を切る」。種類ごとに選ぶ判断を出し、選んだカードを種類ごとの変数に入れてから、まとめて見せて手札に加える。種類の条件は重ならないものにする | #120 |
 | `Effect::Reveal { cards }` | 「相手に見せて、どちらか1枚を手札に加え」。選んだカードを動かす前に、すべて全員に見せる。見せるだけなので「その後」の判定では行えた命令に数えない | #120 |
+| `Effect::TellName { card }`、`Effect::AnswerHp { chooser, card, store }` | 「ポケモンを1枚選び、名前を相手に伝えて、相手はHPを答える」（タイム）。オモテにするのは `Reveal` | #278 |
 | `CardFilter::DifferentTypeFromPicked` | 「それぞれちがうタイプの基本エネルギーを2枚まで選び」。同じ選択ですでに選んだカードのどれともタイプが違うカード。選ぶ判断の選択肢を、選ぶたびに選んだカードで絞り直す | #120 |
 | `FieldFilter::of_stage(stage)` | 「おたがいの場の2進化ポケモン全員の最大HPは」。継続効果を、進化段階で絞ったポケモンが受ける。いちばん上のカードの進化段階で比べる。「おたがいの場の無色ポケモン全員の特性は」は `FieldFilter::of_type` で、特性をなくす効果（層 1）ではカードのタイプで比べる | #124 |
 | `ContinuousEffect::EvolveOnEnteredTurn(type)` | 「おたがいの草ポケモン全員は、出したばかりの番（最初の自分の番をのぞく）でも草ポケモンに進化できる。」。受けるポケモンは、場に出したか進化したその番でも、そのタイプのポケモンに進化できる。進化先のタイプは手札のカードのタイプで比べる。おたがいの最初の番の制限は残る | #124 |
@@ -306,6 +307,10 @@ C++ 版のリーリエの決心は、`.effect(ToDeckReverseAndShuffle, Me).targe
 | `Effect::DiscardPokemon { player, pokemon }` | 場のポケモンを、ついているすべてのカードごとトラッシュする | #272 |
 | `Expr::TypesOn(target)` | 対象のポケモンのタイプの数。2 つのタイプを持つポケモンは 2 つと数える（公式 Q&A） | #272 |
 | `AttackerKind::WithAbilityExcept(name)` | 特性を持つポケモン（決まった名前をのぞく） | #272 |
+| `Effect::LookAtPrizes`、`Effect::ShufflePrizes` | ウラになっている自分のサイドを見る、切って置き直す | #271 |
+| `Ability::activated_as_prize` | 「ウラになっている自分のサイドからこのカードをとったとき、手札に加える前に使える」 | #271 |
+| `AttackDef::usable_from_bench()` | 「このワザは、このポケモンがベンチにいても使える。」 | #271 |
+| `PassiveCondition::EnergiesMatchOpponentsActive` | 特性を持つポケモンと、相手のバトルポケモンについているエネルギーの個数が同じ。どちらもついていないときも満たす | #271 |
 
 - 「相手に見せ」は、見せる元がトラッシュなら誰にも見えているので、命令にしません。
 - ダメージを決める文（「山札を上から{n}枚トラッシュし、その中にある〜の枚数×{n}ダメージ」）は、トラッシュする命令を `before_damage` に、数える式を `times_damage` に分けます。「その後、〜もどして切る」のように、ダメージのあとに書かれた効果は `effects` に入れ、「その後」は `and_then` で表します。カードをもどした枚数でダメージを決めるワザは、ダメージの前に数え、もどすのはダメージのあとです。0 枚なら山札は切りません（#259）。
