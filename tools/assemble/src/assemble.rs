@@ -20,6 +20,7 @@ use crate::phrase::{
     self, AFTER, AFTER_THEN, BENCH_NOTE, BuildError, Condition, Follow, Hit, Keyed, LEADS, Lead,
     MORE_PRIZES, NEEDS_CONDITION, Phrase, Piece, Vars, at_least_one, indicator, not,
 };
+use crate::reword::Reworded;
 use crate::sentence::{Unit, split};
 use crate::usage::{Named, UsageTables};
 use crate::whole::{self, Whole};
@@ -333,6 +334,24 @@ impl fmt::Display for TableError {
 
 impl std::error::Error for TableError {}
 
+/// 正規化した効果文 `text` を `read` で読み、読めなければ、言い回しを読み替えて読む。`this` は [`Reworded::of`] と同じ。
+pub(crate) fn or_reworded<T>(
+    text: &str,
+    this: bool,
+    read: impl Fn(&str) -> Result<T, Rejection>,
+    steps: impl FnOnce(&mut T) -> &mut Vec<Step>,
+) -> Result<T, Rejection> {
+    let rejection = match read(text) {
+        Ok(made) => return Ok(made),
+        Err(rejection) if rejection.is_double_definition() => return Err(rejection),
+        Err(rejection) => rejection,
+    };
+    let new = Reworded::of(text, this).ok_or(rejection)?;
+    let mut made = read(&new.text())?;
+    new.restore(text, steps(&mut made));
+    Ok(made)
+}
+
 impl Assembler {
     /// 組み込みの句の型の表から作る。
     ///
@@ -350,6 +369,7 @@ impl Assembler {
                 whole::promo::ATTACKS,
                 whole::shown::ATTACKS,
                 whole::sv::ATTACKS,
+                whole::older::ATTACKS,
                 whole::violet::ATTACKS,
             ])
             .map_err(table_error)?,
@@ -360,6 +380,7 @@ impl Assembler {
                 whole::pool_abilities::ABILITIES,
                 whole::promo::ABILITIES,
                 whole::sv::ABILITIES,
+                whole::older::ABILITIES,
                 whole::violet::ABILITIES,
             ])
             .map_err(table_error)?,
@@ -371,6 +392,7 @@ impl Assembler {
                 whole::promo::TRAINERS,
                 whole::shown::TRAINERS,
                 whole::sv::TRAINERS,
+                whole::older::TRAINERS,
                 whole::violet::TRAINERS,
             ])
             .map_err(table_error)?,
@@ -390,14 +412,20 @@ impl Assembler {
     /// 全体の型に当てはまらず、効果文のどこかが、句の型とつなぎの規則に完全には当てはまらないとき。
     /// 効果文の定義が 2 か所にあるとき（[`Rejection::is_double_definition`]）。
     pub fn attack(&self, text: &str, card: CardContext<'_>) -> Result<Assembly, Rejection> {
-        let text = normalize(text);
         let make = |step, parts| Assembly {
             steps: vec![step],
             parts,
         };
-        whole::read(&self.whole_attacks, &text, card, make, || {
-            self.attack_by_sentence(&text, card)
-        })
+        or_reworded(
+            &normalize(text),
+            true,
+            |text| {
+                whole::read(&self.whole_attacks, text, card, make, || {
+                    self.attack_by_sentence(text, card)
+                })
+            },
+            |assembly| &mut assembly.steps,
+        )
     }
 
     /// ワザの効果文を、文に分けて組み立てる。
@@ -2097,7 +2125,8 @@ fn set_counters(effect: &mut Effect, wanted: SpecialCondition, count: u8) -> boo
     }
 }
 
-/// `effect` を行えるか。始めにカードを選ぶか集める効果だけ、使えるカードがあるかで決める。
+/// `effect` を行えるか。始めにカードを選ぶか集める効果だけ、使えるカードがあるかで決める。「3個選び」で 3 個に
+/// 足りなくても行え、「その場合、」の効果も行う（公式 Q&A のオーガポン いどのめんex「げきりゅうポンプ」）。
 fn possible(effect: &Effect) -> Option<Cond> {
     let Effect::Seq(effects) = effect else {
         return None;

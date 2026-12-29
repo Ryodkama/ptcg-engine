@@ -7,24 +7,54 @@ use ptcg_cards::TemplateError;
 use ptcg_cards::parts::{Params, Template, normalize};
 
 use crate::phrase::{Bound, Keyed};
-use crate::slot::{SlotValue, expand};
+use crate::slot::Expanded;
 
-/// 展開した型の照合のしかた。
-#[derive(Debug)]
-enum Pattern {
-    /// 変数の無い型。文と同じなら当てはまる。
-    Exact(String),
-    /// 変数のある型。
-    Template(Template),
-}
-
-/// 句の型の表を、言い回しごとに展開して引ける形にしたもの。
+/// 句の型の表を、文の始めで引ける形にしたもの。
+///
+/// 変数が 2 つ以上ある型をすべて展開すると数百万になるので、型の始めにある変数だけを先に展開し、残りは文に
+/// 当てはめるときに展開する。
 #[derive(Debug)]
 pub(crate) struct Matcher<T: 'static> {
-    entries: Vec<(Pattern, &'static T, Vec<SlotValue>, Vec<String>)>,
-    /// 型の、最初の変数より前の文字列ごとの、`entries` の位置。展開した型は数十万あるので、文の始めが合う
-    /// 型だけを調べる。
+    entries: Vec<(Expanded, &'static T)>,
+    /// 型の、最初の変数より前の文字列ごとの、`entries` の位置。文の始めが合う型だけを調べる。
     by_prefix: BTreeMap<String, Vec<usize>>,
+}
+
+/// 変数の中身を問わなければ、型 `key` が文 `text` に当てはまりうるか。
+fn may_match(key: &str, text: &str) -> bool {
+    let mut parts = key.split('{');
+    let Some(mut rest) = parts.next().and_then(|head| text.strip_prefix(head)) else {
+        return false;
+    };
+    let mut last = None;
+    for part in parts {
+        let literal = part.split_once('}').map_or("", |(_, literal)| literal);
+        let Some((_, after)) = rest.split_once(literal) else {
+            return false;
+        };
+        rest = after;
+        last = Some(literal);
+    }
+    last.map_or(rest.is_empty(), |literal| text.ends_with(literal))
+}
+
+/// 型 `key` の書き方が正しいか。変数の表の言い回しは、1 つずつ確かめる。
+fn check(key: &Expanded) -> Result<(), TemplateError> {
+    let mut key = key.clone();
+    while let Some(next) = key.step().map(Iterator::collect::<Vec<_>>) {
+        for expanded in &next {
+            let mut one = expanded.clone();
+            while let Some(first) = one.step().and_then(|mut all| all.next()) {
+                one = first;
+            }
+            Template::parse(&one.key)?;
+        }
+        let Some(first) = next.into_iter().next() else {
+            return Ok(());
+        };
+        key = first;
+    }
+    Template::parse(&key.key).map(|_| ())
 }
 
 /// 文に当てはまった句の型と値。
@@ -49,19 +79,18 @@ impl<T: Keyed> Matcher<T> {
         let mut entries = Vec::new();
         let mut by_prefix: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for phrase in tables.iter().copied().flatten() {
-            for expanded in expand(phrase.key()) {
-                let key = normalize(&expanded.key);
-                let prefix = key.split('{').next().unwrap_or_default();
+            let whole = Expanded::unexpanded(normalize(phrase.key()));
+            check(&whole).map_err(|error| (phrase.key(), error))?;
+            let first = whole.step().filter(|_| whole.key.starts_with('{'));
+            let first = first.map(Iterator::collect);
+            let expanded = first.unwrap_or_else(|| vec![whole]);
+            for entry in expanded {
+                let prefix = entry.key.split('{').next().unwrap_or_default();
                 by_prefix
                     .entry(prefix.to_owned())
                     .or_default()
                     .push(entries.len());
-                let pattern = match Template::parse(&key) {
-                    Ok(Some(template)) => Pattern::Template(template),
-                    Ok(None) => Pattern::Exact(key),
-                    Err(error) => return Err((phrase.key(), error)),
-                };
-                entries.push((pattern, phrase, expanded.slots, expanded.labels));
+                entries.push((entry, phrase));
             }
         }
         Ok(Self { entries, by_prefix })
@@ -79,18 +108,22 @@ impl<T: Keyed> Matcher<T> {
         let mut found: Vec<Matched<T>> = candidates
             .into_iter()
             .filter_map(|index| self.entries.get(index))
-            .filter_map(|(pattern, phrase, slots, labels)| {
-                let params = match pattern {
-                    Pattern::Exact(key) => (key == text).then(Params::default)?,
-                    Pattern::Template(template) => template.matches(text)?,
+            .flat_map(|(entry, phrase)| {
+                let expanded = entry.clone().expand(&|key| may_match(key, text));
+                expanded.into_iter().map(move |e| (e, *phrase))
+            })
+            .filter_map(|(expanded, phrase)| {
+                let params = match Template::parse(&expanded.key).ok()? {
+                    Some(template) => template.matches(text)?,
+                    None => (expanded.key == text).then(Params::default)?,
                 };
                 Some(Matched {
-                    phrase: *phrase,
+                    phrase,
                     bound: Bound {
                         params,
-                        slots: slots.clone(),
+                        slots: expanded.slots,
                     },
-                    labels: labels.clone(),
+                    labels: expanded.labels,
                 })
             })
             .collect();

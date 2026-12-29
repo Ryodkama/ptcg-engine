@@ -28,6 +28,7 @@ pub(crate) mod cards;
 pub(crate) mod energy;
 pub(crate) mod field;
 pub(crate) mod fossils;
+pub(crate) mod older;
 pub(crate) mod passive;
 pub(crate) mod usage;
 
@@ -38,14 +39,20 @@ pub(crate) const TABLES: &[&[Phrase]] = &[
     cards::PHRASES,
     field::PHRASES,
     fossils::PHRASES,
+    older::PHRASES,
 ];
 
 /// 条件の句の型の表。
-pub(crate) const CONDITION_TABLES: &[&[Condition]] =
-    &[CONDITIONS, usage::CONDITIONS, field::CONDITIONS];
+pub(crate) const CONDITION_TABLES: &[&[Condition]] = &[
+    CONDITIONS,
+    usage::CONDITIONS,
+    field::CONDITIONS,
+    older::CONDITIONS,
+];
 
 /// 「」の名前のカードを指す条件の句の型の表。
-pub(crate) const NAMED_CONDITION_TABLES: &[&[Condition]] = &[field::NAMED_CONDITIONS];
+pub(crate) const NAMED_CONDITION_TABLES: &[&[Condition]] =
+    &[field::NAMED_CONDITIONS, older::NAMED_CONDITIONS];
 
 /// 「」の名前のカードを指す句の型の表。
 pub(crate) const NAMED_TABLES: &[&[Phrase]] = &[
@@ -54,6 +61,7 @@ pub(crate) const NAMED_TABLES: &[&[Phrase]] = &[
     cards::NAMED,
     field::NAMED,
     fossils::NAMED,
+    older::NAMED,
 ];
 
 const YOU: PlayerSpec = PlayerSpec::You;
@@ -440,6 +448,7 @@ const SWITCHES_OPPONENT: &[&str] = &[
     "相手のバトルポケモンをベンチポケモンと入れ替える。",
     "相手のベンチポケモンを{n}匹選び、バトルポケモンと入れ替える。",
     "相手のベンチの{kind}を{n}匹選び、バトルポケモンと入れ替える。",
+    "相手は相手自身のバトルポケモンをベンチポケモンと入れ替える。",
 ];
 
 /// ベンチへのダメージの注記。ベンチのポケモンには、もともと弱点・抵抗力を計算しない（上級ガイド p.22）。
@@ -669,6 +678,15 @@ pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, Build
     }
     match filter {
         CardFilter::BasicEnergy | CardFilter::BasicEnergyOf(_) | CardFilter::EnergyOf(_) => {
+            Ok(filter)
+        }
+        CardFilter::AllOf(_) if filter == special_energy() => Ok(filter),
+        // 「水または闘エネルギー」
+        CardFilter::AnyOf(ref kinds)
+            if kinds
+                .iter()
+                .all(|kind| matches!(kind, CardFilter::EnergyOf(_))) =>
+        {
             Ok(filter)
         }
         // 「それぞれちがうタイプの基本エネルギー」
@@ -1483,9 +1501,11 @@ pub(crate) const PHRASES: &[Phrase] = &[
     Phrase {
         key: "{who}にも、それぞれ{n}ダメージ。",
         build: |p, _| match p.who(0)? {
-            Who::Fixed(target @ Target::Bench(_)) => hit(target, Expr::Const(p.n(0)?)),
+            Who::Fixed(target @ (Target::Bench(_) | Target::Field(YOU))) => {
+                hit(target, Expr::Const(p.n(0)?))
+            }
             Who::Fixed(_) | Who::ChooseOne(_) => Err(BuildError::Unsupported(
-                "「にも、それぞれ」はベンチポケモン全員のときだけ",
+                "「にも、それぞれ」はベンチポケモンか自分のポケモンの全員のときだけ",
             )),
         },
         follow: Follow::Note(BENCH_NOTE),
@@ -1731,47 +1751,6 @@ pub(crate) const PHRASES: &[Phrase] = &[
             let store = v.fresh()?;
             let look = look_at_hand(store);
             times(Some(look), Expr::CountOf(store, p.cards(0)?), p.n(0)?)
-        },
-        follow: Follow::Nothing,
-    },
-    Phrase {
-        key: "自分の山札を上から{n}枚トラッシュし、その中にある「基本{type}エネルギー」の枚数×{n}ダメージ。",
-        build: |p, v| {
-            let store = v.fresh()?;
-            let discard = Effect::DiscardDeckTop {
-                player: YOU,
-                count: Expr::Const(p.n(0)?),
-                store,
-            };
-            let energy = CardFilter::BasicEnergyOf(p.params.energy_type(0)?);
-            times(Some(discard), Expr::CountOf(store, energy), p.n(1)?)
-        },
-        follow: Follow::Nothing,
-    },
-    Phrase {
-        key: "自分の山札を上から{n}枚トラッシュし、その中にある{kind}の枚数×{n}ダメージ。",
-        build: |p, v| {
-            let store = v.fresh()?;
-            let discard = Effect::DiscardDeckTop {
-                player: YOU,
-                count: Expr::Const(p.n(0)?),
-                store,
-            };
-            let kind = CardFilter::PokemonWithTag(p.tag(0)?);
-            times(Some(discard), Expr::CountOf(store, kind), p.n(1)?)
-        },
-        follow: Follow::Nothing,
-    },
-    Phrase {
-        key: "自分の山札を上から{n}枚トラッシュし、その中にあるエネルギーの枚数×{n}ダメージ。",
-        build: |p, v| {
-            let store = v.fresh()?;
-            let discard = Effect::DiscardDeckTop {
-                player: YOU,
-                count: Expr::Const(p.n(0)?),
-                store,
-            };
-            times(Some(discard), Expr::CountOf(store, any_energy()), p.n(1)?)
         },
         follow: Follow::Nothing,
     },

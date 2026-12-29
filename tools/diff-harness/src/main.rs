@@ -5,6 +5,7 @@
 //! `tools/diff-harness/README.md`。
 
 mod compare;
+mod cover;
 mod deck;
 mod pool;
 mod protocol;
@@ -66,6 +67,9 @@ enum Mode {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// 使えるカードを 1 枚ずつ、使われるまで無作為な対戦で動かす。C++ 版は要らない。打ち切り、エラー、
+    /// 不変条件の違反があれば、失敗の終了コードで終わる。一度も使われなかったものも書く。
+    Cover(cover::Args),
 }
 
 #[derive(clap::Args)]
@@ -115,6 +119,7 @@ fn main() -> Result<ExitCode> {
             Ok(exit_code(rust_failed(&recorded)))
         }
         Mode::Run { games, driver, out } => run(&games, &driver, out.as_deref()),
+        Mode::Cover(args) => Ok(exit_code(cover::run(&args)?)),
     }
 }
 

@@ -17,7 +17,6 @@ use super::decks::{discard_from_hand, draw, place, small};
 use super::pool_attacks::{attach, attach_freely, choose, choose_by, move_to, when_heads};
 use super::{Whole, draw_up_to};
 use crate::phrase::field::own_discard;
-use crate::phrase::usage::attach_one_to_each;
 use crate::phrase::{
     Bound, BuildError, Vars, all_cards, at_least_one, choose_pokemon, discard_all, exactly, hand,
     hand_of, indicator, look_at_hand, mul, own_deck, return_and_shuffle, units, up_to,
@@ -195,21 +194,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
         },
     },
     Whole {
-        key: "自分のベンチの「{card_name}」全員に、山札から「基本{type}エネルギー」を1枚ずつつける。\
-              そして山札を切る。",
-        build: |p, v| {
-            let bench = PokemonGroup::Bench(YOU);
-            let named = PokemonFilter::SameName(p.params.card(0)?);
-            let basics = CardFilter::BasicEnergyOf(p.params.energy_type(0)?);
-            let attach = attach_one_to_each(own_deck(), basics, bench, named, v)?;
-            let shuffle = Effect::ShuffleDeck { player: YOU };
-            Ok(effects(Effect::when(
-                Cond::has_pokemon(bench, named),
-                Effect::seq([attach, shuffle]),
-            )))
-        },
-    },
-    Whole {
         key: "相手のバトルポケモンを{condition}にする。\
               この{condition}で投げるコインは2回になり、すべてオモテが出ないと回復しない。",
         build: |p, _| deep_sleep(p, Target::Active(OPPONENT)),
@@ -218,20 +202,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
         key: "このポケモンを{condition}にする。\
               この{condition}で投げるコインは2回になり、すべてオモテが出ないと回復しない。",
         build: |p, _| deep_sleep(p, Target::This),
-    },
-    Whole {
-        key: "自分の山札を上から{n}枚見て、その中から基本エネルギーを好きなだけ選び、このポケモンにつける。\
-              残りのカードは山札にもどして切る。",
-        build: |p, v| {
-            let (looked, chosen) = (v.fresh()?, v.fresh()?);
-            let from = CardSource::Looked(looked);
-            Ok(effects(Effect::seq([
-                look_at_top(p.n(0)?, looked),
-                choose(from, CardFilter::BasicEnergy, Selection::AnyNumber, chosen),
-                attach(chosen, Target::This),
-                Effect::ShuffleDeck { player: YOU },
-            ])))
-        },
     },
     Whole {
         key: "自分の山札を上から1枚見て、もとにもどす。のぞむなら、そのカードを山札の下にもどす。",

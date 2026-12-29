@@ -21,7 +21,7 @@ use crate::phrase::cards::put_on_top;
 use crate::phrase::field::own_discard;
 use crate::phrase::{
     BuildError, Vars, all_cards, at_least_one, attach_chosen_among, choose_pokemon, exactly, hand,
-    hand_of, indicator, mul, own_deck, return_and_shuffle, units, up_to,
+    hand_of, indicator, mul, own_deck, return_and_shuffle, up_to,
 };
 use crate::slot::{any_energy, traits};
 
@@ -136,16 +136,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             let heavy = CardFilter::RetreatCostIs(RetreatCost(small(p.n(1)?)?));
             let count = Expr::CountOf(discarded, heavy);
             Ok(before_damage(discard).and(times_damage(count, p.n(2)?)))
-        },
-    },
-    // エネルギーが 1 個でもトラッシュできれば、山札にもどす（公式 Q&A のサダイジャとスリーパー）。
-    Whole {
-        key: "このポケモンについているエネルギーを{n}個選び、トラッシュする。\
-              その後、相手のバトルポケモンと、ついているすべてのカードを、相手の山札にもどして切る。",
-        build: |p, v| {
-            let discard = Effect::discard_energy(Target::This, units(p.n(0)?), v.fresh()?);
-            let away = shuffle_away(OPPONENT, Target::Active(OPPONENT), v)?;
-            Ok(effects(discard.and_then(away)))
         },
     },
     Whole {
@@ -296,15 +286,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
         },
     },
     Whole {
-        key: "自分のトラッシュから「グッズ」と「ポケモンのどうぐ」を合計{n}枚まで選び、\
-              相手に見せて、手札に加える。",
-        build: |p, v| {
-            let tool = CardFilter::Trainer(TrainerKind::Tool);
-            let wanted = CardFilter::Trainer(TrainerKind::Item).or(tool);
-            Ok(effects(recover(wanted, up_to(p.n(0)?), v)?))
-        },
-    },
-    Whole {
         key: "自分の手札を{n}枚トラッシュする。トラッシュできないなら、このワザは失敗。",
         build: |p, v| {
             let count = p.n(0)?;
@@ -434,16 +415,6 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             let theirs = Recipients::Players(Whose::Opponent);
             let guard = Passive::new(theirs, ContinuousEffect::KeepsTrainersInDiscard);
             Ok(passives(vec![guard]))
-        },
-    },
-    Whole {
-        key: "自分の番に1回使える。自分のバトルポケモンの特殊状態を、すべて回復する。",
-        build: |_, _| {
-            let recover = Effect::RecoverConditions {
-                target: Target::Active(YOU),
-            };
-            let usage = UseEffect::new(recover);
-            Ok(activated_when(AbilityLimit::OncePerTurn, usage))
         },
     },
     Whole {

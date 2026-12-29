@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Result, bail};
 use ptcg_cards::{CardData, CardDb, EnergyType, Pokemon, Stage, Trainer};
-use ptcg_engine::{CardId, NameId};
+use ptcg_engine::{CardId, CardTag, NameId};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
 
@@ -21,6 +21,20 @@ const BASIC_COPIES: usize = 4;
 const EVOLUTION_COPIES: usize = 3;
 /// トレーナーズを、1 種類につき入れる枚数。
 const TRAINER_COPIES: usize = 3;
+/// 効果文の「」の中のまとまりと、そのタグ。[`CardPool::build_for`] が、まとまりのポケモンを入れるのに使う。
+const GROUPS: [(&str, CardTag); 9] = [
+    ("「いちげき」", CardTag::SingleStrike),
+    ("「れんげき」", CardTag::RapidStrike),
+    ("「フュージョン」", CardTag::FusionStrike),
+    ("「テラスタル」", CardTag::Terastal),
+    ("「古代」", CardTag::Ancient),
+    ("「未来」", CardTag::Future),
+    ("「ポケモンV」", CardTag::V),
+    ("「ポケモンex」", CardTag::Ex),
+    ("「メガシンカex」", CardTag::MegaEx),
+];
+/// カードを決めて組むデッキに、無作為なトレーナーズの前に入れる枚数の下限。
+const MIN_FOR_CARD: usize = 20;
 /// デッキに入れるエネルギーの枚数。残りはトレーナーズで埋める。
 const ENERGIES: usize = 19;
 /// エネルギーのうち、特殊エネルギーの種類の数と、1 種類につき入れる枚数。
@@ -170,15 +184,132 @@ impl<'a> CardPool<'a> {
         cards
     }
 
+    /// `card` を使うための 60 枚のデッキ。`card` とその進化前のほかに、効果文に名前が出てくるカードを入れ、
+    /// 残りは無作為に選ぶ。
+    pub(crate) fn build_for(&self, rng: &mut ChaCha8Rng, card: CardId) -> Vec<CardId> {
+        let mut deck = DeckBuilder {
+            db: self.db,
+            cards: Vec::with_capacity(DECK_SIZE),
+        };
+        let mut chosen: Vec<&Pokemon> = Vec::new();
+        let is_card = |p: &&&Pokemon| p.id == card;
+        if let Some(&target) = self.pokemon.iter().find(is_card) {
+            self.add_line(rng, &mut deck, &mut chosen, target);
+        } else if let Some(partner) = self.stadium_partner(card) {
+            // 名前が同じなので、合わせて 4 枚まで
+            deck.add(card, BASIC_COPIES / 2);
+            deck.add(partner, BASIC_COPIES / 2);
+        } else {
+            deck.add(card, BASIC_COPIES);
+        }
+        let texts = texts_of(self.db, card);
+        if texts.iter().any(|text| text.contains("特殊エネルギー")) {
+            self.add_special_energies(rng, &mut deck);
+        }
+        let named = self.named_in_texts(rng, card);
+        for &id in &named {
+            if let Some(&pokemon) = self.pokemon.iter().find(|p| p.id == id) {
+                self.add_line(rng, &mut deck, &mut chosen, pokemon);
+            } else {
+                deck.add(id, TRAINER_COPIES);
+            }
+        }
+        for (label, tag) in GROUPS {
+            if texts.iter().any(|text| text.contains(label)) {
+                let group: Vec<&Pokemon> = self
+                    .pokemon
+                    .iter()
+                    .copied()
+                    .filter(|p| p.tags.contains(tag))
+                    .collect();
+                if let Some(&pokemon) = pick(rng, &group) {
+                    self.add_line(rng, &mut deck, &mut chosen, pokemon);
+                }
+            }
+        }
+        while deck.cards.len() < MIN_FOR_CARD || !chosen.iter().any(|p| p.stage == Stage::Basic) {
+            let Some(&pokemon) = pick(rng, &self.pokemon) else {
+                break;
+            };
+            self.add_line(rng, &mut deck, &mut chosen, pokemon);
+        }
+        deck.cards.truncate(DECK_SIZE - ENERGIES);
+        self.add_trainers(rng, &mut deck, ENERGIES);
+        let mut cards = deck.cards;
+        let mut energies = energy_ids(rng, &self.energies, &chosen);
+        energies.extend(self.energies_in(&texts));
+        // 「このカードに書かれているワザ」のコスト
+        if let Some(CardData::Trainer(trainer)) = self.db.get(card) {
+            let costs: Vec<EnergyType> = trainer
+                .attacks
+                .iter()
+                .flat_map(|a| a.cost.clone())
+                .collect();
+            let costly = self.energies.iter().filter(|(t, _)| costs.contains(t));
+            energies.extend(costly.map(|&(_, id)| id));
+        }
+        let missing = DECK_SIZE.saturating_sub(cards.len());
+        cards.extend(energies.iter().cycle().take(missing));
+        cards
+    }
+
+    fn stadium_partner(&self, card: CardId) -> Option<CardId> {
+        let Some(CardData::Trainer(trainer)) = self.db.get(card) else {
+            return None;
+        };
+        trainer.stadium_partner
+    }
+
+    fn add_line(
+        &self,
+        rng: &mut ChaCha8Rng,
+        deck: &mut DeckBuilder<'_>,
+        chosen: &mut Vec<&'a Pokemon>,
+        target: &'a Pokemon,
+    ) {
+        let line = self.line(rng, target);
+        let from = line.first().and_then(|p| self.db.evolves_from(p.id));
+        let fossils = from.and_then(|from| self.fossils.get(&from));
+        if let Some(&fossil) = fossils.and_then(|fossils| pick(rng, fossils)) {
+            deck.add(fossil, BASIC_COPIES);
+        }
+        for pokemon in line {
+            deck.add(pokemon.id, BASIC_COPIES);
+            chosen.push(pokemon);
+        }
+    }
+
+    /// `card` の効果文の「」の中の名前のカード。名前ごとに 1 種類。
+    fn named_in_texts(&self, rng: &mut ChaCha8Rng, card: CardId) -> Vec<CardId> {
+        let texts = texts_of(self.db, card);
+        let names: BTreeSet<&str> = texts
+            .iter()
+            .flat_map(|text| text.split('「').skip(1))
+            .filter_map(|rest| rest.split_once('」').map(|(name, _)| name))
+            .collect();
+        let mut found = Vec::new();
+        for name in names {
+            let has_name = |id: &CardId| {
+                let other = self.db.get(*id);
+                *id != card && other.is_some_and(|other| other.name() == name)
+            };
+            let ids: Vec<CardId> = self.cards().filter(has_name).collect();
+            let is_basic_energy =
+                |id: &&CardId| matches!(self.db.get(**id), Some(CardData::BasicEnergy(_)));
+            found.extend(pick(rng, &ids).filter(|id| !is_basic_energy(id)));
+        }
+        found
+    }
+
     /// `pokemon` の特性とワザの効果文に出てくる基本エネルギー。コストに無いタイプを条件にする効果
     /// （「悪エネルギーがついているなら」）を働かせるために入れる。
     fn energies_in_texts(&self, pokemon: &[&Pokemon]) -> Vec<CardId> {
-        let texts = || {
-            pokemon.iter().flat_map(|p| {
-                let abilities = p.abilities.iter().map(|a| a.text.as_str());
-                abilities.chain(p.attacks.iter().map(|a| a.text.as_str()))
-            })
-        };
+        let texts = pokemon.iter().flat_map(|p| texts_of(self.db, p.id));
+        self.energies_in(&texts.collect::<Vec<_>>())
+    }
+
+    /// 効果文 `texts` に出てくる基本エネルギー。
+    fn energies_in(&self, texts: &[&str]) -> Vec<CardId> {
         let mut ids = Vec::new();
         for card in self.db.cards() {
             let CardData::BasicEnergy(energy) = card else {
@@ -187,7 +318,7 @@ impl<'a> CardPool<'a> {
             // 「基本炎エネルギー」の「炎エネルギー」
             let name = energy.name.strip_prefix("基本").unwrap_or(&energy.name);
             if self.energies.iter().any(|&(_, id)| id == energy.id)
-                && texts().any(|text| text.contains(name))
+                && texts.iter().any(|text| text.contains(name))
             {
                 ids.push(energy.id);
             }
@@ -232,6 +363,23 @@ impl<'a> CardPool<'a> {
             let room = (DECK_SIZE - energies).saturating_sub(deck.cards.len());
             deck.add(trainer.id, TRAINER_COPIES.min(room));
         }
+    }
+}
+
+/// カードの、特性、ワザ、トレーナーズ、特殊エネルギーの効果文。
+fn texts_of(db: &CardDb, id: CardId) -> Vec<&str> {
+    match db.get(id) {
+        Some(CardData::Pokemon(pokemon)) => {
+            let abilities = pokemon.abilities.iter().map(|a| a.text.as_str());
+            let attacks = pokemon.attacks.iter().map(|a| a.text.as_str());
+            abilities.chain(attacks).collect()
+        }
+        Some(CardData::Trainer(trainer)) => {
+            let attacks = trainer.attacks.iter().map(|a| a.text.as_str());
+            attacks.chain([trainer.text.as_str()]).collect()
+        }
+        Some(CardData::SpecialEnergy(energy)) => vec![&energy.text],
+        Some(CardData::BasicEnergy(_)) | None => Vec::new(),
     }
 }
 

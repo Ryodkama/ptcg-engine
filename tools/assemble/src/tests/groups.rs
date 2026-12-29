@@ -9,7 +9,7 @@ use ptcg_engine::{
 };
 
 use super::phrases::{attach_then_shuffle, cards, move_to, up_to, zone};
-use super::usage::{ability, trainer, try_ability};
+use super::usage::{ability, trainer};
 use super::*;
 
 const PLUS: Option<Damage> = Some(Damage {
@@ -282,9 +282,19 @@ fn groups_receive_passives() {
     ] {
         assert_eq!(passives(text), [expected], "{text}");
     }
-    // タグで表せない種類では、「（●●をのぞく）」を読まない
+    // 名前で除くこともできる
     let text = "このポケモンがいるかぎり、自分の水ポケモン（「カラミンゴ」をのぞく）が使うワザの、相手のバトルポケモンへのダメージは「+20」される。";
-    assert!(is_unsupported(&try_ability(text).unwrap_err()));
+    let [
+        Passive {
+            recipients: Recipients::Field(filter),
+            ..
+        },
+    ] = &passives(text)[..]
+    else {
+        panic!("{text}");
+    };
+    assert_eq!(filter.pokemon_type, Some(EnergyType::Water));
+    assert!(filter.except_name.is_some());
 }
 
 #[test]

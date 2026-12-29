@@ -33,7 +33,17 @@ pub(crate) fn discard_unattachable_energy(state: &mut GameState) -> Result<(), Z
     for player in PlayerId::ALL {
         for pokemon in state.zones(player).field() {
             let energies = pokemon.energies().iter().copied();
-            discard.extend(energies.filter(|&energy| !can_attach(state, energy, pokemon.card())));
+            let mut found = energies
+                .filter(|&energy| !can_attach(state, energy, pokemon.card()))
+                .peekable();
+            // 「〜以外についているなら、トラッシュする」も効果なので、なくなっていれば残る（公式 Q&A の
+            // 「トリプル加速エネルギー」とヨノワール「ゴーストブリーチ」）。
+            let negated = found.peek().is_some()
+                && (state.derived().pokemon(pokemon.card()))
+                    .is_some_and(PokemonDerived::special_energy_negated);
+            if !negated {
+                discard.extend(found);
+            }
         }
     }
     for energy in discard {

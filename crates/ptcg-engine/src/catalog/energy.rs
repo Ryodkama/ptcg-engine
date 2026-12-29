@@ -102,6 +102,8 @@ pub enum ProvidesWhen {
     OnStage2,
     /// このタグを持たないポケモンについている（「「ルールを持つポケモン」をのぞく」）。
     OnPokemonWithout(CardTag),
+    /// このタグを持つポケモンについている（「「ポケモンV・GX」についているなら」）。
+    OnPokemonWith(CardTag),
     /// ついているポケモンの持ち主のサイドの残り枚数が、相手のサイドの残り枚数より多い。
     MorePrizesRemaining,
     /// ついているポケモンに、このカード以外の特殊エネルギーもついている。

@@ -660,6 +660,7 @@ names! {
         Star "star" = CardTag::Star,
         AceSpec "ace_spec" = CardTag::AceSpec,
         ExOrV "ex_or_v" = CardTag::ExOrV,
+        VOrGx "v_or_gx" = CardTag::VOrGx,
         OwnedBy "owned_by" = CardTag::OwnedBy(_),
     }
 }

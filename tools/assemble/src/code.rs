@@ -1536,6 +1536,7 @@ impl<'a> Writer<'a> {
                 format!("ContinuousEffect::AttackTwice {{ own_only: {own_only} }}")
             }
             ContinuousEffect::NoWeakness => "ContinuousEffect::NoWeakness".to_owned(),
+            ContinuousEffect::NoResistance => "ContinuousEffect::NoResistance".to_owned(),
             ContinuousEffect::IgnoresOpponentsActiveEffects => {
                 "ContinuousEffect::IgnoresOpponentsActiveEffects".to_owned()
             }
@@ -1751,7 +1752,6 @@ impl<'a> Writer<'a> {
             // ほかのカードのワザの形は、かけるときにエンジンが作る。
             ContinuousEffect::CannotUseAttackOf(_)
             | ContinuousEffect::AttackDamageOf { .. }
-            | ContinuousEffect::NoResistance
             | ContinuousEffect::Can(_)
             | ContinuousEffect::RetreatEnergyToHand => return Err(unsupported(&effect)),
         })
@@ -1845,6 +1845,9 @@ impl<'a> Writer<'a> {
             let mut whens = Vec::new();
             for when in when {
                 let name = match when {
+                    ProvidesWhen::OnPokemonWith(tag) => {
+                        format!("OnPokemonWith({})", self.tag(*tag)?)
+                    }
                     ProvidesWhen::OnPokemonWithout(tag) => {
                         format!("OnPokemonWithout({})", self.tag(*tag)?)
                     }

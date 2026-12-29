@@ -992,12 +992,10 @@ impl BenchCapacities {
 fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived {
     let mut field = field_pokemon(board);
     let (mut entries, special_energy_in_play) = entries(board, &field);
-    // なくす効果はスタジアムだけが持つ。
     if !board.inputs.stadiums.is_empty() {
         mark_stadium_free(board, &mut field, &entries);
-        negate_special_energy(board, &mut field, &mut entries);
     }
-    let mut negation = Negation::resolve(board, &field, &entries);
+    let mut negation = negate_first(board, &mut field, &mut entries);
     multiply_basic_energy(board, &mut field, &entries, &negation);
     let types = layer_two_types(board, &field, &entries, &negation);
     let max_hp = layer_two_max_hp(board, &field, &entries, &negation, &types);
@@ -1119,25 +1117,69 @@ fn mark_stadium_free(board: Board<'_>, field: &mut [OnField<'_>], entries: &[Ent
     }
 }
 
-/// 層 1：特殊エネルギーの効果をなくす。なくす効果はスタジアムだけが持つので、ほかの無効化より先に決まる。
-fn negate_special_energy(board: Board<'_>, field: &mut [OnField<'_>], entries: &mut Vec<Entry>) {
-    let negates = |entry: &Entry| {
-        if let ContinuousEffect::NegateSpecialEnergy(units) = entry.effect {
-            Some(units)
-        } else {
-            None
+/// 層 1：特性、どうぐ、特殊エネルギーの効果をなくす（docs/design-effects.md 8.3）。
+///
+/// 特殊エネルギーの効果は、まずスタジアム、次に有効な特性がなくす。特性の効果を受けなくする特殊エネルギーが
+/// なくなると、その持ち主に届く無効化が増えるので、有効な特性を求め直す。
+///
+/// ガイドに記述なし：求め直して、特殊エネルギーの効果をなくした特性がなくなっても、特殊エネルギーの効果は
+/// なくなったまま。
+fn negate_first(board: Board<'_>, field: &mut [OnField<'_>], entries: &mut Vec<Entry>) -> Negation {
+    let mut by_stadium = false;
+    let mut by_ability = false;
+    for entry in &*entries {
+        if special_energy_units(entry).is_some() {
+            let ability = matches!(entry.source, Source::Ability { .. });
+            by_ability |= ability;
+            by_stadium |= !ability;
         }
-    };
+    }
+    if by_stadium {
+        let is_stadium = |entry: &Entry| !matches!(entry.source, Source::Ability { .. });
+        negate_special_energy(board, field, entries, is_stadium, |_| true);
+    }
+    let negation = Negation::resolve(board, field, entries);
+    if !by_ability {
+        return negation;
+    }
+    let is_active =
+        |entry: &Entry| matches!(entry.source, Source::Ability { .. }) && negation.is_active(entry);
+    let active = |card| negation.ability_active(card);
+    if negate_special_energy(board, field, entries, is_active, active) {
+        Negation::resolve(board, field, entries)
+    } else {
+        negation
+    }
+}
+
+/// 特殊エネルギーの効果をなくす効果なら、1 枚が働く無色エネルギーの個数。
+fn special_energy_units(entry: &Entry) -> Option<u8> {
+    if let ContinuousEffect::NegateSpecialEnergy(units) = entry.effect {
+        Some(units)
+    } else {
+        None
+    }
+}
+
+/// 特殊エネルギーの効果を、`from` が選ぶ効果でなくす。なくしたポケモンがあれば `true`。
+fn negate_special_energy(
+    board: Board<'_>,
+    field: &mut [OnField<'_>],
+    entries: &mut Vec<Entry>,
+    from: impl Fn(&Entry) -> bool,
+    ability_active: impl Fn(CardIdx) -> bool,
+) -> bool {
     let targets: Vec<(CardIdx, u8)> = entries
         .iter()
-        .filter_map(|entry| Some((entry, negates(entry)?)))
+        .filter_map(|entry| Some((entry, special_energy_units(entry)?)))
+        .filter(|(entry, _)| from(entry))
         .flat_map(|(entry, units)| {
-            let cards = recipients(board, entry, field, |_| true, None);
+            let cards = recipients(board, entry, field, &ability_active, None);
             cards.into_iter().map(move |card| (card, units))
         })
         .collect();
     if targets.is_empty() {
-        return;
+        return false;
     }
     for &(card, units) in &targets {
         for pokemon in field.iter_mut().filter(|pokemon| pokemon.card == card) {
@@ -1152,6 +1194,7 @@ fn negate_special_energy(board: Board<'_>, field: &mut [OnField<'_>], entries: &
         | Source::Stadium { .. }
         | Source::Applied(_) => true,
     });
+    true
 }
 
 /// 層 1：基本エネルギーが、何個ぶんとして働くかを決める。
@@ -1720,7 +1763,7 @@ fn recipients(
         Recipients::Field(filter) => field
             .iter()
             .filter(|pokemon| matches(board, filter, entry, pokemon, &ability_active, known))
-            .filter(|pokemon| !blocks_entry(entry, pokemon, &ability_active))
+            .filter(|pokemon| !blocks_entry(board, entry, pokemon, &ability_active))
             .filter(|pokemon| !excepted(board, entry, pokemon.card))
             .map(|pokemon| pokemon.card)
             .collect(),
@@ -1735,8 +1778,10 @@ fn excepted(board: Board<'_>, entry: &Entry, pokemon: CardIdx) -> bool {
     on_player.is_some_and(|on_player| on_player.except.contains(&pokemon))
 }
 
-/// `pokemon` が、相手の特性かスタジアムの効果を受けない効果を受けていて、`entry` を受けないか。
+/// `pokemon` が、相手の特性かスタジアムの効果を受けない特性か特殊エネルギーを持っていて、`entry` を受けないか
+/// （公式 Q&A の「フュージョンエネルギー」と、アンノーンVSTAR、プテラVSTAR、ヨノワール）。
 fn blocks_entry(
+    board: Board<'_>,
     entry: &Entry,
     pokemon: &OnField<'_>,
     ability_active: impl Fn(CardIdx) -> bool,
@@ -1752,15 +1797,22 @@ fn blocks_entry(
     if pokemon.stadium_free && matches!(entry.source, Source::Stadium { .. }) {
         return true;
     }
+    if !from_opponents_ability {
+        return false;
+    }
+    let blocks = |passive: &Passive| {
+        matches!(
+            passive.effect,
+            ContinuousEffect::NoOpponentsEffects | ContinuousEffect::NoOpponentsAbilityEffects
+        )
+    };
     let mut passives = pokemon.abilities.iter().flat_map(|a| &a.passives);
-    from_opponents_ability
-        && passives.any(|passive| {
-            matches!(
-                passive.effect,
-                ContinuousEffect::NoOpponentsEffects | ContinuousEffect::NoOpponentsAbilityEffects
-            )
-        })
-        && ability_active(pokemon.card)
+    let by_energy = |energy: &Placed| {
+        let def = board.catalog.special_energy(energy.id);
+        def.is_some_and(|def| def.passives.iter().any(blocks))
+    };
+    (passives.any(blocks) && ability_active(pokemon.card))
+        || (pokemon.special_energy_as.is_none() && pokemon.energies.iter().any(by_energy))
 }
 
 /// 2 枚のカードの名前が同じか。
@@ -1983,7 +2035,7 @@ impl Negation {
         match entry.source {
             Source::Ability { pokemon } => self.ability_active(pokemon),
             Source::Tool { pokemon, .. } => !self.tools.contains(&pokemon),
-            // 効果のなくなった特殊エネルギーは、[`negate_special_energy`] で除いてある。
+            // 効果のなくなった特殊エネルギーは、[`negate_first`] で除いてある。
             Source::Fossil { .. }
             | Source::Energy { .. }
             | Source::Stadium { .. }
@@ -2449,6 +2501,7 @@ fn provides_when(board: Board<'_>, pokemon: &OnField<'_>, when: ProvidesWhen) ->
         ProvidesWhen::OnBasic => stage == Some(Stage::Basic),
         ProvidesWhen::OnEvolved => stage.is_some_and(|stage| stage != Stage::Basic),
         ProvidesWhen::OnStage2 => stage == Some(Stage::Stage2),
+        ProvidesWhen::OnPokemonWith(tag) => pokemon.tags().contains(tag),
         ProvidesWhen::OnPokemonWithout(tag) => !pokemon.tags().contains(tag),
         ProvidesWhen::MorePrizesRemaining => board.inputs.more_prizes == Some(pokemon.player),
         ProvidesWhen::WithOtherSpecialEnergy => special_energies(board, pokemon) > 1,
