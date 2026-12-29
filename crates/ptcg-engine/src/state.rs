@@ -97,6 +97,8 @@ struct Board {
     history: History,
     /// 今の番に使った起動の特性。
     used_abilities: UsedAbilities,
+    /// 働いている、特性をなくす効果などの出どころ。働き始めた順（docs/design-effects.md 8.3）。
+    ability_order: Vec<CardIdx>,
 }
 
 /// 保存する形。フィールドの分け方を変えても保存の形が変わらないように、[`UncheckedGameState`] と
@@ -117,6 +119,8 @@ struct SavedGameState<'a> {
     player_listeners: &'a PlayerListeners,
     history: &'a History,
     used_abilities: &'a UsedAbilities,
+    #[serde(skip_serializing_if = "<[CardIdx]>::is_empty")]
+    ability_order: &'a [CardIdx],
     triggers: &'a Triggers,
 }
 
@@ -140,6 +144,7 @@ impl Serialize for GameState {
             player_listeners,
             history,
             used_abilities,
+            ability_order,
         } = &**board;
         SavedGameState {
             cards,
@@ -154,6 +159,7 @@ impl Serialize for GameState {
             player_listeners,
             history,
             used_abilities,
+            ability_order,
             triggers,
         }
         .serialize(serializer)
@@ -186,6 +192,8 @@ pub(crate) struct UncheckedGameState {
     history: History,
     #[serde(default)]
     used_abilities: UsedAbilities,
+    #[serde(default)]
+    ability_order: Vec<CardIdx>,
     triggers: Triggers,
 }
 
@@ -205,6 +213,7 @@ impl UncheckedGameState {
             player_listeners,
             history,
             used_abilities,
+            ability_order,
             triggers,
         } = self;
         let catalog = catalog_of(catalog, &cards);
@@ -217,6 +226,7 @@ impl UncheckedGameState {
             player_listeners,
             history,
             used_abilities,
+            ability_order,
         };
         let core = Core {
             board: Cached::new(board),
@@ -253,6 +263,7 @@ pub(crate) struct MainActionParts {
     pub(crate) player_listeners: PlayerListeners,
     pub(crate) history: History,
     pub(crate) used_abilities: UsedAbilities,
+    pub(crate) ability_order: Vec<CardIdx>,
     pub(crate) setup_reports: [SetupReport; 2],
     pub(crate) next_pokemon_id: PokemonId,
     pub(crate) triggers: Triggers,
@@ -273,6 +284,7 @@ impl MainActionParts {
             player_listeners: self.player_listeners,
             history: self.history,
             used_abilities: self.used_abilities,
+            ability_order: self.ability_order,
         };
         let core = Core {
             board: Cached::new(board),
@@ -363,6 +375,7 @@ impl GameState {
             player_listeners: PlayerListeners::default(),
             history: History::default(),
             used_abilities: UsedAbilities::default(),
+            ability_order: Vec::new(),
         };
         let core = Core {
             board: Cached::new(board),
@@ -471,6 +484,7 @@ impl GameState {
             player_listeners,
             history,
             used_abilities,
+            ability_order,
         } = &**board;
         turn.and_then(TurnInfo::stadium_effect_used)
             .into_iter()
@@ -479,6 +493,7 @@ impl GameState {
             .chain(player_listeners.origins().map(Origin::card))
             .chain(used_abilities.cards())
             .chain(history.public_cards())
+            .chain(ability_order.iter().copied())
             .collect()
     }
 
@@ -629,6 +644,30 @@ impl GameState {
         &mut self.core.board.used_abilities
     }
 
+    /// 働いている、特性をなくす効果などの出どころ。働き始めた順。
+    pub(crate) fn ability_order(&self) -> &[CardIdx] {
+        &self.core.board.ability_order
+    }
+
+    /// 働き始めた効果と、働かなくなった効果を、[`Self::ability_order`] に反映する。継続効果の出どころが変わりうる
+    /// 区切りごとと、効果の 1 段ごとに呼ぶ。
+    #[inline]
+    pub(crate) fn update_ability_order(&mut self) {
+        // 順番で結果が変わるカードが無い対戦では、いつも空。
+        if self.catalog.traits_in_game().ability_order_matters {
+            self.reorder_abilities();
+        }
+    }
+
+    #[cold]
+    fn reorder_abilities(&mut self) {
+        let now = self.derived().ability_order();
+        if now != self.ability_order() {
+            let now = now.to_vec();
+            self.core.board.ability_order = now;
+        }
+    }
+
     pub(crate) fn triggers(&self) -> &Triggers {
         &self.core.triggers
     }
@@ -721,6 +760,7 @@ impl GameState {
             player_listeners,
             history,
             used_abilities,
+            ability_order,
         } = &mut **board;
         *players = Default::default();
         *setup_reports = [SetupReport::default(); 2];
@@ -730,6 +770,7 @@ impl GameState {
         *player_listeners = PlayerListeners::default();
         *history = History::default();
         *used_abilities = UsedAbilities::default();
+        ability_order.clear();
         *triggers = Triggers::default();
         let owners: Vec<PlayerId> = cards
             .iter_mut()

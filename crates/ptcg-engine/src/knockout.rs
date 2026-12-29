@@ -256,8 +256,8 @@ fn begin(
     owed: Option<Owed>,
 ) -> Result<(), InternalError> {
     let turn = state.turn().ok_or(InternalError::NotInTurn)?;
-    // 継続効果の出どころが変わりうる区切りなので、特性どうしの無効化もここで見る。
-    state.report_mutual_negation();
+    // 継続効果の出どころが変わりうる区切りなので、働き始めた順もここで決める。
+    state.update_ability_order();
     // ベンチを減らすのは、きぜつの処理と、空いたバトル場に出すことより先（公式 Q&A のゼロの大空洞）。
     let trims = fit_field(state, turn.player());
     if !trims.is_empty() {
