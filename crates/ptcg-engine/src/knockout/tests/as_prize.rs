@@ -4,8 +4,9 @@
 use std::sync::Arc;
 
 use crate::catalog::{
-    CardCatalog, ContinuousEffect, EnergyType, FieldFilter, KnockOutCondition, Passive, Position,
-    Provides, Recipients, SpecialEnergyDef, TriggerPokemon, TriggerWhen, UseEffect, UseFrom, Whose,
+    CardCatalog, CardTag, ContinuousEffect, EnergyType, FieldFilter, KnockOutCondition, Passive,
+    Position, Provides, Recipients, SpecialEnergyDef, TriggerPokemon, TriggerWhen, UseEffect,
+    UseFrom, Whose,
 };
 use crate::decision::{Choice, DecisionKind, Outcome};
 use crate::effect::{
@@ -67,6 +68,9 @@ const KNOCK_BOTH_ITEM: CardId = CardId(19);
 const SMOKER: CardId = CardId(20);
 /// 相手の場のポケモンを 2 匹選び、きぜつさせるグッズ。
 const KNOCK_TWO_ITEM: CardId = CardId(21);
+
+/// プリズムスターのポケモン。
+const STAR: CardId = CardId(22);
 
 const V0: Var = Var(0);
 const V1: Var = Var(1);
@@ -189,6 +193,7 @@ fn cards() -> Arc<dyn CardCatalog> {
         },
     ]);
     TestCatalog::new()
+        .add_pokemon(STAR, basic(100).tags([CardTag::PrismStar]))
         .add_pokemon(SMOKER, basic(100).ability([smoke]))
         .add_item(KNOCK_TWO_ITEM, UseEffect::new(knock_two))
         .add_pokemon(ATTACKER, basic(200))
@@ -937,4 +942,38 @@ fn a_usable_prize_waits_for_its_place_without_moving_the_others() {
     assert_eq!(game.ids(YOU, Zone::LostZone), [LUCKY]);
     assert!(game.ids(YOU, Zone::Discard).contains(&TREASURE));
     assert_eq!(game.ids(YOU, Zone::Prizes), [EX, PLAIN]);
+}
+
+/// ◇のカードはどちらを選んでもロストゾーンに置くので、置き場所を聞かない。
+#[test]
+fn the_place_of_a_prism_star_prize_is_not_asked() {
+    for (first, asked) in [(PLAIN, true), (STAR, false)] {
+        let you = Side::new().active(PLAIN).hand([KNOCK_TWO_ITEM]);
+        let you = you.prizes([first, STAR, EX]);
+        let opponent = Side::new().active(SMOKER).bench(SMOKER).bench(BLOCKER);
+        let mut game = game(you, opponent, &[]);
+        let targets = [game.active(OPPONENT).card(), game.bench(OPPONENT, 0).card()];
+        game.play(KNOCK_TWO_ITEM);
+        for target in targets {
+            game.choose(target);
+        }
+        for slot in [1, 0] {
+            assert_eq!(next(&mut game), taking(2));
+            game.take_prize(slot);
+        }
+        let mut lost = vec![STAR];
+        if asked {
+            let source = game.state().zones(YOU).prizes()[0];
+            assert!(matches!(next(&mut game).1,
+                DecisionKind::EffectChoice { source: card, .. } if card == source));
+            assert_eq!(game.id_of(source), PLAIN);
+            game.choose_option(0);
+            assert!(game.ids(YOU, Zone::Discard).contains(&PLAIN));
+        } else {
+            lost.push(STAR);
+        }
+        assert_eq!(next(&mut game).0, OPPONENT);
+        assert_eq!(game.ids(YOU, Zone::LostZone), lost);
+        assert_eq!(game.ids(YOU, Zone::Prizes), [EX]);
+    }
 }

@@ -64,8 +64,8 @@ pub(crate) enum KnockOutFrame {
         /// 選んだサイドの位置のうち、選び終えてから、トラッシュとロストゾーンのどちらに置くかを選ぶもの。まだ
         /// サイドにあり、選び終えるまでオモテを見ない。トラッシュするぶんは続けて最後に選び、とったサイドを使うのは
         /// 選び終えたあとなので、選んでいる途中にサイドは動かず、位置はずれない。
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        placing: Vec<u8>,
+        #[serde(default, skip_serializing_if = "Slots::is_empty")]
+        placing: Slots,
     },
     /// `player` が、トラッシュすることになったサイド `card` を、ロストゾーンに置く効果も受けているので、オモテを
     /// 見て、どちらにするかを選ぶ（公式 Q&A のもくもくスモークとガメノデス「ロストブロック」）。
@@ -125,6 +125,39 @@ pub(crate) enum KnockOutFrame {
     /// 残り HP がなくなったポケモンがいれば、きぜつの処理を始める（上級ガイド p.12 の 1.）。
     /// ワザやポケモンチェックのほかで、効果を解決したあとに積む。
     Check,
+}
+
+/// サイドの位置の集まり。フレームを大きくすると、使わない対戦も遅くなるので、列では持たない。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Slots(u32);
+
+impl Slots {
+    fn bit(slot: u8) -> u32 {
+        1_u32.checked_shl(u32::from(slot)).unwrap_or(0)
+    }
+
+    fn with(self, slot: u8) -> Self {
+        Self(self.0 | Self::bit(slot))
+    }
+
+    fn contains(self, slot: u8) -> bool {
+        self.0 & Self::bit(slot) != 0
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0 == 0
+    }
+
+    fn len(self) -> usize {
+        usize::try_from(self.0.count_ones()).unwrap_or(usize::MAX)
+    }
+
+    /// どの位置も `prizes` 枚の中にあるか。
+    fn are_within(self, prizes: usize) -> bool {
+        (u32::BITS - self.0.leading_zeros())
+            .try_into()
+            .is_ok_and(|end: usize| end <= prizes)
+    }
 }
 
 /// 使わない対戦の保存データを、前の版と同じにするため。
@@ -492,7 +525,7 @@ fn finish(state: &mut GameState, owed: Option<Owed>) -> Result<(), InternalError
                 taken: 0,
                 discarded: count.saturating_sub(kept),
                 usable: Vec::new(),
-                placing: Vec::new(),
+                placing: Slots::default(),
             }));
         }
     }
@@ -620,7 +653,7 @@ pub(crate) fn take_prizes(
             taken: 0,
             discarded: 0,
             usable: Vec::new(),
-            placing: Vec::new(),
+            placing: Slots::default(),
         }));
     }
 }
@@ -878,7 +911,7 @@ impl KnockOutFrame {
                 player,
                 count,
                 taken,
-                ref placing,
+                placing,
                 ..
             } => {
                 let picks = Picks::exactly(count).with_picked(taken)?;
@@ -1153,12 +1186,12 @@ impl KnockOutFrame {
         let taken = taken.saturating_add(1);
         let asks_place = discards && state.derived().loses_prizes(player);
         if asks_place {
-            placing.push(slot);
+            placing = placing.with(slot);
         }
         let to_place = if taken == count {
             std::mem::take(&mut placing)
         } else {
-            Vec::new()
+            Slots::default()
         };
         state.push_frame(Frame::KnockOut(KnockOutFrame::TakePrizes {
             player,
@@ -1169,7 +1202,7 @@ impl KnockOutFrame {
             placing,
         }));
         if asks_place {
-            return ask_places(state, player, &to_place);
+            return ask_places(state, player, to_place);
         }
         if discards {
             return move_prize(state, player, card, Zone::Discard);
@@ -1225,23 +1258,17 @@ impl KnockOutFrame {
                 count,
                 taken,
                 ref usable,
-                ref placing,
+                placing,
                 ..
             } => {
                 let prizes = state.zones(player).prizes().len();
-                let held = |(i, slot): (usize, &u8)| {
-                    usize::from(*slot) < prizes
-                        && placing
-                            .get(..i)
-                            .is_some_and(|before| !before.contains(slot))
-                };
                 let own =
                     |&card: &CardIdx| state.card(card).is_some_and(|card| card.owner() == player);
                 taken <= count
                     && usize::from(count - taken) + placing.len() <= prizes
                     && placing.len() <= usize::from(taken)
                     && (taken < count || placing.is_empty())
-                    && placing.iter().enumerate().all(held)
+                    && placing.are_within(prizes)
                     && usable.iter().all(own)
             }
             KnockOutFrame::DiscardOrLostZone { player, card } => {
@@ -1345,15 +1372,23 @@ fn put_taken_prize(
     Ok(())
 }
 
-/// `player` のサイドのうち、`slots` の位置のカードのオモテをすべて見せてから、選んだ順に 1 枚ずつ置き場所を聞く。
-fn ask_places(state: &mut GameState, player: PlayerId, slots: &[u8]) -> Result<(), InternalError> {
-    let prizes = state.zones(player).prizes();
-    let at = |&slot: &u8| prizes.get(usize::from(slot)).copied();
-    let cards: Vec<CardIdx> = slots.iter().filter_map(at).collect();
+/// `player` のサイドのうち、`slots` の位置のカードのオモテをすべて見せてから、位置の順に 1 枚ずつ置き場所を聞く。
+fn ask_places(state: &mut GameState, player: PlayerId, slots: Slots) -> Result<(), InternalError> {
+    let prizes = (0..).zip(state.zones(player).prizes());
+    let chosen = prizes.filter(|&(slot, _)| slots.contains(slot));
+    let cards: Vec<CardIdx> = chosen.map(|(_, &card)| card).collect();
     for &card in &cards {
         state.reveal_in_place(card, player)?;
     }
-    for &card in cards.iter().rev() {
+    // ◇のカードは、どちらを選んでもロストゾーンに置くので、聞かない。
+    let discard = Location::new(player, Zone::Discard);
+    let (asked, lost): (Vec<CardIdx>, Vec<CardIdx>) = cards
+        .into_iter()
+        .partition(|&card| state.resting_place(card, discard) == discard);
+    for card in lost {
+        move_prize(state, player, card, Zone::LostZone)?;
+    }
+    for &card in asked.iter().rev() {
         let place = KnockOutFrame::DiscardOrLostZone { player, card };
         state.push_frame(Frame::KnockOut(place));
     }
@@ -1390,10 +1425,10 @@ fn attached_tools(state: &GameState, player: PlayerId, pokemon: PokemonId) -> &[
 
 /// サイドの位置。裏向きなのでカードではなく位置で選び、位置はまとめない
 /// （docs/design-decisions.md 2.2、5 章）。もう選んだ `picked` は選べない。
-fn prize_slots(state: &GameState, player: PlayerId, picked: &[u8]) -> Vec<Choice> {
+fn prize_slots(state: &GameState, player: PlayerId, picked: Slots) -> Vec<Choice> {
     (0..state.zones(player).prizes().len())
         .filter_map(|i| u8::try_from(i).ok())
-        .filter(|slot| !picked.contains(slot))
+        .filter(|&slot| !picked.contains(slot))
         .map(Choice::PrizeSlot)
         .collect()
 }

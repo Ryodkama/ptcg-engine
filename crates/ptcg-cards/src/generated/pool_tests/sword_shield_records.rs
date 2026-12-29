@@ -167,7 +167,7 @@ fn the_taker_chooses_between_discarding_and_the_lost_zone() {
     assert!(!game.offers(Choice::PrizeSlot(2)));
     game.take_prize(0);
     assert_eq!((known(&game, YOU), known(&game, OPPONENT)), (2, 0));
-    for (option, card) in [(0, prizes[2]), (1, prizes[0])] {
+    for (option, card) in [(0, prizes[0]), (1, prizes[2])] {
         let decision = game.decision();
         assert_eq!(decision.player(), YOU);
         assert!(matches!(decision.kind(),
@@ -175,8 +175,8 @@ fn the_taker_chooses_between_discarding_and_the_lost_zone() {
         assert_eq!(count(&game, YOU, Zone::Prizes), 6 - usize::from(option));
         game.choose_option(option);
     }
-    assert_eq!(game.state().zones(YOU).discard(), [prizes[2]]);
-    assert_eq!(game.state().zones(YOU).lost_zone(), [prizes[0]]);
+    assert_eq!(game.state().zones(YOU).discard(), [prizes[0]]);
+    assert_eq!(game.state().zones(YOU).lost_zone(), [prizes[2]]);
     finish_knock_outs(&mut game);
     assert_eq!(count(&game, YOU, Zone::Prizes), 4);
     assert_eq!(discard(&game, YOU), [FIRE]);
