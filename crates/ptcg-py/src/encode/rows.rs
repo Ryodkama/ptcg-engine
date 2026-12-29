@@ -136,6 +136,8 @@ row! {
         tools_active: Flag, "付いているどうぐの効果が、なくなっていないか。どうぐが無くても 1";
         healed: Flag, "この番に、HP を回復したか";
         moved_from_bench: Flag, "この番に、ベンチからバトル場に出たか";
+        moved_from_bench_last_turn: Flag, "1 つ前の番に、ベンチからバトル場に出たか";
+        retreated: Flag, "持ち主の最後の番（今が持ち主の番なら今の番）に、バトル場からにげたか";
         tool_attached_from_hand: Flag, "この番に、手札からどうぐをつけたか";
         coins_reflipped: Flag, "この番に、ワザのコインを投げなおしたか";
         attack_damage_taken: Number, "最後の相手の番（今が相手の番なら今の番）に、相手のワザで受けたダメージ。回復しても減らない";
@@ -171,7 +173,7 @@ row! {
         conditional: Flag, "場の様子による条件があるか";
         is_ability: Flag, "ポケモンが、場をはなれるまで特性として持つ効果か";
         period: Category(v::PERIOD), "働く期間の種類";
-        while_user_active: Flag, "プレイヤーが受けている効果で、効果を使ったポケモンがバトル場をはなれたら消えるか";
+        while_user_active: Flag, "効果を使ったポケモンがバトル場をはなれたら消えるか";
         turns_left: Number, "最後に働く番まで、あと何番か。場にいるかぎりなら 0";
         source: Category(v::SOURCE), "効果を出したカードの種類";
         source_card: Card, "効果を出したカード";

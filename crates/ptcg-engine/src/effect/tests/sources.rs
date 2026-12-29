@@ -575,13 +575,14 @@ fn every_printed_group_filters_pokemon_trainers_and_energies() {
             .into_iter()
             .filter(|&other| !containing(other).contains(&tag));
         let mon = || TestPokemon::basic(EnergyType::Water, 200);
+        // カードの種類に付かない区分は、付けずに確かめる
+        let of_pokemon = others.clone().filter(|tag| tag.fits_pokemon());
         let mut cards = catalog()
-            .add_pokemon(NOT_IN_GROUP, mon().tags(others.clone()))
+            .add_pokemon(NOT_IN_GROUP, mon().tags(of_pokemon))
             .add_tool(TOOL, [])
             .add_special_energy(SPECIAL, Provides::AllTypes, 1)
             .add_special_energy(PLAIN_SPECIAL, Provides::AllTypes, 1)
             .tagged(PLAIN_SPECIAL, others);
-        // カードの種類に付かない区分は、付けずに確かめる
         let pokemon = tag.fits_pokemon();
         cards = cards.add_pokemon(
             IN_GROUP,
@@ -604,15 +605,16 @@ fn every_printed_group_filters_pokemon_trainers_and_energies() {
             .active(IN_GROUP)
             .bench(NOT_IN_GROUP)
             .bench(OTHER)
-            .discard(all);
+            .hand(all);
         let mut game = Scenario::new(cards.build())
             .you(you.prizes([OTHER]))
             .opponent(Side::new().active(MON).prizes([OTHER]))
             .build();
-        let discard = |filter| Expr::CardsMatching {
+        // ◇のカードはトラッシュに置けないので、手札で数える。
+        let hand = |filter| Expr::CardsMatching {
             from: CardSource::Zone {
                 player: PlayerSpec::You,
-                zone: CardZone::Discard,
+                zone: CardZone::Hand,
             },
             filter,
         };
@@ -624,8 +626,8 @@ fn every_printed_group_filters_pokemon_trainers_and_energies() {
         let mut before = 0;
         for (count, expected) in [
             (field, u16::from(pokemon)),
-            (discard(CardFilter::PokemonWithTag(tag)), u16::from(pokemon)),
-            (discard(CardFilter::WithTag(tag)), kinds),
+            (hand(CardFilter::PokemonWithTag(tag)), u16::from(pokemon)),
+            (hand(CardFilter::WithTag(tag)), kinds),
         ] {
             game.resolve(Effect::PlaceDamageCounters {
                 target: Target::Active(OPP),

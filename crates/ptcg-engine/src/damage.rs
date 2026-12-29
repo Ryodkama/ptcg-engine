@@ -11,6 +11,7 @@ use crate::catalog::{
     AttackerTraits, CardKind, CardTags, DamageReceiver, EnergyType, Hp, Position, Resistance,
     Stage, Weakness, WeaknessModifier,
 };
+use crate::condition::SpecialConditions;
 use crate::config::RuleSet;
 use crate::derived::{DamageModifier, Derived, ModifierStep, PokemonDerived};
 use crate::effect::{Expr, PlayerSpec, Target};
@@ -209,7 +210,80 @@ fn calculate(steps: Steps<'_>) -> DamageResult {
     DamageResult::from_damage(u32::try_from(damage).unwrap_or(u32::MAX))
 }
 
-/// 場のポケモン `attacker` のワザで、素点 `base` のダメージを `spec` のとおりに `target` へ与えるときの
+/// ダメージを与える、ワザを使ったポケモン。
+pub(crate) struct Attacking<'a> {
+    /// 場にいれば、いちばん上のカードと派生値。
+    on_field: Option<(CardIdx, &'a PokemonDerived)>,
+    player: PlayerId,
+    traits: AttackerTraits<'a>,
+}
+
+impl<'a> Attacking<'a> {
+    /// 場のポケモン `attacker`（いちばん上のカード）。
+    ///
+    /// # Errors
+    ///
+    /// `attacker` が場のポケモンでない：[`ZoneError::NotInPlay`]
+    pub(crate) fn new(
+        state: &'a GameState,
+        derived: &'a Derived,
+        attacker: CardIdx,
+    ) -> Result<Self, ZoneError> {
+        let gone = ZoneError::NotInPlay(attacker);
+        let at = state.find_pokemon(attacker).ok_or(gone)?;
+        let values = derived.pokemon(attacker).ok_or(gone)?;
+        Ok(Self {
+            on_field: Some((attacker, values)),
+            player: at.player,
+            traits: attacker_traits(state, derived, attacker, None).ok_or(gone)?,
+        })
+    }
+
+    /// このワザの効果で場を離れたポケモン（「自分の山札にもどして切る。…なら、●ダメージ」）。カードに書かれている値で
+    /// 見て、受けていた効果とついていたカードの効果は働かない。タイプは [`printed_types`] を渡す。
+    ///
+    /// `card` がポケモンでなければ `None`。
+    pub(crate) fn departed(
+        state: &'a GameState,
+        card: CardIdx,
+        types: &'a [EnergyType],
+        energy: Option<AttackerEnergy>,
+    ) -> Option<Self> {
+        let instance = state.card(card)?;
+        let id = instance.id();
+        let catalog = state.catalog();
+        let stats = catalog.pokemon(id)?;
+        Some(Self {
+            on_field: None,
+            player: instance.owner(),
+            traits: AttackerTraits {
+                catalog,
+                card: id,
+                stage: catalog.stage(id),
+                types,
+                tags: stats.tags,
+                has_ability: !catalog.abilities(id).is_empty(),
+                has_special_energy: energy.is_some_and(|energy| energy.special),
+                energies: energy.map_or(0, |energy| energy.units),
+                remaining_hp: u32::from(stats.hp.0),
+                conditions: &SpecialConditions::NONE,
+            },
+        })
+    }
+
+    /// 場にいれば、派生値。
+    fn values(&self) -> Option<&'a PokemonDerived> {
+        self.on_field.map(|(_, values)| values)
+    }
+}
+
+/// ポケモン `card` の、カードに書かれているタイプ。
+pub(crate) fn printed_types(state: &GameState, card: CardIdx) -> Option<[EnergyType; 1]> {
+    let id = state.card(card)?.id();
+    Some([state.catalog().pokemon(id)?.pokemon_type])
+}
+
+/// ポケモン `attacker` のワザで、素点 `base` のダメージを `spec` のとおりに `target` へ与えるときの
 /// 結果。状態は変えない。派生値 `derived` は、計算する時点の盤面のもの。
 ///
 /// ダメージを与えるポケモンが 2 つのタイプを持つときは、どちらかが一致すれば弱点・抵抗力を
@@ -217,25 +291,19 @@ fn calculate(steps: Steps<'_>) -> DamageResult {
 ///
 /// # Errors
 ///
-/// `attacker` か `target` が場のポケモンでない：[`ZoneError::NotInPlay`]
+/// `target` が場のポケモンでない：[`ZoneError::NotInPlay`]
 pub(crate) fn attack_damage(
     state: &GameState,
     derived: &Derived,
-    attacker: CardIdx,
+    attacker: &Attacking<'_>,
     target: CardIdx,
     base: u32,
     spec: &DamageSpec,
 ) -> Result<DamageResult, ZoneError> {
-    let user = state
-        .find_pokemon(attacker)
-        .ok_or(ZoneError::NotInPlay(attacker))?
-        .player;
+    let (user, traits) = (attacker.player, attacker.traits);
     let at = state
         .find_pokemon(target)
         .ok_or(ZoneError::NotInPlay(target))?;
-    let attacker_values = derived
-        .pokemon(attacker)
-        .ok_or(ZoneError::NotInPlay(attacker))?;
     let defender_values = derived
         .pokemon(target)
         .ok_or(ZoneError::NotInPlay(target))?;
@@ -255,17 +323,15 @@ pub(crate) fn attack_damage(
                 .resistance()
                 .filter(|_| {
                     spec.weakness != WeaknessRule::NoResistance
-                        && !attacker_values.ignores_resistance()
+                        && !(attacker.values()).is_some_and(PokemonDerived::ignores_resistance)
                 })
                 .map(|r| resistance_for(state, r)),
         };
-        (attacker_values.types(), defender)
+        (traits.types, defender)
     });
     // 修正は、加算か減算かではなく、どちらのポケモンが受けている効果かで手順を分ける（p.19〜20）。
     // 「相手のポケモンから」の条件は、自分のポケモンへのダメージでは働かない（p.23）。
     let active = at.zone == Zone::Active;
-    let traits =
-        attacker_traits(state, derived, attacker, None).ok_or(ZoneError::NotInPlay(attacker))?;
     let receiver_tags = pokemon_tags(state, target);
     let receiver_evolved = state
         .card(target)
@@ -274,8 +340,9 @@ pub(crate) fn attack_damage(
     let receives = |receiver: DamageReceiver| match receiver {
         DamageReceiver::WithTag(tag) => receiver_tags.contains(tag),
         DamageReceiver::OfType(wanted) => defender_values.types().contains(&wanted),
-        DamageReceiver::OfAttackersWeakness => attacker_values
-            .weakness()
+        DamageReceiver::OfAttackersWeakness => attacker
+            .values()
+            .and_then(PokemonDerived::weakness)
             .is_some_and(|weakness| defender_values.types().contains(&weakness.energy_type)),
     };
     let total = |holder: CardIdx, step: ModifierStep| {
@@ -298,7 +365,7 @@ pub(crate) fn attack_damage(
             })
             .fold(0_i32, |sum, m| sum.saturating_add(m.amount))
     };
-    let ignores_effects = ignores_effects(attacker_values, spec, user, at);
+    let ignores_effects = ignores_effects(attacker, spec, at);
     let (defender_effects, blocked) = if ignores_effects {
         (0, false)
     } else {
@@ -310,7 +377,8 @@ pub(crate) fn attack_damage(
     };
     let steps = Steps {
         base,
-        attacker_effects: total(attacker, ModifierStep::Attacker),
+        attacker_effects: (attacker.on_field)
+            .map_or(0, |(card, _)| total(card, ModifierStep::Attacker)),
         weakness,
         defender_effects,
         blocked,
@@ -330,22 +398,19 @@ pub(crate) fn attack_damage(
     })
 }
 
-/// 場の `attacker` のワザのダメージを受けた場の `target` の、働いたらトラッシュするどうぐ。
+/// `attacker` のワザのダメージを受けた場の `target` の、働いたらトラッシュするどうぐ。
 pub(crate) fn used_up_tools(
     state: &GameState,
     derived: &Derived,
-    attacker: CardIdx,
+    attacker: &Attacking<'_>,
     target: CardIdx,
 ) -> Vec<CardIdx> {
-    let places = state.find_pokemon(attacker).zip(state.find_pokemon(target));
+    let at = state.find_pokemon(target);
     let used_up = |modifier: &DamageModifier| {
         modifier.used_up.filter(|_| {
             modifier.holder == target
-                && places.is_some_and(|(user, at)| modifier.when.holds(user.player, at.player))
-                && modifier.from.is_none_or(|from| {
-                    attacker_traits(state, derived, attacker, None)
-                        .is_some_and(|traits| from.matches(traits))
-                })
+                && at.is_some_and(|at| modifier.when.holds(attacker.player, at.player))
+                && (modifier.from).is_none_or(|from| from.matches(attacker.traits))
         })
     };
     let modifiers = derived.damage_modifiers().iter();
@@ -404,31 +469,24 @@ pub(crate) fn attacker_traits<'a>(
     })
 }
 
-/// 場の `attacker` のワザのダメージが、場の `target` にかかっている効果を計算しないか。
+/// `attacker` のワザのダメージが、場の `target` にかかっている効果を計算しないか。
 pub(crate) fn ignores_effects_of(
     state: &GameState,
-    derived: &Derived,
-    attacker: CardIdx,
+    attacker: &Attacking<'_>,
     target: CardIdx,
     spec: &DamageSpec,
 ) -> bool {
-    let places = state.find_pokemon(attacker).zip(state.find_pokemon(target));
-    places
-        .zip(derived.pokemon(attacker))
-        .is_some_and(|((user, at), values)| ignores_effects(values, spec, user.player, at))
+    let at = state.find_pokemon(target);
+    at.is_some_and(|at| ignores_effects(attacker, spec, at))
 }
 
-/// `user` のポケモン `attacker` のワザのダメージが、`at` のポケモンにかかっている効果を計算しないか。
-fn ignores_effects(
-    attacker: &PokemonDerived,
-    spec: &DamageSpec,
-    user: PlayerId,
-    at: Location,
-) -> bool {
+/// `attacker` のワザのダメージが、`at` のポケモンにかかっている効果を計算しないか。
+fn ignores_effects(attacker: &Attacking<'_>, spec: &DamageSpec, at: Location) -> bool {
+    let ignores = PokemonDerived::ignores_opponents_active_effects;
     spec.ignores_effects
-        || (attacker.ignores_opponents_active_effects()
+        || (attacker.values().is_some_and(ignores)
             && at.zone == Zone::Active
-            && user != at.player)
+            && attacker.player != at.player)
 }
 
 /// `pokemon` に、特殊エネルギーがついているか。

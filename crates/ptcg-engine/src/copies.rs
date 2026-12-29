@@ -146,8 +146,15 @@ impl GameState {
 fn merged_cards(frame: &Frame, state: &GameState) -> Vec<CardIdx> {
     let hand = |player| state.zones(player).hand().to_vec();
     match frame {
-        Frame::Setup(SetupFrame::Active { player } | SetupFrame::Bench { player, .. })
-        | Frame::Play(PlayFrame::PayCost { player, .. }) => hand(*player),
+        Frame::Setup(SetupFrame::Active { player } | SetupFrame::Bench { player, .. }) => {
+            hand(*player)
+        }
+        // つけるエネルギー自身では払えない。
+        Frame::Play(PlayFrame::PayCost { player, source, .. }) => {
+            let mut cards = hand(*player);
+            cards.retain(|card| card != source);
+            cards
+        }
         Frame::Turn(TurnFrame::Main) => state.turn().map_or_else(Vec::new, |t| hand(t.player())),
         Frame::Turn(TurnFrame::RetreatEnergy { .. }) => state
             .turn()
@@ -176,6 +183,7 @@ fn mergeable_card(choice: Choice) -> Option<CardIdx> {
         | Choice::Evolve { card, .. }
         | Choice::Attach { energy: card, .. }
         | Choice::Play { card }
+        | Choice::PlayTogether { card }
         | Choice::AttachTool { tool: card, .. }
         // 場のポケモンは手札に無いので、まとめる対象にならない。
         | Choice::UseAbility { pokemon: card, .. } => Some(card),
@@ -209,6 +217,7 @@ fn with_card(choice: Choice, card: CardIdx) -> Choice {
         Choice::Evolve { target, .. } => Choice::Evolve { card, target },
         Choice::Attach { to, .. } => Choice::Attach { energy: card, to },
         Choice::Play { .. } => Choice::Play { card },
+        Choice::PlayTogether { .. } => Choice::PlayTogether { card },
         Choice::AttachTool { to, .. } => Choice::AttachTool { tool: card, to },
         Choice::UseAbility { ability, .. } => Choice::UseAbility {
             pokemon: card,

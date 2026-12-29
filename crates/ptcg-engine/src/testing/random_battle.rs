@@ -171,8 +171,24 @@ const DREAM_ITEM: CardId = CardId(62);
 /// サイドからとったとき、自分のポケモンにつけられるエネルギー。
 const TREASURE: CardId = CardId(63);
 
+/// 手札から山札にもどして 1 枚引ける。サポートの効果を、持ち主と手札が受けない。ワザは、前の番に
+/// にげたかバトル場に出た相手に、ダメカンを増やす。
+pub(crate) const HIDER: CardId = CardId(29);
+/// ワザは、このポケモンがバトル場にいるあいだ、相手のワザのエネルギーを増やし、にげられなくする。
+const CLINGER: CardId = CardId(67);
+/// ワザのコインにウラが出たら、番の終わりに 2 枚引くどうぐ。
+const MISS_TOOL: CardId = CardId(68);
+/// ワザのダメージできぜつしたら、相手がとるサイドを、トラッシュさせるどうぐ。
+const SMOKE_TOOL: CardId = CardId(69);
+/// 自分のサイドを 2 枚まで手札に加え、同じ枚数の手札をサイドに置く。
+const PRIZE_SUPPORTER: CardId = CardId(64);
+/// 1 枚なら 1 枚引き、2 枚同時に使ったら 3 枚引く。
+const ONE_OR_TWO_ITEM: CardId = CardId(65);
+/// 手札から、ほかの手札を 1 枚トラッシュしてつける特殊エネルギー。
+const COSTLY: CardId = CardId(66);
+
 /// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
-const POOL: [CardId; 57] = [
+const POOL: [CardId; 64] = [
     EMBER,
     BLAZE,
     SCOUT,
@@ -230,10 +246,17 @@ const POOL: [CardId; 57] = [
     CHANGER,
     DREAM_ITEM,
     TREASURE,
+    HIDER,
+    CLINGER,
+    MISS_TOOL,
+    SMOKE_TOOL,
+    PRIZE_SUPPORTER,
+    ONE_OR_TWO_ITEM,
+    COSTLY,
 ];
-const BASICS: [CardId; 17] = [
+const BASICS: [CardId; 19] = [
     EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER, HOARDER, BURR, LUCKY, SNIPER,
-    DRIFTER, RISER, GAOLER, CHANGER,
+    DRIFTER, RISER, GAOLER, CHANGER, HIDER, CLINGER,
 ];
 
 fn counters_on(target: Target, count: u16) -> Effect {
@@ -801,6 +824,69 @@ fn treasure() -> SpecialEnergyDef {
     }
 }
 
+/// 前の番の記録と、使ったポケモンがいるあいだの効果についてのポケモン（#314）。
+fn recording_pokemon() -> [(CardId, TestPokemon); 2] {
+    use EnergyType::{Colorless, Water};
+    let shield = Passive::new(
+        Recipients::Players(Whose::Own),
+        ContinuousEffect::NoSupporterEffectsOnPlayer,
+    );
+    let back = this_to(Destination::DeckBottom).and_then(draw(1));
+    let left = Cond::RetreatedLastTurn(Target::Bench(PlayerSpec::Opponent));
+    let came = Cond::MovedFromBenchLastTurn(opponent_active());
+    let while_here = |effect| Effect::ApplyContinuous {
+        target: opponent_active(),
+        effect,
+        duration: Duration::WhileUserActive,
+    };
+    [
+        (
+            HIDER,
+            TestPokemon::basic(Colorless, 80)
+                .retreat(1)
+                .ability([shield])
+                .activated_in_hand_once("もどる", UseEffect::new(back))
+                .attack(&[Colorless], 20)
+                .effect(Effect::seq([
+                    Effect::when(left, counters_on(opponent_active(), 2)),
+                    Effect::when(came, counters_on(opponent_active(), 3)),
+                ])),
+        ),
+        (
+            CLINGER,
+            TestPokemon::basic(Water, 120)
+                .retreat(2)
+                .attack(&[Colorless], 10)
+                .effect(Effect::seq([
+                    while_here(ContinuousEffect::AttackCost(1)),
+                    while_here(ContinuousEffect::Cannot(PokemonAction::Retreat)),
+                ])),
+        ),
+    ]
+}
+
+/// 自分のサイドを 2 枚まで手札に加え、同じ枚数の手札をサイドに置く。
+fn exchange_prizes() -> UseEffect {
+    UseEffect::new(Effect::seq([
+        Effect::ChoosePrizes {
+            up_to: 2,
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Hand,
+        },
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: own(CardZone::Hand),
+            filter: CardFilter::Any,
+            selection: Selection::Exactly(Expr::Count(V0)),
+            store: V1,
+        },
+        Effect::PutInPrizes { cards: V1 },
+    ]))
+}
+
 /// 相手の場のポケモンを 1 匹選び、そのエネルギーを 1 枚トラッシュする。
 fn hammer() -> Effect {
     Effect::seq([
@@ -1002,14 +1088,28 @@ fn lose_large_hand() -> Effect {
 }
 
 pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
+    test_cards(&[]).build()
+}
+
+/// `prism_stars` のカードを、◇（プリズムスター）にしたカード。
+fn test_cards(prism_stars: &[CardId]) -> TestCatalog {
     let mut catalog = TestCatalog::new();
     let pokemon = pokemon().into_iter().chain(moving_pokemon());
     for (id, pokemon) in pokemon
         .chain(later_pokemon())
         .chain(prize_pokemon())
         .chain(outside_pokemon())
+        .chain(recording_pokemon())
     {
+        let pokemon = if prism_stars.contains(&id) {
+            pokemon.tags([CardTag::PrismStar])
+        } else {
+            pokemon
+        };
         catalog = catalog.add_pokemon(id, pokemon);
+    }
+    for &card in prism_stars {
+        catalog = catalog.tagged(card, [CardTag::PrismStar]);
     }
     let cost_one = UseCost::DiscardFromHand {
         filter: CardFilter::Any,
@@ -1227,6 +1327,32 @@ pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
         )
         .add_item(DUEL_ITEM, UseEffect::new(duel(draw(2))))
         .add_item(HAMMER_ITEM, UseEffect::new(hammer()))
+        .add_supporter(PRIZE_SUPPORTER, exchange_prizes())
+        .add_item(
+            ONE_OR_TWO_ITEM,
+            UseEffect::new(draw(1)).or_together(UseEffect::new(draw(3)).played_together(2)),
+        )
+        .add_special_energy_def(
+            COSTLY,
+            SpecialEnergyDef {
+                hand_cost: 1,
+                ..SpecialEnergyDef::new(Provides::AllTypes, 1)
+            },
+        )
+        .add_tool_trigger(
+            MISS_TOOL,
+            TriggerWhen::EndOfTurn(Whose::Own),
+            Effect::when(Cond::AttackCoinTails(Target::This), draw(2)),
+        )
+        .add_tool(
+            SMOKE_TOOL,
+            [Passive::new(
+                Recipients::This,
+                ContinuousEffect::PrizesTakenDiscarded(KnockOutCondition::AttackDamage(
+                    DamageCondition::OpponentsPokemon,
+                )),
+            )],
+        )
         .add_tool(
             RETRY_TOOL,
             [Passive::new(
@@ -1251,7 +1377,6 @@ pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
                 ),
             ],
         )
-        .build()
 }
 
 /// 手札のポケモンを 1 枚選んで名前だけを伝え、相手が HP を外せば 1 枚引く。
@@ -1410,11 +1535,19 @@ fn play(
 /// `games` 回回し、勝ち・引き分けの数と、結果を混ぜた値（同じシードで同じになる）を返す。
 /// 失敗した対戦があれば、その番号と理由で panic する。
 fn run(rules: RuleSet, seed: u64, games: u64) -> ([u64; 3], u64) {
-    let catalog = catalog();
+    run_with(&catalog(), rules, seed, games)
+}
+
+fn run_with(
+    catalog: &Arc<dyn CardCatalog>,
+    rules: RuleSet,
+    seed: u64,
+    games: u64,
+) -> ([u64; 3], u64) {
     let mut counts = [0_u64; 3];
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for index in 0..games {
-        let (end, decisions) = match play(&catalog, rules, seed, index) {
+        let (end, decisions) = match play(catalog, rules, seed, index) {
             Ok(result) => result,
             Err(reason) => panic!("対戦 {index}：{reason}"),
         };
@@ -1436,6 +1569,39 @@ fn random_games_with_effect_cards_finish_cleanly() {
     let (counts, hash) = run(RuleSet::Official, 1, 20);
     assert_eq!(counts.iter().sum::<u64>(), 20);
     assert_eq!(run(RuleSet::Official, 1, 20), (counts, hash));
+}
+
+/// ◇のカードが、どの効果でもトラッシュに残らない。残れば、不変条件の違反になる。
+#[test]
+fn random_games_with_prism_stars_finish_cleanly() {
+    let prism_stars = [
+        EMBER,
+        BLAZE,
+        SCOUT,
+        MARTYR,
+        TENDER,
+        KEEPER,
+        MIMIC,
+        BURR,
+        RISER,
+        CHANGER,
+        ENERGY,
+        DOUBLE,
+        TREASURE,
+        DRAW_ITEM,
+        RESEARCH,
+        NARROW,
+        TOOL,
+        RETRY_TOOL,
+        MANTLE,
+        DREAM_ITEM,
+        LOST_STADIUM,
+    ];
+    let catalog = test_cards(&prism_stars).build();
+    for rules in [RuleSet::Official, RuleSet::CabtCompatible] {
+        let (counts, _) = run_with(&catalog, rules, 1, 15);
+        assert_eq!(counts.iter().sum::<u64>(), 15);
+    }
 }
 
 #[test]

@@ -135,7 +135,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
     // 2 枚あれば、1 枚だけ加えることはできない。1 枚しか無ければ、その 1 枚を加える（公式 Q&A のカイリューEX）。
     Whole {
         key: "この特性は、このカードを手札からベンチに出したとき、1回使える。\
-              自分のトラッシュからポケモン（「{card_name}」をのぞく）を{n}枚選び、\
+              自分のトラッシュからたねポケモン（「{card_name}」をのぞく）を{n}枚選び、\
               相手に見せてから、手札に加える。",
         build: |p, v| {
             let cards = v.fresh()?;
@@ -143,7 +143,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             let pull = Effect::seq([
                 choose(
                     own_discard(),
-                    CardFilter::Pokemon.except(named),
+                    CardFilter::BasicPokemon.except(named),
                     exactly(p.n(0)?),
                     cards,
                 ),

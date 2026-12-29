@@ -32,6 +32,7 @@ pub(crate) struct EnergyParts {
     pub(crate) provision: Option<Provision>,
     pub(crate) attach_to: Option<AttachTo>,
     pub(crate) discarded_at_end_of_turn: bool,
+    pub(crate) hand_cost: u8,
     pub(crate) attachable_as_prize: bool,
 }
 
@@ -201,6 +202,15 @@ pub(crate) const ENERGIES: &[EnergyPhrase] = &[
             }
             Ok(EnergyParts {
                 attach_to: Some(AttachTo::Tagged(tag)),
+                ..EnergyParts::default()
+            })
+        },
+    },
+    EnergyPhrase {
+        key: "このカードは、手札からポケモンにつけるとき、自分の手札を{n}枚トラッシュしなければつけられない。",
+        build: |p| {
+            Ok(EnergyParts {
+                hand_cost: units(p, 0)?,
                 ..EnergyParts::default()
             })
         },

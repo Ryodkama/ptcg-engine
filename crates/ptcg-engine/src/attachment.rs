@@ -55,6 +55,19 @@ pub(crate) fn discard_unattachable_gears(state: &mut GameState) -> Result<(), Zo
     Ok(())
 }
 
+/// 手札の `card` をポケモンにつけるときに、手札からトラッシュするほかのカードの枚数。
+pub(crate) fn hand_cost(state: &GameState, card: CardIdx) -> u8 {
+    let id = state.card(card).map(|card| card.id());
+    id.and_then(|id| state.catalog().special_energy(id))
+        .map_or(0, |def| def.hand_cost)
+}
+
+/// `player` が、手札の `card` をつけるときの [`hand_cost`] を払えるか。
+pub(crate) fn can_pay_hand_cost(state: &GameState, player: PlayerId, card: CardIdx) -> bool {
+    let cost = hand_cost(state, card);
+    cost == 0 || state.zones(player).hand().len() > usize::from(cost)
+}
+
 /// 場のポケモンに付いているエネルギーのうち、そのポケモンにつけられないものを、エネルギーの持ち主の
 /// トラッシュへ移す。番のプレイヤーかどうかに関わらず、カードの参照で指す（docs/design.md 7 章）。
 pub(crate) fn discard_unattachable_energy(state: &mut GameState) -> Result<(), ZoneError> {

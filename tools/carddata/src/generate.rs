@@ -2377,7 +2377,7 @@ mod tests {
             f.texts["cards"][id.to_string()] = json!({
                 "weakness": null, "resistance": null, "retreat": 2,
                 "rules": ["ポケモンEXがきぜつしたとき、相手はサイドを2枚とる。"],
-                "attacks": [{"name": "たたく", "cost": [], "damage": "10", "text": ""}],
+                "attacks": [{"name": "たたく", "cost": ["void"], "damage": "10", "text": ""}],
             });
         }
         f.index["det"]["15"] = json!(["fire", "M進化", 230, 6, "", [], [["たたく", "10"]]]);

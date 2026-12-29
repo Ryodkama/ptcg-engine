@@ -5,9 +5,9 @@
 use ptcg_engine::{
     AttackSource, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect,
     DamageCondition, DamageSpec, Destination, Duration, Effect, EnergyType, EvolveTiming, Expr,
-    FieldFilter, Flips, Hp, KnockOutCondition, LastAttacker, Passive, PlayerSpec, PokemonFilter,
-    PokemonGroup, PokemonTraits, Position, Recipients, Selection, SpecialCondition, Stage,
-    SwitchReceiver, TagFilter, Target, TrainerKind, Var, Whose,
+    FieldFilter, Flips, Hp, KnockOutCondition, LastAttacker, Passive, PlayerSpec, PokemonAction,
+    PokemonFilter, PokemonGroup, PokemonTraits, Position, Recipients, Selection, SpecialCondition,
+    Stage, SwitchReceiver, TagFilter, Target, TrainerKind, Var, Whose,
 };
 
 use super::{continuous, mul, n, optional, owned_by};
@@ -1083,6 +1083,31 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Target::This,
                 ContinuousEffect::CannotUseAttack(p.attack(0)?),
                 Duration::WhileInPlay,
+            )))
+        },
+    },
+    // 全体 このワザを受けたポケモンは、ワザを使うためのエネルギーが無色エネルギー{n}個ぶん多くなり、にげられない。この効果は、この「{card_name}」がバトル場をはなれるまで続き、重ならない。（値 2）
+    Entry {
+        key: "このワザを受けたポケモンは、\
+              ワザを使うためのエネルギーが無色エネルギー2個ぶん多くなり、\
+              にげられない。\
+              この効果は、この「{card_name}」がバトル場をはなれるまで続き、\
+              重ならない。",
+        build: |p| {
+            Ok(effects(Effect::when(
+                Cond::Matches(Target::This, PokemonFilter::SameName(p.card(0)?)),
+                Effect::seq([
+                    continuous(
+                        Target::Active(PlayerSpec::Opponent),
+                        ContinuousEffect::AttackCost(2),
+                        Duration::WhileUserActive,
+                    ),
+                    continuous(
+                        Target::Active(PlayerSpec::Opponent),
+                        ContinuousEffect::Cannot(PokemonAction::Retreat),
+                        Duration::WhileUserActive,
+                    ),
+                ]),
             )))
         },
     },

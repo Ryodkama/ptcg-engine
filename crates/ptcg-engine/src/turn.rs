@@ -7,7 +7,7 @@
 
 mod actions;
 
-pub(crate) use actions::evolution_timing_allows;
+pub(crate) use actions::{attach_from_hand, evolution_timing_allows};
 
 use std::num::NonZeroU32;
 

@@ -34,18 +34,33 @@ pub(crate) fn hand_choices(
         return Vec::new();
     }
     let playable = match kind {
-        TrainerKind::Item => usable_from_hand(state, player, card),
+        TrainerKind::Item => {
+            let Some(usage) = trainer_usage(state, card) else {
+                return Vec::new();
+            };
+            let mut choices = Vec::new();
+            if usable_from_hand(state, player, card, &usage) {
+                choices.push(Choice::Play { card });
+            }
+            if let Some(usage) = &usage.or_together
+                && usable_from_hand(state, player, card, usage)
+            {
+                choices.push(Choice::PlayTogether { card });
+            }
+            return choices;
+        }
         // サポートは番に 1 枚で、先攻の最初の番は、使えると書かれたカードのほかは使えない
         // （上級ガイド p.10）。
         TrainerKind::Supporter => {
             (!turn.is_first_players_first_turn() || allowed_on_first_turn(state, card))
                 && supporters_left(state, turn, player)
-                && usable_from_hand(state, player, card)
+                && trainer_usage(state, card)
+                    .is_some_and(|usage| usable_from_hand(state, player, card, &usage))
         }
         TrainerKind::Stadium => {
             stadium_may_enter(state, turn, card)
                 && !same_name_in_play(state, card)
-                && played_together(state, player, card).is_some()
+                && played_together(state, player, card, false).is_some()
         }
         TrainerKind::Tool => {
             // フレア団ハイパーギアは、相手のポケモンにつける。
@@ -72,18 +87,19 @@ pub(crate) fn hand_choices(
     }
 }
 
-/// 手札のグッズかサポート `card` を、同時に使う枚数がそろっていて、使えるか。
-fn usable_from_hand(state: &GameState, player: PlayerId, card: CardIdx) -> bool {
-    played_together(state, player, card).is_some()
-        && trainer_effect_usable(state, player, card, Some(card))
+/// 手札のグッズかサポート `card` を、同時に使う枚数がそろっていて、定義 `usage` で使えるか。
+fn usable_from_hand(state: &GameState, player: PlayerId, card: CardIdx, usage: &UseEffect) -> bool {
+    copies_in_hand(state, player, card, usize::from(usage.copies)).is_some()
+        && trainer_usable(state, player, card, Some(card), usage)
 }
 
 /// `player` が手札の `card` を使うときに、同時に使うカード。`card` がはじめだが、組み合わせて出すスタジアムは、
-/// 場に置く順。足りなければ `None`。
+/// 場に置く順。足りなければ `None`。`together` は、1 枚でも使えるものを何枚か同時に使うか。
 pub(crate) fn played_together(
     state: &GameState,
     player: PlayerId,
     card: CardIdx,
+    together: bool,
 ) -> Option<Vec<CardIdx>> {
     let id = state.card(card)?.id();
     if state.catalog().stadium_partner(id).is_some() {
@@ -100,7 +116,20 @@ pub(crate) fn played_together(
             .collect();
     }
     let usage = trainer_usage(state, card);
-    let copies = usage.map_or(1, |usage| usize::from(usage.copies));
+    let copies = usage.map_or(1, |usage| match &usage.or_together {
+        Some(usage) if together => usize::from(usage.copies),
+        _ => usize::from(usage.copies),
+    });
+    copies_in_hand(state, player, card, copies)
+}
+
+/// 手札の `card` と、同じ名前のカードを合わせて `copies` 枚。`card` がはじめ。足りなければ `None`。
+fn copies_in_hand(
+    state: &GameState,
+    player: PlayerId,
+    card: CardIdx,
+    copies: usize,
+) -> Option<Vec<CardIdx>> {
     if copies == 1 {
         return Some(vec![card]);
     }
@@ -126,10 +155,19 @@ pub(crate) fn trainer_effect_usable(
     card: CardIdx,
     playing: Option<CardIdx>,
 ) -> bool {
+    trainer_usage(state, card)
+        .is_some_and(|usage| trainer_usable(state, player, card, playing, &usage))
+}
+
+/// グッズかサポート `card` を、定義 `usage` で、`player` が今使えるか。
+fn trainer_usable(
+    state: &GameState,
+    player: PlayerId,
+    card: CardIdx,
+    playing: Option<CardIdx>,
+    usage: &UseEffect,
+) -> bool {
     let Some(id) = state.card(card).map(|instance| instance.id()) else {
-        return false;
-    };
-    let Some(usage) = trainer_usage(state, card) else {
         return false;
     };
     let user = User {
@@ -138,7 +176,7 @@ pub(crate) fn trainer_effect_usable(
         playing,
         text: (id, EffectSlot::Trainer),
     };
-    usable(state, &usage, user)
+    usable(state, usage, user)
 }
 
 /// トレーナーズを使うときの定義。
@@ -270,11 +308,13 @@ pub(crate) fn has_room_for_tool(state: &GameState, pokemon: &FieldPokemon) -> bo
 }
 
 /// 手札の `card` を使う。グッズとサポートは使っている途中の置き場に移して効果を解決し、
-/// スタジアムは場に出す。行動を選ぶところにもどるフレームまで積む。
+/// スタジアムは場に出す。行動を選ぶところにもどるフレームまで積む。`together` は、1 枚でも使えるグッズを
+/// 何枚か同時に使うか。
 pub(crate) fn play(
     state: &mut GameState,
     player: PlayerId,
     card: CardIdx,
+    together: bool,
 ) -> Result<(), InternalError> {
     let id = state
         .card(card)
@@ -283,7 +323,7 @@ pub(crate) fn play(
     let hand = Location::new(player, Zone::Hand);
     match state.catalog().kind(id).and_then(CardKind::trainer) {
         Some(TrainerKind::Stadium) => {
-            let cards = played_together(state, player, card)
+            let cards = played_together(state, player, card, together)
                 .ok_or(InternalError::UnexpectedChoice(Choice::Play { card }))?;
             // 場のスタジアムは、出した人のトラッシュへ移してから入れ替える。
             for owner in PlayerId::ALL {
@@ -311,9 +351,16 @@ pub(crate) fn play(
         }
         Some(kind @ (TrainerKind::Item | TrainerKind::Supporter)) => {
             let usage = trainer_usage(state, card)
-                .map(|usage| (*usage).clone())
+                .and_then(|usage| {
+                    let usage = if together {
+                        usage.or_together.as_deref()
+                    } else {
+                        Some(&*usage)
+                    };
+                    usage.cloned()
+                })
                 .ok_or(InternalError::NoTrainerEffect(id))?;
-            let cards = played_together(state, player, card)
+            let cards = played_together(state, player, card, together)
                 .ok_or(InternalError::UnexpectedChoice(Choice::Play { card }))?;
             let turn = state.turn();
             for &card in &cards {

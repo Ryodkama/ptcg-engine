@@ -846,3 +846,186 @@ fn a_pokemon_can_be_replaced_before_it_is_knocked_out_by_returning() {
         }
     }
 }
+
+const ENERGY_TYPE: &str = "このポケモンは、このポケモンについている基本エネルギーと同じタイプになる。（2種類以上のタイプの基本エネルギーがついているなら、それぞれのタイプになる。）";
+const GRASS_AND_FIRE: &str = "このポケモンは、場にいるかぎり草と炎の2つのタイプになる。";
+const BENCH_TYPES: &str = "このポケモンは、場にいるかぎりもとのタイプに加え、自分のベンチポケモン全員と同じタイプも持つ。（2種類以上のタイプのポケモンがいるなら、それぞれのタイプも持つ。）";
+const COLORLESS: EnergyType = EnergyType::Colorless;
+const GRASS_TYPE: EnergyType = EnergyType::Grass;
+const FIRE_TYPE: EnergyType = EnergyType::Fire;
+
+/// `text` の特性を持つ `pokemon_type` のポケモン。
+fn typed(text: &str, pokemon_type: EnergyType) -> Pokemon {
+    let mut pokemon = with_ability(text);
+    pokemon.pokemon_type = pokemon_type;
+    pokemon
+}
+
+/// 相手の [`SECOND`] に「メモリーカプセル」がついていて、`negated` ポケモンの特性をなくす場面。
+fn awakened(mut more: Vec<CardData>, holder: Pokemon, negated: &str, you: Side) -> Game {
+    let text = format!(
+        "このポケモンに「メモリーカプセル」がついているなら、おたがいの場の{negated}ポケモンの特性は、すべてなくなる。"
+    );
+    let mut capsule = trainer(CARD.0, TrainerKind::Tool, NOT_TESTED);
+    if let CardData::Trainer(capsule) = &mut capsule {
+        capsule.name = "メモリーカプセル".to_owned();
+    }
+    let mut awakening = named(SECOND, "めざめるポケモン", 300);
+    awakening.abilities.push(ability(&text));
+    more.push(CardData::Pokemon(awakening));
+    let opponent = Side::new().active(pokemon(SECOND).tools([CARD]));
+    place(more, holder, capsule, you, opponent).build()
+}
+
+/// 公式 Q&A のカクレオンとブースター：基本草エネルギーがついて草になっていたカクレオンは、特性がなくなって無色に
+/// もどる。もどって条件から外れても、なくなったまま。「ダブルタイプ」で足したタイプに当たるときも同じとする
+/// （公式の記述なし）。
+#[test]
+fn an_ability_that_changes_the_type_is_negated_by_the_new_type() {
+    for (text, printed, negated, expected) in [
+        (ENERGY_TYPE, COLORLESS, "草", (false, vec![COLORLESS])),
+        (ENERGY_TYPE, COLORLESS, "炎", (true, vec![GRASS_TYPE])),
+        // 公式 Q&A のスコヴィランとブースター。
+        (GRASS_AND_FIRE, GRASS_TYPE, "草", (false, vec![GRASS_TYPE])),
+        (GRASS_AND_FIRE, GRASS_TYPE, "炎", (false, vec![GRASS_TYPE])),
+        (
+            GRASS_AND_FIRE,
+            GRASS_TYPE,
+            "水",
+            (true, vec![GRASS_TYPE, FIRE_TYPE]),
+        ),
+    ] {
+        let you = Side::new().active(pokemon(HOLDER).energies([GRASS]));
+        let you = you.hand([GRASS, LEAF]);
+        let mut game = awakened(Vec::new(), typed(text, printed), negated, you);
+        main_phase(&mut game);
+        assert_eq!(ability_and_types(&game, YOU, 0), expected, "{negated}");
+        let to = game.active(YOU).card();
+        attach(&mut game, YOU, GRASS, to);
+        bench_from_hand(&mut game, LEAF);
+        assert_eq!(ability_and_types(&game, YOU, 0), expected, "{negated}");
+    }
+}
+
+/// あとからつけたエネルギーのタイプで当たるときも、特性がなくなる。
+#[test]
+fn an_energy_attached_later_can_make_the_negation_reach() {
+    let you = Side::new().active(pokemon(HOLDER).energies([FIRE]));
+    let holder = typed(ENERGY_TYPE, COLORLESS);
+    let mut game = awakened(Vec::new(), holder, "草", you.hand([GRASS]));
+    main_phase(&mut game);
+    assert_eq!(ability_and_types(&game, YOU, 0), (true, vec![FIRE_TYPE]));
+    let to = game.active(YOU).card();
+    attach(&mut game, YOU, GRASS, to);
+    assert_eq!(ability_and_types(&game, YOU, 0), (false, vec![COLORLESS]));
+}
+
+const TOWER: &str = "おたがいの場の無色ポケモン全員の特性は、すべてなくなる。";
+
+/// 無色ポケモンの特性をなくすスタジアムと「いろいろへんげ」は、先に働いていたほうが残る（ソーナンスとフーパV の
+/// 公式 Q&A に合わせた）。
+#[test]
+fn a_changed_type_and_a_stadium_keep_the_one_that_started_first() {
+    for (energies, tower_first, expected) in [
+        (vec![GRASS], false, (true, vec![GRASS_TYPE])),
+        (vec![], false, (false, vec![COLORLESS])),
+        (vec![], true, (false, vec![COLORLESS])),
+    ] {
+        let tower = trainer(CARD.0, TrainerKind::Stadium, TOWER);
+        let mut you = plain().hand([CARD, FIRST, GRASS, LEAF]);
+        if !tower_first {
+            you = plain()
+                .hand([CARD, GRASS, LEAF])
+                .bench(pokemon(FIRST).energies(energies));
+        }
+        let mut chameleon = typed(ENERGY_TYPE, COLORLESS);
+        chameleon.id = FIRST;
+        chameleon.name = "カクレオン".to_owned();
+        let cards = vec![CardData::Pokemon(chameleon)];
+        let mut game = place(cards, holder(), tower, you, plain()).build();
+        if !tower_first {
+            // 場に出ている特性を、働き始めた順の列に入れる。
+            bench_from_hand(&mut game, LEAF);
+        }
+        game.play(CARD);
+        main_phase(&mut game);
+        if tower_first {
+            bench_from_hand(&mut game, FIRST);
+        }
+        let to = game.bench(YOU, 0).card();
+        attach(&mut game, YOU, GRASS, to);
+        assert_eq!(ability_and_types(&game, YOU, 1), expected, "{tower_first}");
+    }
+}
+
+/// 「がまんのかべ」より先に超になっていたカクレオンは残り、あとから出したカクレオンは、超エネルギーをつけても
+/// 無色のまま（公式 Q&A のソーナンスとフーパV に合わせた）。
+#[test]
+fn a_type_from_energies_escapes_only_a_later_negation() {
+    let mut chameleon = typed(ENERGY_TYPE, COLORLESS);
+    chameleon.id = FIRST;
+    chameleon.name = "カクレオン".to_owned();
+    let you = Side::new().active(pokemon(PLAIN).energies([FIRE]));
+    let you = you.bench(HOLDER).bench(pokemon(FIRST).energies([PSYCHIC]));
+    let cards = vec![CardData::Pokemon(chameleon)];
+    let wall = typed(WALL, EnergyType::Psychic);
+    let you = you.hand([FIRST, PSYCHIC, LEAF]);
+    let mut game = place(cards, wall, no_card(), you, plain()).build();
+    // 場に出ている特性を、働き始めた順の列に入れる。
+    bench_from_hand(&mut game, LEAF);
+    let early = game.bench(YOU, 1).card();
+    retreat(&mut game, HOLDER);
+    main_phase(&mut game);
+    bench_from_hand(&mut game, FIRST);
+    let bench = game.state().zones(YOU).bench().iter();
+    let bench: Vec<CardIdx> = bench.map(|pokemon| pokemon.card()).collect();
+    let at = |id: CardIdx| 1 + bench.iter().position(|&card| card == id).unwrap();
+    let late = *bench.last().unwrap();
+    attach(&mut game, YOU, PSYCHIC, late);
+    let psychic = vec![EnergyType::Psychic];
+    assert_eq!(ability_and_types(&game, YOU, at(early)), (true, psychic));
+    assert_eq!(
+        ability_and_types(&game, YOU, at(late)),
+        (false, vec![COLORLESS])
+    );
+}
+
+/// 「シンクロボディ」は、ベンチの特性が決まってからのタイプで判定する（公式の記述なし）。
+#[test]
+fn types_of_the_bench_are_read_after_the_bench_is_negated() {
+    for (benched, negated, expected) in [
+        // 「ダブルタイプ」の炎は、同じ効果でなくなる。
+        (FIRST, "炎", (true, vec![COLORLESS, GRASS_TYPE])),
+        (FIRST, "草", (false, vec![COLORLESS])),
+        (LEAF, "草", (false, vec![COLORLESS])),
+        (LEAF, "炎", (true, vec![COLORLESS, GRASS_TYPE])),
+    ] {
+        let mut double = typed(GRASS_AND_FIRE, GRASS_TYPE);
+        double.id = FIRST;
+        double.name = "スコヴィラン".to_owned();
+        let you = Side::new().active(HOLDER).bench(benched);
+        let holder = typed(BENCH_TYPES, COLORLESS);
+        let mut game = awakened(vec![CardData::Pokemon(double)], holder, negated, you);
+        main_phase(&mut game);
+        assert_eq!(
+            ability_and_types(&game, YOU, 0),
+            expected,
+            "{benched:?} {negated}"
+        );
+    }
+}
+
+/// 公式 Q&A の「シンクロボディ」と「監視塔」：ベンチのタイプを足しても無色のままなので、特性がなくなる。
+#[test]
+fn types_added_from_the_bench_do_not_escape_a_stadium() {
+    let tower = trainer(CARD.0, TrainerKind::Stadium, TOWER);
+    let you = Side::new().active(HOLDER).bench(LEAF).hand([CARD]);
+    let holder = typed(BENCH_TYPES, COLORLESS);
+    let mut game = place(Vec::new(), holder, tower, you, plain()).build();
+    main_phase(&mut game);
+    let both = vec![COLORLESS, GRASS_TYPE];
+    assert_eq!(ability_and_types(&game, YOU, 0), (true, both));
+    game.play(CARD);
+    main_phase(&mut game);
+    assert_eq!(ability_and_types(&game, YOU, 0), (false, vec![COLORLESS]));
+}

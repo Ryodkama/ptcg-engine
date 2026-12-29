@@ -44,12 +44,13 @@ pub struct Ability {
     /// （公式 Q&A のファイアローex「エキサイトダイブ」）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub benched_from_hand: Option<Cond>,
-    /// 「このカードが手札にあるなら、自分の番に1回使えて」の効果。コストは必ず
-    /// [`UseCost::DiscardThis`](super::UseCost::DiscardThis) で、使ったカードは手札を離れるので、回数は数えない。
+    /// 「このカードが手札にあるなら、自分の番に1回使えて」の効果。コストが
+    /// [`UseCost::DiscardThis`](super::UseCost::DiscardThis) なら、使ったカードは手札を離れるので、回数は数えない。
+    /// ほかは、同じ番に引き直しても使えないように、必ず [`AbilityLimit::OncePerTurnByName`]。
     /// [`Ability::benched_from_hand`] と同じく、場の特性をなくす効果ではなくならない（公式 Q&A のビブラーバ
     /// 「ふるえるはね」）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub activated_in_hand: Option<UseEffect>,
+    pub activated_in_hand: Option<Activated>,
     /// 「自分の番に、ウラになっている自分のサイドからこのカードをとったとき、手札に加える前に使える」の効果。場に
     /// 無いので、場の特性をなくす効果ではなくならない（公式 Q&A のラッキー「ラッキーボーナス」とサイレントラボ）。
     /// 使わなければ手札に加える。使っても場に出るなどして動いていなければ、手札に加える。
@@ -336,7 +337,8 @@ pub struct FieldFilter {
     /// 出どころのポケモン自身を除くか。
     pub exclude_this: bool,
     /// 「闘ポケモン」のように、このタイプのポケモンに限るか。タイプは、タイプを足す効果を
-    /// 反映したもの（層 2）で比べる。特性をなくす効果（層 1）では、カードのタイプで比べる。
+    /// 反映したもの（層 2）で比べる。特性をなくす効果（層 1）では、特性がなくなる前のタイプで比べ、先に働き始めて
+    /// いれば、カードのタイプでも比べる。
     pub pokemon_type: Option<EnergyType>,
     /// 「草または炎ポケモン」のように、[`FieldFilter::pokemon_type`] の代わりにこのタイプでもよいか。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -945,6 +947,9 @@ pub enum ContinuousEffect {
     /// 層 4：プレイヤーの手札にあるサポートの効果が、すべて「自分の山札をこの枚数引く。」になる。使う条件とコストも
     /// なくなる（公式 Q&A のダーテング「てんぐのかえだま」）。[`Recipients::Players`] と組み合わせる。
     SupportersOnlyDraw(u8),
+    /// 層 4：プレイヤーとその手札が、相手が手札から使ったサポートの効果を受けない。場のポケモンは受け、サポートは
+    /// 使える（公式 Q&A のミロカロス「しずくのまもり」）。[`Recipients::Players`] と組み合わせる。
+    NoSupporterEffectsOnPlayer,
     /// 層 4：のっているダメカンを、別のポケモンにのせ替えられない。
     CountersCannotMove,
     /// 層 1：付いているこのタイプの基本エネルギーが、1 枚でこの個数ぶんとして働く。2 つ以上受けても、いちばん
@@ -1035,6 +1040,9 @@ pub enum ContinuousEffect {
     },
     /// きぜつしても、相手はサイドをとれない。増減より優先する（きぜつの処理の手順 4）。
     NoPrizesTaken(KnockOutCondition),
+    /// きぜつしたことで相手がとるサイドを、手札に加えず、トラッシュする。サイドをとったことには数える（公式 Q&A の
+    /// もくもくスモークとドラゴンカウンター）。
+    PrizesTakenDiscarded(KnockOutCondition),
     /// 置き換え：にげるためのエネルギーを、トラッシュせず手札にもどす。
     RetreatEnergyToHand,
     /// 置き換え：にげるためにトラッシュする基本エネルギーを、トラッシュせず手札にもどす。

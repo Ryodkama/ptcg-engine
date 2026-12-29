@@ -18,7 +18,7 @@ use crate::catalog::{ContinuousEffect, Hp};
 use crate::config::RuleSet;
 use crate::damage::DamageCounters;
 use crate::decision::{
-    AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
+    AbortReason, Choice, DecisionKind, EffectPrompt, InternalError, Outcome, PendingDecision, Picks,
 };
 use crate::derived::{Derived, PokemonDerived};
 use crate::effect::{ChoicePurpose, PrizeChange, Purpose};
@@ -53,10 +53,27 @@ pub(crate) enum KnockOutFrame {
         count: u8,
         /// これまでにとった枚数。
         taken: u8,
+        /// とる枚数のうち、手札に加えず、トラッシュする枚数。きぜつしたポケモンの効果で決まり、残りをとったあとで
+        /// とる（公式の記述なし）。
+        #[serde(default, skip_serializing_if = "is_zero")]
+        discarded: u8,
         /// とったサイドのうち、手札に加える前に使うかを、とり終えたあとに選ぶもの。手札に置いてあり、相手からは、
         /// 手札に加えたあとと見分けられない。
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         usable: Vec<CardIdx>,
+        /// 選んだサイドの位置のうち、選び終えてから、トラッシュとロストゾーンのどちらに置くかを選ぶもの。まだ
+        /// サイドにあり、選び終えるまでオモテを見ない。トラッシュするぶんは続けて最後に選び、とったサイドを使うのは
+        /// 選び終えたあとなので、選んでいる途中にサイドは動かず、位置はずれない。
+        #[serde(default, skip_serializing_if = "Slots::is_empty")]
+        placing: Slots,
+    },
+    /// `player` が、トラッシュすることになったサイド `card` を、ロストゾーンに置く効果も受けているので、オモテを
+    /// 見て、どちらにするかを選ぶ（公式 Q&A のもくもくスモークとガメノデス「ロストブロック」）。
+    DiscardOrLostZone {
+        /// とるプレイヤー。
+        player: PlayerId,
+        /// とるサイド。まだサイドにある。
+        card: CardIdx,
     },
     /// 前の版の保存データにだけある。`player` が、とるサイド `card` の「手札に加える前に使える」特性を使うかを選ぶ。
     PrizeAbility {
@@ -108,6 +125,44 @@ pub(crate) enum KnockOutFrame {
     /// 残り HP がなくなったポケモンがいれば、きぜつの処理を始める（上級ガイド p.12 の 1.）。
     /// ワザやポケモンチェックのほかで、効果を解決したあとに積む。
     Check,
+}
+
+/// サイドの位置の集まり。フレームを大きくすると、使わない対戦も遅くなるので、列では持たない。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Slots(u32);
+
+impl Slots {
+    fn bit(slot: u8) -> u32 {
+        1_u32.checked_shl(u32::from(slot)).unwrap_or(0)
+    }
+
+    fn with(self, slot: u8) -> Self {
+        Self(self.0 | Self::bit(slot))
+    }
+
+    fn contains(self, slot: u8) -> bool {
+        self.0 & Self::bit(slot) != 0
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0 == 0
+    }
+
+    fn len(self) -> usize {
+        usize::try_from(self.0.count_ones()).unwrap_or(usize::MAX)
+    }
+
+    /// どの位置も `prizes` 枚の中にあるか。
+    fn are_within(self, prizes: usize) -> bool {
+        (u32::BITS - self.0.leading_zeros())
+            .try_into()
+            .is_ok_and(|end: usize| end <= prizes)
+    }
+}
+
+/// 使わない対戦の保存データを、前の版と同じにするため。
+fn is_zero(count: &u8) -> bool {
+    *count == 0
 }
 
 /// ワザのダメージを受けてきぜつしたことの記録。ダメージを受けた時点で決まる。
@@ -165,6 +220,9 @@ pub(crate) struct KnockedOut {
     /// サイドをとれないか。きぜつしたときの効果で多くとることも、できない。
     #[serde(default)]
     no_prizes: bool,
+    /// 相手がとるサイドを、手札に加えず、トラッシュするか。`prizes` と同じく、きぜつしたときに決まる。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    prizes_discarded: bool,
 }
 
 /// きぜつしたポケモン `pokemon` の、相手がとるサイドの枚数を変える。きぜつしたときの効果が使う。もう処理を
@@ -326,12 +384,14 @@ fn begin(
         let once = values.map(|p| p.prizes_taken_once(catalog, attack, owner));
         let no_prizes = values.is_some_and(|p| p.takes_no_prizes(catalog, attack, owner));
         let to_hand = values.is_some_and(|p| p.knocked_out_to_hand(catalog, attack, owner));
+        let prizes_discarded = values.is_some_and(|p| p.discards_prizes(catalog, attack, owner));
         knocked_out.push(KnockedOut {
             pokemon,
             prizes: change_once(state, owner, once.unwrap_or_default(), prizes),
             to_hand,
             lost_by: values.and_then(PokemonDerived::knocked_out_to_lost_zone),
             no_prizes,
+            prizes_discarded,
         });
     }
     state.push_frame(Frame::KnockOut(KnockOutFrame::Trash {
@@ -457,13 +517,16 @@ fn finish(state: &mut GameState, owed: Option<Owed>) -> Result<(), InternalError
     for player in prize_order(state)? {
         let remaining = u8::try_from(state.zones(player).prizes().len()).unwrap_or(u8::MAX);
         // サイドの残りより多くはとれない。
-        let count = owed.get(player).min(remaining);
+        let (kept, discarded) = owed.get(player);
+        let count = kept.saturating_add(discarded).min(remaining);
         if count > 0 {
             frames.push(Frame::KnockOut(KnockOutFrame::TakePrizes {
                 player,
                 count,
                 taken: 0,
+                discarded: count.saturating_sub(kept),
                 usable: Vec::new(),
+                placing: Slots::default(),
             }));
         }
     }
@@ -523,7 +586,7 @@ fn trash(
         let values = state.derived().pokemon(card);
         let no_prizes = values.is_some_and(|p| p.takes_no_prizes(state.catalog(), None, owner));
         if !no_prizes {
-            owed.add(owner.opponent(), ko.prizes);
+            owed.add(owner.opponent(), ko.prizes, ko.prizes_discarded);
         }
         moves.push((owner, card, ko));
     }
@@ -589,12 +652,15 @@ pub(crate) fn take_prizes(
             player,
             count,
             taken: 0,
+            discarded: 0,
             usable: Vec::new(),
+            placing: Slots::default(),
         }));
     }
 }
 
-/// `player` がサイドをとっている途中なら、とる枚数を、残りの枚数まで `more` 枚増やして `true`。
+/// `player` がサイドをとっている途中なら、とる枚数を、残りの枚数まで `more` 枚増やして `true`。増えたぶんは、
+/// きぜつでとるサイドではないので、トラッシュしない。
 fn take_more(state: &mut GameState, player: PlayerId, more: u8) -> bool {
     let remaining = u8::try_from(state.zones(player).prizes().len()).unwrap_or(u8::MAX);
     let mut taking = state.frames_mut().filter_map(|frame| {
@@ -602,10 +668,14 @@ fn take_more(state: &mut GameState, player: PlayerId, more: u8) -> bool {
             player: taker,
             count,
             taken,
+            discarded,
             ..
         }) = frame
             && *taker == player
         {
+            if taken == count {
+                *discarded = 0;
+            }
             Some((count, *taken))
         } else {
             None
@@ -733,20 +803,30 @@ fn field_card(state: &GameState, pokemon: PokemonId) -> Option<CardIdx> {
 pub(crate) struct Owed {
     p0: u8,
     p1: u8,
+    /// 手札に加えず、トラッシュするぶん。`p0` と `p1` には含まない。
+    #[serde(default, skip_serializing_if = "nothing_discarded")]
+    discarded: [u8; 2],
+}
+
+fn nothing_discarded(discarded: &[u8; 2]) -> bool {
+    *discarded == [0; 2]
 }
 
 impl Owed {
-    fn get(self, player: PlayerId) -> u8 {
+    /// 手札に加える枚数と、トラッシュする枚数。
+    fn get(self, player: PlayerId) -> (u8, u8) {
         match player {
-            PlayerId::P0 => self.p0,
-            PlayerId::P1 => self.p1,
+            PlayerId::P0 => (self.p0, self.discarded[0]),
+            PlayerId::P1 => (self.p1, self.discarded[1]),
         }
     }
 
-    fn add(&mut self, player: PlayerId, count: u8) {
-        let owed = match player {
-            PlayerId::P0 => &mut self.p0,
-            PlayerId::P1 => &mut self.p1,
+    fn add(&mut self, player: PlayerId, count: u8, discarded: bool) {
+        let owed = match (player, discarded) {
+            (PlayerId::P0, false) => &mut self.p0,
+            (PlayerId::P1, false) => &mut self.p1,
+            (PlayerId::P0, true) => &mut self.discarded[0],
+            (PlayerId::P1, true) => &mut self.discarded[1],
         };
         *owed = owed.saturating_add(count);
     }
@@ -826,16 +906,26 @@ impl KnockOutFrame {
                 count,
                 taken,
                 ref usable,
+                ..
             } if taken == count => ask_taken(state, player, usable),
             KnockOutFrame::TakePrizes {
                 player,
                 count,
                 taken,
+                placing,
                 ..
             } => {
                 let picks = Picks::exactly(count).with_picked(taken)?;
-                let choices = picks.choices(prize_slots(state, player))?;
+                let choices = picks.choices(prize_slots(state, player, placing))?;
                 PendingDecision::new(player, DecisionKind::TakePrize { count }, choices, picks)
+            }
+            KnockOutFrame::DiscardOrLostZone { player, card } => {
+                let kind = DecisionKind::EffectChoice {
+                    source: card,
+                    prompt: EffectPrompt::Option { count: 2 },
+                };
+                let choices = [DISCARD_IT, LOSE_IT].map(Choice::Option).to_vec();
+                PendingDecision::new(player, kind, choices, Picks::ONE)
             }
             KnockOutFrame::PrizeAbility { used: true, .. } => None,
             KnockOutFrame::PrizeAbility {
@@ -889,8 +979,16 @@ impl KnockOutFrame {
     pub(crate) fn choice_purpose(&self, state: &GameState) -> Option<ChoicePurpose> {
         match *self {
             KnockOutFrame::TakePrizes { count, taken, .. } if taken == count => None,
-            KnockOutFrame::TakePrizes { player, .. } => Some(ChoicePurpose::only(
-                if state.derived().loses_prizes(player) {
+            KnockOutFrame::TakePrizes {
+                player,
+                count,
+                taken,
+                discarded,
+                ..
+            } => Some(ChoicePurpose::only(
+                if is_discarded(count, taken, discarded) {
+                    Purpose::Discard
+                } else if state.derived().loses_prizes(player) {
                     Purpose::ToLostZone
                 } else {
                     Purpose::ToHand
@@ -899,6 +997,10 @@ impl KnockOutFrame {
             // `decision` の選択肢と同じ並び。
             KnockOutFrame::HandOrLostZone { .. } => Some(ChoicePurpose::by_choice_of(vec![
                 Purpose::ToHand,
+                Purpose::ToLostZone,
+            ])),
+            KnockOutFrame::DiscardOrLostZone { .. } => Some(ChoicePurpose::by_choice_of(vec![
+                Purpose::Discard,
                 Purpose::ToLostZone,
             ])),
             KnockOutFrame::Trash { .. }
@@ -948,7 +1050,7 @@ impl KnockOutFrame {
                 fill_empty_active(state)?;
             }
             // 場を離れていれば、選ばない。
-            KnockOutFrame::HandOrLostZone { .. } => {}
+            KnockOutFrame::HandOrLostZone { .. } | KnockOutFrame::DiscardOrLostZone { .. } => {}
             KnockOutFrame::Check => check(state)?,
             KnockOutFrame::Resume { damaged, owed } => begin(state, &damaged, owed)?,
             KnockOutFrame::TrimTools {
@@ -1028,11 +1130,21 @@ impl KnockOutFrame {
             check_before_judging(state);
             return play::use_prize(state, player, choice);
         }
+        if let KnockOutFrame::DiscardOrLostZone { player, card } = self {
+            let to = if choice == Choice::Option(LOSE_IT) {
+                Zone::LostZone
+            } else {
+                Zone::Discard
+            };
+            return move_prize(state, player, card, to);
+        }
         let KnockOutFrame::TakePrizes {
             player,
             count,
             taken,
+            discarded,
             mut usable,
+            mut placing,
         } = self
         else {
             return Err(InternalError::UnexpectedChoice(choice));
@@ -1048,7 +1160,9 @@ impl KnockOutFrame {
                 player,
                 count,
                 taken,
+                discarded,
                 usable,
+                placing,
             }));
             check_before_judging(state);
             return play::use_prize(state, player, choice);
@@ -1065,16 +1179,35 @@ impl KnockOutFrame {
         if let Some(turn) = state.turn().filter(|turn| turn.phase() == Phase::Turn) {
             state.history_mut().record_prize(turn, player);
         }
-        if play::has_use_as_prize(state, player, card) {
+        let discards = is_discarded(count, taken, discarded);
+        if !discards && play::has_use_as_prize(state, player, card) {
             usable.push(card);
         }
         // 判断はとった枚数が count に届く前にだけ出すので、あふれない。
+        let taken = taken.saturating_add(1);
+        let asks_place = discards && state.derived().loses_prizes(player);
+        if asks_place {
+            placing = placing.with(slot);
+        }
+        let to_place = if taken == count {
+            std::mem::take(&mut placing)
+        } else {
+            Slots::default()
+        };
         state.push_frame(Frame::KnockOut(KnockOutFrame::TakePrizes {
             player,
             count,
-            taken: taken.saturating_add(1),
+            taken,
+            discarded,
             usable,
+            placing,
         }));
+        if asks_place {
+            return ask_places(state, player, to_place);
+        }
+        if discards {
+            return move_prize(state, player, card, Zone::Discard);
+        }
         put_taken_prize(state, player, card)
     }
 
@@ -1099,7 +1232,23 @@ impl KnockOutFrame {
 
     /// `me` に見えないカードについて、相手が選んでいるか。
     pub(crate) fn hides_choice_from(&self, me: PlayerId) -> bool {
-        matches!(*self, KnockOutFrame::PrizeAbility { player, used: false, .. } if player != me)
+        match *self {
+            KnockOutFrame::PrizeAbility {
+                player,
+                used: false,
+                ..
+            }
+            | KnockOutFrame::DiscardOrLostZone { player, .. } => player != me,
+            KnockOutFrame::Trash { .. }
+            | KnockOutFrame::TakePrizes { .. }
+            | KnockOutFrame::PrizeAbility { .. }
+            | KnockOutFrame::TrimBench { .. }
+            | KnockOutFrame::TrimTools { .. }
+            | KnockOutFrame::Resume { .. }
+            | KnockOutFrame::HandOrLostZone { .. }
+            | KnockOutFrame::Judge
+            | KnockOutFrame::Check => false,
+        }
     }
 
     /// 盤面と食い違っていないか。とった枚数がとる枚数を超えず、残りをとれるだけのサイドがある。
@@ -1110,12 +1259,21 @@ impl KnockOutFrame {
                 count,
                 taken,
                 ref usable,
+                placing,
+                ..
             } => {
+                let prizes = state.zones(player).prizes().len();
                 let own =
                     |&card: &CardIdx| state.card(card).is_some_and(|card| card.owner() == player);
                 taken <= count
-                    && usize::from(count - taken) <= state.zones(player).prizes().len()
+                    && usize::from(count - taken) + placing.len() <= prizes
+                    && placing.len() <= usize::from(taken)
+                    && (taken < count || placing.is_empty())
+                    && placing.are_within(prizes)
                     && usable.iter().all(own)
+            }
+            KnockOutFrame::DiscardOrLostZone { player, card } => {
+                state.zones(player).prizes().contains(&card)
             }
             KnockOutFrame::PrizeAbility { player, card, used } => {
                 used || state.zones(player).prizes().contains(&card)
@@ -1210,9 +1368,52 @@ fn put_taken_prize(
         } else {
             Zone::Hand
         };
-        let [prizes, to] = [Zone::Prizes, to].map(|zone| Location::new(player, zone));
-        state.move_card(card, prizes, to)?;
+        move_prize(state, player, card, to)?;
     }
+    Ok(())
+}
+
+/// `player` のサイドのうち、`slots` の位置のカードのオモテをすべて見せてから、位置の順に 1 枚ずつ置き場所を聞く。
+fn ask_places(state: &mut GameState, player: PlayerId, slots: Slots) -> Result<(), InternalError> {
+    let prizes = (0..).zip(state.zones(player).prizes());
+    let chosen = prizes.filter(|&(slot, _)| slots.contains(slot));
+    let cards: Vec<CardIdx> = chosen.map(|(_, &card)| card).collect();
+    for &card in &cards {
+        state.reveal_in_place(card, player)?;
+    }
+    // ◇のカードは、どちらを選んでもロストゾーンに置くので、聞かない。
+    let discard = Location::new(player, Zone::Discard);
+    let (asked, lost): (Vec<CardIdx>, Vec<CardIdx>) = cards
+        .into_iter()
+        .partition(|&card| state.resting_place(card, discard) == discard);
+    for card in lost {
+        move_prize(state, player, card, Zone::LostZone)?;
+    }
+    for &card in asked.iter().rev() {
+        let place = KnockOutFrame::DiscardOrLostZone { player, card };
+        state.push_frame(Frame::KnockOut(place));
+    }
+    Ok(())
+}
+
+/// [`KnockOutFrame::DiscardOrLostZone`] の選択肢。
+const DISCARD_IT: u8 = 0;
+const LOSE_IT: u8 = 1;
+
+/// `count` 枚のうち `taken` 枚をとったあとの 1 枚が、最後にとってトラッシュする `discarded` 枚に入るか。
+fn is_discarded(count: u8, taken: u8, discarded: u8) -> bool {
+    taken >= count.saturating_sub(discarded)
+}
+
+/// `player` のサイド `card` を、同じプレイヤーの `to` へ動かす。
+fn move_prize(
+    state: &mut GameState,
+    player: PlayerId,
+    card: CardIdx,
+    to: Zone,
+) -> Result<(), InternalError> {
+    let [prizes, to] = [Zone::Prizes, to].map(|zone| Location::new(player, zone));
+    state.move_card(card, prizes, to)?;
     Ok(())
 }
 
@@ -1224,10 +1425,11 @@ fn attached_tools(state: &GameState, player: PlayerId, pokemon: PokemonId) -> &[
 }
 
 /// サイドの位置。裏向きなのでカードではなく位置で選び、位置はまとめない
-/// （docs/design-decisions.md 2.2、5 章）。
-fn prize_slots(state: &GameState, player: PlayerId) -> Vec<Choice> {
+/// （docs/design-decisions.md 2.2、5 章）。もう選んだ `picked` は選べない。
+fn prize_slots(state: &GameState, player: PlayerId, picked: Slots) -> Vec<Choice> {
     (0..state.zones(player).prizes().len())
         .filter_map(|i| u8::try_from(i).ok())
+        .filter(|&slot| !picked.contains(slot))
         .map(Choice::PrizeSlot)
         .collect()
 }

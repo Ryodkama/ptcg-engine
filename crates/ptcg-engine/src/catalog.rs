@@ -269,6 +269,7 @@ pub trait CardCatalog: Send + Sync {
         .with_uses(self.abilities(id), |from| {
             self.trainer_effect_from(id, from).is_some()
         })
+        .with_tags(self.tags(id))
     }
 }
 
@@ -279,15 +280,21 @@ pub struct RareTraits {
     pub attacks_from_bench: bool,
     /// 場にあるかぎり、コインをウラにする（[`ContinuousEffect::CoinsAreTails`]）。
     pub makes_coins_tails: bool,
-    /// 特性をなくす特性か、スタジアムの効果を受けなくする特性がある。働き始めた順で、どれが残るかが変わりうる。
+    /// 特性をなくす特性、スタジアムの効果を受けなくする特性、もとのタイプでなくなる特性のどれかがある。働き始めた順で、
+    /// どれが残るかが変わりうる。
     /// 効果で持つ特性（`Effect::GrantAbility`）は数えない。
     pub ability_order_matters: bool,
     /// 場にあるかぎり、手札のサポートの効果を変える（[`ContinuousEffect::SupportersOnlyDraw`]）。
     pub changes_supporters: bool,
+    /// 場にあるかぎり、プレイヤーが相手のサポートの効果を受けない
+    /// （[`ContinuousEffect::NoSupporterEffectsOnPlayer`]）。
+    pub shields_player: bool,
     /// トラッシュから使える（[`UseFrom::Discard`]）。
     pub used_from_discard: bool,
     /// 番のはじめに引いたとき、手札に加える前に使える（[`UseFrom::Drawn`]）。
     pub used_when_drawn: bool,
+    /// トラッシュに行く代わりに、ロストゾーンに行く（[`CardTag::PrismStar`]）。
+    pub never_discarded: bool,
 }
 
 impl RareTraits {
@@ -304,7 +311,10 @@ impl RareTraits {
         for passive in abilities {
             traits.add(passive);
             traits.ability_order_matters |= passive.effect.negates_abilities()
-                || passive.effect == ContinuousEffect::NoStadiumEffects;
+                || matches!(
+                    passive.effect,
+                    ContinuousEffect::NoStadiumEffects | ContinuousEffect::TypesOfOwnBasicEnergy
+                );
         }
         for passive in others {
             traits.add(passive);
@@ -316,6 +326,7 @@ impl RareTraits {
     fn add(&mut self, Passive { effect, .. }: &Passive) {
         self.makes_coins_tails |= *effect == ContinuousEffect::CoinsAreTails;
         self.changes_supporters |= matches!(effect, ContinuousEffect::SupportersOnlyDraw(_));
+        self.shields_player |= *effect == ContinuousEffect::NoSupporterEffectsOnPlayer;
     }
 
     /// 特性 `abilities` か、`from` から使えるかを `trainer` が答えるトレーナーズの効果を、場にも手札にも無いときに
@@ -330,6 +341,15 @@ impl RareTraits {
         }
     }
 
+    /// カードのタグ `tags` で決まる性質を足す。
+    #[must_use]
+    pub fn with_tags(self, tags: CardTags) -> Self {
+        Self {
+            never_discarded: tags.contains(CardTag::PrismStar),
+            ..self
+        }
+    }
+
     /// どちらかが持つ性質。
     #[must_use]
     fn or(self, other: Self) -> Self {
@@ -338,8 +358,10 @@ impl RareTraits {
             makes_coins_tails: self.makes_coins_tails || other.makes_coins_tails,
             ability_order_matters: self.ability_order_matters || other.ability_order_matters,
             changes_supporters: self.changes_supporters || other.changes_supporters,
+            shields_player: self.shields_player || other.shields_player,
             used_from_discard: self.used_from_discard || other.used_from_discard,
             used_when_drawn: self.used_when_drawn || other.used_when_drawn,
+            never_discarded: self.never_discarded || other.never_discarded,
         }
     }
 }
