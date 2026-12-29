@@ -60,6 +60,8 @@ const FLIPPER: CardId = CardId(16);
 const SWAP_ITEM: CardId = CardId(17);
 /// いちばん上のサイドを、山札のいちばん上のカードと入れ替えるグッズ。
 const SWAP_TOP_ITEM: CardId = CardId(18);
+/// おたがいのバトルポケモンをきぜつさせるグッズ。
+const KNOCK_BOTH_ITEM: CardId = CardId(19);
 
 const V0: Var = Var(0);
 const V1: Var = Var(1);
@@ -126,6 +128,10 @@ fn cards() -> Arc<dyn CardCatalog> {
         target: Target::EventPokemon,
         count: Expr::Const(2),
     };
+    let knock = |player| Effect::KnockOut {
+        target: Target::Active(player),
+    };
+    let knock_both = Effect::seq([knock(PlayerSpec::Opponent), knock(PlayerSpec::You)]);
     let one = Selection::Exactly(Expr::Const(1));
     let choose_prize = Effect::seq([
         Effect::LookAtPrizes {
@@ -184,6 +190,7 @@ fn cards() -> Arc<dyn CardCatalog> {
             TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::Field(Whose::Both)),
             hurt,
         )
+        .add_item(KNOCK_BOTH_ITEM, UseEffect::new(knock_both))
         .add_item(SWAP_ITEM, UseEffect::new(swap))
         .add_item(SWAP_TOP_ITEM, UseEffect::new(swap_top))
         .add_item(
@@ -734,6 +741,59 @@ fn a_pokemon_entering_from_a_prize_can_knock_out_others() {
         }
         // 次のバトルポケモンを選ぶのは 1 回だけ。
         assert_eq!(chosen, usize::from(item != Some(TAKE_ITEM)), "{item:?}");
+    }
+}
+
+/// とったボールを 2 枚続けて使い、そのたびに続けてきぜつしても、空いた側が次のバトルポケモンを 1 回ずつ選ぶ。
+#[test]
+fn two_balls_in_a_row_ask_for_each_new_active_once() {
+    for (item, expected) in [
+        (None, vec![OPPONENT]),
+        (Some(KNOCK_ITEM), vec![OPPONENT]),
+        (Some(KNOCK_BOTH_ITEM), vec![YOU, OPPONENT]),
+    ] {
+        let you = Side::new().active(ATTACKER).bench(ATTACKER).hand(item);
+        let you = you.prizes([BALL, BALL, PLAIN, PLAIN]);
+        // 1 匹目の特性で前者が、2 匹目で後者がきぜつする。
+        let opponent = Side::new()
+            .active(PLAIN)
+            .bench(pokemon(PLAIN).counters(6))
+            .bench(pokemon(ATTACKER).counters(11))
+            .bench(ATTACKER)
+            .bench(ATTACKER);
+        let mut game = game(you.deck([WEAKENER; 2]), opponent, &[]);
+        if let Some(item) = item {
+            game.play(item);
+        } else {
+            game.use_attack(0);
+        }
+        let mut chosen = Vec::new();
+        loop {
+            let (player, kind) = next(&mut game);
+            if kind == DecisionKind::MainAction {
+                break;
+            }
+            if matches!(kind, DecisionKind::TakePrize { .. }) {
+                game.take_prize(0);
+            } else if kind == DecisionKind::TakenPrizes {
+                let card = in_hand(&game, BALL);
+                game.apply(Choice::Play { card });
+                let choices = game.decision().choices().to_vec();
+                let found = choices.into_iter().find(
+                    |&choice| matches!(choice, Choice::Card(card) if game.id_of(card) == WEAKENER),
+                );
+                game.apply(found.unwrap());
+            } else {
+                assert!(matches!(kind, DecisionKind::NewActive { .. }), "{kind:?}");
+                chosen.push(player);
+                let first = game.decision().choices()[0];
+                game.apply(first);
+            }
+        }
+        chosen.sort_unstable();
+        assert_eq!(chosen, expected, "{item:?}");
+        assert_eq!(game.ids(YOU, Zone::Prizes), [PLAIN]);
+        assert_eq!(game.state().zones(OPPONENT).field().count(), 2);
     }
 }
 
