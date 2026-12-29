@@ -99,6 +99,7 @@ vocabularies! {
         "attack_used",
         "once_per_game",
         "vstar_power_used",
+        "gx_attack_used",
     ];
     WHEN "when" = &[
         "opponents_pokemon",

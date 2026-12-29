@@ -15,8 +15,8 @@ use super::{
 };
 use crate::registry::{
     AttackText, Entry, also_damage, also_damage_by, become_damage, before_damage, bonus_damage,
-    damage_weakness, effects, ignoring_effects, minus_damage, times_damage, unprinted, usable_when,
-    vstar_power, without_weakness,
+    damage_weakness, effects, gx_attack, ignoring_effects, minus_damage, times_damage, unprinted,
+    usable_when, vstar_power, without_weakness,
 };
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
@@ -12656,6 +12656,13 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 n(20),
             ))))
         },
+    },
+    // 全体 自分のサイドの枚数×{n}ダメージ。（値 40）
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "自分のサイドの枚数×40ダメージ。\
+              ［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |_| Ok(times_damage(Expr::PrizesRemaining(PlayerSpec::You), 40).and(gx_attack())),
     },
     // 規則 〜なら、：自分のサイドの残り枚数が{n}枚（値 6） ＋ 句 {n}ダメージ追加。（値 200）
     Entry {

@@ -460,6 +460,16 @@ impl Encoding {
             };
             row.write(&mut self.history);
         }
+        if side.view.gx_attack_used() {
+            let row = HistoryRow {
+                record: GX_ATTACK_USED,
+                side: side.code,
+                pokemon: NO_ROW,
+                index: -1,
+                ..HistoryRow::default()
+            };
+            row.write(&mut self.history);
+        }
     }
 
     fn add_resolving(&mut self, db: &CardDb, observation: &Observation) {
@@ -907,6 +917,7 @@ const ABILITY_USED: i32 = 3;
 const ATTACK_USED: i32 = 4;
 const ONCE_PER_GAME: i32 = 5;
 const VSTAR_POWER_USED: i32 = 6;
+const GX_ATTACK_USED: i32 = 7;
 
 /// 語彙 [`v::ANSWER`] の番号。
 fn answer(answer: Option<bool>) -> i32 {

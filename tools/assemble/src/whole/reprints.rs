@@ -37,6 +37,11 @@ fn negate_everywhere(field: FieldFilter, holder: AbilityHolder) -> [Passive; 2] 
 
 /// ワザの効果文の全体の型。
 pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
+    // 残っているサイドを数える（公式 Q&A のマッシブーンGX「イクスパンションGX」）。
+    Whole {
+        key: "自分のサイドの枚数×{n}ダメージ。",
+        build: |p, _| Ok(times_damage(Expr::PrizesRemaining(YOU), p.n(0)?)),
+    },
     // どちらか 1 つのタイプを選び、そのタイプの基本エネルギーをすべてトラッシュする（英語版の効果文「all basic Fire
     // Energy or all basic Lightning Energy」。公式 Q&A に答えなし）。片方しかついていなければ、選ばない。
     Whole {
