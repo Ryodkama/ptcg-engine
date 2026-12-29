@@ -401,6 +401,10 @@ fn vocabulary_names_match_the_dictionary() {
             TriggerWhen::DiscardedFromDeckByOpponent,
             TriggerWhen::OwnNamedDamagedInActiveByOpponent([CardId(1); 2]),
             TriggerWhen::StayedAsleep,
+            TriggerWhen::BasicPlayedToBench,
+            TriggerWhen::OwnActiveBenched,
+            TriggerWhen::EnergyOfAttachedFromHand(T::Water),
+            TriggerWhen::DiscardedFromHandByOpponent,
         ],
     );
 }

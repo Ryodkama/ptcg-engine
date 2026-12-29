@@ -107,6 +107,7 @@ vocabularies! {
         "attack_damage_in_active",
         "opponents_attack_damage_in_active",
         "tagged_opponents_attack_damage",
+        "opponents_attack_damage_at_full_hp",
     ];
     PERIOD "period" = PERIODS;
     SOURCE "source" = SOURCES;
@@ -551,6 +552,12 @@ names! {
         OwnNamedDamagedInActiveByOpponent "OwnNamedDamagedInActiveByOpponent" =
             TriggerWhen::OwnNamedDamagedInActiveByOpponent(_),
         StayedAsleep "StayedAsleep" = TriggerWhen::StayedAsleep,
+        BasicPlayedToBench "BasicPlayedToBench" = TriggerWhen::BasicPlayedToBench,
+        OwnActiveBenched "OwnActiveBenched" = TriggerWhen::OwnActiveBenched,
+        EnergyOfAttachedFromHand "EnergyOfAttachedFromHand" =
+            TriggerWhen::EnergyOfAttachedFromHand(_),
+        DiscardedFromHandByOpponent "DiscardedFromHandByOpponent" =
+            TriggerWhen::DiscardedFromHandByOpponent,
     }
 }
 

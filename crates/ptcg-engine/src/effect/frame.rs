@@ -1558,7 +1558,7 @@ impl EffectFrame {
                     self.mark_performed();
                 }
                 for &card in &discarded {
-                    trigger::discarded_from_deck(state, card, self.owner, self.origin);
+                    trigger::discarded_by_effect(state, card, Zone::Deck, self.owner, self.origin);
                 }
                 self.set_cards(store, discarded, Watchers::EVERYONE);
             }
@@ -2341,6 +2341,10 @@ impl EffectFrame {
                 })
             };
             let alive_before = !knocked_out(state);
+            let at_full_hp = state
+                .pokemon_id(target)
+                .and_then(|id| field_pokemon(state, id))
+                .is_some_and(|pokemon| pokemon.damage_counters().0 == 0);
             state.place_damage_counters(target, amount, Some(attacker))?;
             if survived {
                 let using = self.using.get_or_insert_default();
@@ -2377,7 +2381,10 @@ impl EffectFrame {
                 }
                 let mut known = self.knocked_out_by_damage.iter();
                 if result.received && lethal && !known.any(|&(known, _)| known == pokemon) {
-                    let attack = self.attack_knock_out(state, &derived, attacker, target);
+                    let attack = AttackKnockOut {
+                        at_full_hp,
+                        ..self.attack_knock_out(state, &derived, attacker, target)
+                    };
                     self.knocked_out_by_damage.push((pokemon, attack));
                 }
             }
@@ -2460,6 +2467,7 @@ impl EffectFrame {
             in_active,
             more_prizes,
             user_card: state.card(attacker).map(CardInstance::id),
+            at_full_hp: false,
         }
     }
 
@@ -2782,16 +2790,18 @@ impl EffectFrame {
                 among: among.as_deref(),
             };
             let returns = !blocked && to == Destination::Discard && self.returns(state, card);
-            let from_deck = to == Destination::Discard
-                && matches!(locate(state, card), Some(Place::Pile(from)) if from.zone == Zone::Deck);
+            let discarded_from = match locate(state, card) {
+                Some(Place::Pile(from)) if to == Destination::Discard => Some(from.zone),
+                Some(_) | None => None,
+            };
             let moved = !blocked && move_card(state, card, to, reveal, sight)?;
             if let Some(pokemon) = self.pokemon.filter(|_| moved && returns) {
                 let energy = card;
                 state.push_trigger_event(TriggerEvent::EnergyDiscardedByAttack { energy, pokemon });
             }
             self.moved(card);
-            if moved && from_deck {
-                trigger::discarded_from_deck(state, card, self.owner, self.origin);
+            if let Some(from) = discarded_from.filter(|_| moved) {
+                trigger::discarded_by_effect(state, card, from, self.owner, self.origin);
             }
             if moved {
                 self.mark_performed();

@@ -463,6 +463,9 @@ impl<'a> Writer<'a> {
             | TriggerWhen::DamagedInActiveByOpponent
             | TriggerWhen::DamagedByOpponent
             | TriggerWhen::DiscardedFromDeckByOpponent
+            | TriggerWhen::DiscardedFromHandByOpponent
+            | TriggerWhen::BasicPlayedToBench
+            | TriggerWhen::OwnActiveBenched
             | TriggerWhen::StayedAsleep
             | TriggerWhen::Checkup => {
                 format!("{:?}", trigger.when)
@@ -476,7 +479,7 @@ impl<'a> Writer<'a> {
             }
             TriggerWhen::KnockedOut { pokemon, when } => format!(
                 "KnockedOut {{ pokemon: {}, when: {} }}",
-                self.trigger_pokemon(pokemon),
+                self.trigger_pokemon(pokemon)?,
                 self.knock_out_condition(when)?
             ),
             TriggerWhen::BasicPutOnBench { except } => {
@@ -496,10 +499,14 @@ impl<'a> Writer<'a> {
                 self.card(or_name)?
             ),
             TriggerWhen::EnergyAttachedFromHand(pokemon) => {
-                format!("EnergyAttachedFromHand({})", self.trigger_pokemon(pokemon))
+                format!("EnergyAttachedFromHand({})", self.trigger_pokemon(pokemon)?)
             }
+            TriggerWhen::EnergyOfAttachedFromHand(energy_type) => format!(
+                "EnergyOfAttachedFromHand({})",
+                self.name("EnergyType", &energy_type)
+            ),
             TriggerWhen::EvolvedFromHand(pokemon) => {
-                format!("EvolvedFromHand({})", self.trigger_pokemon(pokemon))
+                format!("EvolvedFromHand({})", self.trigger_pokemon(pokemon)?)
             }
             TriggerWhen::AttachedFromHand(to) => {
                 let to = match to {
@@ -516,7 +523,7 @@ impl<'a> Writer<'a> {
                 format!("DiscardedByHoldersAttack({of_type})")
             }
             TriggerWhen::EnergyAttached(pokemon) => {
-                format!("EnergyAttached({})", self.trigger_pokemon(pokemon))
+                format!("EnergyAttached({})", self.trigger_pokemon(pokemon)?)
             }
         };
         let effect = self.effect(&trigger.effect)?;
@@ -525,9 +532,9 @@ impl<'a> Writer<'a> {
         ))
     }
 
-    fn trigger_pokemon(&mut self, pokemon: TriggerPokemon) -> String {
+    fn trigger_pokemon(&mut self, pokemon: TriggerPokemon) -> Code {
         self.engine("TriggerPokemon");
-        match pokemon {
+        Ok(match pokemon {
             TriggerPokemon::This => "TriggerPokemon::This".to_owned(),
             TriggerPokemon::Field(whose) => {
                 format!("TriggerPokemon::Field({})", self.name("Whose", &whose))
@@ -540,7 +547,17 @@ impl<'a> Writer<'a> {
                 self.name("Whose", &whose),
                 self.name("EnergyType", &energy)
             ),
-        }
+            TriggerPokemon::ExceptType(whose, energy) => format!(
+                "TriggerPokemon::ExceptType({}, {})",
+                self.name("Whose", &whose),
+                self.name("EnergyType", &energy)
+            ),
+            TriggerPokemon::WithTag(whose, tag) => format!(
+                "TriggerPokemon::WithTag({}, {})",
+                self.name("Whose", &whose),
+                self.tag(tag)?
+            ),
+        })
     }
 
     /// カード `card` を、登録の鍵の `{card_name}` から引く式。ID はデータごとに決まるので書かない。
@@ -1990,6 +2007,9 @@ impl<'a> Writer<'a> {
                 "KnockOutCondition::AttackDamageFromOpponentsWithTag({})",
                 self.tag(tag)?
             ),
+            KnockOutCondition::AttackDamageFromOpponentsAtFullHp => {
+                "KnockOutCondition::AttackDamageFromOpponentsAtFullHp".to_owned()
+            }
         })
     }
 

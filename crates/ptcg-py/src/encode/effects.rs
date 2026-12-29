@@ -394,7 +394,9 @@ fn listener(when: TriggerWhen) -> Detail {
         // どのポケモンに限るかは `signature` で見分ける。
         TriggerPokemon::Field(whose)
         | TriggerPokemon::Active(whose)
-        | TriggerPokemon::OfType(whose, _) => Argument::PokemonOf(whose),
+        | TriggerPokemon::OfType(whose, _)
+        | TriggerPokemon::ExceptType(whose, _)
+        | TriggerPokemon::WithTag(whose, _) => Argument::PokemonOf(whose),
     };
     match when {
         TriggerWhen::Damaged
@@ -403,6 +405,9 @@ fn listener(when: TriggerWhen) -> Detail {
         // もどったときにいた場所は `signature` で見分ける。
         | TriggerWhen::OpponentsActiveBenched(_)
         | TriggerWhen::DiscardedFromDeckByOpponent
+        | TriggerWhen::DiscardedFromHandByOpponent
+        | TriggerWhen::BasicPlayedToBench
+        | TriggerWhen::OwnActiveBenched
         // どの名前かは `signature` で見分ける。
         | TriggerWhen::OwnNamedDamagedInActiveByOpponent(_)
         | TriggerWhen::StayedAsleep
@@ -414,6 +419,7 @@ fn listener(when: TriggerWhen) -> Detail {
         TriggerWhen::AttachedFromHand(AttachedTo::OfType(energy_type))
         | TriggerWhen::DiscardedByHoldersAttack(Some(energy_type))
         | TriggerWhen::OwnDamagedInActiveByOpponent(energy_type)
+        | TriggerWhen::EnergyOfAttachedFromHand(energy_type)
         // のぞくタイプ。
         | TriggerWhen::BasicPutOnBench {
             except: Some(energy_type),
@@ -472,6 +478,7 @@ fn knock_out_condition(condition: KnockOutCondition) -> i32 {
         KnockOutCondition::AttackDamageInActive(DamageCondition::OpponentsPokemon) => 5,
         // どのタグかは `signature` で見分ける。
         KnockOutCondition::AttackDamageFromOpponentsWithTag(_) => 6,
+        KnockOutCondition::AttackDamageFromOpponentsAtFullHp => 7,
     }
 }
 

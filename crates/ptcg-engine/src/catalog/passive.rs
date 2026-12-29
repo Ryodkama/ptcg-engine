@@ -1063,6 +1063,8 @@ pub enum KnockOutCondition {
     /// 相手の、このタグを持つポケモンから、ワザのダメージを受けてきぜつしたときだけ（「相手の「ポケモンex」
     /// から」）。
     AttackDamageFromOpponentsWithTag(CardTag),
+    /// HP がまんたんの状態で、相手のポケモンからワザのダメージを受けてきぜつしたときだけ。
+    AttackDamageFromOpponentsAtFullHp,
 }
 
 impl KnockOutCondition {
@@ -1085,6 +1087,9 @@ impl KnockOutCondition {
                 let from = attack.filter(|attack| attack.user != owner);
                 from.and_then(|attack| catalog.pokemon(attack.user_card?))
                     .is_some_and(|stats| stats.tags.contains(tag))
+            }
+            KnockOutCondition::AttackDamageFromOpponentsAtFullHp => {
+                attack.is_some_and(|attack| attack.at_full_hp && attack.user != owner)
             }
         }
     }

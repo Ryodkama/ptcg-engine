@@ -991,6 +991,7 @@ impl GameState {
                 self.push_trigger_event(TriggerEvent::BasicPutOnBench {
                     pokemon,
                     owner: to.player,
+                    from_hand: from.zone == Zone::Hand,
                 });
             }
         }

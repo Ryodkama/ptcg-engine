@@ -822,6 +822,7 @@ fn contradictions_are_told_apart() {
                     in_active: true,
                     more_prizes: 0,
                     user_card: Some(CardId(999)),
+                    at_full_hp: false,
                 };
                 s.opponent.public.knock_outs.push(KnockOutSituation {
                     turn: 3,

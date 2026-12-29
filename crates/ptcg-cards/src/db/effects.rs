@@ -441,6 +441,12 @@ fn trainer(
                             trigger.when,
                             TriggerWhen::BasicPutOnBench { .. }
                                 | TriggerWhen::EvolvedFromHand(TriggerPokemon::Field(Whose::Both))
+                                | TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::ExceptType(
+                                    Whose::Both,
+                                    _
+                                ))
+                                | TriggerWhen::BasicPlayedToBench
+                                | TriggerWhen::OwnActiveBenched
                         ) == on_field
                     })
             }
