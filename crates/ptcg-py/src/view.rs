@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 
 use ptcg_cards::{CardData, CardDb};
 use ptcg_engine::{
-    CardId, CardIdx, CardView, Choice, ChoicePurpose, Event, Observation, PendingDecision,
-    PlayerId, PokemonView,
+    CardId, CardIdx, CardView, Choice, ChoicePurpose, Event, HandSign, Observation,
+    PendingDecision, PlayerId, PokemonView,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -250,6 +250,11 @@ impl<'a> Visible<'a> {
                 vec![("card", card(idx))],
                 format!("{} を使う", label(idx)),
             ),
+            Choice::UseInDiscard { card: idx } => (
+                "UseInDiscard",
+                vec![("card", card(idx))],
+                format!("トラッシュの {} を使う", label(idx)),
+            ),
             Choice::AttachTool { tool, to } => (
                 "AttachTool",
                 vec![("to", card(to)), ("tool", card(tool))],
@@ -305,6 +310,18 @@ impl<'a> Visible<'a> {
                 vec![("option", number(option))],
                 format!("{option} 番目の効果を選ぶ"),
             ),
+            Choice::HandSign(sign) => {
+                let (value, name) = match sign {
+                    HandSign::Rock => (0, "グー"),
+                    HandSign::Scissors => (1, "チョキ"),
+                    HandSign::Paper => (2, "パー"),
+                };
+                (
+                    "HandSign",
+                    vec![("sign", number(value))],
+                    format!("{name}を出す"),
+                )
+            }
             Choice::Number(value) => (
                 "Number",
                 vec![("number", ActionField::Number(value))],

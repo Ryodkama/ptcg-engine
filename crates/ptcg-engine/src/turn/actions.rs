@@ -28,7 +28,7 @@ use super::{OncePerTurn, TurnFrame, TurnInfo};
 /// 番の中で、手番のプレイヤーが選べる行動。番を終えることは、いつでも選べる。
 ///
 /// 並びは、直前の行動で使えるようになった宣言して使う特性、手札のカードの行動（手札の順。
-/// たねポケモンを出す、進化させる、エネルギーをつける、トレーナーズを使う、手札で使う特性）、起動の特性、ワザ、
+/// たねポケモンを出す、進化させる、エネルギーをつける、トレーナーズを使う、手札で使う特性）、起動の特性、トラッシュで使う効果、ワザ、
 /// にげる、番を終える。公式ルールでは決まらないので、C++ 版の選択肢の並びに合わせる。
 pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     let player = turn.player();
@@ -96,6 +96,7 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
         choices.extend(play::hand_ability_choices(state, player, card, id));
     }
     choices.extend(play::ability_choices(state, turn, derived));
+    choices.extend(play::discard_choices(state, player));
     choices.extend(
         zones
             .field()
@@ -259,6 +260,7 @@ fn perform(state: &mut GameState, player: PlayerId, choice: Choice) -> Result<()
             state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
             return trigger::use_declared(state, pokemon, ability);
         }
+        Choice::UseInDiscard { card } => return play::use_in_discard(state, player, card),
         Choice::UseStadium => return play::use_stadium(state, player),
         // きぜつではないので、サイドはとられない（公式 Q&A の「めずらしい化石」）。
         Choice::DiscardFossil { pokemon } => {
@@ -324,7 +326,8 @@ fn perform(state: &mut GameState, player: PlayerId, choice: Choice) -> Result<()
         | Choice::No
         | Choice::Option(_)
         | Choice::Number(_)
-        | Choice::OtherNumber => return Err(unexpected),
+        | Choice::OtherNumber
+        | Choice::HandSign(_) => return Err(unexpected),
     }
     // 進化で最大 HP が下がったり、継続効果の出どころや受ける位置が変わったりして、残り HP が
     // なくなることがある。ワザやポケモンチェック以外で残り HP がなくなったときも、すぐにきぜつの
@@ -390,7 +393,9 @@ pub(super) fn answer_second_attack(
         | Choice::No
         | Choice::Option(_)
         | Choice::Number(_)
-        | Choice::OtherNumber => return Err(InternalError::UnexpectedChoice(choice)),
+        | Choice::UseInDiscard { .. }
+        | Choice::OtherNumber
+        | Choice::HandSign(_) => return Err(InternalError::UnexpectedChoice(choice)),
     };
     let declaration = attack::Declaration {
         from_bench: None,

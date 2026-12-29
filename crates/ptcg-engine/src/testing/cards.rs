@@ -8,7 +8,7 @@ use crate::catalog::{
     Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, CardTag, CardTags, Damage,
     DamageMark, Declared, DeclaredWhen, EnergyType, FirstTurn, Hp, NamedPokemon, Passive,
     PokemonStats, PrizeCount, Provides, Resistance, RetreatCost, SpecialEnergyDef, Stage,
-    TrainerKind, Trigger, TriggerWhen, UseCost, UseEffect, Weakness, WeaknessModifier,
+    TrainerKind, Trigger, TriggerWhen, UseCost, UseEffect, UseFrom, Weakness, WeaknessModifier,
 };
 use crate::damage::DamageSpec;
 use crate::effect::{Cond, CustomFn, CustomId, Effect};
@@ -33,6 +33,8 @@ pub struct TestCatalog {
     stadium_partners: BTreeMap<CardId, CardId>,
     /// ポケモンの名前ごとの、カードに書かれている HP。
     hps: BTreeMap<CardId, Vec<Hp>>,
+    /// 場にも手札にも無いときに使う、トレーナーズの効果。
+    outside: Vec<(CardId, UseFrom, UseEffect)>,
 }
 
 #[derive(Debug)]
@@ -247,6 +249,20 @@ impl TestCatalog {
         self
     }
 
+    /// 登録したグッズかサポート `card` に、`from` から使う効果を足す。
+    #[must_use]
+    pub fn used_from(mut self, card: CardId, from: UseFrom, usage: UseEffect) -> Self {
+        self.outside.push((card, from, usage));
+        self
+    }
+
+    /// 番のはじめに引いたときに、手札に加える前にだけ使えるグッズを足す。
+    #[must_use]
+    pub fn add_drawn_item(self, id: CardId, usage: UseEffect) -> Self {
+        self.add_lasting(id, TrainerKind::Item, [])
+            .used_from(id, UseFrom::Drawn, usage)
+    }
+
     fn add_usable(self, id: CardId, kind: TrainerKind, usage: UseEffect) -> Self {
         let card = TestCard::Trainer {
             kind,
@@ -382,6 +398,13 @@ impl CardCatalog for TestCatalog {
             TestCard::Trainer { usage, .. } => usage.as_deref(),
             TestCard::Pokemon(_) | TestCard::Energy(_) | TestCard::SpecialEnergy(_) => None,
         }
+    }
+
+    fn trainer_effect_from(&self, id: CardId, from: UseFrom) -> Option<&UseEffect> {
+        let mut outside = self.outside.iter();
+        outside
+            .find(|(card, place, _)| (*card, *place) == (id, from))
+            .map(|(.., usage)| usage)
     }
 
     fn special_energy(&self, id: CardId) -> Option<&SpecialEnergyDef> {
@@ -822,6 +845,26 @@ impl TestPokemon {
             name: name.to_owned(),
             activated_as_prize: Some(usage),
             ..Ability::default()
+        });
+        self
+    }
+
+    /// 名前が `name` で、場にも手札にも無いときに `from` から `usage` を使える特性を、特性の並びの最後に足す。
+    #[must_use]
+    pub fn activated_from(mut self, name: &str, from: UseFrom, usage: UseEffect) -> Self {
+        let ability = match from {
+            UseFrom::Discard => Ability {
+                activated_in_discard: Some(usage),
+                ..Ability::default()
+            },
+            UseFrom::Drawn => Ability {
+                activated_when_drawn: Some(usage),
+                ..Ability::default()
+            },
+        };
+        self.abilities.push(Ability {
+            name: name.to_owned(),
+            ..ability
         });
         self
     }

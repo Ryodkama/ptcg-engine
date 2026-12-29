@@ -17,6 +17,7 @@ mod reprints;
 mod rulings;
 mod scarlet;
 mod sword_shield;
+mod sword_shield_large;
 mod trainers;
 mod using;
 mod violet;
@@ -25,10 +26,10 @@ mod vstar;
 use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, PokemonSpec, Scenario, Side, YOU, pokemon};
 use ptcg_engine::{
-    AttackIndex, CardId, CardIdx, CardTag, CardTags, Choice, CoinFace, CoinFace::Heads,
-    CoinFace::Tails, DamageMark, DecisionKind, EnergyType, Hp, Outcome, PlayerId, PrizeCount,
-    Resistance, RetreatCost, SpecialCondition, Stage, TrainerKind, Weakness, WeaknessModifier,
-    Zone,
+    AbilityIndex, AttackIndex, CardId, CardIdx, CardTag, CardTags, Choice, CoinFace,
+    CoinFace::Heads, CoinFace::Tails, DamageMark, DecisionKind, EnergyType, HandSign, Hp, Outcome,
+    PlayerId, PrizeCount, Resistance, RetreatCost, SpecialCondition, Stage, TrainerKind, Weakness,
+    WeaknessModifier, Zone,
 };
 
 use super::deck_tests::{

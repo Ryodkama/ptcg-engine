@@ -747,7 +747,9 @@ impl<'a> Walker<'a> {
                 self.known.filled.contains(*cards) && self.any_target(*to, |_| true)
             }
             // 数えるだけでは何も変わらない。数は、行うまで分からないとする。
-            Effect::SetNumber { store, .. } | Effect::AnswerHp { store, .. } => {
+            Effect::SetNumber { store, .. }
+            | Effect::AnswerHp { store, .. }
+            | Effect::PlayRockPaperScissors { store } => {
                 self.known.chosen.remove(*store);
                 self.known.owners.remove(*store);
                 self.known.emptied.remove(*store);

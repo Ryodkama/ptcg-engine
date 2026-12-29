@@ -222,7 +222,9 @@ impl CheckupFrame {
             | Choice::No
             | Choice::Option(_)
             | Choice::Number(_)
-            | Choice::OtherNumber => return Err(unexpected),
+            | Choice::UseInDiscard { .. }
+            | Choice::OtherNumber
+            | Choice::HandSign(_) => return Err(unexpected),
         }
         Ok(())
     }

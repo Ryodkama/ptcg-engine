@@ -5,12 +5,13 @@
 //! トラッシュする）を持つ。手札のカードの種類ごとの処理は `trainer`、特性は `ability` が持つ。
 
 mod ability;
+mod outside;
 mod trainer;
 
 use serde::{Deserialize, Serialize};
 
 use crate::applied::Origin;
-use crate::catalog::{EffectSlot, UseCost, UseEffect};
+use crate::catalog::{EffectSlot, UseCost, UseEffect, UseFrom};
 use crate::config::RuleSet;
 use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
@@ -29,9 +30,10 @@ pub(crate) use ability::{
     ability_choices, benched_from_hand, hand_ability_choices, is_declared, prize_ability_choices,
     use_ability, use_prize_ability,
 };
+pub(crate) use outside::{discard_choices, drawn_choices, use_drawn, use_in_discard};
 pub(crate) use trainer::{
     attach_tool, hand_choices, has_room_for_tool, play, played_together, stadium_choice,
-    trainer_effect_usable, use_stadium,
+    trainer_effect_usable, trainer_usage, use_stadium,
 };
 
 /// 使うときの処理の 1 段。
@@ -58,6 +60,11 @@ pub(crate) enum PlayFrame {
         /// 使ったカード。
         card: CardIdx,
     },
+    /// 番のはじめに引いて特性を使ったポケモンが、場に出るなどして動いていなければ、手札に加える。
+    AddToHand {
+        /// 特性を使ったカード。
+        card: CardIdx,
+    },
 }
 
 impl PlayFrame {
@@ -65,7 +72,7 @@ impl PlayFrame {
     pub(crate) fn card(&self) -> CardIdx {
         match *self {
             PlayFrame::PayCost { source, .. } => source,
-            PlayFrame::Discard { card } => card,
+            PlayFrame::Discard { card } | PlayFrame::AddToHand { card } => card,
         }
     }
 
@@ -76,7 +83,7 @@ impl PlayFrame {
                 let hand = state.zones(player).hand();
                 hand.iter().any(|&card| !state.is_known(card, viewer))
             }
-            PlayFrame::Discard { .. } => false,
+            PlayFrame::Discard { .. } | PlayFrame::AddToHand { .. } => false,
         }
     }
 
@@ -106,7 +113,7 @@ impl PlayFrame {
                     picks,
                 )
             }
-            PlayFrame::Discard { .. } => None,
+            PlayFrame::Discard { .. } | PlayFrame::AddToHand { .. } => None,
         }
     }
 
@@ -118,7 +125,7 @@ impl PlayFrame {
             } else {
                 Purpose::Discard
             })),
-            PlayFrame::Discard { .. } => None,
+            PlayFrame::Discard { .. } | PlayFrame::AddToHand { .. } => None,
         }
     }
 
@@ -130,17 +137,8 @@ impl PlayFrame {
                     return Ok(Progress::Finished(Outcome::Aborted(AbortReason::NoChoices)));
                 }
             }
-            PlayFrame::Discard { card } => {
-                let owner = state
-                    .card(card)
-                    .ok_or(crate::state::ZoneError::UnknownCard(card))?
-                    .owner();
-                let playing = Location::new(owner, Zone::Playing);
-                // 効果でほかの領域へ動いていれば、そのままにする。
-                if state.zones(owner).contains(Zone::Playing, card) {
-                    state.move_card(card, playing, Location::new(owner, Zone::Discard))?;
-                }
-            }
+            PlayFrame::Discard { card } => finish_using(state, card, Zone::Discard)?,
+            PlayFrame::AddToHand { card } => finish_using(state, card, Zone::Hand)?,
         }
         Ok(Progress::Running)
     }
@@ -199,13 +197,28 @@ impl PlayFrame {
                     && state.turn().is_some_and(|turn| turn.player() == player)
                     && source_costs(state, player, source).contains(&cost)
             }
-            PlayFrame::Discard { card } => state.card(card).is_some(),
+            PlayFrame::Discard { card } | PlayFrame::AddToHand { card } => {
+                state.card(card).is_some()
+            }
         }
     }
 }
 
+/// 使い終えた `card` を `to` へ動かす。効果でほかの領域へ動いていれば、そのままにする。
+fn finish_using(state: &mut GameState, card: CardIdx, to: Zone) -> Result<(), InternalError> {
+    let owner = state
+        .card(card)
+        .ok_or(crate::state::ZoneError::UnknownCard(card))?
+        .owner();
+    if state.zones(owner).contains(Zone::Playing, card) {
+        let playing = Location::new(owner, Zone::Playing);
+        state.move_card(card, playing, Location::new(owner, to))?;
+    }
+    Ok(())
+}
+
 /// `player` が使っている出どころ `source` のコスト。使っているグッズ・サポートか場のスタジアムなら
-/// そのコスト、場のポケモンなら起動の特性のコスト。
+/// そのコスト、場のポケモンなら起動の特性のコスト、トラッシュのカードなら、そこで使う効果のコスト。
 fn source_costs(state: &GameState, player: PlayerId, source: CardIdx) -> Vec<UseCost> {
     let zones = state.zones(player);
     let Some(id) = state.card(source).map(|card| card.id()) else {
@@ -230,6 +243,15 @@ fn source_costs(state: &GameState, player: PlayerId, source: CardIdx) -> Vec<Use
             .filter_map(|ability| ability.activated.as_ref()?.usage.cost.clone())
             .collect();
     }
+    if zones.discard().contains(&source) {
+        let catalog = state.catalog();
+        let abilities = catalog.abilities(id).iter();
+        return abilities
+            .filter_map(|ability| ability.used_from(UseFrom::Discard))
+            .chain(catalog.trainer_effect_from(id, UseFrom::Discard))
+            .filter_map(|usage| usage.cost.clone())
+            .collect();
+    }
     Vec::new()
 }
 
@@ -239,7 +261,7 @@ struct User {
     player: PlayerId,
     /// 特性を持つポケモン。トレーナーズなら `None`。
     pokemon: Option<PokemonId>,
-    /// 使っているトレーナーズか、手札にあるときに使う特性のカード。使うときには手札を離れている。場の特性なら `None`。
+    /// 場に無いカードを使うなら、そのカード。手札にあれば、使うときには離れている。場の特性なら `None`。
     playing: Option<CardIdx>,
     /// 効果の書かれたカードと、その中の位置。
     text: (CardId, EffectSlot),

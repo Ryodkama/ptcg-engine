@@ -20,14 +20,14 @@ use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
 use crate::damage::{self, AttackerEnergy, DamageCounters, DamageResult, DamageSpec};
 use crate::decision::{
-    Choice, DecisionKind, EffectPrompt, InternalError, Outcome, PendingDecision, Picks,
+    Choice, DecisionKind, EffectPrompt, HandSign, InternalError, Outcome, PendingDecision, Picks,
 };
 use crate::derived::{Derived, EnergyUnits, PokemonDerived, Source, most_more_cards};
 use crate::event::Event;
 use crate::history::Happening;
 use crate::ids::{AttackRef, CardIdx, CardName, PlayerId, PokemonId};
 use crate::knockout::{self, AttackKnockOut, Survivor};
-use crate::play::{has_room_for_tool, trainer_effect_usable};
+use crate::play::{has_room_for_tool, trainer_effect_usable, trainer_usage};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, Sight, Watchers, ZoneError};
@@ -37,8 +37,8 @@ use crate::zones::{DeckEnd, FieldPokemon, Location, Pile, Zone};
 use super::change::may_change;
 use super::custom::{CustomCtx, CustomStage, CustomStep};
 use super::eval::{
-    Scope, UsedAttacks, Value, Vars, attached_unit, can_skip_stage1, enters_only_by_replacing,
-    field_pokemon, may_leave_hand_to_evolve,
+    Scope, UsedAttacks, Value, Vars, attached_unit, can_enter_bench, can_skip_stage1,
+    enters_only_by_replacing, field_pokemon, may_leave_hand_to_evolve,
 };
 use super::purpose::{ChoicePurpose, Purpose, Tracer};
 use super::size::{MAX_WORK, repeated, work};
@@ -339,6 +339,22 @@ enum AskKind {
         name: CardName,
         store: Var,
     },
+    /// ジャンケンの手を選ぶ。効果を使ったプレイヤー、相手の順に聞く。`first` は、先に選んだ手。
+    HandSign {
+        first: FirstSign,
+        round: u32,
+        store: Var,
+    },
+}
+
+/// ジャンケンで、先に聞いたプレイヤーの手。後のプレイヤーには見えない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum FirstSign {
+    /// まだ選んでいない。
+    NotChosen,
+    Chosen(HandSign),
+    /// 選んだが、後のプレイヤーから見て作り直した状態なので、分からない。仮定で埋めるまでのあいだだけある。
+    Unknown,
 }
 
 /// ついているエネルギーを、合わせて `count` 個選ぶ（上級ガイド p.24、30）。
@@ -457,6 +473,7 @@ impl Task {
                     unread::of_effect(&Effect::ChooseOne { chooser, options }, var)
                 }
                 AskKind::Hp { card, store, .. } => Use::storing(*card == var, *store, var),
+                AskKind::HandSign { store, .. } => Use::storing(false, *store, var),
             },
             Task::Reflip { flip, .. } => unread::of_effect(&flip.effect(), var).maybe(),
             Task::Custom { .. } => Use::Reads,
@@ -494,7 +511,8 @@ impl EffectFrame {
                     | AskKind::Pokemon { .. }
                     | AskKind::Attack { .. }
                     | AskKind::Prize { .. }
-                    | AskKind::Hp { .. } => 1,
+                    | AskKind::Hp { .. }
+                    | AskKind::HandSign { .. } => 1,
                 },
                 Task::Damage { spec, .. } => work(&Effect::Damage(spec.clone()))?,
                 Task::TakePrizes { count, .. } => u64::from(*count),
@@ -644,7 +662,8 @@ impl EffectFrame {
             | AskKind::YesNo { .. }
             | AskKind::Reflip { .. }
             | AskKind::Option { .. }
-            | AskKind::Hp { .. } => return None,
+            | AskKind::Hp { .. }
+            | AskKind::HandSign { .. } => return None,
         };
         Some((ask.chooser, count, cards))
     }
@@ -684,7 +703,8 @@ impl EffectFrame {
             | AskKind::YesNo { .. }
             | AskKind::Reflip { .. }
             | AskKind::Option { .. }
-            | AskKind::Hp { .. } => return None,
+            | AskKind::Hp { .. }
+            | AskKind::HandSign { .. } => return None,
         };
         let scope = self.scope(state);
         let eval = |expr: &Expr| scope.eval(expr);
@@ -726,7 +746,8 @@ impl EffectFrame {
             | AskKind::YesNo { .. }
             | AskKind::Reflip { .. }
             | AskKind::Option { .. }
-            | AskKind::Hp { .. } => None,
+            | AskKind::Hp { .. }
+            | AskKind::HandSign { .. } => None,
         };
         Some(ChoicePurpose::new(uses, remaining))
     }
@@ -1019,6 +1040,18 @@ impl EffectFrame {
                 self.answer_hp(state, ask.chooser, card, None, store);
             }
             (
+                &mut AskKind::HandSign {
+                    first,
+                    round,
+                    store,
+                },
+                Choice::HandSign(sign),
+            ) => match first {
+                FirstSign::NotChosen => self.ask_sign(FirstSign::Chosen(sign), round, store),
+                FirstSign::Chosen(own) => self.show_signs(state, [own, sign], round, store),
+                FirstSign::Unknown => return Err(InternalError::UnexpectedChoice(choice)),
+            },
+            (
                 AskKind::Cards { .. }
                 | AskKind::Pokemon { .. }
                 | AskKind::Attack { .. }
@@ -1026,11 +1059,59 @@ impl EffectFrame {
                 | AskKind::YesNo { .. }
                 | AskKind::Reflip { .. }
                 | AskKind::Option { .. }
-                | AskKind::Hp { .. },
+                | AskKind::Hp { .. }
+                | AskKind::HandSign { .. },
                 _,
             ) => return Err(InternalError::UnexpectedChoice(choice)),
         }
         Ok(())
+    }
+
+    /// ジャンケンの手を、`first` がまだなら効果を使ったプレイヤーに、選んであれば相手に聞く。
+    fn ask_sign(&mut self, first: FirstSign, round: u32, store: Var) {
+        let chooser = match first {
+            FirstSign::NotChosen => PlayerSpec::You,
+            FirstSign::Chosen(_) | FirstSign::Unknown => PlayerSpec::Opponent,
+        };
+        let kind = AskKind::HandSign {
+            first,
+            round,
+            store,
+        };
+        self.ask(chooser, kind);
+    }
+
+    /// 効果を使ったプレイヤーと相手の手 `signs` を見せる。あいこなら、もう一度聞く（公式 Q&A のダンペイ）。
+    fn show_signs(&mut self, state: &mut GameState, signs: [HandSign; 2], round: u32, store: Var) {
+        let [sign, opponents] = signs;
+        state.emit(Event::HandSignsShown {
+            player: self.owner,
+            sign,
+            opponents,
+        });
+        if sign == opponents {
+            self.ask_sign(FirstSign::NotChosen, round.saturating_add(1), store);
+        } else {
+            let won = sign.beats(opponents);
+            self.vars.set(store, Value::Counters(won.into()));
+        }
+    }
+
+    /// 相手がジャンケンで先に選んだ手を、`sign` にする。分からないことにするなら `None`。後のプレイヤーが
+    /// 選ぶのを待っていなければ、何もせず `false`。
+    pub(crate) fn assume_first_sign(&mut self, viewer: PlayerId, sign: Option<HandSign>) -> bool {
+        if let Some(Task::Ask(Ask {
+            chooser,
+            kind: AskKind::HandSign { first, .. },
+        })) = self.tasks.last_mut()
+            && *chooser == viewer
+            && *first != FirstSign::NotChosen
+        {
+            *first = sign.map_or(FirstSign::Unknown, FirstSign::Chosen);
+            true
+        } else {
+            false
+        }
     }
 
     /// 答えた `hp` が、`card` のポケモンの HP かを `store` に入れる。
@@ -1196,7 +1277,8 @@ impl EffectFrame {
             | AskKind::YesNo { .. }
             | AskKind::Reflip { .. }
             | AskKind::Option { .. }
-            | AskKind::Hp { .. } => false,
+            | AskKind::Hp { .. }
+            | AskKind::HandSign { .. } => false,
         }
     }
 
@@ -1342,6 +1424,11 @@ impl EffectFrame {
                 let choices = choices.chain([Choice::OtherNumber]).collect();
                 (EffectPrompt::Hp { name }, choices, Picks::ONE)
             }
+            &AskKind::HandSign { round, .. } => (
+                EffectPrompt::RockPaperScissors { round },
+                HandSign::ALL.map(Choice::HandSign).to_vec(),
+                Picks::ONE,
+            ),
         };
         let kind = DecisionKind::EffectChoice { source, prompt };
         PendingDecision::new(ask.chooser, kind, choices, picks)
@@ -1367,7 +1454,7 @@ impl EffectFrame {
             AskKind::Pokemon { picked, store, .. } => self.vars.set(store, Value::Pokemon(picked)),
             AskKind::Attack { store, .. } => self.vars.clear(store),
             AskKind::Prize { store, .. } => self.set_cards(store, Vec::new(), Watchers::EVERYONE),
-            AskKind::Hp { store, .. } => self.vars.clear(store),
+            AskKind::Hp { store, .. } | AskKind::HandSign { store, .. } => self.vars.clear(store),
             AskKind::YesNo { .. } | AskKind::Reflip { .. } | AskKind::Option { .. } => {}
         }
     }
@@ -1642,6 +1729,11 @@ impl EffectFrame {
                 if let Some(name) = self.name_of(state, card) {
                     self.ask(chooser, AskKind::Hp { card, name, store });
                 }
+            }
+            Effect::PlayRockPaperScissors { store } => {
+                self.vars.clear(store);
+                self.mark_change();
+                self.ask_sign(FirstSign::NotChosen, 1, store);
             }
             Effect::Draw { player, count } => {
                 let player = self.player(player);
@@ -2480,6 +2572,49 @@ impl EffectFrame {
             && state.derived().keeps_trainers_in_discard(player)
     }
 
+    /// 相手のこの効果で、`holder` に付いているエネルギー `card` が、`to` に動かないか。
+    fn keeps_energy(
+        &self,
+        state: &GameState,
+        holder: CardIdx,
+        card: CardIdx,
+        to: Destination,
+    ) -> bool {
+        let returning = match to {
+            Destination::Discard => false,
+            Destination::Hand | Destination::DeckTop | Destination::DeckBottom => true,
+            Destination::LostZone | Destination::Bench => return false,
+        };
+        let derived = state.derived();
+        let Some(values) = derived.pokemon(holder) else {
+            return false;
+        };
+        let is_basic = || {
+            let kind = state
+                .card(card)
+                .and_then(|card| state.catalog().kind(card.id()));
+            match kind {
+                Some(CardKind::BasicEnergy { .. }) => Some(true),
+                Some(CardKind::SpecialEnergy) => Some(false),
+                Some(CardKind::Pokemon { .. } | CardKind::Trainer(_)) | None => None,
+            }
+        };
+        let of_opponent = || {
+            let Origin::Trainer(used) = self.origin else {
+                return false;
+            };
+            let covered = matches!(
+                trainer_kind(state, used),
+                Some(TrainerKind::Item | TrainerKind::Supporter)
+            );
+            covered
+                && state
+                    .card(card)
+                    .is_some_and(|card| card.owner() != self.owner)
+        };
+        is_basic().is_some_and(|basic| values.keeps_energy(basic, returning)) && of_opponent()
+    }
+
     /// 効果を使ったプレイヤーの手札か山札の `card` を、そのプレイヤーの場の `target` にのせて進化させる。
     /// 進化させたら `true`。手札からなら、「進化させたとき」の特性を使える（上級ガイド p.53）。
     fn evolve(
@@ -2978,7 +3113,9 @@ impl EffectFrame {
         };
         let mut moved_all = true;
         for card in self.scope(state).cards_to_move(cards) {
-            let blocked = holder(state, card).is_some_and(|holder| shielded.contains(&holder));
+            let blocked = holder(state, card).is_some_and(|holder| {
+                shielded.contains(&holder) || self.keeps_energy(state, holder, card, to)
+            });
             let among = self.range_of(&[card]);
             let sight = Sight {
                 watchers,
@@ -3549,7 +3686,7 @@ fn usable_effect(state: &GameState, player: PlayerId, card: CardIdx) -> Option<E
     if !trainer_effect_usable(state, player, card, None) {
         return None;
     }
-    let usage = state.catalog().trainer_effect(state.card(card)?.id())?;
+    let usage = trainer_usage(state, card)?;
     let (filter, count, to) = match &usage.cost {
         Some(UseCost::DiscardFromHand { filter, count }) => {
             (filter.clone(), *count, Destination::Discard)
@@ -3812,11 +3949,7 @@ fn move_card(
                 move_pile(state, card, from, target, DeckEnd::Top, reveal, sight)?;
             }
             Destination::Bench => {
-                let benchable = state.card(card).is_some_and(|instance| {
-                    let (catalog, id) = (state.catalog(), instance.id());
-                    catalog.can_be_benched(id)
-                        && state.derived().may_put_in_play(catalog, owner, id)
-                }) && !enters_only_by_replacing(state, card)
+                let benchable = can_enter_bench(state, card)
                     && (from.zone != Zone::Hand
                         || state.derived().may_play_card(state, owner, card));
                 if !benchable || !state.zones(owner).has_room(Zone::Bench) {

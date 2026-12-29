@@ -12,10 +12,10 @@ use std::mem;
 use arrayvec::ArrayVec;
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::Hp;
+use crate::catalog::{Hp, UseFrom};
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
-use crate::decision::Outcome;
+use crate::decision::{HandSign, Outcome};
 use crate::effect::field_pokemon;
 use crate::ids::{
     AbilityIndex, AttackIndex, AttackRef, CardId, CardIdx, CardName, PlayerId, PokemonId,
@@ -114,6 +114,15 @@ pub enum Event {
         /// 答えた HP。その名前のどのカードの HP でもない数なら `None`。
         hp: Option<Hp>,
     },
+    /// ジャンケンで、両者が手を出した。両者が選び終えてから、まとめて出す。同じ手なら、あいこ。
+    HandSignsShown {
+        /// ジャンケンをする効果を使ったプレイヤー。
+        player: PlayerId,
+        /// `player` の手。
+        sign: HandSign,
+        /// 相手の手。
+        opponents: HandSign,
+    },
     /// 裏向きの場のポケモンを表にした（準備で、サイドを置いたあと）。
     TurnedFaceUp {
         /// 表にしたカード。
@@ -171,6 +180,17 @@ pub enum Event {
         card: CardView,
         /// 特性の並び順。
         ability: AbilityIndex,
+    },
+    /// 場にも手札にも無いカードの、特性かトレーナーズの効果を使った。
+    UsedOutsidePlay {
+        /// 使ったプレイヤー。
+        player: PlayerId,
+        /// 使ったカード。両者に見える。
+        card: CardView,
+        /// カードのあった所。
+        from: UseFrom,
+        /// 特性なら、その並び順。トレーナーズの効果なら `None`。
+        ability: Option<AbilityIndex>,
     },
     /// 特性をなくす特性どうしで、互いの特性をなくしあうようになった。ガイドに規定が無く、両方とも
     /// なくなるとした扱い（docs/design-effects.md 8.3）が働いたことを示す。きぜつの確認のたびに
@@ -406,6 +426,7 @@ impl Event {
             | Event::PrizesShuffled { .. }
             | Event::NameTold { .. }
             | Event::HpAnswered { .. }
+            | Event::HandSignsShown { .. }
             | Event::TurnedFaceUp { .. }
             | Event::TurnStarted { .. }
             | Event::EnergyAttached { .. }
@@ -414,6 +435,7 @@ impl Event {
             | Event::ToolAttached { .. }
             | Event::AbilityUsed { .. }
             | Event::HandAbilityUsed { .. }
+            | Event::UsedOutsidePlay { .. }
             | Event::AbilitiesNegatedEachOther { .. }
             | Event::Evolved { .. }
             | Event::Switched { .. }

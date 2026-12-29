@@ -15,8 +15,8 @@ mod tests;
 use ptcg_cards::{CardData, CardDb};
 use ptcg_engine::{
     CardIdx, CardView, Choice, ChoicePurpose, CounterCondition, DecisionKind, EffectPrompt,
-    HiddenZone, Observation, OncePerTurn, PendingDecision, PlayerId, PlayerView, PokemonStatsView,
-    PokemonView, SpecialCondition, WeaknessModifier,
+    HandSign, HiddenZone, Observation, OncePerTurn, PendingDecision, PlayerId, PlayerView,
+    PokemonStatsView, PokemonView, SpecialCondition, WeaknessModifier,
 };
 
 use crate::hash::Fnv1a;
@@ -663,6 +663,7 @@ impl Encoding {
                 row.decision_timing = v::timing_code(timing);
                 return;
             }
+            DecisionKind::DrawnCard { card } => card,
             DecisionKind::UseCost { source, count } => {
                 row.decision_number = i32::from(count);
                 source
@@ -681,6 +682,7 @@ impl Encoding {
                     | EffectPrompt::Order
                     | EffectPrompt::Attack
                     | EffectPrompt::YesNo => 0,
+                    EffectPrompt::RockPaperScissors { round } => number(round),
                     EffectPrompt::Hp { name } => {
                         row.decision_name = card_number(db, name.0);
                         0
@@ -732,14 +734,25 @@ impl Encoding {
                 Choice::Count(number) | Choice::Option(number) => {
                     (NOWHERE, NOWHERE, Some(number.into()))
                 }
+                // グー、チョキ、パーの順。
+                Choice::HandSign(sign) => (
+                    NOWHERE,
+                    NOWHERE,
+                    Some(match sign {
+                        HandSign::Rock => 0,
+                        HandSign::Scissors => 1,
+                        HandSign::Paper => 2,
+                    }),
+                ),
                 Choice::Number(number) => (NOWHERE, NOWHERE, Some(number)),
                 Choice::PrizeSlot(slot) => {
                     let card = prize(slot).map_or(NOWHERE, |card| self.place(card));
                     (card, NOWHERE, Some(slot.into()))
                 }
-                Choice::Card(card) | Choice::PlayBasic { card } | Choice::Play { card } => {
-                    (self.place(card), NOWHERE, None)
-                }
+                Choice::Card(card)
+                | Choice::PlayBasic { card }
+                | Choice::Play { card }
+                | Choice::UseInDiscard { card } => (self.place(card), NOWHERE, None),
                 Choice::Evolve { card, target }
                 | Choice::Attach {
                     energy: card,

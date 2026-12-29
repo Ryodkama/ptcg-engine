@@ -536,6 +536,15 @@ impl Recorder {
             } => {
                 return Err(Skip::Unmapped("名前を伝えられたポケモンの HP".to_owned()));
             }
+            DecisionKind::EffectChoice {
+                prompt: EffectPrompt::RockPaperScissors { .. },
+                ..
+            } => {
+                return Err(Skip::Unmapped("ジャンケン".to_owned()));
+            }
+            DecisionKind::DrawnCard { .. } => {
+                return Err(Skip::Unmapped("引いたときに使うカード".to_owned()));
+            }
             DecisionKind::CheckupBefore => {
                 return Err(Skip::Unmapped(
                     "ポケモンチェックで特殊状態の前に行う効果".to_owned(),
@@ -789,11 +798,13 @@ fn deck_moves(event: &EngineEvent) -> Vec<(CardIdx, Location, Option<Location>)>
         | EngineEvent::HiddenCardRevealed { .. }
         | EngineEvent::NameTold { .. }
         | EngineEvent::HpAnswered { .. }
+        | EngineEvent::HandSignsShown { .. }
         | EngineEvent::TurnedFaceUp { .. }
         | EngineEvent::TurnStarted { .. }
         | EngineEvent::EnergyMoved { .. }
         | EngineEvent::AbilityUsed { .. }
         | EngineEvent::HandAbilityUsed { .. }
+        | EngineEvent::UsedOutsidePlay { .. }
         | EngineEvent::AbilitiesNegatedEachOther { .. }
         | EngineEvent::EnergyDiscarded { .. }
         | EngineEvent::Switched { .. }
@@ -970,7 +981,9 @@ fn action(state: &GameState, player: PlayerId, choice: Choice) -> Option<Action>
         | Choice::No
         | Choice::Option(_)
         | Choice::Number(_)
-        | Choice::OtherNumber => return None,
+        | Choice::UseInDiscard { .. }
+        | Choice::OtherNumber
+        | Choice::HandSign(_) => return None,
     })
 }
 
