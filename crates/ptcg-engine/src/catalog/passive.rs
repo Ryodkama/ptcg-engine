@@ -552,6 +552,10 @@ pub enum ContinuousEffect {
     /// 層 1：自身をきぜつさせる効果の特性（[`UseCost::KnockOutThis`](super::UseCost::KnockOutThis)）が
     /// なくなる。そのポケモンの特性は、ほかにあっても一緒になくなる。今のカードには、2 つ持つものが無い。
     NegateSelfKnockOutAbilities,
+    /// 層 1：受けるプレイヤーの手札とトラッシュにあるポケモンの特性がなくなる（「おたがいの場・手札・
+    /// トラッシュにある」のうち、場のほか）。サイドと山札のポケモンの特性は、なくならない（公式 Q&A のラッキー
+    /// 「ラッキーボーナス」とサイレントラボ、メタグロス「エントリー」とダストオキシン）。
+    NegateAbilitiesOutOfPlay(AbilityHolder),
     /// 層 1：付いているどうぐの効果がなくなる。
     NegateTools,
     /// 層 1：ついている特殊エネルギーの効果がなくなり、無色エネルギーこの個数ぶんとして働く。スタジアムだけが
@@ -932,6 +936,17 @@ impl ContinuousEffect {
         }
         self
     }
+}
+
+/// [`ContinuousEffect::NegateAbilitiesOutOfPlay`] で、特性がなくなるポケモン。カードに書かれたことだけで決める。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AbilityHolder {
+    /// この進化段階のポケモン（「たねポケモンの特性」）。
+    OfStage(Stage),
+    /// このタイプを除くポケモン（「（超ポケモンをのぞく）」）。
+    ExceptType(EnergyType),
+    /// このワザか特性が書かれたポケモンを除くポケモン（「特性（「●●」をのぞく）」）。
+    ExceptSkill(Skill),
 }
 
 /// [`ContinuousEffect::NoAttackDamageOf`] の、ダメージの大きさ。

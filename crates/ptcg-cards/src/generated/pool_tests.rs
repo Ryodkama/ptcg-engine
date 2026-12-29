@@ -12,6 +12,7 @@ mod obsidian;
 mod older;
 mod older_phrases;
 mod promo;
+mod reprints;
 mod rulings;
 mod scarlet;
 mod trainers;

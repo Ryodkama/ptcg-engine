@@ -122,6 +122,8 @@ EFFECTS = [
     "CoinsAreTails",
     "KeepsTrainersInDiscard",
     {"SleepCoins": 2},
+    {"NegateAbilitiesOutOfPlay": {"OfStage": "basic"}},
+    {"NegateAbilitiesOutOfPlay": {"ExceptType": "psychic"}},
 ]
 """ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
 
