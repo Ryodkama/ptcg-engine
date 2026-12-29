@@ -1404,7 +1404,7 @@ fn field_pokemon(board: Board<'_>) -> Vec<OnField<'_>> {
             },
             is_fossil,
             abilities: catalog.abilities(id),
-            all_granted: &board.inputs.granted,
+            all_granted: board.inputs.granted(),
             energies,
             tools,
             condition: condition.as_ref(),

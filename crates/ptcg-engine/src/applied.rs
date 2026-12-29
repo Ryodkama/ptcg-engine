@@ -285,6 +285,11 @@ impl AppliedEffects {
         self.0.len() != before
     }
 
+    /// 効果で特性を持ったポケモンがいるか。
+    pub(crate) fn has_abilities(&self) -> bool {
+        (self.0.iter()).any(|effect| matches!(effect.kind, AppliedKind::Ability(_)))
+    }
+
     /// 番 `turn` の終わりで期限が切れる効果を消す。
     pub(crate) fn end_turn(&mut self, turn: NonZeroU32) {
         self.0
