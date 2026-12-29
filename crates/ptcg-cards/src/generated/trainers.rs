@@ -2338,6 +2338,22 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             ]))
         },
     },
+    // 全体 このカードは、ウラになっている自分のサイドからこのカードをとったとき、手札に加える前に使う。自分の山札からポケモンを{n}枚選び、ベンチに出す。そして山札を切る。（値 1）
+    Entry {
+        key: "このカードは、ウラになっている自分のサイドからこのカードをとったとき、\
+              手札に加える前に使う。自分の山札からポケモンを1枚選び、ベンチに出す。\
+              そして山札を切る。",
+        build: |_| {
+            Ok(TrainerText::WhenTakenAsPrize(Box::new(UseEffect::new(
+                Effect::search_deck(
+                    CardFilter::Pokemon,
+                    Selection::Exactly(n(1)),
+                    Destination::Bench,
+                    Var(0),
+                ),
+            ))))
+        },
+    },
     // 規則 このカードは、先攻プレイヤーの最初の番でも使える。
     // 句 自分の山札から{cards}を{n}枚まで選び、相手に見せて、手札に加える。（値 3、たねポケモンの「ロケット団のポケモン」）
     // 規則 そして山札を切る。

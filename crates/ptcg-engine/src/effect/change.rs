@@ -821,7 +821,7 @@ impl<'a> Walker<'a> {
                 false
             }
             Effect::WinGame { .. } => true,
-            Effect::ReplaceCard { card, pokemon } => {
+            Effect::ReplaceCard { card, pokemon } | Effect::PutInPlaceOf { card, pokemon } => {
                 self.known.filled.contains(*card) && self.any_target(*pokemon, |_| true)
             }
             // 選ぶだけでは何も変わらない。C++ 版は、選んだワザがさらに選ぶワザなら、選べるかを見ない。

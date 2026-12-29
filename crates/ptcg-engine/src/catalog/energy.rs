@@ -21,6 +21,10 @@ pub struct SpecialEnergyDef {
     pub triggers: Vec<Trigger>,
     /// 自分の番の終わりにトラッシュするか。
     pub discarded_at_end_of_turn: bool,
+    /// 「自分の番に、ウラになっている自分のサイドからこのカードをとったとき、手札に加える前に、このカードを自分の
+    /// ポケモンにつけてよい」か。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub attachable_as_prize: bool,
 }
 
 impl SpecialEnergyDef {

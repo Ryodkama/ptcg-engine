@@ -50,9 +50,10 @@ pub struct Ability {
     /// 「ふるえるはね」）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activated_in_hand: Option<UseEffect>,
-    /// 「自分の番に、ウラになっている自分のサイドからこのカードをとったとき、手札に加える前に使える」の効果。サイドに
-    /// あるので、場の特性をなくす効果ではなくならない（公式 Q&A のラッキー「ラッキーボーナス」とサイレントラボ）。
-    /// 使わなければ手札に加える。使ったあともサイドに残っていれば、手札に加える。
+    /// 「自分の番に、ウラになっている自分のサイドからこのカードをとったとき、手札に加える前に使える」の効果。場に
+    /// 無いので、場の特性をなくす効果ではなくならない（公式 Q&A のラッキー「ラッキーボーナス」とサイレントラボ）。
+    /// 使わなければ手札に加える。使っても場に出るなどして動いていなければ、手札に加える。
+    /// コストは付けられない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activated_as_prize: Option<UseEffect>,
     /// 「このカードがトラッシュにあるなら、自分の番に1回使えて」の効果。使ったカードはトラッシュを離れるので、回数は
@@ -76,6 +77,7 @@ impl Ability {
         match from {
             UseFrom::Discard => self.activated_in_discard.as_ref(),
             UseFrom::Drawn => self.activated_when_drawn.as_ref(),
+            UseFrom::Prize => self.activated_as_prize.as_ref(),
         }
     }
 }

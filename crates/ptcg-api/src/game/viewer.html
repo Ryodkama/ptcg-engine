@@ -65,7 +65,8 @@ const DECISIONS = { ChooseTurnOrder: "先攻か後攻か", MulliganExtraDraw: "�
   TrimTools: "トラッシュするポケモンのどうぐ",
   TakePrize: "とるサイド", UseCost: "使うために手放すカード", TriggerOrder: "次に行う効果",
   CheckupBefore: "特殊状態の前に行う効果", DeclaredAbility: "特性を使うか", SecondAttack: "2 回目のワザ",
-  DrawnCard: "引いたカードを使うか", EffectChoice: "効果の中の選択" };
+  DrawnCard: "引いたカードを使うか", TakenPrizes: "とったサイドを使うか", EffectChoice: "効果の中の選択" };
+const USED_FROM = { Discard: "トラッシュ", Drawn: "引いたとき", Prize: "サイドからとったとき" };
 const HAND_SIGNS = { Rock: "グー", Scissors: "チョキ", Paper: "パー" };
 const REASONS = { Conceded: "投了", TimeOut: "時間切れ", Other: "その他" };
 
@@ -116,7 +117,7 @@ const EVENTS = {
   Evolved: (e) => `${pokemonName(e.pokemon)}が${cardName(e.card)}に進化した`,
   Switched: (e) => `${pokemonName(e.benched)}と${pokemonName(e.active)}を入れ替えた`,
   HandAbilityUsed: (e) => `${cardName(e.card)}の特性「${abilityName(e.card.id, e.ability)}」（手札から）`,
-  UsedOutsidePlay: (e) => `${e.from === "Discard" ? "トラッシュ" : "引いたとき"}の${cardName(e.card)}${e.ability === null ? "" : `の特性「${abilityName(e.card.id, e.ability)}」`}を使った`,
+  UsedOutsidePlay: (e) => `${USED_FROM[e.from]}の${cardName(e.card)}${e.ability === null ? "" : `の特性「${abilityName(e.card.id, e.ability)}」`}を使った`,
   StadiumUsed: (e) => `${PLAYER_NAMES[e.player]}がスタジアムの効果を使った`,
   Retreat: (e) => `${PLAYER_NAMES[e.player]}のバトルポケモンがにげた`,
   AttackUsed: (e) => `${pokemonName(e.pokemon)}のワザ「${attackName(e.of ?? e.pokemon.card.id, e.attack)}」`,

@@ -105,6 +105,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::UseAttack(_)
         | Effect::UseTrainerEffect(_)
         | Effect::ReplaceCard { .. }
+        | Effect::PutInPlaceOf { .. }
         | Effect::Clear(_)
         | Effect::ChooseReceiver { .. }
         | Effect::Exclude { .. }

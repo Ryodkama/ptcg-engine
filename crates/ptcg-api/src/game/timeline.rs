@@ -24,8 +24,8 @@ use super::{Game, Mismatch, Replay, ReplayError, ReplayStep, Waiting};
 /// 5 で [`Event::AbilityUsed`](ptcg_engine::event::Event::AbilityUsed) の `of` を、
 /// 6 でロストゾーンを、7 で効果で持った特性を、8 で GX ワザを使ったかを、9 で選択肢ごとの行き先を、
 /// 10 で [`Event::UsedOutsidePlay`](ptcg_engine::event::Event::UsedOutsidePlay) と
-/// [`Event::HandSignsShown`](ptcg_engine::event::Event::HandSignsShown) を足した。
-pub const TIMELINE_FORMAT: u32 = 10;
+/// [`Event::HandSignsShown`](ptcg_engine::event::Event::HandSignsShown) を、11 でとったサイドを使う判断を足した。
+pub const TIMELINE_FORMAT: u32 = 11;
 
 /// 画面に出す、カードの名前。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]

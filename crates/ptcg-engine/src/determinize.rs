@@ -246,6 +246,7 @@ impl GameState {
         *self.rng_mut() = GameRng::from_seed([0; 32]);
         let hand_rule = self.hand_rule(me);
         let is_opponents_turn = self.turn().is_some_and(|turn| turn.player() == opponent);
+        let mut forgot = false;
         for frame in self.frames_mut() {
             if let Frame::Setup(SetupFrame::OpeningHands { hands }) = frame {
                 of_mut(hands, opponent).clear();
@@ -254,6 +255,13 @@ impl GameState {
             if is_opponents_turn && matches!(frame, Frame::Turn(TurnFrame::Drawn { .. })) {
                 *frame = Frame::Turn(TurnFrame::Main);
             }
+            // 相手がとったサイドを使うかを聞かれていることも、見えない。
+            if let Frame::KnockOut(knock_out) = frame {
+                forgot |= knock_out.forget_usable_prizes(opponent);
+            }
+        }
+        if forgot {
+            self.stack_mut().resume_taken_prizes();
         }
         self.assume_first_sign(me, None);
         let stack = self.stack_mut();
