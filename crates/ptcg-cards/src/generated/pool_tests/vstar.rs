@@ -1266,7 +1266,7 @@ fn a_pokemon_given_an_ability_counts_as_having_one() {
 const ANCIENT: &str = "このポケモンは、場をはなれるまで「相手の場の『ポケモンV』（『プテラVSTAR』をのぞく）の特性は、すべてなくなる。」という効果の特性を持つ。［対戦中、自分はVSTARパワーを1回しか使えない。］";
 
 /// 特性がなくなるのは「ポケモンV」だけで、「プテラVSTAR」はのぞく。「フュージョンエネルギー」のついたポケモンには
-/// 届かない（公式 Q&A のゲノセクトV）。
+/// 届かない（公式 Q&A のゲノセクトV）。ラブトロスV「あいのしゅごしん」は、自身を守らない。
 #[effect_test(
     "このポケモンは、場をはなれるまで「相手の場の『ポケモンV』（『プテラVSTAR』をのぞく）の特性は、すべてなくなる。」という効果の特性を持つ。［対戦中、自分はVSTARパワーを1回しか使えない。］"
 )]
@@ -1276,8 +1276,12 @@ fn an_attack_gives_an_ability_that_negates_the_abilities_of_v() {
         ("ねらわれるポケモン", false, None, 1),
         ("プテラVSTAR", true, None, 1),
         ("ねらわれるポケモン", true, Some(FOURTH), 1),
+        ("ラブトロスV", true, None, 3),
     ] {
         let mut target = named(SECOND, name, 300);
+        if name == "ラブトロスV" {
+            target.abilities.push(ability(super::rulings::GUARDIAN));
+        }
         target.abilities.push(ability(
             "このポケモンが受けるワザのダメージは「-20」される。",
         ));
