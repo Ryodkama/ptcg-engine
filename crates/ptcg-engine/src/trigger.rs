@@ -183,6 +183,20 @@ impl TriggerEvent {
         self
     }
 
+    /// `earlier` と同じダメージを、別の効果が聞くために分けた出来事か（[`push_damage`]）。1 つのダメージで同じ効果の
+    /// 出来事は 1 つなので、同じ効果がもう一度聞くなら、別のダメージ。
+    fn is_same_damage(self, earlier: &[TriggerEvent]) -> bool {
+        let TriggerEvent::Damaged {
+            heard_by: Some(origin),
+            ..
+        } = self
+        else {
+            return false;
+        };
+        !earlier.contains(&self)
+            && (earlier.first()).is_some_and(|first| first.heard_by(origin) == self)
+    }
+
     fn facts(self) -> EventFacts {
         let (pokemon, counters) = match self {
             TriggerEvent::DiscardedFromDeck { .. } => return EventFacts::default(),
@@ -266,7 +280,8 @@ impl GameState {
 ///
 /// 「ダメージを受けたとき」の効果は、ダメージを受ける前に働いていて、照合するときにも働いているものだけが働く
 /// （公式 Q&A のラッキーエネルギー、ヨノワール「ゴーストブリーチ」、ディンルーex「じゅばくのだいち」）。それで、
-/// 今聞いている効果ごとに出来事を分ける。互換モードでは C++ 版に合わせ、照合するときの状態だけで決める。
+/// 今聞いている効果ごとに出来事を分ける。互換モードの動きは前のままで、照合するときの状態だけで決める（ダメージを
+/// 与えた時点で決める C++ 版とは違う）。
 pub(crate) fn push_damage(state: &mut GameState, events: Vec<TriggerEvent>) {
     let heard = match state.config().rules {
         RuleSet::Official => heard_damage(state, &events),
@@ -464,11 +479,21 @@ fn collect(state: &GameState, occasions: &[Occasion]) -> Vec<Pending> {
         return Vec::new();
     };
     let listeners = listeners(state, turn);
+    // 重ならない特性は、持ち主ごとに 1 匹ぶんだけ働く。同じ特性かは、名前で決める。
+    let mut worked: Vec<(PlayerId, &str)> = Vec::new();
+    let mut same_damage: Vec<TriggerEvent> = Vec::new();
     occasions
         .iter()
         .flat_map(|&occasion| {
-            // 重ならない特性は、持ち主ごとに 1 匹ぶんだけ働く。同じ特性かは、名前で決める。
-            let mut worked: Vec<(PlayerId, &str)> = Vec::new();
+            let event = match occasion {
+                Occasion::Event(event) => Some(event),
+                Occasion::EndOfTurn | Occasion::Checkup => None,
+            };
+            if !event.is_some_and(|event| event.is_same_damage(&same_damage)) {
+                worked.clear();
+                same_damage.clear();
+            }
+            same_damage.extend(event);
             let heard: Vec<Pending> = listeners
                 .iter()
                 .filter(|listener| listener.hears(state, occasion, turn))

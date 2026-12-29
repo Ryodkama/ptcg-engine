@@ -1308,6 +1308,45 @@ fn an_ability_negated_before_the_damage_does_not_trigger() {
     }
 }
 
+/// 重ならない特性は、2 匹いても、1 つのダメージでは 1 匹ぶんだけ働く。1 つのワザで 2 回ダメージを受けたら、それぞれで
+/// 働く。重なる特性は、2 匹ぶん働く。
+#[test]
+fn an_ability_that_does_not_stack_triggers_once_per_damage() {
+    let placed = |once: bool, hits: usize| {
+        let basic = || TestPokemon::basic(EnergyType::Colorless, 100);
+        let when = TriggerWhen::OwnDamagedInActiveByOpponent(EnergyType::Colorless);
+        let retaliate = Effect::PlaceDamageCounters {
+            target: Target::AttackUser,
+            count: Expr::Const(3),
+        };
+        let guard = basic().trigger(when, retaliate);
+        let guard = if once { guard.triggers_once() } else { guard };
+        let attacker = basic()
+            .attack(&[], 10)
+            .damage(vec![DamageSpec::to_opponent_active(10); hits]);
+        let cards = TestCatalog::new()
+            .add_pokemon(PLAIN, basic())
+            .add_pokemon(ATTACKER, attacker)
+            .add_pokemon(RETALIATES, guard)
+            .build();
+        let side = |side: Side| side.prizes([PLAIN]).deck([PLAIN; 2]);
+        let target = Side::new().active(PLAIN);
+        let mut game = Scenario::new(cards)
+            .you(side(Side::new().active(ATTACKER)))
+            .opponent(side(target.bench(RETALIATES).bench(RETALIATES)))
+            .build();
+        game.use_attack(0);
+        while game.waiting() != (OPPONENT, DecisionKind::MainAction) {
+            let choice = game.decision().choices()[0];
+            game.apply(choice);
+        }
+        game.damage_counters(YOU).0
+    };
+    assert_eq!(placed(false, 1), 6);
+    assert_eq!(placed(true, 1), 3);
+    assert_eq!(placed(true, 2), 6);
+}
+
 /// [`NO_OPPONENTS_TOOLS`] をつけた [`YOU`] の、`damage` と、ダメージの前後の効果のワザを、`tool` をつけた相手が
 /// 受けたあとの、自分のバトルポケモンとベンチポケモンのダメカン。
 fn against_a_tool(
@@ -1369,7 +1408,8 @@ fn against_a_tool(
 }
 
 /// どうぐは、ダメージを受けるときに効果がなくなっていれば、そのあと働くようになっても働かない。ダメージを与える
-/// 前に「ツールジャマー」をトラッシュしたなら働く（公式 Q&A のマルマイン「ボムボムチェイン」とゴツゴツメット）。
+/// 前に「ツールジャマー」をトラッシュしたなら働く（公式 Q&A のゴツゴツメット、ツールジャマー、れんげきウーラオスV
+/// 「ひるがえす」と、マルマイン「ボムボムチェイン」）。
 #[test]
 fn a_tool_negated_before_the_damage_does_not_trigger() {
     let discard = Effect::seq([

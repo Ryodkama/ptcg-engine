@@ -596,7 +596,7 @@ fn a_pokemon_is_not_knocked_out_when_the_attack_restores_its_max_hp() {
 }
 
 /// どうぐの効果をなくすスタジアムが、ダメージのあとにワザの効果でなくなっても、「ワザのダメージを受けたとき」の
-/// どうぐは働かない（公式 Q&A のラッキーエネルギー、ヨノワール、ディンルーexと同じ考え）。
+/// どうぐは働かない（公式 Q&A のゴツゴツメット、ツールジャマー、れんげきウーラオスV「ひるがえす」）。
 #[test]
 fn a_tool_does_not_work_after_the_attack_discards_the_stadium_negating_it() {
     let negates =
