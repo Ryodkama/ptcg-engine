@@ -44,8 +44,8 @@ pub const VIEW_FORMAT: u32 = 5;
 
 /// 保存の形の版。形を変えたら上げる。2 で一人回しを、3 で
 /// [`Event::DamageCountersMoved`] を、4 で [`Event::HandAbilityUsed`] を、5 で VSTAR パワーと、続けて行う番を、
-/// 6 でロストゾーンを足した。
-const SAVE_FORMAT: u32 = 6;
+/// 6 でロストゾーンを、7 で受けたワザのダメージに、それを聞く効果を足した。
+const SAVE_FORMAT: u32 = 7;
 
 /// 読める最も古い形の版。足したものが無いだけで、ほかは今と同じ。
 const OLDEST_SAVE_FORMAT: u32 = 1;
