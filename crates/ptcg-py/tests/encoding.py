@@ -96,6 +96,7 @@ def decode(cards, encoded, index=0):
                 "source": (e["source"], ids[e["source_card"]]),
                 "user": e["user"],
                 "while_user_active": e["while_user_active"],
+                "is_ability": e["is_ability"],
             }
             for e in found["effects"]
             if (e["side"], e["pokemon"]) == (side, pokemon)
@@ -274,6 +275,8 @@ def expected(cards, observation):
         content = view["effect"]
         if "recipients" in content:
             inner, prefix = content["effect"], ""
+        elif "Ability" in content:
+            inner, prefix = content["Ability"]["effect"], ""
         elif "Listener" in content:
             inner, prefix = content["Listener"]["when"], "on:"
         else:
@@ -300,6 +303,7 @@ def expected(cards, observation):
             "source": (source, card["value"]),
             "user": side(view.get("user")),
             "while_user_active": view.get("while_user_active", False),
+            "is_ability": "Ability" in content,
         }
 
     def now(view):

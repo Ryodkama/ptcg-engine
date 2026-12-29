@@ -2051,7 +2051,7 @@ fn coin_instructions(effect: &Effect) -> usize {
 }
 
 /// 効果の木の中の命令のどれかが `pred` を満たすか。
-fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
+pub(crate) fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
     let any = |effects: &[Effect]| effects.iter().any(|e| any_instruction(e, pred));
     match effect {
         Effect::Seq(effects)
@@ -2117,6 +2117,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::Listen { .. }
         | Effect::ListenForYou { .. }
         | Effect::ApplyContinuous { .. }
+        | Effect::GrantAbility { .. }
         | Effect::ApplyContinuousToPlayer { .. }
         | Effect::ApplyCondition { .. }
         | Effect::RecoverConditions { .. }

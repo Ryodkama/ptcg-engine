@@ -103,6 +103,25 @@ pub(super) struct OnPlayer {
     pub(super) except: Vec<CardIdx>,
 }
 
+#[cold]
+fn granted(state: &GameState, phase: Phase) -> Box<[(CardIdx, Passive)]> {
+    let field = PlayerId::ALL
+        .into_iter()
+        .flat_map(|player| state.zones(player).field());
+    field
+        .flat_map(|pokemon| {
+            let card = pokemon.card();
+            let effects = state.effects_on(pokemon.id(), phase);
+            effects.filter_map(move |(kind, _)| match kind {
+                AppliedKind::Ability(ability) => Some((card, ability.as_ref().clone())),
+                AppliedKind::Continuous(_) | AppliedKind::Listener(_) => None,
+                #[cfg(test)]
+                AppliedKind::Test(_) => None,
+            })
+        })
+        .collect()
+}
+
 /// 派生値が決まるもの。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Inputs {
@@ -112,6 +131,9 @@ pub(crate) struct Inputs {
     pub(super) stadiums: SmallVec<[(PlayerId, Placed); 1]>,
     /// ポケモンが受けて働いている継続効果。`field` の順に、受けた順。
     pub(super) on_pokemon: Vec<(CardIdx, ContinuousEffect, Origin)>,
+    /// 効果でポケモンが持つようになった特性。`field` の順に、持った順。ほとんどの盤面には無いので、場所を取らない形で
+    /// 持つ。
+    granted: Option<Box<[(CardIdx, Passive)]>>,
     /// プレイヤーが受けて働いている継続効果。プレイヤー 0、1 の順に、受けた順。
     pub(super) on_players: Vec<OnPlayer>,
     /// サイドの残り枚数が、相手より多いプレイヤー。
@@ -166,8 +188,9 @@ impl Inputs {
                                 AppliedKind::Continuous(effect) => {
                                     Some((top.card, *effect, origin))
                                 }
-                                // リスナーは派生値ではなく、トリガーの照合（`trigger`）で使う。
-                                AppliedKind::Listener(_) => None,
+                                // 特性は `granted` で集める。リスナーは派生値ではなく、トリガーの照合
+                                // （`trigger`）で使う。
+                                AppliedKind::Ability(_) | AppliedKind::Listener(_) => None,
                                 #[cfg(test)]
                                 AppliedKind::Test(_) => None,
                             },
@@ -193,8 +216,16 @@ impl Inputs {
                     }
                 }));
         }
+        if state.effects().has_abilities() {
+            inputs.granted = Some(granted(state, phase));
+        }
         inputs.read_more(state);
         inputs
+    }
+
+    /// 効果でポケモンが持つようになった特性。
+    pub(super) fn granted(&self) -> &[(CardIdx, Passive)] {
+        self.granted.as_deref().unwrap_or_default()
     }
 
     /// 場の継続効果が読む、ダメカンや手札の枚数などを写す。働かない効果のぶんも写してよい。
@@ -207,7 +238,11 @@ impl Inputs {
         });
         let stadium = |(_, card): &(_, Placed)| catalog.reads_counts(card.id);
         let on_player = |on_player: &OnPlayer| on_player.passive.reads_counts();
-        if !on_field && !self.stadiums.iter().any(stadium) && !self.on_players.iter().any(on_player)
+        let granted = |(_, passive): &(_, Passive)| passive.reads_counts();
+        if !on_field
+            && !self.stadiums.iter().any(stadium)
+            && !self.on_players.iter().any(on_player)
+            && !self.granted().iter().any(granted)
         {
             return;
         }
@@ -245,6 +280,10 @@ impl Inputs {
                 let def = catalog.special_energy(energy.id);
                 let passives = def.into_iter().flat_map(|def| &def.passives);
                 passives.for_each(|passive| add(player, passive));
+            }
+            let granted = self.granted().iter();
+            for (_, passive) in granted.filter(|(card, _)| *card == pokemon.top.card) {
+                add(player, passive);
             }
         }
         for &(player, stadium) in &self.stadiums {

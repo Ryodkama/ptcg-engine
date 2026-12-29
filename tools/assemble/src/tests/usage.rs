@@ -905,6 +905,21 @@ fn triggered_tools() {
 
 // --- グッズとサポート ---
 
+/// 使うためにトラッシュしたカードは選べない（公式 Q&A のダウジングマシン）。除けない読み方では登録しない。
+#[test]
+fn cards_discarded_as_the_cost_are_not_left_to_choose() {
+    const RECOVER: &str = "自分のトラッシュからグッズを1枚選び、相手に見せて、手札に加える。";
+    let read = |cost: &str| try_trainer(TrainerKind::Item, &format!("{cost}{RECOVER}"));
+    assert!(read("").is_ok());
+    for cost in [
+        "このカードは、自分の手札を1枚トラッシュしなければ使えない。",
+        "このカードは、自分の手札からグッズを1枚トラッシュしなければ使えない。",
+    ] {
+        let rejection = read(cost).unwrap_err();
+        assert!(matches!(rejection, Rejection::Rule { .. }), "{rejection}");
+    }
+}
+
 #[test]
 fn trainer_conditions_and_costs() {
     let more_prizes = Cond::Compare(
