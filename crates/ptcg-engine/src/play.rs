@@ -16,7 +16,8 @@ use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
 };
 use crate::effect::{
-    CardFilter, EffectFrame, cabt_condition_holds, cabt_skips_check, holds_when_playing, may_change,
+    CardFilter, ChoicePurpose, EffectFrame, Purpose, cabt_condition_holds, cabt_skips_check,
+    holds_when_playing, may_change,
 };
 use crate::ids::{AbilityIndex, CardId, CardIdx, PlayerId, PokemonId};
 use crate::knockout::KnockOutFrame;
@@ -105,6 +106,18 @@ impl PlayFrame {
                     picks,
                 )
             }
+            PlayFrame::Discard { .. } => None,
+        }
+    }
+
+    /// 選んだカードの行き先。
+    pub(crate) fn choice_purpose(&self) -> Option<ChoicePurpose> {
+        match *self {
+            PlayFrame::PayCost { lose, .. } => Some(ChoicePurpose::only(if lose {
+                Purpose::ToLostZone
+            } else {
+                Purpose::Discard
+            })),
             PlayFrame::Discard { .. } => None,
         }
     }

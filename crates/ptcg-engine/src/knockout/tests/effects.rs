@@ -11,7 +11,7 @@ use crate::catalog::{
 use crate::damage::DamageCounters;
 use crate::decision::{Choice, DecisionKind, NewActiveReason};
 use crate::derived::compute_derived;
-use crate::effect::{Effect, Expr, PlayerSpec, Target};
+use crate::effect::{Effect, Expr, PlayerSpec, Purpose, Target};
 use crate::ids::{AbilityIndex, AttackIndex, CardId, CardIdx, PlayerId};
 use crate::knockout::{
     AttackKnockOut, KnockOutFrame, KnockedOut, Owed, attack_damage_counters, check_after_attack,
@@ -444,6 +444,16 @@ fn survive_attack_from_opponents_pokemon_ignores_own_attacks() {
     assert_eq!(counters, DamageCounters(10));
 }
 
+/// にげるためのエネルギーを選ぶ判断の使いみち。
+fn retreat_purpose(game: &Game) -> Purpose {
+    let seen = game.state().observe(YOU);
+    let [used] = seen.purpose().unwrap().uses() else {
+        panic!("使いみちは 1 つ")
+    };
+    assert!(game.state().observe(OPPONENT).purpose().is_none());
+    used.purpose()
+}
+
 /// にげるときの差し込み口：にげるためのエネルギーをトラッシュせず手札にもどす。
 #[test]
 fn retreat_energy_goes_to_hand_instead_of_discard() {
@@ -455,6 +465,7 @@ fn retreat_energy_goes_to_hand_instead_of_discard() {
     );
     game.apply(Choice::Retreat);
     let energy = game.decision().choices()[0];
+    assert_eq!(retreat_purpose(&game), Purpose::ToHand);
     game.apply(energy);
     let bench = game.bench(YOU, 0).card();
     game.choose(bench);
