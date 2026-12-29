@@ -920,11 +920,12 @@ fn an_energy_attached_later_can_make_the_negation_reach() {
     assert_eq!(ability_and_types(&game, YOU, 0), (false, vec![COLORLESS]));
 }
 
+const TOWER: &str = "おたがいの場の無色ポケモン全員の特性は、すべてなくなる。";
+
 /// 無色ポケモンの特性をなくすスタジアムと「いろいろへんげ」は、先に働いていたほうが残る（ソーナンスとフーパV の
 /// 公式 Q&A に合わせた）。
 #[test]
 fn a_changed_type_and_a_stadium_keep_the_one_that_started_first() {
-    const TOWER: &str = "おたがいの場の無色ポケモン全員の特性は、すべてなくなる。";
     for (energies, tower_first, expected) in [
         (vec![GRASS], false, (true, vec![GRASS_TYPE])),
         (vec![], false, (false, vec![COLORLESS])),
@@ -1012,4 +1013,19 @@ fn types_of_the_bench_are_read_after_the_bench_is_negated() {
             "{benched:?} {negated}"
         );
     }
+}
+
+/// 公式 Q&A の「シンクロボディ」と「監視塔」：ベンチのタイプを足しても無色のままなので、特性がなくなる。
+#[test]
+fn types_added_from_the_bench_do_not_escape_a_stadium() {
+    let tower = trainer(CARD.0, TrainerKind::Stadium, TOWER);
+    let you = Side::new().active(HOLDER).bench(LEAF).hand([CARD]);
+    let holder = typed(BENCH_TYPES, COLORLESS);
+    let mut game = place(Vec::new(), holder, tower, you, plain()).build();
+    main_phase(&mut game);
+    let both = vec![COLORLESS, GRASS_TYPE];
+    assert_eq!(ability_and_types(&game, YOU, 0), (true, both));
+    game.play(CARD);
+    main_phase(&mut game);
+    assert_eq!(ability_and_types(&game, YOU, 0), (false, vec![COLORLESS]));
 }
