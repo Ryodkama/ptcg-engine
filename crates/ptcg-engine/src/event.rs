@@ -155,10 +155,13 @@ pub enum Event {
     },
     /// 起動の特性か、宣言して使う特性（「〜したとき、1 回使える」）を使った。
     AbilityUsed {
-        /// 特性を持つポケモン。
+        /// 特性を使うポケモン。
         pokemon: PokemonRef,
         /// 特性の並び順。
         ability: AbilityIndex,
+        /// 付いているどうぐに書かれている特性なら、そのどうぐ。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<CardId>,
     },
     /// 手札にあるときに使う特性を手札から使ったか、サイドをとったときに使う特性を、手札に加える前に使った。
     HandAbilityUsed {

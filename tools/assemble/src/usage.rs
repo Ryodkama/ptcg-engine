@@ -18,7 +18,9 @@ use ptcg_engine::{
     UseEffect, Whose,
 };
 
-use crate::assemble::{State, Words, find, or_reworded, rule, unsupported, use_of};
+use crate::assemble::{
+    State, Words, find, or_reworded, rule, split_vstar_note, unsupported, use_of,
+};
 use crate::matcher::{Matched, Matcher};
 use crate::phrase::energy::{
     ENERGIES, ENERGY_PASSIVES, ENERGY_PHRASES, EnergyParts, EnergyPhrase, typed_pokemon,
@@ -234,6 +236,11 @@ pub(crate) const ABILITY_FRAMES: &[Frame] = &[
     Frame {
         key: "自分の番に1回使える。",
         build: |_| Ok(vec![Part::Limit(AbilityLimit::OncePerTurn)]),
+    },
+    // 回数は、終わりの注記が決める
+    Frame {
+        key: "自分の番に使える。",
+        build: |_| Ok(vec![Part::Limit(AbilityLimit::VstarPower)]),
     },
     Frame {
         key: "自分の番に何回でも使える。",
@@ -740,8 +747,10 @@ impl Assembler {
         name: &str,
         card: CardContext<'_>,
     ) -> Result<UsageAssembly<Ability>, Rejection> {
-        or_reworded(
-            &normalize(text),
+        let text = normalize(text);
+        let (body, note) = split_vstar_note(&text);
+        let mut assembly = or_reworded(
+            body,
             true,
             |text| {
                 whole::read(
@@ -753,7 +762,14 @@ impl Assembler {
                 )
             },
             |assembly| &mut assembly.steps,
-        )
+        )?;
+        let activated = assembly.definition.activated.as_ref();
+        let limit = activated.map(|activated| activated.limit);
+        if (limit == Some(AbilityLimit::VstarPower)) != note.is_some() {
+            return Err(rule(&text, "VSTARパワーの注記と、使える回数が合わない"));
+        }
+        assembly.steps.extend(note);
+        Ok(assembly)
     }
 
     fn ability_by_sentence(

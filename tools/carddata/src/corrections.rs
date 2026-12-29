@@ -55,7 +55,7 @@ const TEXTS: [(u32, &str, &str); 6] = [
 pub(crate) const UNTAGGED_SET: &str = "SI";
 
 /// 進化元。カードの ID、公式データの値（系統が無ければ空）、カードの値。
-const EVOLVES_FROM: [(u32, &[&str], &str); 7] = [
+const EVOLVES_FROM: [(u32, &[&str], &str); 8] = [
     // アップリュー
     (37896, &[], "カジッチュ"),
     (38663, &[], "カジッチュ"),
@@ -66,7 +66,39 @@ const EVOLVES_FROM: [(u32, &[&str], &str); 7] = [
     (41467, &[], "フクスロー"),
     // ロズレイド。系統の最初の段がスボミーになっている
     (41496, &["スボミー"], "ロゼリア"),
+    // アローラ ロコンVSTAR。カードの名前には空白がある
+    (41984, &["アローラロコンV"], "アローラ ロコンV"),
 ];
+
+/// 詳細に無い特別なルールの文。ピカチュウVMAX。
+const MISSING_RULES: [(u32, &str); 1] = [(
+    41152,
+    "ポケモンVMAXがきぜつしたとき、相手はサイドを3枚とる。",
+)];
+
+/// 特性が、名前の無いまま特別なルールの欄に入っているカードと、その特性の名前。
+const ABILITY_NAMES: [(u32, &str); 2] = [
+    // 森の封印石
+    (46097, "スターアルケミー"),
+    // アルセウスVSTAR
+    (50740, "スターバース"),
+];
+
+/// `id` のカードの、詳細に無い特別なルールの文。
+pub(crate) fn missing_rule(id: u32) -> Option<&'static str> {
+    MISSING_RULES
+        .iter()
+        .find(|&&(card, _)| card == id)
+        .map(|&(_, rule)| rule)
+}
+
+/// `id` のカードの、特別なルールの欄に入っている特性の名前。
+pub(crate) fn ability_name(id: u32) -> Option<&'static str> {
+    ABILITY_NAMES
+        .iter()
+        .find(|&&(card, _)| card == id)
+        .map(|&(_, name)| name)
+}
 
 /// `id` のカードに足す、カード検索の区分。
 pub(crate) fn missing_groups(id: u32) -> impl Iterator<Item = CardTag> {

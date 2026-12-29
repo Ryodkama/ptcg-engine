@@ -65,6 +65,14 @@ pub(crate) struct History {
     /// 今の番と前の番に、プレイヤーがとったサイド。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     prizes_taken: Vec<PrizesTaken>,
+    /// プレイヤー 0 と 1 が、VSTAR パワーを使ったか。ワザ、特性、どうぐのものを合わせて、対戦中に 1 回だけ使える。
+    #[serde(default, skip_serializing_if = "used_by_nobody")]
+    vstar_power: [bool; 2],
+}
+
+/// VSTAR パワーを使ったプレイヤーがいないか。前の版と同じ保存データにするため。
+fn used_by_nobody(used: &[bool; 2]) -> bool {
+    *used == [false; 2]
 }
 
 /// ある番に、プレイヤーがとったサイドの枚数。
@@ -310,6 +318,66 @@ impl History {
         }
     }
 
+    /// `player` が、この対戦で VSTAR パワーを使ったか。
+    pub(crate) fn vstar_power_used(&self, player: PlayerId) -> bool {
+        match player {
+            PlayerId::P0 => self.vstar_power[0],
+            PlayerId::P1 => self.vstar_power[1],
+        }
+    }
+
+    /// `player` が VSTAR パワーを使ったと記録する。
+    pub(crate) fn record_vstar_power(&mut self, player: PlayerId) {
+        match player {
+            PlayerId::P0 => self.vstar_power[0] = true,
+            PlayerId::P1 => self.vstar_power[1] = true,
+        }
+    }
+
+    /// 番 `skipped` をとばすので、1 つ前の同じプレイヤーの番の記録を、その番のものにする。「前の相手の番」は、
+    /// とばした番ではなく、行った番を指すため。
+    pub(crate) fn move_to_skipped(&mut self, skipped: NonZeroU32) {
+        let Some(moved) = skipped.get().checked_sub(2).and_then(NonZeroU32::new) else {
+            return;
+        };
+        let shift = |turn: &mut NonZeroU32| {
+            if *turn == moved {
+                *turn = skipped;
+            }
+        };
+        let Self {
+            knocked_out,
+            // 番の中だけで使う。
+            records: _,
+            attacks,
+            once_per_game: _,
+            knock_outs,
+            played: _,
+            attack_damage,
+            prizes_taken,
+            vstar_power: _,
+        } = self;
+        for turns in knocked_out {
+            turns.iter_mut().flatten().for_each(shift);
+            // 新しい順にもどす。
+            turns.sort_unstable_by(|a, b| b.cmp(a));
+        }
+        for used in attacks.iter_mut().flatten() {
+            shift(&mut used.turn);
+        }
+        for record in knock_outs.iter_mut() {
+            shift(&mut record.turn);
+        }
+        knock_outs.sort_by_key(|record| record.turn);
+        for taken in attack_damage {
+            shift(&mut taken.turn);
+        }
+        for taken in prizes_taken.iter_mut() {
+            shift(&mut taken.turn);
+        }
+        prizes_taken.sort_by_key(|taken| taken.turn);
+    }
+
     /// 記録の数。
     pub(crate) fn len(&self) -> usize {
         // 記録を足したときに、数え忘れないよう、すべて書き出す。
@@ -322,6 +390,7 @@ impl History {
             played,
             attack_damage,
             prizes_taken,
+            vstar_power: _,
         } = self;
         let types = knock_outs.iter().map(|record| record.types.len());
         [records.len(), p0.len(), p1.len(), played.len()]
@@ -342,6 +411,7 @@ impl History {
             played,
             attack_damage: _,
             prizes_taken: _,
+            vstar_power: _,
             // カードの種類だけで、どのカードかは指さない。
             once_per_game: _,
         } = self;

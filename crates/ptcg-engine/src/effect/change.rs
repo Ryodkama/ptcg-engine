@@ -761,6 +761,7 @@ impl<'a> Walker<'a> {
             }
             // 番が終わることだけでは、使えるようにならない。
             Effect::EndTurn => false,
+            Effect::ExtraTurn => true,
             // C++ 版は、失敗するワザも選ばせる（カミツオロチ「オロチブレス」）。
             Effect::FailAttack => self.reading == Reading::CabtAttack,
             Effect::Custom(_) => true,
@@ -1049,6 +1050,7 @@ impl<'a> Walker<'a> {
             | Expr::Energies(_)
             | Expr::EnergiesOf(..)
             | Expr::EnergiesOfEither(..)
+            | Expr::EnergiesOverCostOf(_)
             | Expr::RetreatCost(_)
             | Expr::TypesOn(_)
             | Expr::RemainingCounters(_) => {
@@ -1072,7 +1074,8 @@ impl<'a> Walker<'a> {
             | Cond::PlayedThisTurn(..)
             | Cond::AttackedLastTurn { .. }
             | Cond::EnergiesOverCost(_)
-            | Cond::UsedAbilityNamed(..) => Some(self.scope.holds(cond)),
+            | Cond::UsedAbilityNamed(..)
+            | Cond::VstarPowerUsed(_) => Some(self.scope.holds(cond)),
             // 与えるダメージは、使う前には求めない。
             Cond::KnockedOutByThisAttack(_) => None,
             Cond::Matches(target, filter) => {
@@ -1190,6 +1193,7 @@ fn uses_vars(expr: &Expr, emptied: VarSet) -> bool {
     match expr {
         Expr::Heads(_) | Expr::Tails(_) => true,
         Expr::Count(var) | Expr::CountOf(var, _) | Expr::TypesOf(var) => !emptied.contains(*var),
+        Expr::EnergiesOverCostOf(_) => false,
         Expr::TimesPicked { .. } => true,
         Expr::PokemonCount(target)
         | Expr::DamageCounters(target)

@@ -118,6 +118,29 @@ impl EnergyUnits {
             .count()
     }
 
+    /// `cost` を払ったあとに残せる、`energy_type` として働くエネルギーの個数の最大。
+    pub(crate) fn spare_of(&self, energy_type: EnergyType, cost: &Cost) -> u32 {
+        let mut left = self.clone();
+        let mut spare = 0;
+        // 払えるまま取り除ける組は、どの順に取り除いても同じ大きさになる。
+        for at in 0..left.0.len() {
+            while let Some(unit) = left.0.get_mut(at)
+                && unit.count > 0
+                && unit.provides.includes(energy_type)
+            {
+                unit.count -= 1;
+                if !left.pays(cost) {
+                    if let Some(unit) = left.0.get_mut(at) {
+                        unit.count += 1;
+                    }
+                    break;
+                }
+                spare += 1;
+            }
+        }
+        spare
+    }
+
     /// `cost` を払えるか（上級ガイド p.4）。タイプの指定はそのタイプとして働くエネルギーで、【無】は残りの
     /// どのエネルギーでも満たす。複数のタイプとして働くエネルギーは、1 個ごとに 1 つの指定だけを満たす。
     pub(crate) fn pays(&self, cost: &Cost) -> bool {

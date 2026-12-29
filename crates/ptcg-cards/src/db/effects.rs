@@ -441,18 +441,17 @@ fn trainer(
                 let mut triggers = triggers.iter();
                 (on_field || t.trainer_kind == TrainerKind::Tool)
                     && triggers.all(|trigger| {
-                        let from_field = matches!(
-                            trigger.when,
-                            TriggerWhen::BasicPutOnBench { .. }
-                                | TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::Field(
-                                    Whose::Both
-                                ))
-                        );
+                        let both = TriggerPokemon::Field(Whose::Both);
+                        let from_field =
+                            matches!(trigger.when, TriggerWhen::BasicPutOnBench { .. })
+                                || trigger.when == TriggerWhen::EvolvedFromHand(both)
+                                || trigger.when == TriggerWhen::EnergyAttachedFromHand(both);
                         from_field == on_field
                     })
             }
             TrainerText::Machine { .. } => {
-                t.trainer_kind == TrainerKind::Tool && !t.attacks.is_empty()
+                t.trainer_kind == TrainerKind::Tool
+                    && !(t.attacks.is_empty() && t.abilities.is_empty())
             }
         };
     if !fits {

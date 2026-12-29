@@ -11,7 +11,7 @@ use ptcg_engine::{
 };
 
 use super::{continuous, n};
-use crate::registry::{AttackText, Entry, effects, usable_when};
+use crate::registry::{AttackText, Entry, effects, usable_when, vstar_power};
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     // 規則 〜なら、：このワザのダメージで、相手のポケモンがきぜつした ＋ 句 次の相手の番、このポケモンはワザのダメージや効果を受けない。
@@ -560,6 +560,27 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 句 次の相手の番、このポケモンはワザのダメージや効果を受けない。
+    // 規則 注記 ［対戦中、自分はVSTARパワーを1回しか使えない。］
+    Entry {
+        key: "次の相手の番、このポケモンはワザのダメージや効果を受けない。\
+              ［対戦中、自分はVSTARパワーを1回しか使えない。］",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                continuous(
+                    Target::This,
+                    ContinuousEffect::NoAttackDamage(DamageCondition::Always),
+                    Duration::OpponentsNextTurn,
+                ),
+                continuous(
+                    Target::This,
+                    ContinuousEffect::NoAttackEffects(DamageCondition::Always),
+                    Duration::OpponentsNextTurn,
+                ),
+            ]))
+            .and(vstar_power()))
+        },
+    },
     // 句 次の相手の番、このポケモンはワザのダメージを受けない。
     // 規則 〜なら、：前の自分の番に、自分のポケモンが「{card_name}」を使っていた ＋ 句 このワザは使えない。
     Entry {
@@ -984,6 +1005,14 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         PokemonGroup::Active(PlayerSpec::Opponent),
                         PokemonFilter::OfStage(Stage::Stage2),
                     ),
+                    Cond::has_pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::OfStage(Stage::VMax),
+                    ),
+                    Cond::has_pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::OfStage(Stage::VStar),
+                    ),
                 ]),
                 continuous(
                     Target::Active(PlayerSpec::Opponent),
@@ -1021,6 +1050,29 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 duration: Duration::OpponentsNextTurn,
                 per: None,
             }))
+        },
+    },
+    // 全体 次の相手の番、相手は手札から、「ポケモンのどうぐ」「特殊エネルギー」を出してつけられない。
+    Entry {
+        key: "次の相手の番、相手は手札から、\
+              「ポケモンのどうぐ」「特殊エネルギー」を出してつけられない。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ApplyContinuousToPlayer {
+                    player: PlayerSpec::Opponent,
+                    recipients: Recipients::Players(Whose::Own),
+                    effect: ContinuousEffect::CannotPlay(TrainerKind::Tool),
+                    duration: Duration::OpponentsNextTurn,
+                    per: None,
+                },
+                Effect::ApplyContinuousToPlayer {
+                    player: PlayerSpec::Opponent,
+                    recipients: Recipients::Players(Whose::Own),
+                    effect: ContinuousEffect::CannotAttachSpecialEnergy,
+                    duration: Duration::OpponentsNextTurn,
+                    per: None,
+                },
+            ])))
         },
     },
     // 句 次の相手の番、相手は手札から特殊エネルギーを出してつけられず、スタジアムも出せない。
@@ -1288,6 +1340,21 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 ContinuousEffect::AttackDamage {
                     attack: p.attack(0)?,
                     change: BaseDamageChange::More(140),
+                },
+                Duration::OwnNextTurn,
+            )))
+        },
+    },
+    // 句 次の自分の番、このポケモンの「{card_name}」のダメージは「+{n}」される。（値 150）
+    Entry {
+        key: "次の自分の番、\
+              このポケモンの「{card_name}」のダメージは「+150」される。",
+        build: |p| {
+            Ok(effects(continuous(
+                Target::This,
+                ContinuousEffect::AttackDamage {
+                    attack: p.attack(0)?,
+                    change: BaseDamageChange::More(150),
                 },
                 Duration::OwnNextTurn,
             )))

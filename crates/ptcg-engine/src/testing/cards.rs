@@ -687,6 +687,17 @@ impl TestPokemon {
         self
     }
 
+    /// 最後に足したワザを、VSTAR パワーにする。
+    ///
+    /// # Panics
+    ///
+    /// まだワザを足していないとき。
+    #[must_use]
+    pub fn vstar_power(mut self) -> Self {
+        self.last_def().vstar_power = true;
+        self
+    }
+
     /// 最後に足したワザを、ベンチにいても使えるようにする。
     ///
     /// # Panics

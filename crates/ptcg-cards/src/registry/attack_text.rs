@@ -33,6 +33,8 @@ pub struct AttackText {
     from_bench: bool,
     /// 条件を満たすときに、もとの数のほかに使える、必要なエネルギー。
     alternate_cost: Option<(Cond, Vec<EnergyType>)>,
+    /// VSTAR パワーのワザか。
+    vstar_power: bool,
 }
 
 /// ダメージの表記の記号（＋、×、−）に対応する、素点の変え方。
@@ -86,6 +88,8 @@ pub enum TextPart<'a> {
     UsableFromBench,
     /// [`alternate_cost`]
     AlternateCost(&'a Cond, &'a [EnergyType]),
+    /// [`vstar_power`]
+    VstarPower,
     /// [`effects`]
     Effects(&'a Effect),
 }
@@ -124,6 +128,7 @@ impl AttackText {
             .chain(self.weakness.map(TextPart::Weakness))
             .chain(ignoring)
             .chain(self.effects.iter().map(TextPart::Effects))
+            .chain(self.vstar_power.then_some(TextPart::VstarPower))
             .collect()
     }
 
@@ -137,6 +142,7 @@ impl AttackText {
         self.weakness = other.weakness.or(self.weakness);
         self.ignores_effects |= other.ignores_effects;
         self.unprinted |= other.unprinted;
+        self.vstar_power |= other.vstar_power;
         self.from_bench |= other.from_bench;
         self.conditions.extend(other.conditions);
         self.alternate_cost = other.alternate_cost.or(self.alternate_cost);
@@ -221,6 +227,7 @@ impl AttackText {
             condition: all_of(self.conditions),
             first_turn: self.first_turn,
             alternate_cost: self.alternate_cost,
+            vstar_power: self.vstar_power,
             usable_from_bench: self.from_bench,
             ..AttackDef::default()
         })
@@ -359,6 +366,15 @@ pub fn usable_from_bench() -> AttackText {
 pub fn alternate_cost(condition: Cond, cost: impl IntoIterator<Item = EnergyType>) -> AttackText {
     AttackText {
         alternate_cost: Some((condition, cost.into_iter().collect())),
+        ..AttackText::default()
+    }
+}
+
+/// VSTAR パワーのワザ。「対戦中、自分はVSTARパワーを1回しか使えない。」
+#[must_use]
+pub fn vstar_power() -> AttackText {
+    AttackText {
+        vstar_power: true,
         ..AttackText::default()
     }
 }

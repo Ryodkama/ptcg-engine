@@ -15,6 +15,7 @@ pub(crate) mod promo;
 pub(crate) mod shown;
 pub(crate) mod sv;
 pub(crate) mod violet;
+pub(crate) mod vstar;
 
 use std::fmt;
 

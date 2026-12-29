@@ -92,7 +92,14 @@ vocabularies! {
     TIMING "trigger_timing" = TIMINGS;
     ACTION "action" = ACTIONS;
     RECIPIENTS "recipients" = RECIPIENT_NAMES;
-    HISTORY "history" = &["knocked_out", "played", "ability_used", "attack_used", "once_per_game"];
+    HISTORY "history" = &[
+        "knocked_out",
+        "played",
+        "ability_used",
+        "attack_used",
+        "once_per_game",
+        "vstar_power_used",
+    ];
     WHEN "when" = &[
         "opponents_pokemon",
         "attack_damage",
@@ -160,6 +167,8 @@ const OTHER_ARGUMENTS: &[&str] = &[
     "this_tool",
     "with_special_energy",
     "energies_at_most",
+    "vmax",
+    "vstar",
 ];
 
 /// [`ARGUMENT`] の値。
@@ -215,6 +224,8 @@ impl Argument {
             Argument::AttacksOf(AttackLender::ThisTool) => 16,
             Argument::WithSpecialEnergy => 17,
             Argument::EnergiesAtMost => 18,
+            Argument::Stage(Stage::VMax) => 19,
+            Argument::Stage(Stage::VStar) => 20,
             Argument::Type(energy_type) => types + energy_type_code(energy_type),
             Argument::Condition(condition) => conditions + condition_code(condition),
             Argument::Trainer(kind) => trainers + trainer_code(kind),
@@ -486,6 +497,7 @@ names! {
         AddTypesOfOwnBench "AddTypesOfOwnBench" = ContinuousEffect::AddTypesOfOwnBench,
         AttackCostNamed "AttackCostNamed" = ContinuousEffect::AttackCostNamed { .. },
         HealsDouble "HealsDouble" = ContinuousEffect::HealsDouble,
+        OnlyTypeInPlay "OnlyTypeInPlay" = ContinuousEffect::OnlyTypeInPlay(_),
         DamageToOpponentsBench "DamageToOpponentsBench" =
             ContinuousEffect::DamageToOpponentsBench(_),
         IgnoresResistance "IgnoresResistance" = ContinuousEffect::IgnoresResistance,
@@ -577,6 +589,8 @@ names! {
         Basic "basic" = Stage::Basic,
         Stage1 "stage1" = Stage::Stage1,
         Stage2 "stage2" = Stage::Stage2,
+        VMax "vmax" = Stage::VMax,
+        VStar "vstar" = Stage::VStar,
     }
 }
 
