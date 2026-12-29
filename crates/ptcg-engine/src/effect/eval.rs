@@ -290,7 +290,7 @@ impl<'a> Scope<'a> {
 
     /// `from` のカードに書かれているワザ。カードの並びの順で、同じカードはまとめる。
     ///
-    /// 場のポケモンから選んで使う（`to_use`）ときは、すでに使ったワザと同じ定義のワザを除く。盤面が変わらないので、同じ選択を
+    /// 選んで使う（`to_use`）ときは、すでに使ったワザと同じ定義のワザを除く。盤面が変わらないので、同じ選択を
     /// くり返すだけになる（ピクシー「ゆびをふる」どうしなど。ガイドと Q&A に記述なし）。C++ 版も、宣言した
     /// ワザから選ぶときのほかは除く。
     pub(crate) fn attack_options(
@@ -311,18 +311,15 @@ impl<'a> Scope<'a> {
                     .collect()
             }
         };
-        let repeated = |attack: AttackRef| match from {
-            AttackSource::Pokemon(..) if to_use => {
-                if state.config().rules == RuleSet::CabtCompatible
-                    && self.attacks.declaring().is_some()
-                {
-                    return false;
-                }
-                let def = attack_def(state, attack);
-                let mut used = self.attacks.repeating().iter();
-                used.any(|&used| attack_def(state, used) == def)
+        let declaring =
+            state.config().rules == RuleSet::CabtCompatible && self.attacks.declaring().is_some();
+        let repeated = |attack: AttackRef| {
+            if !to_use || declaring {
+                return false;
             }
-            AttackSource::Pokemon(..) | AttackSource::Cards(..) => false,
+            let def = attack_def(state, attack);
+            let mut used = self.attacks.repeating().iter();
+            used.any(|&used| attack_def(state, used) == def)
         };
         // すでに VSTAR パワーを使っていれば、そのワザは選べない（公式 Q&A のレジドラゴVSTAR「りゅうむそう」）。
         let spent = |attack: AttackRef| {
