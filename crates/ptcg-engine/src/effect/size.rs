@@ -220,6 +220,7 @@ fn of_cond(cond: &Cond, depth: u32) -> Option<u64> {
         | Cond::MovedFromBench(_)
         | Cond::MovedFromBenchLastTurn(_)
         | Cond::RetreatedLastTurn(_)
+        | Cond::DamagedInActive(_)
         | Cond::AttackCoinTails(_)
         | Cond::Healed(_)
         | Cond::InCondition(..)

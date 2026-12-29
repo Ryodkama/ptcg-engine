@@ -8921,10 +8921,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               80ダメージ追加。",
         build: |_| {
             Ok(bonus_damage(mul(
-                min(
-                    sub(add(Expr::AttackDamageTaken(Target::This), n(1)), n(1)),
-                    n(1),
-                ),
+                Expr::Holds(Box::new(Cond::DamagedInActive(Target::This))),
                 n(80),
             )))
         },

@@ -14,8 +14,8 @@ use ptcg_engine::{
     Ability, AbilityLimit, AttachedTo, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect,
     DamageCondition, Declared, DeclaredWhen, Effect, Expr, FieldFilter, KnockOutCondition,
     MovedPokemon, Passive, PassiveCondition, PlayerSpec, PokemonFilter, PokemonGroup,
-    PokemonTraits, Recipients, SpecialEnergyDef, Target, TrainerKind, Trigger, TriggerPokemon,
-    TriggerWhen, UseCost, UseEffect, Whose,
+    PokemonTraits, Recipients, Selection, SpecialEnergyDef, Target, TrainerKind, Trigger,
+    TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
 };
 
 use crate::assemble::{
@@ -637,6 +637,45 @@ impl EnergyReading {
         }
         Ok(())
     }
+}
+
+/// 起動の特性の「自分の手札を{n}枚トラッシュする。その後、〜」を、必ず `n` 枚払う形にし、使える条件を返す。
+/// `n` 枚に足りなければ使えない（公式 Q&A のヨマワル「ひとだましんか」）。払うことも効果なので、
+/// 「その後」で何も変わらなくても使える（同じくキュウコン、デンリュウ）。1 枚なら、選べるカードが無いだけで
+/// 使えないので、そのままにする。
+fn pay_in_full(effect: &mut Effect) -> Option<Cond> {
+    let Effect::AndThen { first, .. } = effect else {
+        return None;
+    };
+    let Effect::Seq(parts) = first.as_mut() else {
+        return None;
+    };
+    let [
+        Effect::ChooseCards {
+            chooser: YOU,
+            from,
+            filter,
+            selection,
+            ..
+        },
+        Effect::MoveCards { .. },
+    ] = parts.as_mut_slice()
+    else {
+        return None;
+    };
+    let Selection::Exactly(count) = &*selection else {
+        return None;
+    };
+    if *from != phrase::hand_of(YOU) || !matches!(count, Expr::Const(2..)) {
+        return None;
+    }
+    let count = count.clone();
+    *selection = Selection::Between(count.clone(), count.clone());
+    let held = Expr::CardsMatching {
+        from: *from,
+        filter: filter.clone(),
+    };
+    Some(Cond::Compare(held, Cmp::Ge, count))
 }
 
 /// 使う条件などを集めたもの。
@@ -1283,9 +1322,12 @@ impl Assembler {
         last: Option<Step>,
         card: CardContext<'_>,
     ) -> Result<UsageAssembly<Ability>, Rejection> {
-        let (mut steps, effect) = self.effect(body, &[], card)?;
+        let (mut steps, mut effect) = self.effect(body, &[], card)?;
         steps.insert(0, frame.clone());
         steps.extend(last);
+        if usage.limit.is_some() {
+            usage.conditions.extend(pay_in_full(&mut effect));
+        }
         let definition = match (usage.limit, usage.declared, usage.in_hand) {
             (None, None, true) => activated_in_hand(usage.into_use(effect)),
             (Some(limit), None, false) => activated_when(limit, usage.into_use(effect)),

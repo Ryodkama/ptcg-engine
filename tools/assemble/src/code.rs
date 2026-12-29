@@ -1533,6 +1533,9 @@ impl<'a> Writer<'a> {
             Cond::MovedFromBenchLastTurn(target) => {
                 format!("Cond::MovedFromBenchLastTurn({})", self.target(*target))
             }
+            Cond::DamagedInActive(target) => {
+                format!("Cond::DamagedInActive({})", self.target(*target))
+            }
             Cond::RetreatedLastTurn(target) => {
                 format!("Cond::RetreatedLastTurn({})", self.target(*target))
             }

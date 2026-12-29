@@ -1226,6 +1226,7 @@ impl<'a> Walker<'a> {
             | Cond::MovedFromBench(target)
             | Cond::MovedFromBenchLastTurn(target)
             | Cond::RetreatedLastTurn(target)
+            | Cond::DamagedInActive(target)
             | Cond::AttackCoinTails(target)
             | Cond::Healed(target)
             | Cond::InCondition(target, _)

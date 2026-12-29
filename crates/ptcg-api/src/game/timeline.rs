@@ -25,8 +25,9 @@ use super::{Game, Mismatch, Replay, ReplayError, ReplayStep, Waiting};
 /// 6 でロストゾーンを、7 で効果で持った特性を、8 で GX ワザを使ったかを、9 で選択肢ごとの行き先を、
 /// 10 で [`Event::UsedOutsidePlay`](ptcg_engine::event::Event::UsedOutsidePlay) と
 /// [`Event::HandSignsShown`](ptcg_engine::event::Event::HandSignsShown) を、11 でとったサイドを使う判断を、
-/// 12 で [`Choice::PlayTogether`](ptcg_engine::Choice::PlayTogether) と、ポケモンの前の番の記録を足した。
-pub const TIMELINE_FORMAT: u32 = 12;
+/// 12 で [`Choice::PlayTogether`](ptcg_engine::Choice::PlayTogether) と、ポケモンの前の番の記録を、
+/// 13 でバトル場でワザのダメージを受けたかを足した。
+pub const TIMELINE_FORMAT: u32 = 13;
 
 /// 画面に出す、カードの名前。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]

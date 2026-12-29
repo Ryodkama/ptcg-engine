@@ -422,6 +422,7 @@ pub(super) fn in_cond(cond: &Cond, var: Var) -> bool {
         | Cond::MovedFromBench(target)
         | Cond::MovedFromBenchLastTurn(target)
         | Cond::RetreatedLastTurn(target)
+        | Cond::DamagedInActive(target)
         | Cond::AttackCoinTails(target)
         | Cond::Healed(target)
         | Cond::InCondition(target, _)

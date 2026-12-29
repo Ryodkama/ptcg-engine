@@ -2053,6 +2053,7 @@ fn settled_before_attack(cond: &Cond) -> bool {
         | Cond::MovedFromBench(_)
         | Cond::MovedFromBenchLastTurn(_)
         | Cond::RetreatedLastTurn(_)
+        | Cond::DamagedInActive(_)
         | Cond::AttackCoinTails(_)
         | Cond::Healed(_)
         | Cond::InCondition(..)

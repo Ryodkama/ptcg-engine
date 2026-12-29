@@ -78,6 +78,11 @@ fn put_from_hand(count: u16, to: Destination, v: &mut Vars) -> Result<Effect, Bu
     ]))
 }
 
+/// 使うために払う `count` 枚。手札に無いことにして減らせない。
+fn all_of(count: u16) -> Selection {
+    Selection::Between(Expr::Const(count), Expr::Const(count))
+}
+
 /// `player` の山札を上から `count` 枚見て 1 枚選び、残りを切ってから、選んだカードを上に置く。
 fn stack_one(player: PlayerSpec, count: u16, v: &mut Vars) -> Result<Effect, BuildError> {
     let (looked, chosen) = (v.fresh()?, v.fresh()?);
@@ -1646,7 +1651,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                 costs.push(move_chosen(
                     hand_of(YOU),
                     card,
-                    exactly(1),
+                    all_of(1),
                     Destination::Discard,
                     v,
                 )?);
@@ -1729,7 +1734,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                 at_least_one(trainers),
             ]);
             let to = Destination::Discard;
-            let pay = move_chosen(hand_of(YOU), energy, exactly(count), to, v)?;
+            let pay = move_chosen(hand_of(YOU), energy, all_of(count), to, v)?;
             let returned = v.fresh()?;
             let effect = Effect::seq([
                 pay,

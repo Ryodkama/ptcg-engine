@@ -1415,9 +1415,8 @@ fn three_named_cards_pay_for_many_energies() {
     assert!(!can_play(&mut scene(&[FIRST, SECOND, SECOND])));
     let mut game = scene(&[FIRST, SECOND, THIRD, ITEM]);
     game.play(CARD);
-    while let (_, DecisionKind::UseCost { .. }) = game.waiting() {
-        let choice = game.decision().choices()[0];
-        game.apply(choice);
+    for id in [FIRST, SECOND, THIRD] {
+        must_pick(&mut game, id);
     }
     attach_everything(&mut game, YOU, LEAF);
     main_phase(&mut game);
@@ -1936,7 +1935,9 @@ fn two_metal_energies_return_a_trainer_to_the_deck() {
     assert!(!can_play(&mut scene(1)));
     let mut game = scene(2);
     play(&mut game);
-    answer(&mut game, &[FIRST, FIRST, ITEM]);
+    must_pick(&mut game, FIRST);
+    must_pick(&mut game, FIRST);
+    answer(&mut game, &[ITEM]);
     main_phase(&mut game);
     assert_eq!(hand(&game, YOU), [FIRE]);
     assert_eq!(discard(&game, YOU), sorted(vec![CARD, GRASS, FIRST, FIRST]));
@@ -1964,4 +1965,99 @@ fn four_cards_are_rearranged_or_shuffled() {
     game.choose_option(1);
     main_phase(&mut game);
     assert_eq!(deck_size(&game, YOU), 5);
+}
+
+/// `text` の特性は、`energy` が `count - 1` 枚では使えず、`count` 枚なら必ずすべて払う。
+fn pays_all(text: &str, energy: CardId, count: usize, opponent: Side) -> Game {
+    let you = |held| me().hand(vec![energy; held]).deck([FIRE; 3]);
+    let mut game = gifted(text, you(count - 1), opponent.clone());
+    assert!(ability_offered(&mut game).is_none());
+    let mut game = gifted(text, you(count), opponent);
+    activate(&mut game);
+    for _ in 0..count {
+        must_pick(&mut game, energy);
+    }
+    game.decision();
+    assert!(hand(&game, YOU).is_empty());
+    game
+}
+
+/// ベンチが空でも使える（公式 Q&A のキュウコン）。
+#[effect_test(
+    "自分の番に1回使える。自分の手札にある炎エネルギーを、2枚トラッシュする。その後、相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。"
+)]
+fn two_fire_energies_are_paid_to_switch_the_opponent() {
+    const TEXT: &str = "自分の番に1回使える。自分の手札にある炎エネルギーを、2枚トラッシュする。その後、相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。";
+    let mut game = pays_all(TEXT, FIRE, 2, plain().bench(LEAF));
+    answer(&mut game, &[LEAF]);
+    main_phase(&mut game);
+    assert_eq!(active_id(&game, OPPONENT), LEAF);
+    let mut game = pays_all(TEXT, FIRE, 2, plain());
+    main_phase(&mut game);
+    assert_eq!(discard(&game, YOU), [FIRE; 2]);
+}
+
+/// 相手がマヒにならなくても使える（公式 Q&A のデンリュウ）。
+#[effect_test(
+    "自分の番に1回使える。自分の手札にある雷エネルギーを2枚、ロストゾーンに置く。その後、相手のバトルポケモンをマヒにする。"
+)]
+fn two_lightning_energies_are_paid_to_paralyze() {
+    const TEXT: &str = "自分の番に1回使える。自分の手札にある雷エネルギーを2枚、ロストゾーンに置く。その後、相手のバトルポケモンをマヒにする。";
+    let mut game = pays_all(TEXT, LIGHTNING, 2, plain());
+    main_phase(&mut game);
+    assert!(is(&game, OPPONENT, SpecialCondition::Paralyzed));
+
+    let mut immune = named(FIRST, "マヒにならないポケモン", 300);
+    immune
+        .abilities
+        .push(ability("このポケモンはマヒにならない。"));
+    let you = me().hand([LIGHTNING; 2]);
+    let on = Side::new().active(FIRST);
+    let immune = CardData::Pokemon(immune);
+    let mut game = scenario(with_ability(TEXT), immune, you, on).build();
+    activate(&mut game);
+    must_pick(&mut game, LIGHTNING);
+    must_pick(&mut game, LIGHTNING);
+    main_phase(&mut game);
+    assert_eq!(lost(&game, YOU), [LIGHTNING; 2]);
+    assert!(!is(&game, OPPONENT, SpecialCondition::Paralyzed));
+}
+
+/// 2 枚では使えない（公式 Q&A のヨマワル）。
+#[test]
+fn three_cards_are_paid_to_evolve() {
+    const TEXT: &str = "自分の番に1回使える。自分の手札を3枚トラッシュする。その後、このポケモンから進化するカードを、自分の山札から1枚選び、このポケモンにのせて進化させる。そして山札を切る。";
+    pays_all(TEXT, FIRE, 3, plain());
+}
+
+/// 受けたときの場所で決まる（公式 Q&A のウソッキー）。
+#[effect_test(
+    "前の相手の番に、このポケモンがバトル場でワザのダメージを受けていたなら、80ダメージ追加。"
+)]
+fn only_damage_taken_in_the_active_spot_is_returned() {
+    const TEXT: &str =
+        "前の相手の番に、このポケモンがバトル場でワザのダメージを受けていたなら、80ダメージ追加。";
+    const BENCH: &str =
+        "相手のベンチポケモン1匹に、20ダメージ。［ベンチは弱点・抵抗力を計算しない。］";
+    let scene = |opponent: Side| {
+        let mut holder = with_text(Some((50, PLUS)), TEXT);
+        holder.attacks.push(attack(None, BENCH));
+        let on = opponent.hand([FIRE]).deck([FIRE; 3]);
+        holder_game(holder, HOLDER.into(), Side::new().deck([FIRE; 3]), on)
+    };
+    let mut game = scene(plain().bench(HOLDER));
+    game.use_attack(1);
+    answer(&mut game, &[HOLDER]);
+    assert_eq!(on_bench(&game, OPPONENT), [2]);
+    let active = game.active(OPPONENT).card();
+    attach(&mut game, OPPONENT, FIRE, active);
+    retreat(&mut game, HOLDER);
+    hit(&mut game);
+    assert_eq!(counters(&game, YOU), 5);
+
+    let mut game = scene(me());
+    hit(&mut game);
+    assert_eq!(counters(&game, OPPONENT), 5);
+    hit(&mut game);
+    assert_eq!(counters(&game, YOU), 13);
 }

@@ -1752,7 +1752,7 @@ pub(crate) const CONDITIONS: &[Condition] = &[
     },
     Condition {
         key: "前の相手の番に、このポケモンがバトル場でワザのダメージを受けていた",
-        build: |_| Ok(at_least_one(Expr::AttackDamageTaken(Target::This))),
+        build: |_| Ok(Cond::DamagedInActive(Target::This)),
     },
     Condition {
         key: "このポケモンに{type}エネルギーが{n}個ついている",

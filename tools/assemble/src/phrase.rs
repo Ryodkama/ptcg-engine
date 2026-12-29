@@ -3618,6 +3618,7 @@ pub(crate) fn indicator(cond: &Cond) -> Expr {
         | Cond::MovedFromBench(_)
         | Cond::MovedFromBenchLastTurn(_)
         | Cond::RetreatedLastTurn(_)
+        | Cond::DamagedInActive(_)
         | Cond::AttackCoinTails(_)
         | Cond::Healed(_)
         | Cond::InCondition(..)

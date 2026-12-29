@@ -701,6 +701,7 @@ class InformationSet:
           `entered_turn` が今の番なら、今の番に進化したか場に出たとする
         - ポケモンの `attack_damage_taken`：最後の相手の番（今が相手の番なら今の番）に受けたワザのダメージぶんの、
           ダメカンの数。回復しても減らさない。省くと 0
+        - ポケモンの `damaged_in_active`：最後の相手の番に、バトル場でワザのダメージを受けたか。省くと False
         - `public` の `bench_capacity`：ベンチの枠の数。省くか None なら、場のスタジアムと特性から決める。それと違う値は
           SituationError
         - `public` の `trims_first`：ベンチの枠の数を最後に変えたスタジアムを、このプレイヤーが出したか。おたがいの

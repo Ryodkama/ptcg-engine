@@ -15991,12 +15991,23 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     Effect::take_cards(
                         CardZone::Hand,
                         CardFilter::EnergyOf(EnergyType::Fire),
-                        Selection::Exactly(n(2)),
+                        Selection::Between(n(2), n(2)),
                         Destination::Discard,
                         Var(0),
                     )
                     .and_then(Effect::gust_opponent(Var(1))),
-                ),
+                )
+                .when(Cond::Compare(
+                    Expr::CardsMatching {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::EnergyOf(EnergyType::Fire),
+                    },
+                    Cmp::Ge,
+                    n(2),
+                )),
             ))
         },
     },
@@ -16039,7 +16050,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     Effect::take_cards(
                         CardZone::Hand,
                         CardFilter::EnergyOf(EnergyType::Lightning),
-                        Selection::Exactly(n(2)),
+                        Selection::Between(n(2), n(2)),
                         Destination::LostZone,
                         Var(0),
                     )
@@ -16047,7 +16058,18 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         Target::Active(PlayerSpec::Opponent),
                         SpecialCondition::Paralyzed,
                     )),
-                ),
+                )
+                .when(Cond::Compare(
+                    Expr::CardsMatching {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::EnergyOf(EnergyType::Lightning),
+                    },
+                    Cmp::Ge,
+                    n(2),
+                )),
             ))
         },
     },
@@ -16198,7 +16220,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     Effect::take_cards(
                         CardZone::Hand,
                         CardFilter::Any,
-                        Selection::Exactly(n(3)),
+                        Selection::Between(n(3), n(3)),
                         Destination::Discard,
                         Var(0),
                     )
@@ -16230,7 +16252,18 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                             player: PlayerSpec::You,
                         },
                     ])),
-                ),
+                )
+                .when(Cond::Compare(
+                    Expr::CardsMatching {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::Any,
+                    },
+                    Cmp::Ge,
+                    n(3),
+                )),
             ))
         },
     },

@@ -139,7 +139,7 @@ fn main_scenes(
 #[test]
 fn a_set_built_from_outside_equals_the_one_made_in_the_game() {
     let mut compared = 0;
-    let mut seen = [false; 10];
+    let mut seen = [false; 11];
     main_scenes(0..24, 3, |state, info, _| {
         let situation = info.situation().unwrap();
         for side in [&situation.own.public, &situation.opponent.public] {
@@ -149,6 +149,7 @@ fn a_set_built_from_outside_equals_the_one_made_in_the_game() {
             for pokemon in side.field() {
                 seen[1] |= pokemon.devolved;
                 seen[2] |= pokemon.attack_damage_taken.0 > 0;
+                seen[10] |= pokemon.damaged_in_active;
                 seen[6] |= pokemon.moved_from_bench_last_turn;
                 seen[7] |= pokemon.retreated;
                 seen[8] |= pokemon
@@ -176,7 +177,7 @@ fn a_set_built_from_outside_equals_the_one_made_in_the_game() {
         compared += 1;
     });
     assert!(compared > 100, "{compared}");
-    assert_eq!(seen, [true; 10]);
+    assert_eq!(seen, [true; 11]);
 }
 
 /// 受けたワザのダメージは、自分の番なら前の番、相手の番なら今の番のものとして組み立てる。
@@ -186,6 +187,7 @@ fn attack_damage_belongs_to_the_last_opponents_turn() {
     let mut situation = small_situation();
     situation.own.public.active.attack_damage_taken = taken;
     situation.opponent.public.active.attack_damage_taken = taken;
+    situation.own.public.active.damaged_in_active = true;
     let info = situation.information_set(catalog()).unwrap();
     let history = info.base.history();
     let turn = info.base.turn().unwrap();
@@ -193,6 +195,8 @@ fn attack_damage_belongs_to_the_last_opponents_turn() {
         let pokemon = info.base.zones(player).active().unwrap().id();
         let found = history.attack_damage_taken(Some(turn), player, pokemon);
         assert_eq!(found, taken);
+        let in_active = history.damaged_in_active(Some(turn), player, pokemon);
+        assert_eq!(in_active, player == ME);
         // 次の番には、相手の番に受けたものだけが残る。
         let next = TurnInfo::in_progress(NonZeroU32::new(4).unwrap(), ME, &[], None);
         let kept = history.attack_damage_taken(Some(next), player, pokemon);

@@ -878,6 +878,7 @@ fn pokemon_row(pokemon: &PokemonView) -> PokemonRow {
         tool_attached_from_hand: i32::from(turn.tool_attached_from_hand()),
         coins_reflipped: i32::from(turn.coins_reflipped()),
         attack_damage_taken: i32::from(turn.attack_damage_taken().0).saturating_mul(10),
+        damaged_in_active: i32::from(turn.damaged_in_active()),
         attack0_cost: -1,
         attack1_cost: -1,
         attack2_cost: -1,

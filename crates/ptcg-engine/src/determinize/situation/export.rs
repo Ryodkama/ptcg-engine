@@ -380,6 +380,7 @@ impl InformationSet {
             healed: this_turn.healed(),
             tool_attached_from_hand: this_turn.tool_attached_from_hand(),
             attack_damage_taken: this_turn.attack_damage_taken(),
+            damaged_in_active: this_turn.damaged_in_active(),
         })
     }
 

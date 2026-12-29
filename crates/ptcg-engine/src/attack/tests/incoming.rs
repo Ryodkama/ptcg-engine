@@ -357,7 +357,10 @@ fn damage_taken_in_the_opponents_last_turn_is_remembered() {
             | Zone::Playing
             | Zone::LostZone => side.active().unwrap(),
         };
-        pokemon.this_turn().attack_damage_taken().0
+        let turn = pokemon.this_turn();
+        // バトル場で受けたことは、ベンチにもどっても変わらない。
+        assert_eq!(turn.damaged_in_active(), turn.attack_damage_taken().0 > 0);
+        turn.attack_damage_taken().0
     };
     let mut game = Setup::new([]).game(TARGET.into(), &[]);
     let target = game.active(OPPONENT).card();

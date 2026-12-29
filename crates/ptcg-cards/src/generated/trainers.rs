@@ -5214,21 +5214,21 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Effect::take_cards(
                     CardZone::Hand,
                     CardFilter::SameName(p.card(0)?),
-                    Selection::Exactly(n(1)),
+                    Selection::Between(n(1), n(1)),
                     Destination::Discard,
                     Var(0),
                 ),
                 Effect::take_cards(
                     CardZone::Hand,
                     CardFilter::SameName(p.card(1)?),
-                    Selection::Exactly(n(1)),
+                    Selection::Between(n(1), n(1)),
                     Destination::Discard,
                     Var(1),
                 ),
                 Effect::take_cards(
                     CardZone::Hand,
                     CardFilter::SameName(p.card(2)?),
-                    Selection::Exactly(n(1)),
+                    Selection::Between(n(1), n(1)),
                     Destination::Discard,
                     Var(2),
                 ),
@@ -5345,7 +5345,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Effect::take_cards(
                     CardZone::Hand,
                     CardFilter::EnergyOf(EnergyType::Metal),
-                    Selection::Exactly(n(2)),
+                    Selection::Between(n(2), n(2)),
                     Destination::Discard,
                     Var(0),
                 ),
