@@ -673,6 +673,10 @@ fn heads_choose_one_condition() {
     game.choose_option(1);
     game.decision();
     assert!(is(&game, OPPONENT, SpecialCondition::Paralyzed));
+    // 公式 Q&A のモルフォン「ミラクルパウダー」：もう受けている特殊状態は選べない。
+    let foe = Side::new().active(pokemon(PLAIN).condition(SpecialCondition::Paralyzed));
+    let mut game = flips([Heads]).attack(NONE, TEXT, me(), foe, &[]);
+    assert_eq!(game.decision().choices().len(), 4);
 }
 
 #[effect_test(
@@ -1723,6 +1727,10 @@ fn energies_move_to_other_rapid_strike_pokemon() {
     activate(&mut game);
     answer(&mut game, &[FIRE]);
     assert_eq!(attached(&game, YOU), [0, 2, 0]);
+    // 1 匹だけの「れんげき」のポケモンにしかついていないので、つけ替えられない。
+    let choices = game.decision().choices().to_vec();
+    let usable = |choice: &Choice| matches!(choice, Choice::UseAbility { .. });
+    assert!(!choices.iter().any(usable));
 }
 
 #[effect_test(
@@ -1858,6 +1866,11 @@ fn discarding_cards_heals_the_benched_pokemon() {
     let you = plain().bench(LEAF).hand([FIRE]);
     let game = with([]).played(TEXT, you, plain(), &[]);
     assert_eq!(active_id(&game, YOU), LEAF);
+    // 公式 Q&A のマオ&スイレン：HP がまんたんなら、追加でトラッシュできない。
+    let you = plain().bench(LEAF).hand([FIRE, GRASS]);
+    let game = with([]).played(TEXT, you, plain(), &[]);
+    assert_eq!(active_id(&game, YOU), LEAF);
+    assert_eq!(hand(&game, YOU).len(), 2);
 }
 
 #[effect_test(
@@ -2136,10 +2149,10 @@ fn a_supporter_comes_back_with_more_cards() {
     game.yes();
     answer(&mut game, &[SUPPORTER, SECOND]);
     assert_eq!(hand(&game, YOU), [LEAF, LEAF, LEAF, SECOND]);
-    let mut game = with(more.clone()).played(TEXT, you(), plain(), &[]);
-    game.yes();
-    answer(&mut game, &[SUPPORTER]);
+    // 払うかは聞かれない
+    let game = with(more.clone()).played(TEXT, you(), plain(), &[]);
     assert_eq!(hand(&game, YOU), [LEAF; 3]);
+    assert_eq!(discard(&game, YOU), [CARD, SUPPORTER]);
     let mut game = with(more).item(TEXT, plain().discard([FIRST]), plain());
     assert!(!playable(&mut game));
 }

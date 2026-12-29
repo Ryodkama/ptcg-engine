@@ -240,11 +240,16 @@ fn attach_freely(
 /// 「追加で、〜トラッシュしてよい」。手札を `count` 枚選んでトラッシュする。選ばなければ `store` は空。
 fn extra_cost(count: u16, possible: Cond, store: Var) -> Effect {
     let enough = compare(hand(YOU), Cmp::Ge, count);
-    let pay = Effect::seq([
+    let possible = Cond::And(vec![enough, possible]);
+    Effect::when(possible, optional(YOU, pay_from_hand(count, store)))
+}
+
+/// 自分の手札を `count` 枚選んでトラッシュする。
+fn pay_from_hand(count: u16, store: Var) -> Effect {
+    Effect::seq([
         choose(hand_of(YOU), CardFilter::Any, exactly(count), store),
         move_to(store, Destination::Discard),
-    ]);
-    Effect::when(Cond::And(vec![enough, possible]), optional(YOU, pay))
+    ])
 }
 
 fn paid(store: Var) -> Cond {
@@ -747,7 +752,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
         },
     },
     // --- 手札 ---
-    // 回復は、つけ終えたあとに、つけたポケモン全員に行う。
+    // 1 枚つけるごとに、つけたポケモンを回復する。
     Whole {
         key: "のぞむなら、自分の手札から基本エネルギーを{n}枚まで選び、\
               ベンチポケモンに好きなようにつける。その後、つけたポケモンのHPをすべて回復する。",
@@ -1923,12 +1928,32 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
         key: "自分の番に何回でも使える。自分の場のポケモンについているエネルギーを1個選び、\
               自分の別の「れんげき」のポケモンにつけ替える。",
         build: |_, v| {
-            let (energy, pokemon) = (v.fresh()?, v.fresh()?);
-            let from = CardSource::Attached(Target::Field(YOU));
+            let (holders, energy, pokemon) = (v.fresh()?, v.fresh()?, v.fresh()?);
+            let from = CardSource::Attached(Target::Chosen(holders));
             let other = PokemonFilter::OtherWithTag(energy, CardTag::RapidStrike);
             let rapid = PokemonFilter::WithTag(CardTag::RapidStrike);
             let field = PokemonGroup::Field(YOU);
+            // 「れんげき」のポケモンが 1 匹だけなら、そのポケモンのエネルギーは、つけ替える先が無い。
+            let rapids = Expr::PokemonMatching {
+                from: field,
+                filter: rapid,
+            };
+            let several = compare(rapids, Cmp::Ge, 2);
+            let holding = |except_tag| {
+                traits(PokemonTraits {
+                    except_tag,
+                    energy: Some(EnergyFilter::Attached),
+                    ..PokemonTraits::default()
+                })
+            };
+            let (any, rest) = (holding(None), holding(Some(CardTag::RapidStrike)));
+            let collect = |filter| Effect::CollectPokemonMatching {
+                from: field,
+                filter,
+                store: holders,
+            };
             let give = Effect::seq([
+                if_else(several.clone(), collect(any), collect(rest)),
                 choose(from, CardFilter::Any, units(1), energy),
                 Effect::ChooseReceiver {
                     energy,
@@ -1938,7 +1963,13 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
                 },
                 attach(energy, Target::Chosen(pokemon)),
             ]);
-            let possible = Cond::And(vec![Cond::has_pokemon(field, rapid), two_on(YOU)]);
+            let possible = Cond::Or(vec![
+                Cond::And(vec![several, Cond::has_pokemon(field, any)]),
+                Cond::And(vec![
+                    Cond::has_pokemon(field, rapid),
+                    Cond::has_pokemon(field, rest),
+                ]),
+            ]);
             let usage = UseEffect::new(give).when(possible);
             Ok(activated_when(AbilityLimit::Unlimited, usage))
         },
@@ -2103,8 +2134,10 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             let bench = Cond::has_pokemon(PokemonGroup::Bench(YOU), PokemonFilter::Any);
             let healed = heal(Target::Chosen(benched), p.n(1)?);
             let switch = switch_and_remember(benched, v)?;
+            // 回復できない効果を受けていても、ダメカンがのっていれば払える。
+            let damaged = Cond::Matches(Target::Active(YOU), PokemonFilter::Damaged);
             let effect = Effect::seq([
-                extra_cost(p.n(0)?, bench.clone(), cost),
+                extra_cost(p.n(0)?, damaged, cost),
                 switch.and_then(Effect::when(paid(cost), healed)),
             ]);
             Ok(UseEffect::new(effect).when(bench).into())
@@ -2431,7 +2464,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             .into())
         },
     },
-    // 追加のコストは、山札が 0 枚なら払えない。トラッシュにサポートが無くても、追加のコストを払えば使える
+    // 追加のコストは、山札が 0 枚なら払えない。トラッシュにサポートが無ければ、追加のコストを払うときだけ使える
     // （公式 Q&A のシロナ&カトレア）。
     Whole {
         key: "自分のトラッシュにあるサポート（「{card_name}」とこのカードの効果でトラッシュされたカードを\
@@ -2442,13 +2475,15 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             let (cost, chosen) = (v.fresh()?, v.fresh()?);
             let others = CardFilter::Trainer(TrainerKind::Supporter).except(named(p, 0)?);
             let deck = || at_least_one(all_cards(own_deck()));
+            let has_supporter = at_least_one(matching(own_discard(), others.clone()));
             let possible = Cond::Or(vec![
-                at_least_one(matching(own_discard(), others.clone())),
+                has_supporter.clone(),
                 Cond::And(vec![deck(), compare(hand(YOU), Cmp::Ge, p.n(0)?)]),
             ]);
             let left = others.and(CardFilter::NotChosen(cost));
+            let must_pay = pay_from_hand(p.n(0)?, cost);
             Ok(UseEffect::new(Effect::seq([
-                extra_cost(p.n(0)?, deck(), cost),
+                if_else(has_supporter, extra_cost(p.n(0)?, deck(), cost), must_pay),
                 choose(own_discard(), left, exactly(1), chosen),
                 move_to(chosen, Destination::Hand),
                 Effect::when(paid(cost), draw(YOU, Expr::Const(p.n(1)?))),

@@ -9756,36 +9756,59 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
               その場合、自分の山札を3枚引く。",
         build: |p| {
             Ok(UseEffect::new(Effect::seq([
-                Effect::when(
-                    Cond::And(vec![
-                        Cond::Compare(
-                            Expr::CardsIn {
+                Effect::If {
+                    cond: Cond::Compare(
+                        Expr::CardsMatching {
+                            from: CardSource::Zone {
                                 player: PlayerSpec::You,
-                                zone: CardZone::Hand,
+                                zone: CardZone::Discard,
                             },
-                            Cmp::Ge,
-                            n(1),
-                        ),
-                        Cond::Compare(
-                            Expr::CardsMatching {
-                                from: CardSource::Zone {
+                            filter: CardFilter::AllOf(vec![
+                                CardFilter::Trainer(TrainerKind::Supporter),
+                                CardFilter::Not(Box::new(CardFilter::SameName(p.card(0)?))),
+                            ]),
+                        },
+                        Cmp::Ge,
+                        n(1),
+                    ),
+                    then: Box::new(Effect::when(
+                        Cond::And(vec![
+                            Cond::Compare(
+                                Expr::CardsIn {
                                     player: PlayerSpec::You,
-                                    zone: CardZone::Deck,
+                                    zone: CardZone::Hand,
                                 },
-                                filter: CardFilter::Any,
-                            },
-                            Cmp::Ge,
-                            n(1),
-                        ),
-                    ]),
-                    optional(Effect::take_cards(
+                                Cmp::Ge,
+                                n(1),
+                            ),
+                            Cond::Compare(
+                                Expr::CardsMatching {
+                                    from: CardSource::Zone {
+                                        player: PlayerSpec::You,
+                                        zone: CardZone::Deck,
+                                    },
+                                    filter: CardFilter::Any,
+                                },
+                                Cmp::Ge,
+                                n(1),
+                            ),
+                        ]),
+                        optional(Effect::take_cards(
+                            CardZone::Hand,
+                            CardFilter::Any,
+                            Selection::Exactly(n(1)),
+                            Destination::Discard,
+                            Var(0),
+                        )),
+                    )),
+                    otherwise: Some(Box::new(Effect::take_cards(
                         CardZone::Hand,
                         CardFilter::Any,
                         Selection::Exactly(n(1)),
                         Destination::Discard,
                         Var(0),
-                    )),
-                ),
+                    ))),
+                },
                 Effect::ChooseCards {
                     chooser: PlayerSpec::You,
                     from: CardSource::Zone {
@@ -10145,7 +10168,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                             Cmp::Ge,
                             n(2),
                         ),
-                        Cond::has_pokemon(PokemonGroup::Bench(PlayerSpec::You), PokemonFilter::Any),
+                        Cond::Matches(Target::Active(PlayerSpec::You), PokemonFilter::Damaged),
                     ]),
                     optional(Effect::take_cards(
                         CardZone::Hand,

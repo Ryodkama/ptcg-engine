@@ -14494,34 +14494,83 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             Ok(activated_when(
                 AbilityLimit::Unlimited,
                 UseEffect::new(Effect::seq([
+                    Effect::If {
+                        cond: Cond::Compare(
+                            Expr::PokemonMatching {
+                                from: PokemonGroup::Field(PlayerSpec::You),
+                                filter: PokemonFilter::WithTag(CardTag::RapidStrike),
+                            },
+                            Cmp::Ge,
+                            n(2),
+                        ),
+                        then: Box::new(Effect::CollectPokemonMatching {
+                            from: PokemonGroup::Field(PlayerSpec::You),
+                            filter: PokemonFilter::AllOf(PokemonTraits {
+                                energy: Some(EnergyFilter::Attached),
+                                ..PokemonTraits::default()
+                            }),
+                            store: Var(0),
+                        }),
+                        otherwise: Some(Box::new(Effect::CollectPokemonMatching {
+                            from: PokemonGroup::Field(PlayerSpec::You),
+                            filter: PokemonFilter::AllOf(PokemonTraits {
+                                except_tag: Some(CardTag::RapidStrike),
+                                energy: Some(EnergyFilter::Attached),
+                                ..PokemonTraits::default()
+                            }),
+                            store: Var(0),
+                        })),
+                    },
                     Effect::ChooseCards {
                         chooser: PlayerSpec::You,
-                        from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                        from: CardSource::Attached(Target::Chosen(Var(0))),
                         filter: CardFilter::Any,
                         selection: Selection::Units(n(1)),
-                        store: Var(0),
-                    },
-                    Effect::ChooseReceiver {
-                        energy: Var(0),
-                        from: PokemonGroup::Field(PlayerSpec::You),
-                        filter: PokemonFilter::OtherWithTag(Var(0), CardTag::RapidStrike),
                         store: Var(1),
                     },
+                    Effect::ChooseReceiver {
+                        energy: Var(1),
+                        from: PokemonGroup::Field(PlayerSpec::You),
+                        filter: PokemonFilter::OtherWithTag(Var(1), CardTag::RapidStrike),
+                        store: Var(2),
+                    },
                     Effect::AttachEnergy {
-                        cards: Var(0),
-                        to: Target::Chosen(Var(1)),
+                        cards: Var(1),
+                        to: Target::Chosen(Var(2)),
                     },
                 ]))
-                .when(Cond::And(vec![
-                    Cond::has_pokemon(
-                        PokemonGroup::Field(PlayerSpec::You),
-                        PokemonFilter::WithTag(CardTag::RapidStrike),
-                    ),
-                    Cond::Compare(
-                        Expr::PokemonCount(Target::Field(PlayerSpec::You)),
-                        Cmp::Ge,
-                        n(2),
-                    ),
+                .when(Cond::Or(vec![
+                    Cond::And(vec![
+                        Cond::Compare(
+                            Expr::PokemonMatching {
+                                from: PokemonGroup::Field(PlayerSpec::You),
+                                filter: PokemonFilter::WithTag(CardTag::RapidStrike),
+                            },
+                            Cmp::Ge,
+                            n(2),
+                        ),
+                        Cond::has_pokemon(
+                            PokemonGroup::Field(PlayerSpec::You),
+                            PokemonFilter::AllOf(PokemonTraits {
+                                energy: Some(EnergyFilter::Attached),
+                                ..PokemonTraits::default()
+                            }),
+                        ),
+                    ]),
+                    Cond::And(vec![
+                        Cond::has_pokemon(
+                            PokemonGroup::Field(PlayerSpec::You),
+                            PokemonFilter::WithTag(CardTag::RapidStrike),
+                        ),
+                        Cond::has_pokemon(
+                            PokemonGroup::Field(PlayerSpec::You),
+                            PokemonFilter::AllOf(PokemonTraits {
+                                except_tag: Some(CardTag::RapidStrike),
+                                energy: Some(EnergyFilter::Attached),
+                                ..PokemonTraits::default()
+                            }),
+                        ),
+                    ]),
                 ])),
             ))
         },
