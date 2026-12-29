@@ -6,7 +6,7 @@
 use ptcg_engine::NamePartId;
 
 /// 効果文が指す言葉。並び順が [`NamePartId`] で、保存した対戦にも残るので、足すときは最後に足す。
-pub const NAME_PARTS: [&str; 16] = [
+pub const NAME_PARTS: [&str; 17] = [
     "ロケット団",
     "ロトム",
     "ケンタロス",
@@ -23,6 +23,7 @@ pub const NAME_PARTS: [&str; 16] = [
     "ヒスイ",
     "ガラル",
     "ボール",
+    "プラズマエネルギー",
 ];
 
 /// 言葉 `part` の ID。[`NAME_PARTS`] に無ければ `None`。
@@ -92,6 +93,7 @@ mod tests {
             "ヒスイ",
             "ガラル",
             "ボール",
+            "プラズマエネルギー",
         ];
         assert_eq!(NAME_PARTS[..known.len()], known);
     }

@@ -2,12 +2,12 @@ use std::collections::BTreeSet;
 use std::fmt::Debug;
 
 use ptcg_engine::{
-    AbilityIndex, AttachedTo, AttackIndex, AttackLender, AttackRef, AttackerKind, BaseDamageChange,
-    CardCatalog, CardId, CardName, CardTag, CardTags, ConditionImmunity, ContinuousEffect,
-    CounterChange, CounterCondition, DamageCondition, DamageMark, DamageSize, EnergyType,
-    GameConfig, KnockOutCondition, NewActiveReason, Picks, PokemonAction, Position, PrizeSource,
-    SkillNameId, SpecialCondition, Stage, TrainerKind, TriggerPokemon, TriggerTiming, TriggerWhen,
-    Whose,
+    AbilityHolder, AbilityIndex, AttachedTo, AttackIndex, AttackLender, AttackRef, AttackerKind,
+    BaseDamageChange, CardCatalog, CardId, CardName, CardTag, CardTags, ConditionImmunity,
+    ContinuousEffect, CounterChange, CounterCondition, DamageCondition, DamageMark, DamageSize,
+    EnergyType, GameConfig, KnockOutCondition, NewActiveReason, Picks, PokemonAction, Position,
+    PrizeSource, SkillNameId, SpecialCondition, Stage, TrainerKind, TriggerPokemon, TriggerTiming,
+    TriggerWhen, Whose,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -372,6 +372,7 @@ fn vocabulary_names_match_the_dictionary() {
             E::CoinsAreTails,
             E::KeepsTrainersInDiscard,
             E::SleepCoins(2),
+            E::NegateAbilitiesOutOfPlay(AbilityHolder::OfStage(Stage::Basic)),
         ],
     );
     check_names(

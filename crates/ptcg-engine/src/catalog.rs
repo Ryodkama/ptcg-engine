@@ -25,10 +25,10 @@ use crate::ids::{
 
 pub use energy::{AttachTo, Provides, ProvidesWhen, Provision, SpecialEnergyDef};
 pub use passive::{
-    Ability, AttackLender, AttackerKind, BaseDamageChange, ConditionImmunity, ContinuousEffect,
-    CounterChange, CounterCondition, DamageCondition, DamageSize, EnergyFilter, FieldFilter,
-    FieldState, HandCondition, KnockOutCondition, Passive, PassiveCondition, PassiveCount,
-    PokemonAction, Position, PrizeSource, Recipients, Stacking, TagFilter, Whose,
+    Ability, AbilityHolder, AttackLender, AttackerKind, BaseDamageChange, ConditionImmunity,
+    ContinuousEffect, CounterChange, CounterCondition, DamageCondition, DamageSize, EnergyFilter,
+    FieldFilter, FieldState, HandCondition, KnockOutCondition, Passive, PassiveCondition,
+    PassiveCount, PokemonAction, Position, PrizeSource, Recipients, Stacking, TagFilter, Whose,
 };
 pub(crate) use passive::{AttackerTraits, Reads};
 pub use pokemon::{
@@ -465,10 +465,11 @@ impl Catalog {
         self.trainer_passives(id).iter().any(stays)
     }
 
-    /// `id` が、効果でベンチに出せるポケモンか化石か。化石を出せるのは、化石を選べる効果だけ。
+    /// `id` が、効果でベンチに出せるポケモンか化石か。化石を出せるのは、化石を選べる効果だけ。場への出し方を限る特性は
+    /// 見ない（[`enters_only_by_replacing`](crate::effect::enters_only_by_replacing)）。
     pub(crate) fn can_be_benched(&self, id: CardId) -> bool {
         let pokemon = self.kind(id).is_some_and(CardKind::is_pokemon) || self.is_fossil(id);
-        pokemon && !self.enters_only_by_replacing(id) && !self.enters_only_in_setup(id)
+        pokemon && !self.enters_only_in_setup(id)
     }
 
     /// `id` が、たねポケモンとして場に出せるトレーナーズ（化石）か。場に出ていないときは、トレーナーズとして
@@ -616,21 +617,20 @@ impl Catalog {
         self.0.can_attach(card, pokemon, has_type)
     }
 
-    /// `evolution` を `base` に重ねて進化できるか。
+    /// `evolution` を `base` に重ねて進化できるか。場への出し方を限る特性は見ない。
     pub(crate) fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
-        self.0.can_evolve_from(evolution, base) && !self.enters_only_by_replacing(evolution)
+        self.0.can_evolve_from(evolution, base)
     }
 
-    /// `id` のポケモンを、入れ替える効果でしか場に出せないか。
-    fn enters_only_by_replacing(&self, id: CardId) -> bool {
+    /// `id` のポケモンに、入れ替える効果でしか場に出せない特性があるか。
+    pub(crate) fn enters_only_by_replacing(&self, id: CardId) -> bool {
         let mut abilities = self.abilities(id).iter();
         abilities.any(|ability| ability.enters_only_by_replacing)
     }
 
-    /// `evolution` を `base` に重ねて、1 進化をとばして進化できるか。
+    /// `evolution` を `base` に重ねて、1 進化をとばして進化できるか。場への出し方を限る特性は見ない。
     pub(crate) fn can_evolve_skipping_stage1(&self, evolution: CardId, base: CardId) -> bool {
         self.0.can_evolve_skipping_stage1(evolution, base)
-            && !self.enters_only_by_replacing(evolution)
     }
 
     /// `id` のポケモンの `attack` 番目のワザの、カードの定義が持つ定義。

@@ -151,6 +151,8 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::NegateTools
         | E::CannotAttachSpecialEnergy
         | E::NegateSelfKnockOutAbilities
+        // どのポケモンの特性かは `signature` で見分ける。
+        | E::NegateAbilitiesOutOfPlay(_)
         | E::EvolveAnyTurn
         | E::AttackOnFirstTurn
         | E::NoWeakness

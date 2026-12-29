@@ -1232,6 +1232,7 @@ pub(crate) fn can_skip_stage1(state: &GameState, card: CardIdx, base: CardIdx) -
                 )
             }) && catalog.stage(base) == Some(Stage::Basic)
                 && catalog.can_evolve_skipping_stage1(evolution, base)
+                && !enters_only_by_replacing(state, card)
         }
         (None, _) | (_, None) => false,
     }
@@ -1260,6 +1261,7 @@ fn evolves_into(
         && id(card)
             .zip(id(pokemon.card()))
             .is_some_and(|(evolution, base)| state.catalog().can_evolve_from(evolution, base))
+        && !enters_only_by_replacing(state, card)
         && may_leave_hand_to_evolve(state, card, pokemon.card())
 }
 
@@ -1344,6 +1346,7 @@ impl Scope<'_> {
             }),
             CardFilter::CanBeBenched => {
                 catalog.can_be_benched(id)
+                    && !enters_only_by_replacing(state, card)
                     && state.card(card).is_some_and(|instance| {
                         let owner = instance.owner();
                         !state.zones(owner).hand().contains(&card)
@@ -1394,9 +1397,17 @@ impl Scope<'_> {
                 .any(|filter| self.matches(card, filter, picked)),
             CardFilter::Not(filter) => !self.matches(card, filter, picked),
             CardFilter::PokemonWithAbility => {
-                kind.is_pokemon() && !catalog.abilities(id).is_empty()
+                kind.is_pokemon()
+                    && !catalog.abilities(id).is_empty()
+                    && !ability_negated_out_of_play(state, card)
             }
-            CardFilter::WithSkill(skill) => catalog.has_skill(id, *skill),
+            CardFilter::WithSkill(skill) => {
+                catalog.has_skill(id, *skill)
+                    && match skill {
+                        Skill::Attack(_) => true,
+                        Skill::Ability(_) => !ability_negated_out_of_play(state, card),
+                    }
+            }
             CardFilter::SameNameAsField(player) => {
                 let mut field = state.zones(self.player(*player)).field();
                 kind.is_pokemon() && field.any(|pokemon| same_name(state, pokemon.card(), id))
@@ -1414,6 +1425,25 @@ impl Scope<'_> {
             }),
         }
     }
+}
+
+/// 手札かトラッシュにある `card` の特性が、なくなっているか。場、山札、サイドのカードなら `false`。
+fn ability_negated_out_of_play(state: &GameState, card: CardIdx) -> bool {
+    state.card(card).is_some_and(|instance| {
+        let owner = instance.owner();
+        let zones = state.zones(owner);
+        let derived = state.derived();
+        derived.negates_out_of_play(state.catalog(), owner, instance.id())
+            && (zones.hand().contains(&card) || zones.discard().contains(&card))
+    })
+}
+
+/// `card` を、入れ替える効果でしか場に出せないか。その特性がなくなっていれば、ふつうに出せる（公式 Q&A の
+/// イルカマンexとダストオキシン）。
+pub(crate) fn enters_only_by_replacing(state: &GameState, card: CardIdx) -> bool {
+    let id = state.card(card).map(CardInstance::id);
+    id.is_some_and(|id| state.catalog().enters_only_by_replacing(id))
+        && !ability_negated_out_of_play(state, card)
 }
 
 /// カードのタイプ。ポケモンのタイプか、基本エネルギーのタイプ。ほかのカードには無い。

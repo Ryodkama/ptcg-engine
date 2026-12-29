@@ -67,11 +67,15 @@ pub(crate) fn hand_ability_choices(
         pokemon: None,
         playing: Some(card),
     };
+    let negated = || {
+        let derived = state.derived();
+        derived.negates_out_of_play(state.catalog(), player, id)
+    };
     let abilities = (0..).zip(state.catalog().abilities(id));
     abilities
         .filter(|(_, ability)| {
             let usage = ability.activated_in_hand.as_ref();
-            usage.is_some_and(|usage| usable(state, usage, user))
+            usage.is_some_and(|usage| !negated() && usable(state, usage, user))
         })
         .map(|(index, _)| Choice::UseAbility {
             pokemon: card,
@@ -298,5 +302,5 @@ pub(crate) fn benched_from_hand(state: &GameState, player: PlayerId, id: CardId)
     abilities.any(|ability| {
         let condition = ability.benched_from_hand.as_ref();
         condition.is_some_and(|condition| holds_now(state, condition, player, None))
-    })
+    }) && !(state.derived()).negates_out_of_play(state.catalog(), player, id)
 }

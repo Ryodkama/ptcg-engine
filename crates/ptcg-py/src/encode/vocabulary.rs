@@ -500,6 +500,8 @@ names! {
         KeepsTrainersInDiscard "KeepsTrainersInDiscard" =
             ContinuousEffect::KeepsTrainersInDiscard,
         SleepCoins "SleepCoins" = ContinuousEffect::SleepCoins(_),
+        NegateAbilitiesOutOfPlay "NegateAbilitiesOutOfPlay" =
+            ContinuousEffect::NegateAbilitiesOutOfPlay(_),
     }
 }
 

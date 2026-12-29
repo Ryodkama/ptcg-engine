@@ -30,8 +30,8 @@ use crate::state::GameState;
 use crate::turn::{TurnFrame, TurnInfo};
 
 pub(crate) use declared::{
-    Opportunity, clear_opportunities, declared_choices, open_move_opportunities,
-    open_opportunities, use_declared,
+    Opportunity, clear_opportunities, declared_choices, open_attached_opportunities,
+    open_move_opportunities, open_opportunities, use_declared,
 };
 pub(crate) use frame::TriggerFrame;
 
@@ -327,7 +327,12 @@ pub(crate) fn discarded_from_deck(
         Origin::Tool(_) | Origin::Energy(_) => false,
     };
     let opponents_turn = state.turn().is_some_and(|turn| turn.player() == player);
-    if counts && opponents_turn && instance.owner() != player {
+    let owner = instance.owner();
+    let negated = || {
+        let derived = state.derived();
+        derived.negates_out_of_play(state.catalog(), owner, instance.id())
+    };
+    if counts && opponents_turn && owner != player && !negated() {
         state.push_trigger_event(TriggerEvent::DiscardedFromDeck { card });
     }
 }
@@ -476,8 +481,8 @@ fn of_discarded_energy(state: &GameState, occasion: Occasion) -> Vec<Pending> {
         .collect()
 }
 
-/// 山札からトラッシュされたポケモンの、それで働く特性。場にいないので「このポケモン」は無く、特性をなくす効果も
-/// 受けない。
+/// 山札からトラッシュされたポケモンの、それで働く特性。場にいないので「このポケモン」は無い。特性がなくなっているか
+/// は、出来事を出すとき（[`discarded_from_deck`]）に見る。
 fn of_discarded_pokemon(state: &GameState, occasion: Occasion) -> Vec<Pending> {
     let Occasion::Event(TriggerEvent::DiscardedFromDeck { card }) = occasion else {
         return Vec::new();
