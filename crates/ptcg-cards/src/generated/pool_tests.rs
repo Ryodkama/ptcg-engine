@@ -4,6 +4,7 @@ mod abilities;
 mod attaching;
 mod attacks;
 mod continuous;
+mod damaged;
 mod hand;
 mod last_cards;
 mod lost_zone;

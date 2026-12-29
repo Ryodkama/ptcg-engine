@@ -2143,8 +2143,15 @@ impl EffectFrame {
             }),
             Effect::Devolve { target, to } => {
                 for card in self.target_cards(state, target) {
+                    let id = state.pokemon_id(card);
                     if !shielded.contains(&card) && devolve(state, card, to)? {
                         self.mark_performed();
+                        if let Some(id) = id.filter(|_| state.config().rules == RuleSet::Official) {
+                            // 退化してきぜつしても、ワザのダメージによるきぜつではない（公式 Q&A のディアルガ
+                            // 「ときをけずる」とのろいのスコップ）。
+                            self.knocked_out_by_damage.retain(|&(known, _)| known != id);
+                            state.forget_damage(id);
+                        }
                     }
                 }
             }
@@ -2486,6 +2493,23 @@ impl EffectFrame {
             amounts.push((amount, survived));
         }
         // 「ダメージを受けたとき」は段階 6 で照合する（docs/design-effects.md 6.2）。
+        let events = targets
+            .iter()
+            .zip(&results)
+            .filter_map(|(&target, result)| {
+                let by_opponent = |at: &Location| at.player != self.owner;
+                let at = state.find_pokemon(target).filter(by_opponent);
+                Some(TriggerEvent::Damaged {
+                    pokemon: state.pokemon_id(target)?,
+                    received: result.received,
+                    in_active_by_opponent: at.is_some_and(|at| at.zone == Zone::Active),
+                    by_opponent: at.is_some(),
+                    counters: result.amount,
+                    heard_by: None,
+                })
+            });
+        let events = events.collect();
+        trigger::push_damage(state, events);
         for ((target, result), (amount, survived)) in targets.into_iter().zip(results).zip(amounts)
         {
             let max_hp = derived.pokemon(target).and_then(PokemonDerived::max_hp);
@@ -2511,15 +2535,6 @@ impl EffectFrame {
                 self.damage_dealt = self.damage_dealt.saturating_add(damage);
             }
             if let Some(pokemon) = state.pokemon_id(target) {
-                state.push_trigger_event(TriggerEvent::Damaged {
-                    pokemon,
-                    received: result.received,
-                    in_active_by_opponent: to_opponents_active,
-                    by_opponent: state
-                        .find_pokemon(target)
-                        .is_some_and(|at| at.player != self.owner),
-                    counters: result.amount,
-                });
                 // ダメージをのせて初めて残り HP がなくなったときだけ、ワザのダメージによるきぜつ。
                 // 前後の効果でのせたダメカンによるきぜつは含めない。
                 let lethal = alive_before && knocked_out(state);
