@@ -629,6 +629,7 @@ impl<'a> Writer<'a> {
                 )
             }
             TextPart::VstarPower => format!("{}()", self.registry("vstar_power")),
+            TextPart::GxAttack => format!("{}()", self.registry("gx_attack")),
             TextPart::IgnoringEffects => format!("{}()", self.registry("ignoring_effects")),
             TextPart::Effects(e) => {
                 format!("{}({})", self.registry("effects"), self.effect(e)?)

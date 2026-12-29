@@ -21,9 +21,9 @@ use crate::generated::GeneratedEntries;
 
 pub use attack_text::{
     AttackText, AttackTextError, TextPart, also_damage, also_damage_by, alternate_cost,
-    become_damage, before_damage, bonus_damage, damage_weakness, effects, ignoring_effects,
-    minus_damage, times_damage, unprinted, usable_from_bench, usable_on_first_turn, usable_when,
-    vstar_power, without_weakness,
+    become_damage, before_damage, bonus_damage, damage_weakness, effects, gx_attack,
+    ignoring_effects, minus_damage, times_damage, unprinted, usable_from_bench,
+    usable_on_first_turn, usable_when, vstar_power, without_weakness,
 };
 pub use text::{NAME_QUOTES, ParamError, Params, Placeholder, Template, TemplateError, normalize};
 

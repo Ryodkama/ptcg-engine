@@ -302,3 +302,29 @@ fn prizes_can_depend_on_the_size_of_the_own_hand() {
         assert_eq!(game.state().zones(YOU).prizes().len(), prizes, "{hand}");
     }
 }
+
+/// 弱点の倍率を変える効果が 2 つ働けば、働く順によらず、大きいほうで計算する。
+#[test]
+fn the_larger_weakness_multiplier_wins() {
+    let times = |times| {
+        let theirs = FieldFilter::new(Whose::Opponent, Position::Active);
+        Passive::new(
+            Recipients::Field(theirs),
+            ContinuousEffect::WeaknessTimes(times),
+        )
+    };
+    let catalog = catalog_with(|c| {
+        c.add_pokemon(ABILITY_A, with_ability([times(4)]))
+            .add_pokemon(ABILITY_B, with_ability([times(3)]))
+            .add_pokemon(MANY_TYPES, of_type(GRASS).weak_to(FIRE, 2))
+    });
+    for [active, bench] in [[ABILITY_A, ABILITY_B], [ABILITY_B, ABILITY_A]] {
+        let game = Scenario::new(Arc::clone(&catalog))
+            .you(Side::new().active(active).bench(bench))
+            .opponent(Side::new().active(MANY_TYPES))
+            .build();
+        let card = game.active(OPPONENT).card();
+        let weakness = of(&derived(&game), card).weakness().unwrap();
+        assert_eq!(weakness.modifier, crate::WeaknessModifier::Times(4));
+    }
+}

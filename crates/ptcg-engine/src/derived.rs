@@ -1902,7 +1902,7 @@ fn recipients(
         Recipients::Field(filter) => field
             .iter()
             .filter(|pokemon| matches(board, filter, entry, pokemon, &ability_active, known))
-            .filter(|pokemon| !blocks_entry(board, entry, pokemon, &ability_active))
+            .filter(|pokemon| !blocks_entry(board, entry, pokemon, &ability_active, known))
             .filter(|pokemon| !excepted(board, entry, pokemon.card))
             .map(|pokemon| pokemon.card)
             .collect(),
@@ -1923,7 +1923,8 @@ fn blocks_entry(
     board: Board<'_>,
     entry: &Entry,
     pokemon: &OnField<'_>,
-    ability_active: impl Fn(CardIdx) -> bool,
+    ability_active: &impl Fn(CardIdx) -> bool,
+    known: Option<LayerTwo<'_>>,
 ) -> bool {
     let from_opponents_ability = match entry.source {
         Source::Ability { .. } => pokemon.player != entry.owner,
@@ -1945,13 +1946,27 @@ fn blocks_entry(
             ContinuousEffect::NoOpponentsEffects | ContinuousEffect::NoOpponentsAbilityEffects
         )
     };
+    // 「「ラブトロスV」をのぞく」のように、持っているポケモン自身には働かない効果もある。
+    let from_itself = Entry {
+        owner: pokemon.player,
+        anchor: Some(pokemon.card),
+        ..*entry
+    };
+    let covers_itself = |passive: &Passive| match passive.recipients {
+        Recipients::This => true,
+        Recipients::Field(filter) => {
+            matches(board, filter, &from_itself, pokemon, ability_active, known)
+        }
+        Recipients::Players(_) | Recipients::PlayersWith(..) => false,
+    };
+    let protects = |passive: &Passive| blocks(passive) && covers_itself(passive);
     let printed = pokemon.abilities.iter().flat_map(|a| &a.passives);
     let mut passives = printed.chain(pokemon.granted());
     let by_energy = |energy: &Placed| {
         let def = board.catalog.special_energy(energy.id);
-        def.is_some_and(|def| def.passives.iter().any(blocks))
+        def.is_some_and(|def| def.passives.iter().any(protects))
     };
-    (passives.any(blocks) && ability_active(pokemon.card))
+    (passives.any(protects) && ability_active(pokemon.card))
         || (pokemon.special_energy_as.is_none() && pokemon.energies.iter().any(by_energy))
 }
 
@@ -2288,7 +2303,10 @@ impl Received {
             ContinuousEffect::MaxHp(n) => self.max_hp = self.max_hp.saturating_add(i32::from(n)),
             ContinuousEffect::NoWeakness => self.no_weakness = true,
             ContinuousEffect::WeaknessType(energy_type) => self.weakness_type = Some(energy_type),
-            ContinuousEffect::WeaknessTimes(times) => self.weakness_times = Some(times),
+            // 大きいほうで計算する（公式 Q&A のユクシー「ひみつのテリトリー」とばつぐんグラス）。
+            ContinuousEffect::WeaknessTimes(times) => {
+                self.weakness_times = self.weakness_times.max(Some(times));
+            }
             ContinuousEffect::NoResistance => self.no_resistance = true,
             ContinuousEffect::AttackCost(n) => {
                 self.attack_cost = self.attack_cost.saturating_add(i32::from(n));

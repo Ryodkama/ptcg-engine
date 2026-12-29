@@ -72,7 +72,7 @@ const ACE_SPEC_ENERGY_CODE: &str = "eace";
 /// これより小さい。
 const SECOND_HALF_ID_OFFSET: u32 = 1 << 16;
 
-/// 対戦中に 1 回だけ使えるワザの節。
+/// 古い刷りで、GX ワザに付いている節。この節の付いたカードは、まだ扱わない（#196）。
 const GX_SECTION: &str = "GXワザ";
 const VSTAR_SECTION: &str = "VSTARパワー";
 /// VSTAR パワーのワザか特性の、終わりの注記。使える回数は、効果の登録がこの文から決める。
@@ -104,7 +104,7 @@ pub(crate) struct Report {
 pub(crate) enum SkipReason {
     /// 剣盾期より前のカード
     OlderEra,
-    /// 対戦中に 1 回だけ使える GX ワザを持つポケモン
+    /// GX ワザに `section` の付いた古い刷りのポケモン（#196）
     GxAttack,
     /// V-UNION、レベルアップなど、まだ扱わない進化段階
     UnsupportedStage,
@@ -806,6 +806,7 @@ impl Sources<'_> {
             text.rules.extend(missing.map(str::to_owned));
         }
         let misplaced = ability_in_rules(id, &mut text);
+        // `section` の付いた古い刷りは、まだ扱わない（#196）。
         let section = |attack: &TextAttack| attack.section.as_deref() == Some(GX_SECTION);
         if text.attacks.iter().any(section) {
             return Ok(Outcome::Skipped(SkipReason::GxAttack));
@@ -2321,7 +2322,7 @@ mod tests {
         );
     }
 
-    /// 対戦中に 1 回だけ使える GX ワザは、まだ扱わない。
+    /// GX ワザに `section` の付いた古い刷りは、まだ扱わない（#196）。
     #[test]
     fn cards_with_once_per_game_attacks_are_skipped() {
         let mut f = Fixture::new();

@@ -459,6 +459,22 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 次の相手の番、このポケモンのHPがまんたんの状態で、このポケモンがワザのダメージを受けてきぜつするとき、このポケモンはきぜつせず、残りHPが「10」の状態で場に残る。
+    Entry {
+        key: "次の相手の番、このポケモンのHPがまんたんの状態で、\
+              このポケモンがワザのダメージを受けてきぜつするとき、\
+              このポケモンはきぜつせず、残りHPが「10」の状態で場に残る。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::This,
+                ContinuousEffect::SurviveAttack {
+                    full_hp: true,
+                    when: DamageCondition::Always,
+                },
+                Duration::OpponentsNextTurn,
+            )))
+        },
+    },
     // 句 次の相手の番、このポケモンの弱点は、すべてなくなる。
     Entry {
         key: "次の相手の番、このポケモンの弱点は、すべてなくなる。",
@@ -805,6 +821,40 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 },
                 Duration::OpponentsNextTurn,
             )))
+        },
+    },
+    // 全体 次の相手の番、このワザを受けたポケモンに、相手が手札からエネルギーをつけたなら、そのポケモンにダメカンを{n}個のせる。（値 6）
+    Entry {
+        key: "次の相手の番、このワザを受けたポケモンに、\
+              相手が手札からエネルギーをつけたなら、\
+              そのポケモンにダメカンを6個のせる。",
+        build: |_| {
+            Ok(effects(Effect::Listen {
+                target: Target::Active(PlayerSpec::Opponent),
+                trigger: Box::new(Trigger {
+                    when: TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::This),
+                    effect: Effect::PlaceDamageCounters {
+                        target: Target::This,
+                        count: n(6),
+                    },
+                }),
+                duration: Duration::OpponentsNextTurn,
+            }))
+        },
+    },
+    // 全体 次の相手の番、このワザを受けたポケモンに、相手が手札からエネルギーをつけたなら、そのポケモンを{condition}にする。（値 ねむり）
+    Entry {
+        key: "次の相手の番、このワザを受けたポケモンに、\
+              相手が手札からエネルギーをつけたなら、そのポケモンをねむりにする。",
+        build: |_| {
+            Ok(effects(Effect::Listen {
+                target: Target::Active(PlayerSpec::Opponent),
+                trigger: Box::new(Trigger {
+                    when: TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::This),
+                    effect: Effect::apply_condition(Target::This, SpecialCondition::Asleep),
+                }),
+                duration: Duration::OpponentsNextTurn,
+            }))
         },
     },
     // 全体 次の相手の番、このワザを受けたポケモンに、相手が手札からエネルギーをつけたなら、相手の番は終わる。
@@ -1545,6 +1595,29 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 },
                 Duration::OwnNextTurn,
             )))
+        },
+    },
+    // 全体 次の自分の番、このワザを受けたポケモンは、「れんげき」のポケモンからワザのダメージを受けたらきぜつする。
+    Entry {
+        key: "次の自分の番、このワザを受けたポケモンは、\
+              「れんげき」のポケモンからワザのダメージを受けたらきぜつする。",
+        build: |_| {
+            Ok(effects(Effect::Listen {
+                target: Target::Active(PlayerSpec::Opponent),
+                trigger: Box::new(Trigger {
+                    when: TriggerWhen::Damaged,
+                    effect: Effect::when(
+                        Cond::Matches(
+                            Target::AttackUser,
+                            PokemonFilter::WithTag(CardTag::RapidStrike),
+                        ),
+                        Effect::KnockOut {
+                            target: Target::This,
+                        },
+                    ),
+                }),
+                duration: Duration::OwnNextTurn,
+            }))
         },
     },
     // 句 次の自分の番、自分のポケモン全員は、ワザが使えない。

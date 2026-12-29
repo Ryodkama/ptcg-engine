@@ -464,6 +464,7 @@ class SameAsTheDictionary(unittest.TestCase):
             state["history"]["played"] = [{"turn": turn, "player": names[1], "card": cards[1]}]
             state["history"]["once_per_game"][1 - me] = [state["cards"][cards[1]]["id"]]
             state["history"]["vstar_power"] = [index == me for index in range(2)]
+            state["history"]["gx_attack"] = [index != me for index in range(2)]
             state["turn"]["extra_turn"] = True
 
         other = edited(game, change)
@@ -476,7 +477,8 @@ class SameAsTheDictionary(unittest.TestCase):
             [
                 tuple(h[c] for c in columns)
                 for h in found["history"]
-                if h["record"] in ("knocked_out", "played", "once_per_game", "vstar_power_used")
+                if h["record"]
+                in ("knocked_out", "played", "once_per_game", "vstar_power_used", "gx_attack_used")
             ],
             [
                 ("knocked_out", "own", turn - 1, True, True, False, True),
@@ -485,6 +487,7 @@ class SameAsTheDictionary(unittest.TestCase):
                 ("knocked_out", "opponent", turn, True, False, False, False),
                 ("played", "opponent", turn, False, False, False, False),
                 ("once_per_game", "opponent", 0, False, False, False, False),
+                ("gx_attack_used", "opponent", 0, False, False, False, False),
             ],
         )
 

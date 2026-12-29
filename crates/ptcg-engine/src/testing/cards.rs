@@ -721,6 +721,17 @@ impl TestPokemon {
         self
     }
 
+    /// 最後に足したワザを、GX ワザにする。
+    ///
+    /// # Panics
+    ///
+    /// まだワザを足していないとき。
+    #[must_use]
+    pub fn gx_attack(mut self) -> Self {
+        self.last_def().gx_attack = true;
+        self
+    }
+
     /// 最後に足したワザを、ベンチにいても使えるようにする。
     ///
     /// # Panics

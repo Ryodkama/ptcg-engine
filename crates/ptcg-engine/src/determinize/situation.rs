@@ -318,6 +318,9 @@ pub struct PublicSide {
     /// このプレイヤーが、この対戦で VSTAR パワーを使ったか。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub vstar_power_used: bool,
+    /// このプレイヤーが、この対戦で GX ワザを使ったか。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gx_attack_used: bool,
     /// 最後に使ったワザ。
     #[serde(default)]
     pub last_attack: Option<LastAttackSituation>,
@@ -348,6 +351,7 @@ impl PublicSide {
             played: Vec::new(),
             once_per_game: Vec::new(),
             vstar_power_used: false,
+            gx_attack_used: false,
             last_attack: None,
             used_abilities: Vec::new(),
             setup: SetupReport::default(),

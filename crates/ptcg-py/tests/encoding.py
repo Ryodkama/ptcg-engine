@@ -457,7 +457,18 @@ def expected(cards, observation):
                     "used": (None, -1, 0),
                 }
             ]
-            * view["vstar_power_used"],
+            * view["vstar_power_used"]
+            + [
+                {
+                    "record": "gx_attack_used",
+                    "card": 0,
+                    "turn": 0,
+                    "by_attack_damage": False,
+                    "types": set(),
+                    "used": (None, -1, 0),
+                }
+            ]
+            * view["gx_attack_used"],
         }
 
     first, second = observation["players"]
