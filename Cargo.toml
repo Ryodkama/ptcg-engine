@@ -22,3 +22,7 @@ wildcard_enum_match_arm = "deny"
 # OS によって結果が変わらないように
 float_arithmetic = "deny"
 print_stdout = "deny"
+
+# 速さと、関係のない変更で速さが揺れないことを優先する（docs/analysis/11-codegen-units.md）。
+[profile.release]
+codegen-units = 1
