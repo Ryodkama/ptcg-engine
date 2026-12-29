@@ -2562,3 +2562,27 @@ fn a_pokemon_from_the_bench_attacks_for_less() {
     assert_eq!(game.id_of(game.active(OPPONENT).card()), HOLDER);
     assert!(game.offered_attacks().is_empty());
 }
+
+#[effect_test(
+    "自分の山札から「ケムッソ」「カラサリス」「アゲハント」「マユルド」「ドクケイル」を好きなだけ選び、相手に見せて、手札に加える。そして山札を切る。"
+)]
+fn any_number_of_five_named_pokemon_are_searched() {
+    const TEXT: &str = "自分の山札から「ケムッソ」「カラサリス」「アゲハント」「マユルド」「ドクケイル」を好きなだけ選び、相手に見せて、手札に加える。そして山札を切る。";
+    let family = [
+        named_card(FIRST, "ケムッソ"),
+        named_card(SECOND, "カラサリス"),
+        named_card(THIRD, "アゲハント"),
+        named_card(FOURTH, "マユルド"),
+        named_card(FIFTH, "ドクケイル"),
+    ];
+    let all = [FIRST, FIRST, SECOND, THIRD, FOURTH, FIFTH];
+    for picks in [&all[..], &[FIFTH], &[]] {
+        let you = deck(&all).deck([LEAF]);
+        let mut game = with(family.clone()).game(with_text(NONE, TEXT), no_card(), you, plain());
+        game.use_attack(0);
+        assert_eq!(sorted(offered(&mut game)), all[1..]);
+        answer(&mut game, picks);
+        assert_eq!(hand(&game, YOU), sorted(picks.to_vec()));
+        assert_eq!(deck_size(&game, YOU), 7 - picks.len());
+    }
+}

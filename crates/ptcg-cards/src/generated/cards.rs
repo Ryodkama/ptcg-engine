@@ -6365,6 +6365,27 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 句 自分の山札から「{card_name}」「{card_name}」「{card_name}」「{card_name}」「{card_name}」を好きなだけ選び、相手に見せて、手札に加える。
+    // 規則 そして山札を切る。
+    Entry {
+        key: "自分の山札から「{card_name}」「{card_name}」「{c\
+              ard_name}」「{card_name}」「{card_name}」\
+              を好きなだけ選び、相手に見せて、手札に加える。そして山札を切る。",
+        build: |p| {
+            Ok(effects(Effect::search_deck_revealed(
+                CardFilter::AnyOf(vec![
+                    CardFilter::SameName(p.card(0)?),
+                    CardFilter::SameName(p.card(1)?),
+                    CardFilter::SameName(p.card(2)?),
+                    CardFilter::SameName(p.card(3)?),
+                    CardFilter::SameName(p.card(4)?),
+                ]),
+                Selection::AnyNumber,
+                Destination::Hand,
+                Var(0),
+            )))
+        },
+    },
     // 句 自分の山札から「{card_name}」を{n}枚選び、ベンチに出す。（値 1）
     // 規則 そして山札を切る。
     Entry {
