@@ -1549,6 +1549,21 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             }))
         },
     },
+    // 全体 このポケモンがいるかぎり、自分のベンチポケモンについている基本エネルギーは、相手のグッズまたはサポートによる、トラッシュする効果を受けない。
+    Entry {
+        key: "このポケモンがいるかぎり、\
+              自分のベンチポケモンについている基本エネルギーは、\
+              相手のグッズまたはサポートによる、トラッシュする効果を受けない。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Own, Position::Bench)),
+                ContinuousEffect::KeepsEnergies {
+                    basic_only: true,
+                    returning: false,
+                },
+            )]))
+        },
+    },
     // 全体 このポケモンがいるかぎり、自分のベンチポケモン全員は、相手のたねポケモンが使うワザの効果で、ダメカンがのらない。
     Entry {
         key: "このポケモンがいるかぎり、自分のベンチポケモン全員は、\
@@ -1622,6 +1637,21 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             Ok(passives(vec![Passive::new(
                 Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
                 ContinuousEffect::DamageToOpponentsActiveEvolved(30),
+            )]))
+        },
+    },
+    // 全体 このポケモンがいるかぎり、自分のポケモンについているエネルギーは、相手のグッズまたはサポートによる、トラッシュする効果と手札や山札にもどす効果を受けない。
+    Entry {
+        key: "このポケモンがいるかぎり、自分のポケモンについているエネルギーは、\
+              相手のグッズまたはサポートによる、\
+              トラッシュする効果と手札や山札にもどす効果を受けない。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                ContinuousEffect::KeepsEnergies {
+                    basic_only: false,
+                    returning: true,
+                },
             )]))
         },
     },
@@ -2669,6 +2699,23 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                             .except_skill(ability_named(p.card_name(0)?)?),
                     ),
                     ContinuousEffect::NegateAbilities,
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Active,
+                ))),
+            ]))
+        },
+    },
+    // 全体 このポケモンがバトル場にいるかぎり、相手の手札にあるサポートの効果は、すべて「自分の山札を{n}枚引く。」になる。（値 3）
+    Entry {
+        key: "このポケモンがバトル場にいるかぎり、相手の手札にあるサポートの効果は、\
+              すべて「自分の山札を3枚引く。」になる。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Players(Whose::Opponent),
+                    ContinuousEffect::SupportersOnlyDraw(3),
                 )
                 .only_while(PassiveCondition::Holder(FieldFilter::new(
                     Whose::Own,

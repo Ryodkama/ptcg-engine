@@ -122,6 +122,8 @@ EFFECTS = [
     "CoinsAreTails",
     "KeepsTrainersInDiscard",
     {"SleepCoins": 2},
+    {"KeepsEnergies": {"basic_only": True, "returning": False}},
+    {"SupportersOnlyDraw": 3},
 ]
 """ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
 

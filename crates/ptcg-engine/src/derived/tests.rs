@@ -16,6 +16,7 @@ use crate::zones::{Location, Zone};
 
 mod hindrances;
 mod more_effects;
+mod opponents_trainers;
 
 const FIRE: EnergyType = EnergyType::Fire;
 const WATER: EnergyType = EnergyType::Water;

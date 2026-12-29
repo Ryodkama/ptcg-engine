@@ -27,7 +27,7 @@ use crate::event::Event;
 use crate::history::Happening;
 use crate::ids::{AttackRef, CardIdx, CardName, PlayerId, PokemonId};
 use crate::knockout::{self, AttackKnockOut, Survivor};
-use crate::play::{has_room_for_tool, trainer_effect_usable};
+use crate::play::{has_room_for_tool, trainer_effect_usable, trainer_usage};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, Sight, Watchers, ZoneError};
@@ -2389,6 +2389,49 @@ impl EffectFrame {
             && state.derived().keeps_trainers_in_discard(player)
     }
 
+    /// 相手のこの効果で、`holder` に付いているエネルギー `card` が、`to` に動かないか。
+    fn keeps_energy(
+        &self,
+        state: &GameState,
+        holder: CardIdx,
+        card: CardIdx,
+        to: Destination,
+    ) -> bool {
+        let returning = match to {
+            Destination::Discard => false,
+            Destination::Hand | Destination::DeckTop | Destination::DeckBottom => true,
+            Destination::LostZone | Destination::Bench => return false,
+        };
+        let derived = state.derived();
+        let Some(values) = derived.pokemon(holder) else {
+            return false;
+        };
+        let is_basic = || {
+            let kind = state
+                .card(card)
+                .and_then(|card| state.catalog().kind(card.id()));
+            match kind {
+                Some(CardKind::BasicEnergy { .. }) => Some(true),
+                Some(CardKind::SpecialEnergy) => Some(false),
+                Some(CardKind::Pokemon { .. } | CardKind::Trainer(_)) | None => None,
+            }
+        };
+        let of_opponent = || {
+            let Origin::Trainer(used) = self.origin else {
+                return false;
+            };
+            let covered = matches!(
+                trainer_kind(state, used),
+                Some(TrainerKind::Item | TrainerKind::Supporter)
+            );
+            covered
+                && state
+                    .card(card)
+                    .is_some_and(|card| card.owner() != self.owner)
+        };
+        is_basic().is_some_and(|basic| values.keeps_energy(basic, returning)) && of_opponent()
+    }
+
     /// 効果を使ったプレイヤーの手札か山札の `card` を、そのプレイヤーの場の `target` にのせて進化させる。
     /// 進化させたら `true`。手札からなら、「進化させたとき」の特性を使える（上級ガイド p.53）。
     fn evolve(
@@ -2878,7 +2921,9 @@ impl EffectFrame {
         };
         let mut moved_all = true;
         for card in self.scope(state).cards_to_move(cards) {
-            let blocked = holder(state, card).is_some_and(|holder| shielded.contains(&holder));
+            let blocked = holder(state, card).is_some_and(|holder| {
+                shielded.contains(&holder) || self.keeps_energy(state, holder, card, to)
+            });
             let among = self.range_of(&[card]);
             let sight = Sight {
                 watchers,
@@ -3443,7 +3488,7 @@ fn usable_effect(state: &GameState, player: PlayerId, card: CardIdx) -> Option<E
     if !trainer_effect_usable(state, player, card, None) {
         return None;
     }
-    let usage = state.catalog().trainer_effect(state.card(card)?.id())?;
+    let usage = trainer_usage(state, card)?;
     let (filter, count, to) = match &usage.cost {
         Some(UseCost::DiscardFromHand { filter, count }) => {
             (filter.clone(), *count, Destination::Discard)

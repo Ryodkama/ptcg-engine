@@ -1,17 +1,18 @@
 //! ソード＆シールドのカードのうち、場や手札のほかで使うカードなど、大きな仕組みを使う効果文の全体の型
 //! （[`super`]、#294）。
 
-use ptcg_cards::parts::{TrainerText, activated_in_discard, activated_when_drawn};
+use ptcg_cards::parts::{TrainerText, activated_in_discard, activated_when_drawn, passives};
 use ptcg_engine::{
     Ability, CardFilter, CardSource, Cmp, Cond, ContinuousEffect, Destination, Duration, Effect,
-    EnergyType, Expr, FieldFilter, PlayerSpec, Position, Recipients, Target, UseCost, UseEffect,
-    Var, Whose,
+    EnergyType, Expr, FieldFilter, Passive, PlayerSpec, Position, Recipients, Target, UseCost,
+    UseEffect, Var, Whose,
 };
 
 use super::Whole;
 use super::decks::{draw, small};
 use super::pool_attacks::{attach, choose, move_to};
 use crate::phrase::field::own_discard;
+use crate::phrase::passive::at;
 use crate::phrase::{at_least_one, hand, up_to};
 
 const YOU: PlayerSpec = PlayerSpec::You;
@@ -95,7 +96,47 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             Ok(activated_when_drawn(bench_this(v.fresh()?, [draws])))
         },
     },
+    // エネルギーを選ぶことはできる（公式 Q&A のホーホーとクラッシュハンマー）。
+    Whole {
+        key: "このポケモンがいるかぎり、自分のベンチポケモンについている基本エネルギーは、\
+              相手のグッズまたはサポートによる、トラッシュする効果を受けない。",
+        build: |_, _| {
+            let keeps = ContinuousEffect::KeepsEnergies {
+                basic_only: true,
+                returning: false,
+            };
+            Ok(passives(vec![own_field(Position::Bench, keeps)]))
+        },
+    },
+    // どうぐの効果では、手札にもどせる（公式 Q&A のヨクバリスといかついメット）。
+    Whole {
+        key: "このポケモンがいるかぎり、自分のポケモンについているエネルギーは、\
+              相手のグッズまたはサポートによる、トラッシュする効果と手札や山札にもどす効果を受けない。",
+        build: |_, _| {
+            let keeps = ContinuousEffect::KeepsEnergies {
+                basic_only: false,
+                returning: true,
+            };
+            Ok(passives(vec![own_field(Position::Any, keeps)]))
+        },
+    },
+    Whole {
+        key: "このポケモンがバトル場にいるかぎり、相手の手札にあるサポートの効果は、\
+              すべて「自分の山札を{n}枚引く。」になる。",
+        build: |p, _| {
+            let draws = ContinuousEffect::SupportersOnlyDraw(small(p.n(0)?)?);
+            let theirs = Recipients::Players(Whose::Opponent);
+            Ok(passives(vec![
+                Passive::new(theirs, draws).only_while(at(Position::Active)),
+            ]))
+        },
+    },
 ];
+
+fn own_field(position: Position, effect: ContinuousEffect) -> Passive {
+    let own = FieldFilter::new(Whose::Own, position);
+    Passive::new(Recipients::Field(own), effect)
+}
 
 /// 闘ポケモンのように、タイプ `of_type` の自分のポケモン全員。
 fn own_field_of(of_type: EnergyType) -> Recipients {

@@ -32,7 +32,7 @@ pub(crate) use ability::{
 pub(crate) use outside::{discard_choices, drawn_choices, use_drawn, use_in_discard};
 pub(crate) use trainer::{
     attach_tool, hand_choices, has_room_for_tool, play, played_together, stadium_choice,
-    trainer_effect_usable, use_stadium,
+    trainer_effect_usable, trainer_usage, use_stadium,
 };
 
 /// 使うときの処理の 1 段。

@@ -193,6 +193,87 @@ fn an_item_is_used_only_when_drawn_for_the_turn() {
     assert!(!playable(&mut kept));
 }
 
+// --- 相手のグッズとサポート ---
+
+const HAMMER: (TrainerKind, &str) = (
+    TrainerKind::Item,
+    "コインを1回投げオモテなら、相手の場のポケモンについているエネルギーを1個選び、トラッシュする。",
+);
+const GRUNT: (TrainerKind, &str) = (
+    TrainerKind::Supporter,
+    "相手の場のポケモンについているエネルギーを1個選び、相手の手札にもどす。",
+);
+
+/// ベンチの [`HOLDER`] が `text` の特性を持つ相手に、`card` を使い、バトルポケモンの炎、特殊、ベンチポケモンの炎、
+/// 特殊エネルギーを、それぞれ選んだとき、付いたままか。守られているエネルギーも選べる。
+fn energies_kept(text: &str, (kind, card): (TrainerKind, &str)) -> [bool; 4] {
+    [(0, 0), (0, 1), (1, 0), (1, 1)].map(|(at, energy)| {
+        let energized = |id| pokemon(id).energies([FIRE, SPECIAL]);
+        let opponent = Side::new()
+            .active(energized(PLAIN))
+            .bench(energized(HOLDER));
+        let card = trainer(CARD.0, kind, card);
+        let scenario = scenario(with_ability(text), card, plain().hand([CARD]), opponent);
+        let mut game = scenario.coins([Heads]).build();
+        play(&mut game);
+        let holder = match at {
+            0 => game.active(OPPONENT),
+            _ => game.bench(OPPONENT, 0),
+        };
+        let chosen = holder.energies()[energy];
+        game.choose(chosen);
+        main_phase(&mut game);
+        attached(&game, OPPONENT) == [2, 2]
+    })
+}
+
+/// 公式 Q&A のホーホー「みはりばん」。
+#[effect_test(
+    "このポケモンがいるかぎり、自分のベンチポケモンについている基本エネルギーは、相手のグッズまたはサポートによる、トラッシュする効果を受けない。"
+)]
+fn basic_energies_on_the_bench_are_not_discarded_by_the_opponents_trainers() {
+    const TEXT: &str = "このポケモンがいるかぎり、自分のベンチポケモンについている基本エネルギーは、相手のグッズまたはサポートによる、トラッシュする効果を受けない。";
+    assert_eq!(energies_kept(TEXT, HAMMER), [false, false, true, false]);
+    assert_eq!(energies_kept(TEXT, GRUNT), [false; 4]);
+}
+
+/// 公式 Q&A のヨクバリス「ふてぶてしっぽ」。
+#[effect_test(
+    "このポケモンがいるかぎり、自分のポケモンについているエネルギーは、相手のグッズまたはサポートによる、トラッシュする効果と手札や山札にもどす効果を受けない。"
+)]
+fn energies_are_not_moved_by_the_opponents_trainers() {
+    const TEXT: &str = "このポケモンがいるかぎり、自分のポケモンについているエネルギーは、相手のグッズまたはサポートによる、トラッシュする効果と手札や山札にもどす効果を受けない。";
+    assert_eq!(energies_kept(TEXT, HAMMER), [true; 4]);
+    assert_eq!(energies_kept(TEXT, GRUNT), [true; 4]);
+}
+
+/// ベンチにいれば変わらない。山札が無ければ使えない（公式 Q&A のダーテング「てんぐのかえだま」）。
+#[effect_test(
+    "このポケモンがバトル場にいるかぎり、相手の手札にあるサポートの効果は、すべて「自分の山札を3枚引く。」になる。"
+)]
+fn the_opponents_supporters_only_draw() {
+    const TEXT: &str = "このポケモンがバトル場にいるかぎり、相手の手札にあるサポートの効果は、すべて「自分の山札を3枚引く。」になる。";
+    let game = |deck: usize, opponent: Side| {
+        let card = trainer(CARD.0, GRUNT.0, GRUNT.1);
+        let you = plain().hand([CARD]).deck(vec![FIRE; deck]);
+        scenario(with_ability(TEXT), card, you, opponent).build()
+    };
+    let active = || Side::new().active(pokemon(HOLDER).energies([FIRE]));
+    let mut drawing = game(4, active());
+    play(&mut drawing);
+    main_phase(&mut drawing);
+    assert_eq!(hand(&drawing, YOU), [FIRE; 3]);
+    assert_eq!(attached(&drawing, OPPONENT), [1]);
+    assert!(!playable(&mut game(0, active())));
+
+    let bench = Side::new().active(pokemon(PLAIN).energies([FIRE]));
+    let mut usual = game(4, bench.bench(HOLDER));
+    play(&mut usual);
+    answer(&mut usual, &[]);
+    assert_eq!(attached(&usual, OPPONENT), [0, 0]);
+    assert_eq!(hand(&usual, YOU), []);
+}
+
 fn playable(game: &mut Game) -> bool {
     let card = game.in_hand(YOU, CARD);
     game.offers(Choice::Play { card })

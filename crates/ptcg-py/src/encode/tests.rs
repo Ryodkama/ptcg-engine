@@ -383,6 +383,11 @@ fn vocabulary_names_match_the_dictionary() {
             E::SleepCoins(2),
             E::KnockedOutToLostZone,
             E::PrizesToLostZone,
+            E::KeepsEnergies {
+                basic_only: true,
+                returning: false,
+            },
+            E::SupportersOnlyDraw(3),
         ],
     );
     check_names(

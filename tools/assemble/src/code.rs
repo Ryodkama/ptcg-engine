@@ -1732,6 +1732,8 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::KeepsDeck
             | ContinuousEffect::CannotTakeFromDiscard
             | ContinuousEffect::KeepsTrainersInDiscard
+            | ContinuousEffect::KeepsEnergies { .. }
+            | ContinuousEffect::SupportersOnlyDraw(_)
             | ContinuousEffect::CoinsAreTails
             | ContinuousEffect::CannotEvolveByHand
             | ContinuousEffect::SleepCoins(_)

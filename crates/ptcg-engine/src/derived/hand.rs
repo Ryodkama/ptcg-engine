@@ -107,6 +107,8 @@ impl HandEffect {
             | ContinuousEffect::KeepsDeck
             | ContinuousEffect::CannotTakeFromDiscard
             | ContinuousEffect::KeepsTrainersInDiscard
+            | ContinuousEffect::KeepsEnergies { .. }
+            | ContinuousEffect::SupportersOnlyDraw(..)
             | ContinuousEffect::CoinsAreTails
             | ContinuousEffect::SleepCoins(..)
             | ContinuousEffect::OnlyInSetup
