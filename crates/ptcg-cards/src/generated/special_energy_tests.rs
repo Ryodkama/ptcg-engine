@@ -898,6 +898,71 @@ fn a_stadium_negates_special_energies() {
     assert!(!can_attach(&mut rocket, SPECIAL));
 }
 
+const FUSION: &str = "このカードは「フュージョン」のポケモンにしかつけられず、「フュージョン」のポケモン以外についているなら、トラッシュする。このカードは、ポケモンについているかぎり、すべてのタイプのエネルギー1個ぶんとしてはたらき、このカードをつけているポケモンは、相手のポケモンから特性の効果を受けない。";
+const BREACH: &str = "このポケモンがいるかぎり、おたがいの場のポケモンについている特殊エネルギーの効果はすべてなくなり、無色エネルギー1個ぶんとしてはたらく。";
+
+/// [`FIGHTER`] が [`BREACH`] の特性を持ち、[`HOLDER`] が「フュージョン」の場面。ワザは無色 2 個と、水 1 個。
+fn breach(text: &str) -> Table {
+    let mut table = Table::new(text)
+        .attack(&[Colorless; 2], 10, "")
+        .attack(&[Water], 10, "");
+    table.holder.tags = CardTags::new([CardTag::FusionStrike]).unwrap();
+    table.fighter.abilities.push(ability(BREACH));
+    table
+}
+
+/// スタジアムが無くても、特性だけで働く。特性がなくなれば、働かない。
+#[effect_test(
+    "このポケモンがいるかぎり、おたがいの場のポケモンについている特殊エネルギーの効果はすべてなくなり、無色エネルギー1個ぶんとしてはたらく。"
+)]
+fn an_ability_negates_special_energies_while_it_works() {
+    const NO_ABILITY: &str = "この番の終わりまで、相手のバトルポケモンの特性は、すべてなくなる。（新しくバトル場に出したポケモンもふくむ。）";
+    let holder = || Side::new().active(pokemon(HOLDER).energies([OTHER]));
+    let mut negated = breach(AWAKE).game(holder(), Side::new().active(FIGHTER));
+    assert!(negated.offered_attacks().is_empty());
+    let mut other = breach(AWAKE).game(holder(), Side::new().active(HOLDER));
+    assert_eq!(other.offered_attacks(), [0]);
+    let mut cancelled = breach(AWAKE)
+        .card(TrainerKind::Item, NO_ABILITY)
+        .game(holder().hand([CARD]), Side::new().active(FIGHTER));
+    assert!(cancelled.offered_attacks().is_empty());
+    cancelled.play(CARD);
+    cancelled.decision();
+    assert_eq!(cancelled.offered_attacks(), [0]);
+}
+
+/// 相手の「ゴーストブリーチ」は、「フュージョンエネルギー」のついたポケモンに届かず、いっしょについている
+/// 特殊エネルギーも働く。自分のものは届く（公式 Q&A の「フュージョンエネルギー」と「ワープエネルギー」）。
+#[test]
+fn fusion_energies_keep_the_effects_from_the_opponents_ability() {
+    let holder =
+        |energies: &[CardId]| Side::new().active(pokemon(HOLDER).energies(energies.to_vec()));
+    let theirs = || Side::new().active(FIGHTER);
+    let mut alone = breach(FUSION).game(holder(&[SPECIAL]), theirs());
+    assert_eq!(alone.offered_attacks(), [1]);
+    let mut both = breach(FUSION).game(holder(&[OTHER, SPECIAL]), theirs());
+    assert_eq!(both.offered_attacks(), [0, 1]);
+    let mut weaker = breach(FUSION).game(holder(&[OTHER, SPECIAL]), theirs());
+    weaker.use_attack(0);
+    weaker.decision();
+    assert_eq!(weaker.damage_counters(OPPONENT), DamageCounters(0));
+    let own = holder(&[SPECIAL]).bench(FIGHTER);
+    let mut own = breach(FUSION).game(own, Side::new().active(HOLDER));
+    assert!(own.offered_attacks().is_empty());
+}
+
+/// 「〜以外についているなら、トラッシュする」もなくなる（公式 Q&A の「トリプル加速エネルギー」とヨノワール）。
+#[test]
+fn a_negated_energy_stays_on_a_pokemon_it_cannot_be_attached_to() {
+    for (theirs, kept) in [(FIGHTER, true), (HOLDER, false)] {
+        let you = Side::new().active(pokemon(HOLDER).energies([SPECIAL]));
+        let mut game = breach(TWO_TYPES).game(you, Side::new().active(theirs));
+        game.end_turn();
+        game.decision();
+        assert_eq!(!energies(&game, YOU).is_empty(), kept);
+    }
+}
+
 /// 次の相手の番だけ、手札からつけられない。効果で手札からつけることもできない。
 #[effect_test(
     "次の相手の番、相手は手札から特殊エネルギーを出してつけられず、スタジアムも出せない。"

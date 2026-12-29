@@ -4,7 +4,7 @@ use ptcg_cards::parts::bonus_damage;
 use ptcg_engine::{
     CardFilter, CardSource, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition, DeckEnd,
     Destination, Duration, Effect, Expr, Flips, Hp, PlayerSpec, PokemonFilter, PokemonGroup,
-    PrizeSource, Recipients, Selection, SwitchReceiver, Target, Var, Whose,
+    PokemonTraits, PrizeSource, Recipients, Selection, Stage, SwitchReceiver, Target, Var, Whose,
 };
 
 use super::{
@@ -13,7 +13,7 @@ use super::{
     evolve_own_field, evolve_this, exactly, hand_of, look_at_hand, move_chosen, mul, not, on_who,
     only_one, own_deck, shuffle_if_any, units, up_to,
 };
-use crate::slot::{SlotValue, name_part};
+use crate::slot::{SlotValue, name_part, traits};
 
 const YOU: PlayerSpec = PlayerSpec::You;
 const OPPONENT: PlayerSpec = PlayerSpec::Opponent;
@@ -50,6 +50,42 @@ pub(crate) const RESTS: &[(&str, Rest)] = &[
     (
         "残りのカードは、山札の下にもどす。",
         |looked, _, vars| Ok(vec![Effect::put_looked_on_bottom(looked, vars.fresh()?)]),
+    ),
+    (
+        "残りのカードは手札に加える。",
+        |looked, _, vars| {
+            let cards = vars.fresh()?;
+            Ok(vec![
+                Effect::CollectCards {
+                    from: CardSource::Looked(looked),
+                    filter: CardFilter::Any,
+                    store: cards,
+                },
+                Effect::MoveCards {
+                    cards,
+                    to: Destination::Hand,
+                },
+            ])
+        },
+    ),
+    (
+        "残りのカードは好きな順番に入れ替えて、山札の上にもどす。",
+        |looked, _, vars| {
+            let cards = vars.fresh()?;
+            Ok(vec![
+                Effect::ChooseCards {
+                    chooser: YOU,
+                    from: CardSource::Looked(looked),
+                    filter: CardFilter::Any,
+                    selection: Selection::All,
+                    store: cards,
+                },
+                Effect::MoveCards {
+                    cards,
+                    to: Destination::DeckTop,
+                },
+            ])
+        },
     ),
 ];
 
@@ -126,6 +162,7 @@ const ATTACHES_TO_ONE: &[&str] = &[
     "自分の山札から{cards}を{n}枚選び、{to}につける。",
     "{pile}から{cards}を{n}枚選び、{mine}につける。",
     "{pile}から{cards}を{n}枚選び、{to}につける。",
+    "自分の山札から「{card_name}」を{n}枚選び、{to}につける。",
 ];
 
 /// 1 匹を選んで回復する句の型。
@@ -210,7 +247,7 @@ impl Looked {
         })
     }
 
-    fn into_hand(self, revealed: bool) -> Result<Piece, BuildError> {
+    pub(super) fn into_hand(self, revealed: bool) -> Result<Piece, BuildError> {
         let (cards, to) = (self.chosen, Destination::Hand);
         self.then(if revealed {
             Effect::MoveCardsRevealed { cards, to }
@@ -263,7 +300,7 @@ fn look_to_hand(
 }
 
 /// `{sum}` のどれか。
-fn any_of(p: &Bound, index: usize) -> Result<CardFilter, BuildError> {
+pub(super) fn any_of(p: &Bound, index: usize) -> Result<CardFilter, BuildError> {
     Ok(CardFilter::AnyOf(kinds(p, index)?.to_vec()))
 }
 
@@ -284,7 +321,7 @@ pub(crate) fn to(p: &Bound, index: usize) -> Result<(PokemonGroup, PokemonFilter
 }
 
 /// 自分の `{field}`。プレイヤーにかける効果は、かけた側の場のポケモンだけが受ける。
-fn own_field(p: &Bound, index: usize) -> Result<Recipients, BuildError> {
+pub(super) fn own_field(p: &Bound, index: usize) -> Result<Recipients, BuildError> {
     let SlotValue::Field(filter) = p.slot(index)? else {
         return Err(BuildError::Unsupported("{field} ではない変数を引いた"));
     };
@@ -298,6 +335,13 @@ fn own_field(p: &Bound, index: usize) -> Result<Recipients, BuildError> {
 pub(crate) fn single_kind(p: &Bound, index: usize) -> Result<PokemonFilter, BuildError> {
     match p.kind(index)? {
         [filter] => Ok(*filter),
+        [
+            PokemonFilter::OfStage(Stage::Stage1),
+            PokemonFilter::OfStage(Stage::Stage2),
+        ] => Ok(traits(PokemonTraits {
+            evolved: true,
+            ..PokemonTraits::default()
+        })),
         _ => Err(BuildError::Unsupported("1 つの条件で表せる種類だけ")),
     }
 }
@@ -1555,6 +1599,20 @@ pub(crate) const AGAINST_ATTACKER: &[Phrase] = &[
     Phrase {
         key: "ワザを使ったポケモンを{condition}にする。",
         build: |p, _| effect(Effect::apply_condition(Target::AttackUser, condition(p)?)),
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "ワザを使ったポケモンについているエネルギーを{n}個選び、相手の手札にもどす。",
+        build: |p, v| {
+            only_one(p.n(0)?)?;
+            effect(move_chosen(
+                CardSource::Attached(Target::AttackUser),
+                CardFilter::Any,
+                exactly(1),
+                Destination::Hand,
+                v,
+            )?)
+        },
         follow: Follow::Nothing,
     },
     Phrase {

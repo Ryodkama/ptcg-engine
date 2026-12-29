@@ -253,6 +253,7 @@ M3 の 4 デッキ（ドラパルトex、メガルカリオex、メガフシギ�
 - 版 17 で、場のポケモンの列 `sleep_coins` と、継続効果の語彙 5 つ（`NoStadiumEffects`、`NoCountersFromOpponentsAttacks`、`KeepsDeck`、`CannotTakeFromDiscard`、`OnlyInSetup`）を足しました（#272）。
 - 版 18 で、行動 `BenchAttack`（source は使うベンチポケモン、target はほかのカードのワザならそのカード）と、継続効果の語彙 4 つ（`CannotEvolveByHand`、`CoinsAreTails`、`KeepsTrainersInDiscard`、`SleepCoins`）を足しました（#271）。
 - 版 19 で、判断 `Hp`、行動 `Number`、`OtherNumber`、伝えられた名前の列 `decision_name` を足しました（#278）。`decision_name` は、その名前のポケモンのうち、いちばん小さいカード ID です。
+- 版 20 で、タグの語彙に `VOrGx` を足しました（#194）。
 - 場のカードのために手札から出せないもの（観測の `hand_limits`、#266）は、選べる行動の一覧から分かるので、配列には入れていません。
 - 列の名前、意味、語彙は `encoding_schema` で読めます。並びか意味を変えたら `ENCODING_VERSION` を上げます。並びだけを変えて上げ忘れると、テストが失敗します。
 - カードは、ID の昇順の番号（0 は「無し」か「見えない」）で表し、性質の表を `CardDb.features` で渡します。

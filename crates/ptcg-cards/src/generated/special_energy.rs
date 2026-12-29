@@ -3,14 +3,14 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    AttachTo, AttachedTo, CardFilter, CardSource, CardTag, ConditionImmunity, ContinuousEffect,
-    DamageCondition, Destination, Effect, EnergyType, FieldFilter, KnockOutCondition, Passive,
-    PassiveCondition, PlayerSpec, Position, Provides, ProvidesWhen, Provision, Recipients,
-    Selection, SpecialCondition, SpecialEnergyDef, SwitchReceiver, Target, Trigger, TriggerWhen,
-    Var, Whose,
+    AttachTo, AttachedTo, AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cond,
+    ConditionImmunity, ContinuousEffect, DamageCondition, Destination, Effect, EnergyType, Expr,
+    FieldFilter, KnockOutCondition, Passive, PassiveCondition, PlayerSpec, PokemonFilter, Position,
+    Provides, ProvidesWhen, Provision, Recipients, Selection, SpecialCondition, SpecialEnergyDef,
+    SwitchReceiver, Target, Trigger, TriggerPokemon, TriggerWhen, Var, Whose,
 };
 
-use super::{n, owned_by};
+use super::{n, owned_by, sub};
 use crate::registry::Entry;
 
 pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
@@ -52,6 +52,28 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
                     Provision::new(Provides::AllTypes, 1),
                     Provision::new(Provides::Type(EnergyType::Colorless), 1)
                         .only_when([ProvidesWhen::WithOtherSpecialEnergy]),
+                ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 悪、1）
+    // 句 このカードをつけている{holder}のにげるためのエネルギーは、すべてなくなる。（値 悪ポケモン）
+    Entry {
+        key: "このカードは、ポケモンについているかぎり、\
+              悪エネルギー1個ぶんとしてはたらく。\
+              このカードをつけている悪ポケモンのにげるためのエネルギーは、\
+              すべてなくなる。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Darkness), 1)],
+                passives: vec![
+                    Passive::new(Recipients::This, ContinuousEffect::NoRetreatCost).only_while(
+                        PassiveCondition::Holder(
+                            FieldFilter::new(Whose::Own, Position::Any)
+                                .of_type(EnergyType::Darkness),
+                        ),
+                    ),
                 ],
                 ..SpecialEnergyDef::default()
             })
@@ -110,6 +132,31 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
             })
         },
     },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 水、1）
+    // 句 このカードをつけている{holder}は、相手のポケモンが使うワザの効果を受けない。（値 水ポケモン）
+    // 規則 注記 （すでに受けている効果は、なくならない。）
+    Entry {
+        key: "このカードは、ポケモンについているかぎり、\
+              水エネルギー1個ぶんとしてはたらく。\
+              このカードをつけている水ポケモンは、\
+              相手のポケモンが使うワザの効果を受けない。\
+              （すでに受けている効果は、なくならない。）",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Water), 1)],
+                passives: vec![
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::NoAttackEffects(DamageCondition::OpponentsPokemon),
+                    )
+                    .only_while(PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Water),
+                    )),
+                ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
     // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 炎、1）
     // 規則 注記 このカードをつけている炎ポケモンが使うワザの効果で、このカードがトラッシュされたなら、ワザのダメージや効果のあとに、
     // 句 手札にもどす。
@@ -136,6 +183,26 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
                         },
                     ]),
                 }],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 炎、1）
+    // 句 このカードをつけている{holder}の最大HPは「＋{n}」される。（値 20、炎ポケモン）
+    Entry {
+        key: "このカードは、ポケモンについているかぎり、\
+              炎エネルギー1個ぶんとしてはたらく。\
+              このカードをつけている炎ポケモンの最大HPは「20」大きくなる。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Fire), 1)],
+                passives: vec![
+                    Passive::new(Recipients::This, ContinuousEffect::MaxHp(20)).only_while(
+                        PassiveCondition::Holder(
+                            FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Fire),
+                        ),
+                    ),
+                ],
                 ..SpecialEnergyDef::default()
             })
         },
@@ -174,6 +241,87 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
                     effect: Effect::PlaceDamageCounters {
                         target: Target::AttackUser,
                         count: n(2),
+                    },
+                }],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    // 規則 注記 このカードをつけているポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、
+    // 句 自分の山札を{n}枚引く。（値 1）
+    Entry {
+        key: "このカードは、ポケモンについているかぎり、\
+              無色エネルギー1個ぶんとしてはたらく。\
+              このカードをつけているポケモンが、\
+              バトル場で相手のポケモンからワザのダメージを受けたとき、\
+              自分の山札を1枚引く。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 1)],
+                triggers: vec![Trigger {
+                    when: TriggerWhen::DamagedInActiveByOpponent,
+                    effect: Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: n(1),
+                    },
+                }],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    // 句 このカードをつけている{holder}が、相手の{attacker}から受けるワザのダメージは「-{n}」される。（値 30、ポケモン、「ポケモンV」）
+    // 規則 注記 この効果は、「Vガードエネルギー」が何枚ついていても、重ならない。
+    Entry {
+        key: "このカードは、ポケモンについているかぎり、\
+              無色エネルギー1個ぶんとしてはたらく。\
+              このカードをつけているポケモンが、\
+              相手の「ポケモンV」から受けるワザのダメージは「-30」される。\
+              この効果は、「Vガードエネルギー」が何枚ついていても、重ならない。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 1)],
+                passives: vec![
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::DamageTakenFromOpponents {
+                            amount: -30,
+                            from: AttackerKind::WithTag(CardTag::V),
+                        },
+                    )
+                    .once(),
+                ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    // 規則 注記 このカードをつけているポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、
+    // 句 自分の手札が{n}枚になるように、山札を引く。（値 7）
+    Entry {
+        key: "このカードは、ポケモンについているかぎり、\
+              無色エネルギー1個ぶんとしてはたらく。\
+              このカードをつけているポケモンが、\
+              相手のポケモンからワザのダメージを受けてきぜつしたとき、\
+              自分の手札が7枚になるように、山札を引く。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 1)],
+                triggers: vec![Trigger {
+                    when: TriggerWhen::KnockedOut {
+                        pokemon: TriggerPokemon::This,
+                        when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                    },
+                    effect: Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: sub(
+                            n(7),
+                            Expr::CardsIn {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Hand,
+                            },
+                        ),
                     },
                 }],
                 ..SpecialEnergyDef::default()
@@ -283,6 +431,29 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
         },
     },
     // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    // 句 このカードをつけている{holder}が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 20、無色ポケモン）
+    Entry {
+        key: "このカードは、ポケモンについているかぎり、\
+              無色エネルギー1個ぶんとしてはたらく。\
+              このカードをつけている無色ポケモンが使うワザの、\
+              相手のバトルポケモンへのダメージは「+20」される。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 1)],
+                passives: vec![
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::DamageToOpponentsActive(20),
+                    )
+                    .only_while(PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Colorless),
+                    )),
+                ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
     // 規則 注記 このカードを手札からベンチポケモンにつけたとき、
     // 句 このカードをつけたポケモンを、バトルポケモンと入れ替える。
     Entry {
@@ -328,6 +499,31 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
                         target: Target::This,
                         amount: n(30),
                     },
+                }],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    // 規則 注記 このカードを手札からポケモンにつけたとき、
+    // 句 自分の山札から{cards}を{n}枚選び、ベンチに出す。（値 1、たねポケモン）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "このカードは、ポケモンについているかぎり、\
+              無色エネルギー1個ぶんとしてはたらく。\
+              このカードを手札からポケモンにつけたとき、\
+              自分の山札からたねポケモンを1枚選び、ベンチに出す。そして山札を切る。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 1)],
+                triggers: vec![Trigger {
+                    when: TriggerWhen::AttachedFromHand(AttachedTo::Any),
+                    effect: Effect::search_deck(
+                        CardFilter::BasicPokemon,
+                        Selection::Exactly(n(1)),
+                        Destination::Bench,
+                        Var(0),
+                    ),
                 }],
                 ..SpecialEnergyDef::default()
             })
@@ -395,6 +591,24 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
         },
     },
     // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、2）
+    // 句 {holder}についているなら、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1、「ポケモンV・GX」）
+    Entry {
+        key: "このカードは、ポケモンについているかぎり、\
+              無色エネルギー2個ぶんとしてはたらく。\
+              「ポケモンV・GX」についているなら、\
+              無色エネルギー1個ぶんとしてはたらく。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![
+                    Provision::new(Provides::Type(EnergyType::Colorless), 2),
+                    Provision::new(Provides::Type(EnergyType::Colorless), 1)
+                        .only_when([ProvidesWhen::OnPokemonWith(CardTag::VOrGx)]),
+                ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、2）
     // 句 このカードをつけている{holder}が使うワザの、相手のポケモンへのダメージは「-{n}」される。（値 20、ポケモン）
     Entry {
         key: "このカードは、ポケモンについているかぎり、\
@@ -435,6 +649,62 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
             })
         },
     },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 草、1）
+    // 句 このカードをつけている{holder}は、特殊状態にならず、受けている特殊状態は、すべて回復する。（値 草ポケモン）
+    Entry {
+        key: "このカードは、ポケモンについているかぎり、\
+              草エネルギー1個ぶんとしてはたらく。\
+              このカードをつけている草ポケモンは、特殊状態にならず、\
+              受けている特殊状態は、すべて回復する。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Grass), 1)],
+                passives: vec![
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::NoCondition(ConditionImmunity::All),
+                    )
+                    .only_while(PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Grass),
+                    )),
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::RecoversFrom(ConditionImmunity::All),
+                    )
+                    .only_while(PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Grass),
+                    )),
+                ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 超、1）
+    // 規則 注記 このカードをつけている超ポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、
+    // 句 ワザを使ったポケモンにダメカンを{n}個のせる。（値 2）
+    Entry {
+        key: "このカードは、ポケモンについているかぎり、\
+              超エネルギー1個ぶんとしてはたらく。\
+              このカードをつけている超ポケモンが、\
+              バトル場で相手のポケモンからワザのダメージを受けたとき、\
+              ワザを使ったポケモンにダメカンを2個のせる。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Psychic), 1)],
+                triggers: vec![Trigger {
+                    when: TriggerWhen::DamagedInActiveByOpponent,
+                    effect: Effect::when(
+                        Cond::Matches(Target::This, PokemonFilter::OfType(EnergyType::Psychic)),
+                        Effect::PlaceDamageCounters {
+                            target: Target::AttackUser,
+                            count: n(2),
+                        },
+                    ),
+                }],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
     // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 超、1）
     // 規則 注記 このカードを手札から超ポケモンにつけたとき、
     // 句 自分の山札から{cards}を{n}枚まで選び、ベンチに出す。（値 2、超タイプのたねポケモン）
@@ -465,6 +735,26 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
         },
     },
     // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 鋼、1）
+    // 句 このカードをつけている{holder}の弱点は、すべてなくなる。（値 鋼ポケモン）
+    Entry {
+        key: "このカードは、ポケモンについているかぎり、\
+              鋼エネルギー1個ぶんとしてはたらく。\
+              このカードをつけている鋼ポケモンの弱点は、すべてなくなる。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Metal), 1)],
+                passives: vec![
+                    Passive::new(Recipients::This, ContinuousEffect::NoWeakness).only_while(
+                        PassiveCondition::Holder(
+                            FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Metal),
+                        ),
+                    ),
+                ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 鋼、1）
     // 句 このカードをつけている{holder}は、にげるためのエネルギーが、すべてなくなる。（値 鋼ポケモン）
     Entry {
         key: "このカードは、ポケモンについているかぎり、\
@@ -480,6 +770,32 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
                             FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Metal),
                         ),
                     ),
+                ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 闘、1）
+    // 句 このカードをつけている{holder}が、相手のポケモンから受けるワザのダメージは「-{n}」される。（値 20、闘ポケモン）
+    Entry {
+        key: "このカードは、ポケモンについているかぎり、\
+              闘エネルギー1個ぶんとしてはたらく。\
+              このカードをつけている闘ポケモンが、\
+              相手のポケモンから受けるワザのダメージは「-20」される。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Fighting), 1)],
+                passives: vec![
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::DamageTaken {
+                            amount: -20,
+                            when: DamageCondition::OpponentsPokemon,
+                        },
+                    )
+                    .only_while(PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Fighting),
+                    )),
                 ],
                 ..SpecialEnergyDef::default()
             })
@@ -529,6 +845,156 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
                         FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Lightning),
                     )),
                 ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 雷、1）
+    // 規則 注記 このカードを手札から雷ポケモンにつけたとき、
+    // 句 自分の山札を{n}枚引く。（値 2）
+    Entry {
+        key: "このカードは、ポケモンについているかぎり、\
+              雷エネルギー1個ぶんとしてはたらく。\
+              このカードを手札から雷ポケモンにつけたとき、自分の山札を2枚引く。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Lightning), 1)],
+                triggers: vec![Trigger {
+                    when: TriggerWhen::AttachedFromHand(AttachedTo::OfType(EnergyType::Lightning)),
+                    effect: Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: n(2),
+                    },
+                }],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは{kind}にしかつけられず、{kind}以外についているなら、トラッシュする。（値 「いちげき」のポケモン、「いちげき」のポケモン）
+    // 句 このカードは、ポケモンについているかぎり、すべてのタイプのエネルギー{n}個ぶんとしてはたらく。（値 1）
+    // 句 このカードをつけている{holder}は{condition}にならず、受けている{condition}は、すべて回復する。（値 どく、どく、ポケモン）
+    Entry {
+        key: "このカードは「いちげき」のポケモンにしかつけられず、\
+              「いちげき」のポケモン以外についているなら、トラッシュする。\
+              このカードは、ポケモンについているかぎり、\
+              すべてのタイプのエネルギー1個ぶんとしてはたらき、\
+              このカードをつけているポケモンはどくにならず、受けているどくは、\
+              すべて回復する。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::AllTypes, 1)],
+                attach_to: Some(AttachTo::Tagged(CardTag::SingleStrike)),
+                passives: vec![
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::NoCondition(ConditionImmunity::Only(
+                            SpecialCondition::Poisoned,
+                        )),
+                    ),
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::RecoversFrom(ConditionImmunity::Only(
+                            SpecialCondition::Poisoned,
+                        )),
+                    ),
+                ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは{kind}にしかつけられず、{kind}以外についているなら、トラッシュする。（値 「いちげき」のポケモン、「いちげき」のポケモン）
+    // 句 このカードは、ポケモンについているかぎり、闘悪の2つのタイプのエネルギー{n}個ぶんとしてはたらく。（値 1）
+    // 句 このカードをつけている{holder}が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 20、ポケモン）
+    Entry {
+        key: "このカードは「いちげき」のポケモンにしかつけられず、\
+              「いちげき」のポケモン以外についているなら、トラッシュする。\
+              このカードは、ポケモンについているかぎり、\
+              闘悪の2つのタイプのエネルギー1個ぶんとしてはたらき、\
+              このカードをつけているポケモンが使うワザの、\
+              相手のバトルポケモンへのダメージは「+20」される。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(
+                    Provides::TwoTypes(EnergyType::Fighting, EnergyType::Darkness),
+                    1,
+                )],
+                attach_to: Some(AttachTo::Tagged(CardTag::SingleStrike)),
+                passives: vec![Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::DamageToOpponentsActive(20),
+                )],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは{kind}にしかつけられず、{kind}以外についているなら、トラッシュする。（値 「れんげき」のポケモン、「れんげき」のポケモン）
+    // 句 このカードは、ポケモンについているかぎり、すべてのタイプのエネルギー{n}個ぶんとしてはたらく。（値 1）
+    // 句 このカードをつけている{holder}は{condition}にならず、受けている{condition}は、すべて回復する。（値 マヒ、マヒ、ポケモン）
+    Entry {
+        key: "このカードは「れんげき」のポケモンにしかつけられず、\
+              「れんげき」のポケモン以外についているなら、トラッシュする。\
+              このカードは、ポケモンについているかぎり、\
+              すべてのタイプのエネルギー1個ぶんとしてはたらき、\
+              このカードをつけているポケモンはマヒにならず、受けているマヒは、\
+              すべて回復する。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::AllTypes, 1)],
+                attach_to: Some(AttachTo::Tagged(CardTag::RapidStrike)),
+                passives: vec![
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::NoCondition(ConditionImmunity::Only(
+                            SpecialCondition::Paralyzed,
+                        )),
+                    ),
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::RecoversFrom(ConditionImmunity::Only(
+                            SpecialCondition::Paralyzed,
+                        )),
+                    ),
+                ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは{kind}にしかつけられず、{kind}以外についているなら、トラッシュする。（値 「れんげき」のポケモン、「れんげき」のポケモン）
+    // 句 このカードは、ポケモンについているかぎり、水闘の2つのタイプのエネルギー{n}個ぶんとしてはたらく。（値 2）
+    Entry {
+        key: "このカードは「れんげき」のポケモンにしかつけられず、\
+              「れんげき」のポケモン以外についているなら、トラッシュする。\
+              このカードは、ポケモンについているかぎり、\
+              水闘の2つのタイプのエネルギー2個ぶんとしてはたらく。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(
+                    Provides::TwoTypes(EnergyType::Water, EnergyType::Fighting),
+                    2,
+                )],
+                attach_to: Some(AttachTo::Tagged(CardTag::RapidStrike)),
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは{kind}にしかつけられず、{kind}以外についているなら、トラッシュする。（値 「フュージョン」のポケモン、「フュージョン」のポケモン）
+    // 句 このカードは、ポケモンについているかぎり、すべてのタイプのエネルギー{n}個ぶんとしてはたらく。（値 1）
+    // 句 このカードをつけている{holder}は、相手のポケモンから特性の効果を受けない。（値 ポケモン）
+    Entry {
+        key: "このカードは「フュージョン」のポケモンにしかつけられず、\
+              「フュージョン」のポケモン以外についているなら、トラッシュする。\
+              このカードは、ポケモンについているかぎり、\
+              すべてのタイプのエネルギー1個ぶんとしてはたらき、\
+              このカードをつけているポケモンは、\
+              相手のポケモンから特性の効果を受けない。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::AllTypes, 1)],
+                attach_to: Some(AttachTo::Tagged(CardTag::FusionStrike)),
+                passives: vec![Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoOpponentsAbilityEffects,
+                )],
                 ..SpecialEnergyDef::default()
             })
         },

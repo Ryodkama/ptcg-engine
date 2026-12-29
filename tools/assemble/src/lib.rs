@@ -16,6 +16,7 @@ mod describe;
 mod generate;
 mod matcher;
 mod phrase;
+mod reword;
 mod sentence;
 mod slot;
 #[cfg(test)]

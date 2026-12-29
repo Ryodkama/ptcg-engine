@@ -18,7 +18,7 @@ use super::decks::{place, small};
 use crate::phrase::field::own_discard;
 use crate::phrase::{
     Bound, BuildError, all_cards, at_least_one, choose_pokemon, discard_all, exactly, hand,
-    hand_of, mul, own_deck, units, up_to,
+    hand_of, mul, own_deck, up_to,
 };
 use crate::slot::{name_part, traits};
 
@@ -521,24 +521,6 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
         },
     },
     Whole {
-        key: "自分の番に、このカードを手札から出して進化させたとき、1回使える。\
-              自分の山札から「{card_name}」を{n}枚選び、ベンチに出す。そして山札を切る。",
-        build: |p, v| {
-            let to = Destination::Bench;
-            let call = Effect::search_deck(named(p, 0)?, exactly(p.n(0)?), to, v.fresh()?);
-            Ok(declared(Declared::new(DeclaredWhen::Evolved, call)))
-        },
-    },
-    // サイドを多くとる効果があっても、とれない（公式 Q&A のヌケニン）。
-    Whole {
-        key: "このポケモンが、相手の「ポケモンex」からワザのダメージを受けてきぜつしても、\
-              相手はサイドをとれない。",
-        build: |_, _| {
-            let none = ContinuousEffect::NoPrizesTaken(BY_OPPONENTS_EX);
-            Ok(passives(vec![this(none)]))
-        },
-    },
-    Whole {
         key: "このポケモンがいるかぎり、自分の{type}ポケモンが、相手の「ポケモンex」からワザのダメージを\
               受けてきぜつしたとき、とられるサイドは{n}枚少なくなる。この特性の効果は重ならない。",
         build: |p, _| {
@@ -676,28 +658,6 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             };
             let usage = UseEffect::new(hurt.and_then(more));
             Ok(activated_when(AbilityLimit::OncePerTurn, usage))
-        },
-    },
-    Whole {
-        key: "自分の番に何回でも使える。自分の場のポケモンについているエネルギーを{n}個選び、\
-              このポケモンにつけ替える。",
-        build: |p, v| {
-            let energy = v.fresh()?;
-            let gather = Effect::seq([
-                Effect::ChooseCards {
-                    chooser: YOU,
-                    from: CardSource::Attached(Target::FieldExceptThis(YOU)),
-                    filter: CardFilter::Any,
-                    selection: units(p.n(0)?),
-                    store: energy,
-                },
-                Effect::AttachEnergy {
-                    cards: energy,
-                    to: Target::This,
-                },
-            ]);
-            let usage = UseEffect::new(gather);
-            Ok(activated_when(AbilityLimit::Unlimited, usage))
         },
     },
     Whole {

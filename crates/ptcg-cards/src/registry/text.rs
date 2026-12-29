@@ -292,6 +292,15 @@ impl fmt::Display for ParamError {
     }
 }
 
+/// 効果文が「」で書く、カードの種類の言葉。カードの名前ではない。
+const KIND_WORDS: [&str; 5] = [
+    "ポケモンのどうぐ",
+    "スタジアム",
+    "特殊エネルギー",
+    "ポケモンVMAX",
+    "ポケモンV・GX",
+];
+
 /// 「「●●（『ポケモンex』をふくむ）」」の、名前のあと。
 pub const WITH_EX: &str = "（『ポケモンex』をふくむ）」";
 
@@ -450,7 +459,7 @@ fn candidates(kind: Placeholder, text: &str) -> Vec<(Value, usize)> {
             .filter(|&end| end > 0)
             .filter_map(|end| Some((text.get(..end)?, end)))
             // 「エリカのポケモン」は、カードの名前ではなく、名前のまとまりを指す。
-            .filter(|(name, _)| !name.ends_with("のポケモン"))
+            .filter(|(name, _)| !name.ends_with("のポケモン") && !KIND_WORDS.contains(name))
             .map(|(name, end)| (Value::CardName(name.to_owned()), end))
             .collect(),
     }
@@ -510,6 +519,14 @@ mod tests {
             .matches("コインを3回投げ、オモテの数×10ダメージ。")
             .unwrap();
         assert_eq!((p.n(0), p.n(1)), (Ok(3), Ok(10)));
+    }
+
+    #[test]
+    fn kinds_of_cards_are_not_names() {
+        let t = template("自分の山札から「{card_name}」を1枚選び、手札に加える。");
+        let text = |name| format!("自分の山札から「{name}」を1枚選び、手札に加える。");
+        assert!(t.matches(&text("ポケモンのどうぐ")).is_none());
+        assert!(t.matches(&text("げんきのハチマキ")).is_some());
     }
 
     #[test]

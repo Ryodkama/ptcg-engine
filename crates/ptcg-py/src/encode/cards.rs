@@ -150,7 +150,7 @@ fn describe(
     let printed: Vec<i32> = tags.iter().map(v::tag_code).collect();
     for (code, name) in (1..).zip(v::TAGS) {
         // 印刷された区分から決まるまとまりは、列にしない。
-        if !["ex_or_v", "owned_by"].contains(name) {
+        if !["ex_or_v", "v_or_gx", "owned_by"].contains(name) {
             let value = i32::from(printed.contains(&code));
             put(format_args!("tag_{name}"), Flag, "区分のタグ", value);
         }

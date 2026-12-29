@@ -44,6 +44,20 @@ pub(super) fn to() -> Vec<(String, (PokemonGroup, PokemonFilter))> {
         let own = PokemonGroup::Field(YOU);
         to.push((format!("自分の{label}タイプのたねポケモン"), (own, filter)));
     }
+    for (place, group) in [
+        ("自分の", PokemonGroup::Field(YOU)),
+        ("ベンチの", PokemonGroup::Bench(YOU)),
+    ] {
+        to.push((
+            format!("{place}たねポケモン（「ポケモンGX」をのぞく）"),
+            (group, super::basic_except_gx()),
+        ));
+        let no_rule = traits(PokemonTraits {
+            except_tag: Some(CardTag::RuleBox),
+            ..PokemonTraits::default()
+        });
+        to.push((format!("{place}ポケモン{NO_RULE}"), (group, no_rule)));
+    }
     let more = [
         ("「メガシンカex」", CardTag::MegaEx),
         ("「テラスタル」のポケモン", CardTag::Terastal),
@@ -97,6 +111,15 @@ pub(super) fn each() -> Vec<(String, Vec<CardFilter>)> {
         ),
         ("進化ポケモンとエネルギー", vec![evolved(), any_energy()]),
         (
+            "「ポケモン」と「ポケモンのどうぐ」と「スタジアム」と「エネルギー」",
+            vec![
+                CardFilter::Pokemon,
+                trainer(TrainerKind::Tool),
+                trainer(TrainerKind::Stadium),
+                any_energy(),
+            ],
+        ),
+        (
             "ポケモンとトレーナーズ",
             vec![CardFilter::Pokemon, CardFilter::AnyTrainer],
         ),
@@ -108,10 +131,18 @@ pub(super) fn each() -> Vec<(String, Vec<CardFilter>)> {
     .into_iter()
     .map(|(label, kinds)| (label.to_owned(), kinds))
     .collect();
+    each.push((
+        "ポケモンとサポート".to_owned(),
+        vec![CardFilter::Pokemon, trainer(TrainerKind::Supporter)],
+    ));
     for (label, t) in TYPES {
         each.push((
             format!("{label}ポケモンとグッズ"),
             vec![CardFilter::PokemonOfType(t), trainer(TrainerKind::Item)],
+        ));
+        each.push((
+            format!("{label}ポケモンとエネルギー"),
+            vec![CardFilter::PokemonOfType(t), any_energy()],
         ));
     }
     let basics = || {
@@ -127,6 +158,11 @@ pub(super) fn each() -> Vec<(String, Vec<CardFilter>)> {
                     CardFilter::BasicEnergyOf(first),
                     CardFilter::BasicEnergyOf(second),
                 ],
+            ));
+            // 場の外にある特殊エネルギーは、どのタイプでもないので、重ならない
+            each.push((
+                format!("{a}エネルギーと{b}エネルギー"),
+                vec![CardFilter::EnergyOf(first), CardFilter::EnergyOf(second)],
             ));
         }
     }
@@ -152,6 +188,31 @@ pub(super) fn sum() -> Vec<(String, Vec<CardFilter>)> {
             ],
         ),
     ];
+    for (label, second) in [
+        (
+            "ポケモンとサポート",
+            CardFilter::Trainer(TrainerKind::Supporter),
+        ),
+        (
+            "ポケモンとスタジアム",
+            CardFilter::Trainer(TrainerKind::Stadium),
+        ),
+    ] {
+        sum.push((label.to_owned(), vec![CardFilter::Pokemon, second]));
+    }
+    sum.push((
+        "「グッズ」と「ポケモンのどうぐ」".to_owned(),
+        vec![
+            CardFilter::Trainer(TrainerKind::Item),
+            CardFilter::Trainer(TrainerKind::Tool),
+        ],
+    ));
+    for (label, t) in TYPES {
+        sum.push((
+            format!("{label}ポケモンと{label}エネルギー"),
+            vec![CardFilter::PokemonOfType(t), CardFilter::EnergyOf(t)],
+        ));
+    }
     for label in BASIC_ENERGY_TYPES {
         if let Some((_, t)) = TYPES.into_iter().find(|(l, _)| *l == label) {
             sum.push((
@@ -197,7 +258,23 @@ fn kinds_of_pokemon() -> Vec<(String, FieldFilter)> {
         ),
         (format!("ポケモン{NO_RULE}"), any.tagged(no_rule)),
         (format!("ベンチポケモン{NO_RULE}"), bench.tagged(no_rule)),
+        (
+            "ベンチのたねポケモン".to_owned(),
+            bench.of_stage(Stage::Basic),
+        ),
+        (
+            format!("たねポケモン{NO_RULE}"),
+            any.of_stage(Stage::Basic).tagged(no_rule),
+        ),
+        (
+            "たねポケモン（「ポケモンGX」をのぞく）".to_owned(),
+            any.of_stage(Stage::Basic)
+                .tagged(TagFilter::Without(CardTag::Gx)),
+        ),
     ];
+    for (named, part) in super::name_parts() {
+        kinds.push((format!("{named}ポケモン"), any.name_contains(part)));
+    }
     for (label, t) in TYPES {
         kinds.push((format!("{label}ポケモン"), any.of_type(t)));
     }

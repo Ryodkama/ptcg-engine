@@ -1,16 +1,15 @@
 //! C++ 版にあるカードの、ワザの効果文の全体の型（[`super`]）。
 
 use ptcg_cards::parts::{
-    AttackText, also_damage, also_damage_by, alternate_cost, before_damage, bonus_damage,
-    damage_weakness, effects, times_damage, unprinted, without_weakness,
+    AttackText, also_damage, also_damage_by, alternate_cost, before_damage, bonus_damage, effects,
+    times_damage, unprinted, without_weakness,
 };
 use ptcg_cards::skill_name_id;
 use ptcg_engine::{
     CardFilter, CardSource, CardTag, Cmp, Cond, ContinuousEffect, DamageCondition, DamageSize,
     Destination, Duration, Effect, EnergyFilter, Expr, FieldFilter, Flips, PlayerSpec,
     PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits, Position, Recipients, Selection,
-    Skill, SpecialCondition, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, Var,
-    WeaknessRule, Whose,
+    Skill, SpecialCondition, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, Var, Whose,
 };
 
 use super::Whole;
@@ -330,17 +329,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
                 search,
                 Effect::when(attached, condition),
             ])))
-        },
-    },
-    // 1 回目がウラなら、山札は見ず、切らない（公式 Q&A）。
-    Whole {
-        key: "ウラが出るまでコインを投げ、オモテの数ぶんまで、自分の山札から好きなカードを選び、手札に加える。\
-              そして山札を切る。",
-        build: |_, v| {
-            let (coins, chosen) = (v.fresh()?, v.fresh()?);
-            let most = Selection::UpTo(Expr::Heads(coins));
-            let search = Effect::search_deck(CardFilter::Any, most, Destination::Hand, chosen);
-            Ok(effects(when_heads(Flips::UntilTails, coins, search)))
         },
     },
     Whole {
@@ -1057,15 +1045,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
                 .and(without_weakness()))
         },
     },
-    Whole {
-        key: "自分の手札から「基本{type}エネルギー」を{n}枚まで選び、自分のポケモンに好きなようにつける。",
-        build: |p, v| {
-            let basics = CardFilter::BasicEnergyOf(p.params.energy_type(0)?);
-            let to = (PokemonGroup::Field(YOU), PokemonFilter::Any);
-            let most = up_to(p.n(0)?);
-            Ok(effects(attach_freely(hand_of(YOU), basics, most, to, v)?))
-        },
-    },
     // 効果を受けないポケモンがいても、ほかのポケモンにはのせる。
     Whole {
         key: "おたがいの特性を持つポケモン全員に、それぞれダメカンを{n}個のせる。",
@@ -1090,15 +1069,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             let same = PokemonFilter::SharesTypeWithField(OPPONENT);
             let same = Cond::has_pokemon(PokemonGroup::Field(YOU), same);
             Ok(bonus_when(&same, p.n(0)?))
-        },
-    },
-    Whole {
-        key: "自分の場にエネルギーが{n}個以上あるなら、{n}ダメージ追加。このワザのダメージは弱点を計算しない。",
-        build: |p, _| {
-            let count = Expr::Energies(Target::Field(YOU));
-            let enough = Cond::Compare(count, Cmp::Ge, Expr::Const(p.n(0)?));
-            let rule = damage_weakness(WeaknessRule::NoWeakness);
-            Ok(bonus_when(&enough, p.n(1)?).and(rule))
         },
     },
     // --- 上の型と同じしくみで書ける、一覧の外のカード ---
