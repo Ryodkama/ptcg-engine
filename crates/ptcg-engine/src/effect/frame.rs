@@ -571,6 +571,7 @@ impl EffectFrame {
         self.vars = Vars::default();
         self.watchers.clear();
         self.looked = None;
+        self.kept_deck = None;
     }
 
     /// ワザを使うポケモンの、ダメージを計算するときのエネルギーを覚える。
@@ -2087,6 +2088,7 @@ impl EffectFrame {
                 self.vars = Vars::default();
                 self.watchers.clear();
                 self.looked = None;
+                self.kept_deck = None;
                 let effect = card.and_then(|card| usable_effect(state, self.owner, card));
                 self.tasks.extend(effect.map(Task::Run));
             }
