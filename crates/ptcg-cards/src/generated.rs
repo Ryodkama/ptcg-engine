@@ -10,6 +10,8 @@ mod ability_tests;
 #[cfg(test)]
 mod attack_tests;
 #[cfg(test)]
+mod black_white_tests;
+#[cfg(test)]
 mod borrowing_tests;
 mod cards;
 mod damage;
@@ -31,7 +33,11 @@ mod next_turn;
 #[cfg(test)]
 mod phrase_tests;
 #[cfg(test)]
+mod plasma_tests;
+#[cfg(test)]
 mod pool_tests;
+#[cfg(test)]
+mod restored_tests;
 #[cfg(test)]
 mod shown_tests;
 mod special_energy;
