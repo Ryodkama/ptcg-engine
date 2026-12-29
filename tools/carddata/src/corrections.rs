@@ -40,7 +40,10 @@ const DAMAGES: [(u32, &str, &str, &str); 5] = [
 ];
 
 /// 効果文の誤り。カードの ID、公式データの言葉、カードの言葉。
-const TEXTS: [(u32, &str, &str); 6] = [
+/// カードの言葉が空なら、効果文の全体がその言葉のときだけ直す。
+const TEXTS: [(u32, &str, &str); 7] = [
+    // ウールー。効果文の無いワザに、数字だけが入っている
+    (37610, "0", ""),
     // ピカチュウ。効果文の無いワザに、ダメージの切れ端が入っている
     (41666, "/20", ""),
     // 「たね」が抜けている。オタチ、マホイップV、キャプチャーエネルギー、嵐の山脈
@@ -133,6 +136,7 @@ pub(crate) fn text(id: u32, listed: &str) -> String {
         .replace('｢', "「")
         .replace('｣', "」");
     match TEXTS.iter().find(|&&(card, _, _)| card == id) {
+        Some((_, wrong, "")) if listed != *wrong => listed,
         Some((_, wrong, printed)) => listed.replace(wrong, printed),
         None => listed,
     }
@@ -158,6 +162,8 @@ mod tests {
         assert_eq!(damage(1, "オーバースマッシュ", "80＋"), "80＋");
         assert_eq!(text(41666, "/20"), "");
         assert_eq!(text(1, "/20"), "/20");
+        assert_eq!(text(37610, "0"), "");
+        assert_eq!(text(37610, "30ダメージ。"), "30ダメージ。");
         let fixed = "自分の山札からたねポケモンを1枚選び、";
         assert_eq!(text(38118, "自分の山札からポケモンを1枚選び、"), fixed);
         assert_eq!(text(38118, fixed), fixed);
