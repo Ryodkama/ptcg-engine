@@ -446,11 +446,9 @@ pub(crate) fn queue_moves(state: &mut GameState) {
     queue(state, TriggerTiming::OnAttachEnergy);
     let mut events = state.triggers().events.iter();
     let evolved = events.any(|event| matches!(event, TriggerEvent::EvolvedFromHand { .. }));
-    let mut events = state.triggers().events.iter();
-    let put = events.any(|event| matches!(event, TriggerEvent::BasicPutOnBench { .. }));
     if let Some(frame) = take_matches(state, TriggerTiming::OnBenched) {
         // 選べる特性が無ければ、判断を出さずに進む。
-        let ask = evolved || put && order_matters(state, &frame);
+        let ask = evolved || order_matters(state, &frame);
         state.push_frame(Frame::Trigger(frame));
         if ask {
             state.push_frame(Frame::Turn(TurnFrame::DeclaredBeforeTriggers));
@@ -458,7 +456,8 @@ pub(crate) fn queue_moves(state: &mut GameState) {
     }
 }
 
-/// ベンチに出したときに使える特性と、`frame` の効果のどちらを先にするかで、結果が変わりうるか。
+/// ベンチに出したときか、バトル場とベンチを入れ替わったときに使える特性と、`frame` の効果のどちらを先にするかで、
+/// 結果が変わりうるか。
 ///
 /// `frame` の効果を先に行うと、特性が使えなくなるか（公式 Q&A の大口の沼とネオラントV）、ポケモンがきぜつする
 /// とき。特性がスタジアムを動かすときも変わる。聞くかどうかで手札が相手に分からないように、両者に見えている
@@ -483,7 +482,9 @@ fn order_matters(state: &GameState, frame: &TriggerFrame) -> bool {
     if !matches!(frame.clone().finish(&mut after), Ok(true)) {
         return true;
     }
-    usable(&after) != before || !matches!(any_knocked_out(&after), Ok(false))
+    // ワザの途中では、特性を使い終えてからきぜつを確かめるので、きぜつしても特性は使える。
+    let in_attack = state.has_frame(|frame| matches!(frame, Frame::Attack(_)));
+    usable(&after) != before || !in_attack && !matches!(any_knocked_out(&after), Ok(false))
 }
 
 /// `player` が、手札の `card` で場のポケモンを進化させたあとに呼ぶ。

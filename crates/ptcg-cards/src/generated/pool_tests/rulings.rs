@@ -770,6 +770,83 @@ fn a_type_added_first_escapes_a_later_negation() {
     assert_eq!(hoopas, [(true, 2), (false, 1)]);
 }
 
+const PIT: &str = "このポケモンがいるかぎり、相手の番に、相手のバトルポケモンがベンチにもどるたび、そのポケモンにダメカンを2個のせる。";
+
+/// ブロスターがもどるとき、ディンルーexとロケット団のダグトリオがいれば、特性を先に使うかを持ち主が選ぶ（この組み合わせの
+/// 公式 Q&A は無い。メテノとマイナンなどと同じにする）。サーファーで引くのは、どちらよりも先（公式 Q&A のサーファー）。
+#[test]
+fn the_owner_orders_an_ability_for_returning_and_the_opponents_effect() {
+    const RELOAD: &str = "自分の番に、このポケモンがバトル場からベンチにもどったとき、1回使える。自分の手札から「基本水エネルギー」を2枚まで選び、このポケモンにつける。";
+    const SURFER: &str = "自分のバトルポケモンをベンチポケモンと入れ替える。その後、自分の手札が5枚になるように、山札を引く。";
+    const CURSE: &str = "このポケモンがバトル場にいるかぎり、相手の場のダメカンがのっているポケモン（ポケモンexをのぞく）の特性は、すべてなくなる。";
+    for uses in [true, false] {
+        let with = |id, name, text| {
+            let mut card = named(id, name, 300);
+            card.abilities.push(ability(text));
+            CardData::Pokemon(card)
+        };
+        let cards = vec![with(FIRST, "ロック", CURSE), with(SECOND, "あな", PIT)];
+        let surfer = trainer(CARD.0, TrainerKind::Supporter, SURFER);
+        let you = Side::new().active(HOLDER).bench(PLAIN).hand([CARD, WATER]);
+        let opponent = Side::new().active(FIRST).bench(SECOND);
+        let you = you.deck([FIRE; 6]);
+        let mut game = place(cards, with_ability(RELOAD), surfer, you, opponent).build();
+        game.play(CARD);
+        answer(&mut game, &[PLAIN]);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::DeclaredAbility));
+        assert_eq!(game.ids(YOU, Zone::Hand).len(), 5);
+        assert_eq!(on_bench(&game, YOU), [0]);
+        if uses {
+            activate(&mut game);
+            answer(&mut game, &[WATER]);
+        } else {
+            game.done();
+        }
+        main_phase(&mut game);
+        assert_eq!(on_bench(&game, YOU), [2]);
+        assert_eq!(attached(&game, YOU), [0, usize::from(uses)]);
+        assert!(ability_offered(&mut game).is_none());
+    }
+}
+
+/// 残り HP が 20 のイルカマンは、ダメカンがのる前にイルカマンexと入れ替えれば、きぜつしない。スパイクタウンでも同じ。
+#[test]
+fn a_pokemon_can_be_replaced_before_it_is_knocked_out_by_returning() {
+    const CHANGE: &str = "自分の番に、このポケモンがバトル場からベンチにもどったとき、1回使える。自分の山札から「イルカマンex」を1枚選び、このカードと入れ替える（ついているカード・ダメカン・特殊状態・効果などは、すべて引きつぐ）。入れ替えたなら、このカードは山札にもどす。そして山札を切る。";
+    const TOWN: &str = "おたがいのプレイヤーは、自分の番に、自分のバトルポケモンがベンチにもどるたび、ベンチにもどったポケモンにダメカンを2個のせる。";
+    for (stadium, uses) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut holder = with_ability(CHANGE);
+        holder.hp = Hp(100);
+        holder.retreat = RetreatCost(0);
+        let mut pit = named(SECOND, "あな", 300);
+        pit.abilities.push(ability(PIT));
+        let cards = vec![named_card(FIRST, "イルカマンex"), CardData::Pokemon(pit)];
+        let town = trainer(CARD.0, TrainerKind::Stadium, TOWN);
+        let you = Side::new().active(pokemon(HOLDER).counters(8)).bench(PLAIN);
+        let you = you.deck([FIRST, FIRE]);
+        let (you, opponent) = if stadium {
+            (you.stadium(CARD), plain())
+        } else {
+            (you, plain().bench(SECOND))
+        };
+        let mut game = place(cards, holder, town, you, opponent).build();
+        game.apply(Choice::Retreat);
+        while game.waiting().1 != DecisionKind::DeclaredAbility {
+            pick(&mut game, PLAIN);
+        }
+        if uses {
+            activate(&mut game);
+            answer(&mut game, &[FIRST]);
+            main_phase(&mut game);
+            assert_eq!(on_bench(&game, YOU), [10]);
+        } else {
+            game.done();
+            let take = DecisionKind::TakePrize { count: 1 };
+            assert_eq!(game.waiting(), (OPPONENT, take));
+        }
+    }
+}
+
 const ENERGY_TYPE: &str = "このポケモンは、このポケモンについている基本エネルギーと同じタイプになる。（2種類以上のタイプの基本エネルギーがついているなら、それぞれのタイプになる。）";
 const GRASS_AND_FIRE: &str = "このポケモンは、場にいるかぎり草と炎の2つのタイプになる。";
 const BENCH_TYPES: &str = "このポケモンは、場にいるかぎりもとのタイプに加え、自分のベンチポケモン全員と同じタイプも持つ。（2種類以上のタイプのポケモンがいるなら、それぞれのタイプも持つ。）";
