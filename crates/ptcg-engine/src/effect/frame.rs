@@ -18,7 +18,7 @@ use crate::catalog::{
 };
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
-use crate::damage::{self, AttackerEnergy, DamageCounters, DamageResult, DamageSpec};
+use crate::damage::{self, AttackerEnergy, Attacking, DamageCounters, DamageResult, DamageSpec};
 use crate::decision::{
     Choice, DecisionKind, EffectPrompt, HandSign, InternalError, Outcome, PendingDecision, Picks,
 };
@@ -131,6 +131,9 @@ struct AttackChain {
     /// ワザのダメージできぜつせず、残り HP が 10 で残ったポケモン。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     survivors: Vec<Survivor>,
+    /// ダメージを与える前にトラッシュしようとして、ロストゾーンに置いたカード。ダメージのあとの効果では動かせない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    lost: Vec<CardIdx>,
 }
 
 /// 効果を進めた結果。
@@ -596,10 +599,30 @@ impl EffectFrame {
         let using = self.using.get_or_insert_default();
         using.used.push(attack);
         using.energy = None;
+        using.lost.clear();
         self.vars = Vars::default();
         self.watchers.clear();
         self.looked = None;
         self.kept_deck = None;
+    }
+
+    /// ダメージのあとの効果に進む。
+    ///
+    /// トラッシュに行けないカードがロストゾーンに置かれるのは、ダメージを与えたあとなので、「その後、トラッシュした
+    /// エネルギーをつける」で、つけられない（公式 Q&A のふんかだん）。同じ効果の中なら、つけられる（サイトウ）。
+    pub(crate) fn pass_damage(&mut self, state: &GameState) {
+        let vars = self.vars.card_vars().into_iter();
+        let lost = vars
+            .flat_map(|var| self.vars.cards(var))
+            .copied()
+            .filter(|&card| replaces_discard(state, card))
+            .collect();
+        self.using.get_or_insert_default().lost = lost;
+    }
+
+    /// 変数に入っていても、[`EffectFrame::pass_damage`] でもう動かせないか。
+    fn out_of_reach(&self, card: CardIdx) -> bool {
+        (self.using.as_ref()).is_some_and(|using| using.lost.contains(&card))
     }
 
     /// ワザを使うポケモンの、ダメージを計算するときのエネルギーを覚える。
@@ -808,6 +831,7 @@ impl EffectFrame {
             source: Some(self.origin),
             knocked_out: &self.knocked_out_by_damage,
             damage_dealt: self.damage_dealt,
+            out_of_reach: self.using.as_ref().map_or(&[], |using| &using.lost),
             attacks: match &self.using {
                 Some(using) => UsedAttacks {
                     used: &using.used,
@@ -2691,7 +2715,7 @@ impl EffectFrame {
         Ok(true)
     }
 
-    /// ワザのダメージを、`spec` の対象に同時に与える。ワザを使ったポケモンが場にいなければ与えない。
+    /// ワザのダメージを、`spec` の対象に同時に与える。ワザを使ったポケモンが、このワザの効果で場を離れていても与える。
     /// `coins` は、もう投げた、受けるポケモンのコイン。コインの結果を待つなら、続きを積んで `false` を返す。
     fn damage(
         &mut self,
@@ -2699,28 +2723,46 @@ impl EffectFrame {
         spec: DamageSpec,
         mut coins: Vec<DamageCoin>,
     ) -> Result<bool, InternalError> {
-        let Origin::Attack(_) = self.origin else {
+        let Origin::Attack(card) = self.origin else {
             return Ok(true);
         };
-        let Some(attacker) = self
+        let on_field = self
             .pokemon
             .and_then(|id| field_pokemon(state, id))
-            .map(FieldPokemon::card)
-        else {
-            return Ok(true);
-        };
+            .map(FieldPokemon::card);
         let base = self.scope(state).eval(&spec.base);
         let targets = self.target_cards(state, spec.target);
         let derived = Arc::clone(state.derived());
         // 同時に受けるので、すべて計算してからのせる。
-        let mut results = targets
-            .iter()
-            .map(|&target| damage::attack_damage(state, &derived, attacker, target, base, &spec))
-            .collect::<Result<Vec<_>, _>>()?;
+        let types = match on_field {
+            Some(_) => None,
+            None => damage::printed_types(state, card),
+        };
+        let attacker = match on_field {
+            Some(attacker) => Some(Attacking::new(state, &derived, attacker)?),
+            None => (types.as_ref())
+                .and_then(|types| Attacking::departed(state, card, types, self.attacker_energy())),
+        };
+        let Some(attacker) = attacker else {
+            return Ok(true);
+        };
+        let mut results = Vec::with_capacity(targets.len());
+        let mut reached = Vec::with_capacity(targets.len());
+        for &target in &targets {
+            let result = damage::attack_damage(state, &derived, &attacker, target, base, &spec)?;
+            let used_up = if result.reaches_defender {
+                damage::used_up_tools(state, &derived, &attacker, target)
+            } else {
+                Vec::new()
+            };
+            let ignored = damage::ignores_effects_of(state, &attacker, target, &spec);
+            results.push(result);
+            reached.push((ignored, used_up));
+        }
         let mut amounts = Vec::with_capacity(targets.len());
         let mut tools = Vec::new();
-        for (&target, result) in targets.iter().zip(&mut results) {
-            let ignored = damage::ignores_effects_of(state, &derived, attacker, target, &spec);
+        for ((&target, result), (ignored, used_up)) in targets.iter().zip(&mut results).zip(reached)
+        {
             if result.received && !ignored {
                 let sources = derived
                     .pokemon(target)
@@ -2736,8 +2778,7 @@ impl EffectFrame {
             }
             // コインでダメージを受けないなら、トラッシュしない（公式の記述なし）。
             if result.reaches_defender {
-                let used = damage::used_up_tools(state, &derived, attacker, target);
-                tools.extend(used.into_iter().map(|tool| (target, tool)));
+                tools.extend(used_up.into_iter().map(|tool| (target, tool)));
             }
             // 「きぜつせず、残り HP が 10 で残る」は、ダメカンをのせるときに判定する（docs/design-effects.md 5 章）。
             let mut amount =
@@ -2803,7 +2844,7 @@ impl EffectFrame {
                 .pokemon_id(target)
                 .and_then(|id| field_pokemon(state, id))
                 .is_some_and(|pokemon| pokemon.damage_counters().0 == 0);
-            state.place_damage_counters(target, amount, Some(attacker))?;
+            state.place_damage_counters(target, amount, on_field)?;
             if survived {
                 let using = self.using.get_or_insert_default();
                 using.survivors.extend(Survivor::new(state, target));
@@ -2832,7 +2873,7 @@ impl EffectFrame {
                 if result.received && lethal && !known.any(|&(known, _)| known == pokemon) {
                     let attack = AttackKnockOut {
                         at_full_hp,
-                        ..self.attack_knock_out(state, &derived, attacker, target)
+                        ..self.attack_knock_out(state, &derived, on_field, target)
                     };
                     self.knocked_out_by_damage.push((pokemon, attack));
                 }
@@ -2889,13 +2930,13 @@ impl EffectFrame {
         Some(false)
     }
 
-    /// `attacker` のワザのダメージで、場の `target` がきぜつするときの記録。`derived` は、ダメカンをのせる
-    /// 前の派生値。
+    /// `attacker` のワザのダメージで、場の `target` がきぜつするときの記録。`attacker` は、場を離れていれば
+    /// `None`。`derived` は、ダメカンをのせる前の派生値。
     fn attack_knock_out(
         &self,
         state: &GameState,
         derived: &Derived,
-        attacker: CardIdx,
+        attacker: Option<CardIdx>,
         target: CardIdx,
     ) -> AttackKnockOut {
         let at = state.find_pokemon(target);
@@ -2905,8 +2946,8 @@ impl EffectFrame {
             .and_then(|card| state.catalog().stage(card.id()));
         let tags = damage::pokemon_tags(state, target);
         // 多くとるのは、相手のポケモンがきぜつしたときだけ。
-        let more_prizes = derived
-            .pokemon(attacker)
+        let more_prizes = attacker
+            .and_then(|attacker| derived.pokemon(attacker))
             .filter(|_| at.is_some_and(|at| at.player != self.owner))
             .map_or(0, |attacker| {
                 attacker.more_prizes(stage, in_active.then_some(tags))
@@ -2915,7 +2956,9 @@ impl EffectFrame {
             user: self.owner,
             in_active,
             more_prizes,
-            user_card: state.card(attacker).map(CardInstance::id),
+            user_card: state
+                .card(attacker.unwrap_or(self.origin.card()))
+                .map(CardInstance::id),
             at_full_hp: false,
         }
     }
@@ -3208,7 +3251,7 @@ impl EffectFrame {
         shielded: &[CardIdx],
     ) -> Result<bool, ZoneError> {
         let from = holder(state, card);
-        if from.is_some_and(|from| shielded.contains(&from)) {
+        if from.is_some_and(|from| shielded.contains(&from)) || self.out_of_reach(card) {
             return Ok(false);
         }
         let refused = shielded.contains(&pokemon);
@@ -3250,7 +3293,7 @@ impl EffectFrame {
         for card in self.scope(state).cards_to_move(cards) {
             let blocked = holder(state, card).is_some_and(|holder| {
                 shielded.contains(&holder) || self.keeps_energy(state, holder, card, to)
-            });
+            }) || self.out_of_reach(card);
             let among = self.range_of(&[card]);
             let sight = Sight {
                 watchers,
@@ -3450,7 +3493,7 @@ impl EffectFrame {
             let watchers = self.watchers_of(var).with(chooser_id);
             self.watchers.insert(var, watchers);
         }
-        let available = self.scope(state).source_cards(from, &filter).len();
+        let available = self.scope(state).selectable_cards(from, &filter, &[]).len();
         let strictness = if !filter.is_any() && self.hidden_from_others(state, from, chooser_id) {
             Strictness::MayChooseFewer
         } else {
@@ -3572,7 +3615,7 @@ impl EffectFrame {
         };
         let scope = self.scope(state);
         let mut later = std::iter::once(second).chain(next);
-        let later = later.any(|filter| !scope.source_cards(from, filter).is_empty());
+        let later = later.any(|filter| !scope.selectable_cards(from, filter, &[]).is_empty());
         // 前の選択で選んでいれば、その変数のまま次へ渡す。
         self.chosen_together = Some(before.unwrap_or(store));
         before.is_none() && !later
@@ -3983,7 +4026,7 @@ fn remaining_cards(
     units: Option<Units>,
     one_of_each: &[EnergyType],
 ) -> (Vec<CardIdx>, Picks) {
-    let mut remaining = scope.source_cards_after(from, filter, picked);
+    let mut remaining = scope.selectable_cards(from, filter, picked);
     remaining.retain(|card| !picked.contains(card));
     if let Some(units) = units {
         return units.narrow(scope.state, picks, picked, &remaining);
@@ -4066,7 +4109,7 @@ fn move_card(
         Destination::DeckTop | Destination::DeckBottom => Zone::Deck,
         Destination::Bench => Zone::Bench,
     };
-    let target = Location::new(owner, zone);
+    let target = state.resting_place(card, Location::new(owner, zone));
     let from_discard = matches!(&place, Place::Pile(from) if from.zone == Zone::Discard);
     let stays = |card: &CardInstance| state.catalog().stays_in_discard(card.id());
     let returns = matches!(
@@ -4226,6 +4269,15 @@ fn move_pile(
         state.show(card, None)?;
     }
     state.move_to_deck(card, from, end, sight)
+}
+
+/// `card` が、トラッシュに行けないカードで、ロストゾーンにあるか。
+fn replaces_discard(state: &GameState, card: CardIdx) -> bool {
+    let Some(Place::Pile(at)) = locate(state, card) else {
+        return false;
+    };
+    let discard = Location::new(at.player, Zone::Discard);
+    at.zone == Zone::LostZone && state.resting_place(card, discard) != discard
 }
 
 /// 場のポケモンか、それについている `card` を、手札にもどせないか。

@@ -141,6 +141,24 @@ impl EnergyUnits {
         spare
     }
 
+    /// `types` のエネルギーを 1 個ずつ取り除いても、残りで `cost` を払えるか。すべてのタイプとして働くエネルギーも、
+    /// 1 個で 1 つのタイプだけを満たす。
+    pub(crate) fn pays_besides(&self, cost: &Cost, types: &[EnergyType]) -> bool {
+        let Some((&first, rest)) = types.split_first() else {
+            return self.pays(cost);
+        };
+        (0..self.0.len()).any(|at| {
+            let mut left = self.clone();
+            let unit = left.0.get_mut(at);
+            let Some(unit) = unit.filter(|unit| unit.count > 0 && unit.provides.includes(first))
+            else {
+                return false;
+            };
+            unit.count -= 1;
+            left.pays_besides(cost, rest)
+        })
+    }
+
     /// `cost` を払えるか（上級ガイド p.4）。タイプの指定はそのタイプとして働くエネルギーで、【無】は残りの
     /// どのエネルギーでも満たす。複数のタイプとして働くエネルギーは、1 個ごとに 1 つの指定だけを満たす。
     pub(crate) fn pays(&self, cost: &Cost) -> bool {

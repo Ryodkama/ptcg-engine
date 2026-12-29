@@ -212,6 +212,7 @@ fn of_cond(cond: &Cond, depth: u32) -> Option<u64> {
         | Cond::EvolvedFrom(..)
         | Cond::HasPreEvolution(_)
         | Cond::EnergiesOverCost(_)
+        | Cond::EnergiesOverCostOfEach(_)
         | Cond::SameNameMayRemain(_)
         | Cond::ToolAttachedFromHand(_)
         | Cond::MovedFromBench(_)

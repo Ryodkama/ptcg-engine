@@ -2021,6 +2021,7 @@ fn settled_before_attack(cond: &Cond) -> bool {
         | Cond::Healed(_)
         | Cond::InCondition(..)
         | Cond::EnergiesOverCost(_)
+        | Cond::EnergiesOverCostOfEach(_)
         | Cond::Resists(..)
         | Cond::WeakToTypeOf(..)
         | Cond::HandsShareName
