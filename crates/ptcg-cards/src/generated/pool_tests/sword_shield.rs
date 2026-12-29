@@ -2021,11 +2021,36 @@ fn singing_draws_three_cards() {
 )]
 fn a_supporter_in_the_opponents_hand_is_used() {
     const TEXT: &str = "相手の手札を見る。のぞむなら、その中からサポートを1枚選び、そのサポートの効果を、このカードの効果として使う。";
-    let opponent = plain().hand([EX, FIRST]);
-    let you = plain().deck([LEAF; 4]);
-    let game = with([drawer(FIRST)]).played(TEXT, you, opponent, &[FIRST]);
+    let you = || plain().deck([LEAF; 4]);
+    let borrow = |hand: &[CardId]| {
+        let more = [
+            drawer(FIRST),
+            trainer(SECOND.0, TrainerKind::Supporter, TEXT),
+        ];
+        with(more).played(TEXT, you(), plain().hand(hand.iter().copied()), &[])
+    };
+    let mut game = borrow(&[EX, FIRST]);
+    game.yes();
+    answer(&mut game, &[FIRST]);
     assert_eq!(hand(&game, YOU), [LEAF; 3]);
     assert_eq!(hand(&game, OPPONENT), [EX, FIRST]);
+
+    // 選ばずに終えられる
+    let mut game = borrow(&[EX, FIRST]);
+    game.no();
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    assert_eq!(hand(&game, YOU), []);
+
+    // 同じカードの効果を使っても、次で終えられる
+    let mut game = borrow(&[SECOND]);
+    game.yes();
+    answer(&mut game, &[SECOND]);
+    game.no();
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+
+    // 相手の手札にサポートが無ければ、聞かれない
+    let mut game = borrow(&[EX]);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
 }
 
 /// 公式 Q&A のシロナ&カトレア：追加のコストを払えば、トラッシュにサポートが無くても使える。
