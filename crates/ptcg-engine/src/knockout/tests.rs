@@ -315,6 +315,7 @@ fn a_saved_take_prizes_frame_that_needs_more_prizes_than_left_is_rejected() {
         taken: 0,
         discarded: 0,
         usable: Vec::new(),
+        placing: Vec::new(),
     }));
     assert_eq!(
         state.check_invariants(),
@@ -346,6 +347,7 @@ fn running_out_of_prizes_while_taking_aborts_instead_of_panicking() {
         taken: 0,
         discarded: 0,
         usable: Vec::new(),
+        placing: Vec::new(),
     }));
     assert_eq!(
         state.step(),

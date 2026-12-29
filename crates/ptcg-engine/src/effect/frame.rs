@@ -966,7 +966,7 @@ impl EffectFrame {
                         Some(&Task::Run(Effect::TakePrizes {
                             player: next,
                             count,
-                        })) if self.player(next) != player => {
+                        })) if self.player(next) != player && !self.shields(state, next) => {
                             self.tasks.pop();
                             prizes_to_take(state, self.player(next), count)
                         }
@@ -1627,7 +1627,7 @@ impl EffectFrame {
 
     /// 効果の木を 1 段行う。中の効果は、これから行うことに積む。
     fn execute(&mut self, state: &mut GameState, effect: Effect) -> Result<(), InternalError> {
-        if self.shields_opponent(state) && self.kept_from_opponent(&effect) {
+        if self.shields_opponent(state) && self.kept_from_opponent(state, &effect) {
             return Ok(());
         }
         let shielded = self.shielded(state, &effect);
@@ -2563,10 +2563,15 @@ impl EffectFrame {
             && (state.derived()).no_supporter_effects(self.owner.opponent())
     }
 
+    /// `player` が、この効果を受けないプレイヤーか。
+    fn shields(&self, state: &GameState, player: PlayerSpec) -> bool {
+        self.player(player) == self.owner.opponent() && self.shields_opponent(state)
+    }
+
     /// `effect` が、相手プレイヤーかその手札が受けるものなら、行わずに、入れる変数を空にして `true`。相手プレイヤーが
     /// 答えるものも、答えられないので行わない（公式 Q&A のミロカロス「しずくのまもり」とダンペイ、カツラの
     /// クイズショー）。
-    fn kept_from_opponent(&mut self, effect: &Effect) -> bool {
+    fn kept_from_opponent(&mut self, state: &mut GameState, effect: &Effect) -> bool {
         let opponents_hand = CardSource::Zone {
             player: PlayerSpec::Opponent,
             zone: CardZone::Hand,
@@ -2596,8 +2601,27 @@ impl EffectFrame {
                 self.set_cards(*store, Vec::new(), Watchers::EVERYONE);
                 true
             }
-            Effect::PlayRockPaperScissors { store } => {
+            Effect::PlayRockPaperScissors { store }
+            | Effect::FlipCoins {
+                player: PlayerSpec::Opponent,
+                store,
+                ..
+            } => {
                 self.vars.clear(*store);
+                true
+            }
+            // 選ぶカードが決まらないので、残りの文も行わない。山札から見せたカードは、見せた順のまま山札の上に残る。
+            Effect::ChooseCards {
+                chooser: PlayerSpec::Opponent,
+                from,
+                ..
+            } => {
+                if let CardSource::Looked(looked) = from {
+                    for &card in self.vars.cards(*looked) {
+                        state.learn_place(card, self.owner.opponent());
+                    }
+                }
+                self.tasks.clear();
                 true
             }
             // 正解も不正解も決まらないので、残りの文も行わない。
@@ -2609,6 +2633,10 @@ impl EffectFrame {
                 true
             }
             Effect::Optional {
+                chooser: PlayerSpec::Opponent,
+                ..
+            }
+            | Effect::ChooseOne {
                 chooser: PlayerSpec::Opponent,
                 ..
             } => true,

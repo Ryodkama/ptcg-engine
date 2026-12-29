@@ -134,7 +134,8 @@ fn smoked(bench: CardId) -> Game {
     let ex = pokemon(FIRST).tools([CARD]).counters(25);
     let opponent = Side::new().active(ex).bench(PLAIN).bench(bench);
     let more = vec![CardData::Pokemon(two)];
-    let mut game = place(more, with_ability(LOST_BLOCK), card, plain(), opponent).build();
+    let you = plain().deck([FIRE]);
+    let mut game = place(more, with_ability(LOST_BLOCK), card, you, opponent).build();
     hit(&mut game);
     game
 }
@@ -151,15 +152,31 @@ fn prizes_for_the_holder_are_discarded() {
     assert_eq!(hand(&game, YOU), []);
 }
 
-/// サイドをロストゾーンに置く効果とは、とるプレイヤーが 1 枚ごとに選ぶ（公式 Q&A のもくもくスモークとガメノデス）。
+/// サイドをロストゾーンに置く効果とは、とるプレイヤーが、とる 2 枚のオモテを見てから、1 枚ごとに選ぶ（公式 Q&A の
+/// もくもくスモークとガメノデス）。
 #[test]
 fn the_taker_chooses_between_discarding_and_the_lost_zone() {
     let mut game = smoked(HOLDER);
-    for option in [0, 1] {
-        game.take_prize(0);
-        assert_eq!(game.decision().player(), YOU);
+    let prizes = game.state().zones(YOU).prizes().to_vec();
+    let known = |game: &Game, player| {
+        let is_known = |&&card: &&CardIdx| game.state().card(card).unwrap().is_known_by(player);
+        prizes.iter().filter(is_known).count()
+    };
+    game.take_prize(2);
+    assert_eq!(known(&game, YOU), 0);
+    assert!(!game.offers(Choice::PrizeSlot(2)));
+    game.take_prize(0);
+    assert_eq!((known(&game, YOU), known(&game, OPPONENT)), (2, 0));
+    for (option, card) in [(0, prizes[2]), (1, prizes[0])] {
+        let decision = game.decision();
+        assert_eq!(decision.player(), YOU);
+        assert!(matches!(decision.kind(),
+            DecisionKind::EffectChoice { source, .. } if source == card));
+        assert_eq!(count(&game, YOU, Zone::Prizes), 6 - usize::from(option));
         game.choose_option(option);
     }
+    assert_eq!(game.state().zones(YOU).discard(), [prizes[2]]);
+    assert_eq!(game.state().zones(YOU).lost_zone(), [prizes[0]]);
     finish_knock_outs(&mut game);
     assert_eq!(count(&game, YOU, Zone::Prizes), 4);
     assert_eq!(discard(&game, YOU), [FIRE]);
@@ -381,6 +398,142 @@ fn the_shielded_player_does_not_answer() {
     main_phase(&mut quiz);
     assert_eq!(hand(&quiz, YOU), sorted(vec![GRASS, LEAF]));
     assert_eq!(hand(&quiz, OPPONENT), []);
+}
+
+/// 相手に聞く文は聞かず、答えに続く部分も行わない（公式 Q&A のカツラのクイズショーに合わせて決めた）。
+#[test]
+fn a_question_to_the_shielded_player_is_skipped() {
+    const SURGE: &str = "「おたがいのプレイヤーは、それぞれサイドを1枚とる。」をのぞむか、相手にたずねる。相手がのぞむなら、おたがいのプレイヤーは、それぞれサイドを1枚とる。のぞまないなら、自分は山札を4枚引く。";
+    const TWINS: &str = "自分のトラッシュからトレーナーズを1枚選び、相手に見せて、手札に加えて良いかを相手にたずねる。相手が良いなら、選んだカードを手札に加える。良くないなら、選んだカードをトラッシュにもどし、自分の山札を3枚引く。";
+    let mut surge = shielded(SURGE, plain(), plain(), &[]);
+    main_phase(&mut surge);
+    for player in [YOU, OPPONENT] {
+        assert_eq!(count(&surge, player, Zone::Prizes), 6);
+    }
+    assert_eq!(hand(&surge, YOU), [GRASS]);
+    assert_eq!(hand(&surge, OPPONENT), []);
+
+    let mut twins = shielded(TWINS, plain().discard([ITEM]), plain(), &[]);
+    answer(&mut twins, &[ITEM]);
+    main_phase(&mut twins);
+    assert_eq!(hand(&twins, YOU), [GRASS]);
+    assert_eq!(discard(&twins, YOU), sorted(vec![CARD, ITEM]));
+}
+
+/// 相手が選べないので、5 枚は元の順で山札の上に残り、おたがいがカードと位置を知ったまま（公式の答えは無く、
+/// カツラのクイズショーの Q&A に合わせて決めた）。
+#[test]
+fn cards_shown_to_the_shielded_player_stay_on_the_deck() {
+    const RILEY: &str = "自分の山札を上から5枚オモテにして、相手にその中からカードを2枚選んでもらう。自分は選ばれたカードをトラッシュし、残りのカードは手札に加える。";
+    let card = trainer(CARD.0, TrainerKind::Supporter, RILEY);
+    let deck = [FIRE, GRASS, LEAF, ITEM, TOOL, WATER, DARK, PSYCHIC];
+    let you = plain().hand([CARD]).deck(deck);
+    let opponent = plain().bench(HOLDER).deck([FIRE; 3]);
+    let mut game = scenario(with_ability(SHIELD), card, you, opponent).build();
+    let before = game.state().zones(YOU).deck().to_vec();
+    play(&mut game);
+    main_phase(&mut game);
+    assert_eq!(game.state().zones(YOU).deck(), before);
+    assert_eq!(hand(&game, YOU), []);
+    assert_eq!(discard(&game, YOU), [CARD]);
+
+    let top = (0..).zip(before.iter().rev().take(5));
+    let on_top: Vec<(u32, CardId)> = top.map(|(i, &card)| (i, game.id_of(card))).collect();
+    let seen = |state: &ptcg_engine::GameState, viewer| -> Vec<(u32, CardId)> {
+        let seen = state.observe(viewer);
+        let positions = seen.player(YOU).deck().positions().iter();
+        positions
+            .map(|at| (at.from_top(), at.card().id()))
+            .collect()
+    };
+    let deck_of = |player| -> Vec<CardId> {
+        let cards = game.state().cards().iter();
+        let own = cards.filter(|card| card.owner() == player);
+        own.map(|card| card.id()).collect()
+    };
+    for me in [YOU, OPPONENT] {
+        let info = game.state().information_set(me).unwrap();
+        let mut rng = ptcg_engine::GameRng::from_seed([7; 32]);
+        let sampled = info.determinize(&deck_of(me.opponent()), &mut rng).unwrap();
+        for viewer in [YOU, OPPONENT] {
+            assert_eq!(seen(game.state(), viewer), on_top);
+            assert_eq!(seen(&sampled, viewer), on_top);
+        }
+    }
+}
+
+/// 効果を受けないプレイヤーはコインを投げない。用意した 1 枚目のコインは、使った側が投げる。
+#[test]
+fn the_shielded_player_does_not_flip_a_coin() {
+    const LUCIAN: &str = "おたがいのプレイヤーは、それぞれ自分の手札をすべてウラにして切り、山札の下にもどす。その後、おたがいのプレイヤーは、それぞれコインを1回投げ、オモテなら6枚、ウラなら3枚、山札を引く。";
+    for (coin, drawn) in [(Heads, 6), (Tails, 3)] {
+        let mut game = shielded(LUCIAN, plain(), plain().hand([LEAF]), &[coin, Heads]);
+        main_phase(&mut game);
+        assert_eq!(count(&game, YOU, Zone::Hand), drawn);
+        assert_eq!(hand(&game, OPPONENT), [LEAF]);
+        assert_eq!(game.coins_left(), 1);
+    }
+}
+
+/// 使うのに条件があるサポートでも、相手とその手札だけが効果を受けない。
+#[test]
+fn supporters_with_conditions_are_ignored_too() {
+    const ROXANNE: &str = "このカードは、相手のサイドの残り枚数が3枚以下のときにしか使えない。 おたがいのプレイヤーは、それぞれ手札をすべて山札にもどして切る。その後、自分は6枚、相手は2枚、山札を引く。";
+    const FANTINA: &str = "このカードは、自分のロストゾーンにカードが10枚以上あるときにしか使えない。 次の相手の番、自分のポケモン全員が、相手の「ポケモンV」から受けるワザのダメージは「-120」される。（新しく場に出したポケモンもふくむ。）";
+    const ACEROLA: &str = "このカードは、相手のサイドの残り枚数が2枚以下のときにしか使えない。 自分の場のポケモンを1匹選ぶ。次の相手の番、そのポケモンは相手の「ポケモンex」からワザのダメージや効果を受けない。";
+    const GIOVANNI: &str = "相手のバトルポケモンについているエネルギーを1個選び、相手の手札にもどす。その後、自分の手札からエネルギーを1枚選び、バトルポケモンにつける。";
+    let opponent = || {
+        let active = pokemon(PLAIN).energies([FIRE]);
+        let side = Side::new().active(active).hand([LEAF]);
+        let side = side.bench(HOLDER);
+        side.deck([WATER; 5]).prizes([WATER; 2])
+    };
+    // 使ったあとの自分の手札の枚数と、ポケモンが受ける効果で相手の手札にもどるエネルギー。
+    for (text, picks, held, returned) in [
+        (ROXANNE, vec![], 6, None),
+        (FANTINA, vec![], 1, None),
+        (ACEROLA, vec![], 1, None),
+        (GIOVANNI, vec![GRASS], 0, Some(FIRE)),
+    ] {
+        let card = trainer(CARD.0, TrainerKind::Supporter, text);
+        let you = plain().hand([CARD, GRASS]).deck([FIRE; 10]);
+        let you = you.lost_zone([FIRE; 10]);
+        let table = scenario(with_ability(SHIELD), card, you, plain());
+        let mut game = table.opponent(opponent()).build();
+        play(&mut game);
+        answer(&mut game, &picks);
+        main_phase(&mut game);
+        assert_eq!(count(&game, YOU, Zone::Hand), held, "{text}");
+        let expected = returned.into_iter().chain([LEAF]).collect();
+        assert_eq!(hand(&game, OPPONENT), sorted(expected), "{text}");
+        assert_eq!(count(&game, OPPONENT, Zone::Deck), 5, "{text}");
+        assert_eq!(count(&game, OPPONENT, Zone::Discard), 0, "{text}");
+        assert_eq!(count(&game, OPPONENT, Zone::Prizes), 2, "{text}");
+    }
+}
+
+/// 前の相手の番にきぜつしたときだけ使えるサポートも、相手は効果を受けない。
+#[test]
+fn a_supporter_after_a_knock_out_is_ignored_too() {
+    const ARCHER: &str = "このカードは、前の相手の番に、自分の「ロケット団のポケモン」がきぜつしていなければ使えない。 おたがいのプレイヤーは、それぞれ手札をすべて山札にもどして切る。その後、自分は5枚、相手は3枚、山札を引く。";
+    let rocket = named(FIRST, "ロケット団のコラッタ", 300);
+    let mut hitter = named(SECOND, "なぐるポケモン", 300);
+    hitter.attacks = vec![attack(Some((130, None)), "")];
+    let more = vec![CardData::Pokemon(rocket), CardData::Pokemon(hitter)];
+    let card = trainer(CARD.0, TrainerKind::Supporter, ARCHER);
+    let you = Side::new().active(pokemon(FIRST).counters(25)).bench(PLAIN);
+    let you = you.hand([CARD, GRASS]).deck([FIRE; 10]);
+    let opponent = Side::new().active(SECOND).bench(HOLDER);
+    let opponent = opponent.hand([LEAF]).deck([WATER; 5]);
+    let mut game = place(more, with_ability(SHIELD), card, you, opponent).build();
+    game.end_turn();
+    hit(&mut game);
+    finish_knock_outs(&mut game);
+    let before = hand(&game, OPPONENT);
+    play(&mut game);
+    main_phase(&mut game);
+    assert_eq!(count(&game, YOU, Zone::Hand), 5);
+    assert_eq!(hand(&game, OPPONENT), before);
 }
 
 /// ポケモンが受ける効果は防がない（公式 Q&A のミロカロスとエール団のしたっぱ、セイボリー）。

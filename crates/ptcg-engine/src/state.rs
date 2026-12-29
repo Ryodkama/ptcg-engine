@@ -2384,6 +2384,14 @@ impl GameState {
         Ok(())
     }
 
+    /// `viewer` が、もう見た `card` の、今の領域での位置も知る。
+    pub(crate) fn learn_place(&mut self, card: CardIdx, viewer: PlayerId) {
+        let instance = self.core.board.cards.get_mut(card.as_usize());
+        if let Some(instance) = instance.filter(|card| card.is_known_by(viewer)) {
+            instance.set_placed(viewer, true);
+        }
+    }
+
     /// `player` のサイドのうち、`card` がオモテになっているか。
     pub(crate) fn is_face_up_prize(&self, card: CardIdx) -> bool {
         self.card(card).is_some_and(CardInstance::is_face_up)

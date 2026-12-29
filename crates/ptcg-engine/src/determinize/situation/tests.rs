@@ -516,31 +516,34 @@ fn a_devolved_pokemon_does_not_count_as_evolved() {
     }
 }
 
-/// `step` が効果の順番の判断なら、選択肢のカード ID。
-fn trigger_sources(state: &GameState, step: &StepResult) -> Option<Vec<CardId>> {
-    let StepResult::Decision(decision) = step else {
-        return None;
+/// 選択肢の違いが、同じ持ち主のトラッシュにある、同じ ID のカードの番号だけか。`pair` は、状態とその判断。
+fn differ_only_in_discarded_copies(pair: [(&GameState, &StepResult); 2]) -> bool {
+    let [
+        (one, StepResult::Decision(first)),
+        (other, StepResult::Decision(second)),
+    ] = pair
+    else {
+        return false;
     };
-    if !matches!(decision.kind(), DecisionKind::TriggerOrder { .. }) {
-        return None;
-    }
-    let choices = decision.choices().iter();
-    choices
-        .map(|&choice| {
-            let Choice::Card(card) = choice else {
-                return None;
-            };
-            state.card(card).map(|card| card.id())
-        })
-        .collect()
+    let copy = |state: &GameState, choice| {
+        let Choice::Card(idx) = choice else {
+            return None;
+        };
+        let card = state.card(idx)?;
+        let discard = state.zones(card.owner()).discard();
+        (discard.contains(&idx)).then(|| (card.id(), card.owner()))
+    };
+    let mut choices = first.choices().iter().zip(second.choices());
+    (first.kind(), first.player(), first.choices().len())
+        == (second.kind(), second.player(), second.choices().len())
+        && choices.all(|(&x, &y)| x == y || copy(one, x).is_some_and(|x| copy(other, y) == Some(x)))
 }
 
 /// 見えるものに出ない違いも無いことを確かめる。同じ仮定と乱数で最後まで進め、どの時点でも、両者の観測と
-/// 判断が同じ。効果の出どころがトラッシュの同じカードのどれかは書き出さないので、順番の選択肢がその番号だけ
-/// 違えば、その対戦はそこで終える。
+/// 判断が同じ。効果の出どころがトラッシュの同じカードのどれかは書き出さないので、選択肢のその番号だけは違ってよい。
 #[test]
 fn games_from_a_built_set_play_out_the_same_way() {
-    let (mut games, mut steps, mut cut) = (0, 0, 0);
+    let (mut games, mut steps) = (0, 0);
     main_scenes(50..58, 12, |state, info, rng| {
         let built = rebuild(&info, &info.situation().unwrap());
         let theirs = deck_of(state, info.me.opponent());
@@ -549,16 +552,19 @@ fn games_from_a_built_set_play_out_the_same_way() {
             [info, built].map(|info| info.determinize(&theirs, &mut sampler.clone()).unwrap());
         loop {
             let [one, other] = pair.each_mut().map(GameState::step);
-            if one != other {
-                let ids = [(&pair[0], &one), (&pair[1], &other)]
-                    .map(|(state, step)| trigger_sources(state, step));
-                assert!(ids[0].is_some() && ids[0] == ids[1], "{one:?} {other:?}");
-                cut += 1;
-                break;
-            }
+            let same = one == other;
+            assert!(
+                same || differ_only_in_discarded_copies([(&pair[0], &one), (&pair[1], &other)]),
+                "{one:?} {other:?}"
+            );
+            let decider = pair[0].pending_decision().map(|decision| decision.player());
             for player in PlayerId::ALL {
                 let [one, other] = pair.each_ref().map(|state| state.observe(player));
-                assert_eq!(one, other);
+                for side in PlayerId::ALL {
+                    assert_eq!(one.player(side), other.player(side));
+                }
+                // 選ぶプレイヤーの観測には、違ってよい選択肢が入る。
+                assert!(one == other || !same && Some(player) == decider);
             }
             let mut copy = rng.clone();
             advance(&mut pair[0], &mut copy);
@@ -569,10 +575,7 @@ fn games_from_a_built_set_play_out_the_same_way() {
         }
         games += 1;
     });
-    assert!(
-        games > 20 && steps > 1000 && cut < 5,
-        "{games} {steps} {cut}"
-    );
+    assert!(games > 20 && steps > 1000, "{games} {steps}");
 }
 
 /// 書き出したものにあるカード ID は、見えているか前に見えたカードと、自分のデッキのものだけ。見えない
