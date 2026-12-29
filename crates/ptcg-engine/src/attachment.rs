@@ -1,9 +1,11 @@
-//! 付いているポケモンにつけられないエネルギーと、番の終わりにトラッシュするエネルギーとどうぐのトラッシュ。
+//! 付いているポケモンにつけられないエネルギーとどうぐと、番の終わりにトラッシュするエネルギーとどうぐのトラッシュ。
 //!
 //! 「ロケット団のエネルギー」は、「ロケット団のポケモン」以外に付いているならトラッシュする。進化などで
 //! 付いている先が変わったときに、きぜつを確かめるのと同じ時点で確かめる。つけられないポケモンに
-//! つけ替えたときにトラッシュする扱い（上級ガイド p.30）と合わせる。
+//! つけ替えたときにトラッシュする扱い（上級ガイド p.30）と合わせる。フレア団ハイパーギアも、付いている先が
+//! 「ポケモンEX」でなくなったときにトラッシュする（公式 Q&A の「ニンジャごっこ」）。
 
+use crate::catalog::CardTag;
 use crate::derived::PokemonDerived;
 use crate::ids::{CardIdx, PlayerId};
 use crate::state::{GameState, ZoneError};
@@ -11,15 +13,46 @@ use crate::zones::Pile;
 
 /// どうぐかエネルギー `card` を、カードの定義の上で、場のポケモン `pokemon` につけられるか。
 pub(crate) fn can_attach(state: &GameState, card: CardIdx, pokemon: CardIdx) -> bool {
+    let is_gear = is_flare_gear(state, card);
     let (Some(card), Some(target)) = (state.card(card), state.card(pokemon)) else {
         return false;
     };
+    // フレア団ハイパーギアは、相手の「ポケモンEX」につける。
+    if is_gear {
+        let tags = state.catalog().tags(target.id());
+        return card.owner() != target.owner() && tags.contains(CardTag::OldEx);
+    }
     // 派生値は重いので、タイプで限るカードのときだけ求める。
     let has_type = |wanted| {
         let values = state.derived().pokemon(pokemon);
         values.is_some_and(|values| values.types().contains(&wanted))
     };
     (state.catalog()).can_attach(card.id(), target.id(), &has_type)
+}
+
+/// `card` がフレア団ハイパーギアか。
+pub(crate) fn is_flare_gear(state: &GameState, card: CardIdx) -> bool {
+    let id = state.card(card).map(|card| card.id());
+    id.is_some_and(|id| state.catalog().tags(id).contains(CardTag::FlareGear))
+}
+
+/// 場のポケモンに付いているフレア団ハイパーギアのうち、そのポケモンにつけられないものを、持ち主のトラッシュへ
+/// 移す。
+pub(crate) fn discard_unattachable_gears(state: &mut GameState) -> Result<(), ZoneError> {
+    let mut discard: Vec<(CardIdx, CardIdx)> = Vec::new();
+    for player in PlayerId::ALL {
+        for pokemon in state.zones(player).field() {
+            let holder = pokemon.card();
+            let gears = pokemon.tools().iter().copied();
+            let gears = gears.filter(|&tool| is_flare_gear(state, tool));
+            let wrong = gears.filter(|&gear| !can_attach(state, gear, holder));
+            discard.extend(wrong.map(|gear| (holder, gear)));
+        }
+    }
+    for (holder, gear) in discard {
+        state.discard_tool(holder, gear)?;
+    }
+    Ok(())
 }
 
 /// 場のポケモンに付いているエネルギーのうち、そのポケモンにつけられないものを、エネルギーの持ち主の

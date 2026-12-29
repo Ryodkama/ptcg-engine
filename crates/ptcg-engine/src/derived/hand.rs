@@ -60,6 +60,7 @@ impl HandEffect {
             | ContinuousEffect::TypesOfOwnBasicEnergy
             | ContinuousEffect::AttackAsleepOrParalyzed
             | ContinuousEffect::TurnContinuesAfter(..)
+            | ContinuousEffect::TurnContinuesOnEvolvingInto(..)
             | ContinuousEffect::KeepsConditionOnHeads(..)
             | ContinuousEffect::DamageToOpponents { .. }
             | ContinuousEffect::NegateSpecialEnergy(..)

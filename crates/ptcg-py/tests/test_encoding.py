@@ -138,6 +138,7 @@ EFFECTS = [
     {"SupporterLimit": 3},
     {"KeepsEnergies": {"basic_only": True, "returning": False}},
     {"SupportersOnlyDraw": 3},
+    {"TurnContinuesOnEvolvingInto": 1},
 ]
 """ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
 

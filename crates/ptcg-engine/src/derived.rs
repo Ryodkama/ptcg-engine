@@ -504,6 +504,20 @@ impl PokemonDerived {
         received.map_or(&[], |received| &received.evolves_from_hand_as)
     }
 
+    /// このポケモンが `evolved` に進化しても、自分の番が終わらないか。
+    pub(crate) fn turn_continues_on_evolving_into(
+        &self,
+        catalog: &Catalog,
+        evolved: CardId,
+    ) -> bool {
+        let name = catalog.name_id(evolved);
+        let received = self.received.as_deref();
+        received.is_some_and(|received| {
+            let mut into = received.turn_continues_on_evolving_into.iter();
+            into.any(|&into| name.is_some() && catalog.name_id(into) == name)
+        })
+    }
+
     /// `user` の `attacker` のポケモンから、`owner` のこのポケモンがワザのダメージを受けないか。
     pub(crate) fn blocks_attack_damage_from(
         &self,
@@ -2588,6 +2602,7 @@ struct Received {
     kept_energies: KeptEnergies,
     keeps_conditions: Vec<SpecialCondition>,
     evolves_from_hand_as: Vec<(CardId, CardTag)>,
+    turn_continues_on_evolving_into: Vec<CardId>,
     replacements: Replacements,
 }
 
@@ -2725,6 +2740,9 @@ impl Received {
             ContinuousEffect::KeepsCondition(condition) => self.keeps_conditions.push(condition),
             ContinuousEffect::EvolvesFromHandAs { name, into } => {
                 self.evolves_from_hand_as.push((name, into));
+            }
+            ContinuousEffect::TurnContinuesOnEvolvingInto(card) => {
+                self.turn_continues_on_evolving_into.push(card);
             }
             ContinuousEffect::RetreatCost(n) => {
                 self.retreat_cost = self.retreat_cost.saturating_add(i32::from(n));

@@ -3,6 +3,8 @@
 //! 効果文（ロケット団のエネルギー）：「ロケット団のポケモン」にしかつけられず、「ロケット団の
 //! ポケモン」以外についているなら、トラッシュする。
 
+mod gear;
+
 use std::sync::Arc;
 
 use crate::catalog::{CardCatalog, EnergyType, Provides, Stage};

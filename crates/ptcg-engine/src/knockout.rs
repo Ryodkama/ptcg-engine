@@ -271,8 +271,9 @@ fn begin(
         state.push_frames(trims.into_iter());
         return Ok(());
     }
-    // 付いている先につけられないエネルギーは、場の状態として、きぜつと同じ時点で確かめる。
+    // 付いている先につけられないカードは、場の状態として、きぜつと同じ時点で確かめる。
     attachment::discard_unattachable_energy(state)?;
+    attachment::discard_unattachable_gears(state)?;
     recover_immune(state);
     let order = next_turn_order(state)?;
     let batch = knocked_out_now(state, order)?;

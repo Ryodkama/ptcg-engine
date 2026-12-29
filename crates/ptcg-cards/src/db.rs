@@ -581,10 +581,13 @@ fn check_pokemon(cards: &[CardData]) -> Result<(), CardDbError> {
             (Stage::Basic | Stage::Restored, Some(_)) => {
                 return Err(CardDbError::BasicWithEvolvesFrom(p.id));
             }
-            (Stage::Stage1 | Stage::Stage2 | Stage::VMax | Stage::VStar, None) => {
+            (Stage::Stage1 | Stage::Stage2 | Stage::Mega | Stage::VMax | Stage::VStar, None) => {
                 return Err(CardDbError::MissingEvolvesFrom(p.id));
             }
-            (Stage::Stage1 | Stage::Stage2 | Stage::VMax | Stage::VStar, Some(name)) => {
+            (
+                Stage::Stage1 | Stage::Stage2 | Stage::Mega | Stage::VMax | Stage::VStar,
+                Some(name),
+            ) => {
                 if !names.contains(name.as_str()) {
                     return Err(CardDbError::UnresolvedEvolvesFrom {
                         id: p.id,

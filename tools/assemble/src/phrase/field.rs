@@ -141,14 +141,26 @@ fn move_all_counters(
     Ok(Effect::seq(steps))
 }
 
-/// `from` から選んだエネルギーを、`group` の `among` から選んだ `most` 匹までに 1 枚ずつつける。先にポケモンを
-/// 選ぶ（順番は公式の記述に無い）。
+/// `from` から選んだエネルギーを、`group` の `among` から選んだ `most` 匹までに 1 枚ずつつける。
 pub(crate) fn attach_one_to_up_to(
     from: CardSource,
     energy: CardFilter,
     group: PokemonGroup,
     among: PokemonFilter,
     most: u16,
+    vars: &mut Vars,
+) -> Result<Effect, BuildError> {
+    attach_one_to_chosen(from, energy, group, among, up_to(most), vars)
+}
+
+/// `from` から選んだエネルギーを、`group` の `among` から選んだポケモンに 1 枚ずつつける。先にポケモンを
+/// 選ぶ（順番は公式の記述に無い）。
+pub(super) fn attach_one_to_chosen(
+    from: CardSource,
+    energy: CardFilter,
+    group: PokemonGroup,
+    among: PokemonFilter,
+    selection: Selection,
     vars: &mut Vars,
 ) -> Result<Effect, BuildError> {
     let (pokemon, cards) = (vars.fresh()?, vars.fresh()?);
@@ -159,7 +171,7 @@ pub(crate) fn attach_one_to_up_to(
                 chooser: YOU,
                 from: group,
                 filter: among,
-                selection: up_to(most),
+                selection,
                 store: pokemon,
             },
             Effect::ChooseCards {

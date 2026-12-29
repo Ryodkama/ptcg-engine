@@ -291,32 +291,6 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
         },
     },
     Whole {
-        key: "場にスタジアムが出ているなら、このポケモンのにげるためのエネルギーは、すべてなくなる。",
-        build: |_, _| {
-            let stadium = PassiveCondition::AnyStadiumInPlay(Whose::Both);
-            Ok(passives(vec![
-                this(ContinuousEffect::NoRetreatCost).only_while(stadium),
-            ]))
-        },
-    },
-    Whole {
-        key: "場に自分のスタジアムが出ているなら、このポケモンのにげるためのエネルギーは、すべてなくなる。",
-        build: |_, _| {
-            let stadium = PassiveCondition::AnyStadiumInPlay(Whose::Own);
-            Ok(passives(vec![
-                this(ContinuousEffect::NoRetreatCost).only_while(stadium),
-            ]))
-        },
-    },
-    Whole {
-        key: "場にスタジアムが出ているなら、このポケモンはワザが使えない。",
-        build: |_, _| {
-            let stadium = PassiveCondition::AnyStadiumInPlay(Whose::Both);
-            let cannot = ContinuousEffect::Cannot(PokemonAction::Attack);
-            Ok(passives(vec![this(cannot).only_while(stadium)]))
-        },
-    },
-    Whole {
         key: "このポケモンがいるかぎり、自分の「れんげき」のポケモンが使うワザの、\
               相手のベンチの「ポケモンV・GX」へのダメージは「+{n}」される。\
               この効果は、この特性を持つポケモンが何匹いても、重ならない。",

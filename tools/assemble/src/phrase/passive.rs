@@ -632,6 +632,18 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
 
 /// どうぐの継続効果の句の型。特殊エネルギーの同じ文にも使う。
 pub(crate) const TOOL_PASSIVES: &[PassivePhrase] = &[
+    // バトルポケモンとベンチポケモンのどちらへのダメージにも働く。自分のポケモンへのダメージには働かない
+    // （公式 Q&A のヒノヤコマ「ヒートダイブ」とダブルターボエネルギー）。
+    PassivePhrase {
+        key: "このカードをつけている{holder}が使うワザの、相手のポケモンへのダメージは「-{n}」される。",
+        build: |p| {
+            let less = ContinuousEffect::DamageDealt {
+                amount: -p.params.signed(0)?,
+                when: FROM_OPPONENT,
+            };
+            holder(p, less)
+        },
+    },
     PassivePhrase {
         key: "このカードをつけている{holder}は、にげるためのエネルギーが{n}個ぶん少なくなる。",
         build: |p| holder(p, ContinuousEffect::RetreatCost(-energies(p.n(0)?)?)),

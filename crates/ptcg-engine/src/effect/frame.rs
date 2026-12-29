@@ -2685,6 +2685,7 @@ impl EffectFrame {
             return Ok(false);
         };
         state.evolve(card, Location::new(owner, from), target)?;
+        state.end_turn_by_mega_evolution(card)?;
         if from == Zone::Hand {
             trigger::evolved_from_hand(state, card, owner);
         }
@@ -4245,7 +4246,8 @@ fn attach_tool(state: &mut GameState, tool: CardIdx, pokemon: CardIdx) -> Result
     let free = state
         .zones(owner)
         .find_pokemon(pokemon)
-        .is_some_and(|(_, pokemon)| has_room_for_tool(state, pokemon));
+        .is_some_and(|(_, pokemon)| has_room_for_tool(state, pokemon))
+        && can_attach(state, tool, pokemon);
     let Some(Place::Pile(from)) = locate(state, tool).filter(|_| is_tool && free) else {
         return Ok(false);
     };

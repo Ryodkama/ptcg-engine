@@ -12,7 +12,7 @@ use ptcg_engine::{
 
 use super::Whole;
 use super::decks::{draw, place, search, small};
-use super::pool_attacks::{attach, choose, when_heads};
+use super::pool_attacks::{choose, when_heads};
 use super::pool_trainers::when_damaged;
 use crate::phrase::usage::heal_all;
 use crate::phrase::{choose_pokemon, exactly, hand, mul, own_deck, up_to};
@@ -23,22 +23,6 @@ const OPPONENT: PlayerSpec = PlayerSpec::Opponent;
 
 /// ワザの効果文の全体の型。
 pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
-    // 1 回目がウラなら、山札は見ず、切らない（好きなカードを選ぶ同じ形のワザの公式 Q&A）。
-    Whole {
-        key: "ウラが出るまでコインを投げ、オモテの数ぶんまで、自分の山札から「基本{type}エネルギー」を選び、\
-              このポケモンにつける。そして山札を切る。",
-        build: |p, v| {
-            let (coins, chosen) = (v.fresh()?, v.fresh()?);
-            let basics = CardFilter::BasicEnergyOf(p.params.energy_type(0)?);
-            let most = Selection::UpTo(Expr::Heads(coins));
-            let search = Effect::seq([
-                choose(own_deck(), basics, most, chosen),
-                attach(chosen, Target::This),
-                Effect::ShuffleDeck { player: YOU },
-            ]);
-            Ok(effects(when_heads(Flips::UntilTails, coins, search)))
-        },
-    },
     Whole {
         key: "自分の山札を上から{n}枚トラッシュし、その中からカードを1枚選び、相手に見せて、手札に加える。",
         build: |p, v| {

@@ -170,7 +170,7 @@ impl<'a> DeckPool<'a> {
     fn line(&self, rng: &mut ChaCha8Rng, basic: &'a Pokemon) -> Vec<&'a Pokemon> {
         let mut line = vec![basic];
         let mut base = basic;
-        let first = [Stage::Stage1, Stage::VMax, Stage::VStar];
+        let first = [Stage::Stage1, Stage::Mega, Stage::VMax, Stage::VStar];
         for stages in [&first[..], &[Stage::Stage2]] {
             let candidates: Vec<&Pokemon> = self
                 .db

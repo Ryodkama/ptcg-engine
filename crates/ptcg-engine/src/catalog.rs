@@ -447,6 +447,9 @@ pub enum Stage {
     Stage1,
     /// 2 進化
     Stage2,
+    /// M進化。ゲンシカイキも含む。1 進化でも 2 進化でもないが、進化ポケモン（公式 Q&A のトレーニングセンター、
+    /// しんかのおこう）。このポケモンになったとき、自分の番は終わる（カードのルール）。
+    Mega,
     /// ポケモン VMAX の V 進化。1 進化でも 2 進化でもないが、進化ポケモン（公式 Q&A のハイパーアロマ、
     /// しんかのおこう）。
     #[serde(rename = "vmax")]
@@ -461,13 +464,19 @@ pub enum Stage {
 
 impl Stage {
     /// 進化ポケモンの進化段階。
-    pub const EVOLVED: [Stage; 4] = [Stage::Stage1, Stage::Stage2, Stage::VMax, Stage::VStar];
+    pub const EVOLVED: [Stage; 5] = [
+        Stage::Stage1,
+        Stage::Stage2,
+        Stage::Mega,
+        Stage::VMax,
+        Stage::VStar,
+    ];
 
     /// 進化ポケモンか。
     #[must_use]
     pub const fn is_evolved(self) -> bool {
         match self {
-            Stage::Stage1 | Stage::Stage2 | Stage::VMax | Stage::VStar => true,
+            Stage::Stage1 | Stage::Stage2 | Stage::Mega | Stage::VMax | Stage::VStar => true,
             Stage::Basic | Stage::Restored => false,
         }
     }

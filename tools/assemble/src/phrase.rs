@@ -33,6 +33,7 @@ pub(crate) mod lost_zone;
 pub(crate) mod older;
 pub(crate) mod passive;
 pub(crate) mod usage;
+pub(crate) mod xy;
 
 /// 句の型の表。ワザ、特性、トレーナーズのどれでも使う。
 pub(crate) const TABLES: &[&[Phrase]] = &[
@@ -44,6 +45,7 @@ pub(crate) const TABLES: &[&[Phrase]] = &[
     lost_zone::PHRASES,
     older::PHRASES,
     black_white::PHRASES,
+    xy::PHRASES,
 ];
 
 /// 条件の句の型の表。
@@ -54,6 +56,7 @@ pub(crate) const CONDITION_TABLES: &[&[Condition]] = &[
     lost_zone::CONDITIONS,
     older::CONDITIONS,
     black_white::CONDITIONS,
+    xy::CONDITIONS,
 ];
 
 /// 「」の名前のカードを指す条件の句の型の表。
@@ -72,6 +75,7 @@ pub(crate) const NAMED_TABLES: &[&[Phrase]] = &[
     fossils::NAMED,
     older::NAMED,
     black_white::NAMED,
+    xy::NAMED,
 ];
 
 const YOU: PlayerSpec = PlayerSpec::You;

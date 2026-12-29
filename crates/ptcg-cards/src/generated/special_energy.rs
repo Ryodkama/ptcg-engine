@@ -929,6 +929,16 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
             })
         },
     },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、2）
+    Entry {
+        key: "このカードは、無色エネルギー2個ぶんとしてはたらく。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 2)],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
     // 句 このカードは、進化ポケモンにしかつけられず、つけた番の終わりにトラッシュする。
     // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、3）
     // 句 （このカードが進化ポケモン以外についているなら、トラッシュする。）

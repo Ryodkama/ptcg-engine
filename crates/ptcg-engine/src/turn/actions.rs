@@ -252,6 +252,7 @@ fn perform(state: &mut GameState, player: PlayerId, choice: Choice) -> Result<()
         Choice::AttachTool { tool, to } => play::attach_tool(state, player, tool, to)?,
         Choice::Evolve { card, target } => {
             state.evolve(card, hand, target)?;
+            state.end_turn_by_mega_evolution(card)?;
             trigger::evolved_from_hand(state, card, player);
         }
         Choice::Attach { energy, to } => {

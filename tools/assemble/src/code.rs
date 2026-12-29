@@ -1864,6 +1864,10 @@ impl<'a> Writer<'a> {
             ContinuousEffect::TurnContinuesAfter(card) => {
                 format!("ContinuousEffect::TurnContinuesAfter({})", self.card(card)?)
             }
+            ContinuousEffect::TurnContinuesOnEvolvingInto(card) => format!(
+                "ContinuousEffect::TurnContinuesOnEvolvingInto({})",
+                self.card(card)?
+            ),
             ContinuousEffect::KeepsConditionOnHeads(condition) => format!(
                 "ContinuousEffect::KeepsConditionOnHeads({})",
                 self.name("SpecialCondition", &condition)

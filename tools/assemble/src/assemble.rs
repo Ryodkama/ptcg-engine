@@ -381,6 +381,7 @@ pub(crate) fn or_reworded<T>(
     let news = [
         Reworded::of(text, this),
         Reworded::of_black_white(text, this),
+        Reworded::of_xy(text, this),
     ];
     let mut last = rejection;
     for new in news.into_iter().flatten() {

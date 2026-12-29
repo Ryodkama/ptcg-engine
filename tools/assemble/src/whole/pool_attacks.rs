@@ -331,20 +331,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             ])))
         },
     },
-    Whole {
-        key: "ウラが出るまでコインを投げ、オモテの数ぶんまで、自分の山札から基本エネルギーを選び、\
-              このポケモンにつける。そして山札を切る。",
-        build: |_, v| {
-            let (coins, chosen) = (v.fresh()?, v.fresh()?);
-            let most = Selection::UpTo(Expr::Heads(coins));
-            let search = Effect::seq([
-                choose(own_deck(), CardFilter::BasicEnergy, most, chosen),
-                attach(chosen, Target::This),
-                Effect::ShuffleDeck { player: YOU },
-            ]);
-            Ok(effects(when_heads(Flips::UntilTails, coins, search)))
-        },
-    },
     // 両方の状態でも、足すのは 1 回だけ（公式 Q&A のアオキのムクホーク）。
     Whole {
         key: "このポケモンが{condition}または{condition}なら、{n}ダメージ追加。",

@@ -31,7 +31,7 @@ use crate::phrase::passive::{
 };
 use crate::phrase::{
     self, AFTER, AFTER_THEN, Bound, BuildError, Condition, Keyed, Phrase, ability, any_kind,
-    black_white, fossils, lost_zone, not, older, usage,
+    black_white, fossils, lost_zone, not, older, usage, xy,
 };
 use crate::sentence::{Unit, split};
 use crate::{Assembler, CardContext, PhraseUse, Rejection, Rule, Scope, Step, slot, whole};
@@ -105,17 +105,20 @@ impl UsageTables {
                 lost_zone::PASSIVES,
                 older::PASSIVES,
                 black_white::PASSIVES,
+                xy::PASSIVES,
             ])?,
             tool_passives: Matcher::of_tables(&[
                 TOOL_PASSIVES,
                 older::TOOL_PASSIVES,
                 black_white::TOOL_PASSIVES,
+                xy::TOOL_PASSIVES,
             ])?,
             energies: Matcher::new(ENERGIES)?,
             energy_passives: Matcher::of_tables(&[
                 TOOL_PASSIVES,
                 older::TOOL_PASSIVES,
                 black_white::TOOL_PASSIVES,
+                xy::TOOL_PASSIVES,
                 ENERGY_PASSIVES,
             ])?,
             energy_phrases: Matcher::new(ENERGY_PHRASES)?,
@@ -124,6 +127,7 @@ impl UsageTables {
                 ability::WHILES,
                 older::WHILES,
                 black_white::WHILES,
+                xy::WHILES,
             ])?,
         })
     }
@@ -1570,12 +1574,20 @@ impl Assembler {
         for unit in rest {
             let borrows = |p: &Passive| matches!(p.effect, ContinuousEffect::UseAttacksOf(_));
             let changes = |p: &Passive| matches!(p.effect, ContinuousEffect::WeaknessType(_));
+            let weakens = |p: &Passive| {
+                matches!(
+                    p.effect,
+                    ContinuousEffect::AttackCost(1..)
+                        | ContinuousEffect::DamageDealt { amount: ..0, .. }
+                )
+            };
             let note = match unit {
                 Unit::Sentence(note) => note,
                 Unit::Note(note) => {
                     // ほかのカードのワザも、いつもの手順で必要なエネルギーを確かめる。
                     let fits = (*note == COST_NOTE && passives.iter().any(borrows))
-                        || (*note == ability::WEAKNESS_NOTE && passives.iter().any(changes));
+                        || (*note == ability::WEAKNESS_NOTE && passives.iter().any(changes))
+                        || (*note == xy::GEAR_NOTE && passives.iter().any(weakens));
                     if !fits {
                         return Err(rule(first, "前の句に付けられない注記"));
                     }

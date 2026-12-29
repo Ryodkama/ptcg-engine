@@ -191,6 +191,7 @@ fn vocabulary_names_match_the_dictionary() {
             Stage::VMax,
             Stage::VStar,
             Stage::Restored,
+            Stage::Mega,
         ],
     );
     check_names(
@@ -406,6 +407,7 @@ fn vocabulary_names_match_the_dictionary() {
                 returning: false,
             },
             E::SupportersOnlyDraw(3),
+            E::TurnContinuesOnEvolvingInto(CardId(1)),
         ],
     );
     check_names(
@@ -479,6 +481,7 @@ fn every_tag_has_its_own_code() {
     assert_eq!(name(v::Argument::Active), "active");
     for (stage, expected) in [
         (Stage::Restored, "restored"),
+        (Stage::Mega, "mega"),
         (Stage::Basic, "basic"),
         (Stage::Stage1, "stage1"),
         (Stage::Stage2, "stage2"),

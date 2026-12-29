@@ -289,7 +289,7 @@ def expected(cards, observation):
         if "size" in detail:
             amount = next(iter(detail["size"].values()))
         # どのカードかは、`signature` で見分ける。
-        if name in ("NegateToolsExcept", "TurnContinuesAfter"):
+        if name in ("NegateToolsExcept", "TurnContinuesAfter", "TurnContinuesOnEvolvingInto"):
             amount = 0
         attack_card = 0
         if name == "CannotUseAttackOf":

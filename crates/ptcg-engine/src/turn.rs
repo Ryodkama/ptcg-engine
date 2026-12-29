@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::Phase;
 use crate::attack;
+use crate::catalog::{CardKind, Stage};
 use crate::checkup::CheckupFrame;
 use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, NewActiveReason, Outcome, PendingDecision,
@@ -43,7 +44,7 @@ pub struct TurnInfo {
     /// 番の後のポケモンチェックに入ったか。番の終わりの効果は番の中に含める（p.62）。
     #[serde(default)]
     checkup: bool,
-    /// 「使ったなら、番は終わる」の効果を使い、ほかの行動をせずに番を終えるか。
+    /// 「使ったなら、番は終わる」の効果か、M進化のルールで、ほかの行動をせずに番を終えるか。
     #[serde(default, skip_serializing_if = "is_false")]
     ending: bool,
     /// この番が終わったら、同じプレイヤーがもう 1 回番を行うか。
@@ -627,6 +628,35 @@ impl GameState {
         turn.ending = true;
         self.set_turn(turn);
         Ok(())
+    }
+
+    /// 場のポケモンが `card` に進化したあとに呼ぶ。手番のプレイヤーのM進化ポケモンなら、番を終える（カードの
+    /// ルール「M進化ポケモンになったとき、自分の番は終わる。」）。終わるかは進化した時点で決まり（公式 Q&A の
+    /// フーディンソウルリンクとジュペッタ「どうぐかくし」）、途中の効果は最後まで行う（ポケモンブリーダーの育成）。
+    pub(crate) fn end_turn_by_mega_evolution(
+        &mut self,
+        card: CardIdx,
+    ) -> Result<(), InternalError> {
+        let Some(instance) = self.card(card) else {
+            return Ok(());
+        };
+        let (id, owner) = (instance.id(), instance.owner());
+        let catalog = self.catalog();
+        let is_mega = matches!(
+            catalog.kind(id),
+            Some(CardKind::Pokemon {
+                stage: Stage::Mega,
+                ..
+            })
+        );
+        if !is_mega || self.turn().map(TurnInfo::player) != Some(owner) {
+            return Ok(());
+        }
+        let values = self.derived().pokemon(card);
+        if values.is_some_and(|values| values.turn_continues_on_evolving_into(catalog, id)) {
+            return Ok(());
+        }
+        self.end_turn_early()
     }
 
     /// 今の番が終わったら、手番のプレイヤーがもう 1 回番を行うようにする。
