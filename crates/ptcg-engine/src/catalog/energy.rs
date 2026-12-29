@@ -23,6 +23,10 @@ pub struct SpecialEnergyDef {
     pub discarded_at_end_of_turn: bool,
     /// 手札からポケモンにつけるときに、手札からトラッシュするほかのカードの枚数。足りなければ、つけられない。
     pub hand_cost: u8,
+    /// 「自分の番に、ウラになっている自分のサイドからこのカードをとったとき、手札に加える前に、このカードを自分の
+    /// ポケモンにつけてよい」か。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub attachable_as_prize: bool,
 }
 
 impl SpecialEnergyDef {
@@ -119,4 +123,6 @@ pub enum AttachTo {
     Tagged(CardTag),
     /// このタイプを持つポケモン（「ドラゴンポケモンにしかつけられず」）。効果で足されたタイプも数える。
     OfType(EnergyType),
+    /// 進化ポケモン。いちばん上のカードで判定する。
+    Evolved,
 }

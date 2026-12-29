@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use crate::applied::Origin;
 use crate::card::CardInstance;
 use crate::catalog::{
-    Attack, AttackLender, BaseDamageChange, Damage, DamageMark, EffectSlot, EnergyType, FirstTurn,
-    PokemonAction,
+    Attack, AttackLender, BaseDamageChange, CardTag, Damage, DamageMark, EffectSlot, EnergyType,
+    FirstTurn, PokemonAction, Stage,
 };
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
@@ -278,7 +278,8 @@ fn bench_attacks(state: &GameState, turn: TurnInfo, pokemon: &FieldPokemon) -> V
     choices
 }
 
-/// 場の `user` が、効果でワザを使えるほかのカード。進化前のカード（下から）、ベンチ、どうぐの順。
+/// 場の `user` が、効果でワザを使えるほかのカード。進化前のカード（下から）、ベンチ、どうぐ、場のたねポケモン、
+/// トラッシュのたねポケモンの順。
 fn lenders(
     state: &GameState,
     player: PlayerId,
@@ -293,6 +294,23 @@ fn lenders(
         cards.extend(state.zones(player).bench().iter().map(FieldPokemon::card));
     }
     cards.extend(derived.usable_tools());
+    let catalog = state.catalog();
+    let is_basic = |&card: &CardIdx| {
+        let id = state.card(card).map(CardInstance::id);
+        id.is_some_and(|id| catalog.stage(id) == Some(Stage::Basic))
+    };
+    if derived.may_use_attacks_of(AttackLender::OwnBasics) {
+        let field = state.zones(player).field().map(FieldPokemon::card);
+        cards.extend(field.filter(is_basic));
+    }
+    if derived.may_use_attacks_of(AttackLender::OwnDiscardedBasics) {
+        let without_rule = |&card: &CardIdx| {
+            let id = state.card(card).map(CardInstance::id);
+            !id.is_some_and(|id| catalog.tags(id).contains(CardTag::RuleBox))
+        };
+        let discard = state.zones(player).discard().iter().copied();
+        cards.extend(discard.filter(is_basic).filter(without_rule));
+    }
     cards
 }
 
@@ -344,7 +362,8 @@ impl Declaring<'_> {
             return false;
         }
         // ねむり・マヒのポケモンはワザを宣言できない（上級ガイド p.4）。
-        let by_rule = !self.user.conditions().restricts(PokemonAction::Attack)
+        let by_rule = (!self.user.conditions().restricts(PokemonAction::Attack)
+            || self.derived.may_attack_asleep_or_paralyzed())
             && (!self.turn.is_first_players_first_turn()
                 || def.first_turn == FirstTurn::Allowed
                 || self.derived.may_attack_on_first_turn());

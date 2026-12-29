@@ -27,9 +27,10 @@ use crate::ids::{
 pub use energy::{AttachTo, Provides, ProvidesWhen, Provision, SpecialEnergyDef};
 pub use passive::{
     Ability, AbilityHolder, AttackLender, AttackerKind, BaseDamageChange, ConditionImmunity,
-    ContinuousEffect, CounterChange, CounterCondition, DamageCondition, DamageSize, EnergyFilter,
-    FieldFilter, FieldState, HandCondition, KnockOutCondition, Passive, PassiveCondition,
-    PassiveCount, PokemonAction, Position, PrizeSource, Recipients, Stacking, TagFilter, Whose,
+    ContinuousEffect, CounterChange, CounterCondition, DamageCondition, DamageReceiver, DamageSize,
+    EnergyFilter, FieldFilter, FieldState, HandCondition, KnockOutCondition, Passive,
+    PassiveCondition, PassiveCount, PokemonAction, Position, PrizeCondition, PrizeSource,
+    Recipients, Stacking, TagFilter, Whose,
 };
 pub(crate) use passive::{AttackerTraits, Reads};
 pub use pokemon::{
@@ -97,6 +98,12 @@ pub trait CardCatalog: Send + Sync {
     /// `id` のカードの名前に、言葉 `part` がつくか（「名前に「●●」とつく」）。知らない ID なら `false`。
     /// 既定では、どのカードにもつかない。
     fn name_contains(&self, _id: CardId, _part: NamePartId) -> bool {
+        false
+    }
+
+    /// `id` のポケモンの進化元の名前に、言葉 `part` がつくか。進化しないか、知らない ID なら `false`。既定では、
+    /// どのカードにもつかない。
+    fn evolves_from_name_containing(&self, _id: CardId, _part: NamePartId) -> bool {
         false
     }
 
@@ -184,6 +191,10 @@ pub trait CardCatalog: Send + Sync {
             None => true,
             Some(AttachTo::Tagged(tag)) => self.tags(pokemon).contains(tag),
             Some(AttachTo::OfType(wanted)) => has_type(wanted),
+            Some(AttachTo::Evolved) => matches!(
+                self.kind(pokemon),
+                Some(CardKind::Pokemon { stage, .. }) if stage != Stage::Basic
+            ),
         }
     }
 
@@ -649,6 +660,11 @@ impl Catalog {
         self.0.name_contains(id, part)
     }
 
+    /// `id` のポケモンの進化元の名前に、言葉 `part` がつくか。
+    pub(crate) fn evolves_from_name_containing(&self, id: CardId, part: NamePartId) -> bool {
+        self.0.evolves_from_name_containing(id, part)
+    }
+
     /// `id` のポケモンのカードに、`skill` が書かれているか。
     pub(crate) fn has_skill(&self, id: CardId, skill: Skill) -> bool {
         self.0.has_skill(id, skill)
@@ -734,6 +750,15 @@ impl Catalog {
     pub(crate) fn enters_only_by_replacing(&self, id: CardId) -> bool {
         let mut abilities = self.abilities(id).iter();
         abilities.any(|ability| ability.enters_only_by_replacing)
+    }
+
+    /// `id` のポケモンを、カード `by` の特性の効果でなら、ベンチに出せるか。
+    pub(crate) fn benched_by_ability_of(&self, id: CardId, by: CardId) -> bool {
+        let mut names = self.abilities(id).iter();
+        names.any(|ability| {
+            let name = ability.benched_by_ability.as_ref();
+            name.is_some_and(|name| self.abilities(by).iter().any(|by| by.name == *name))
+        })
     }
 
     /// `evolution` を `base` に重ねて、1 進化をとばして進化できるか。場への出し方を限る特性は見ない。

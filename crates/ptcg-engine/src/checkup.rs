@@ -340,7 +340,7 @@ fn flip_to_recover(state: &mut GameState, card: CardIdx, condition: SpecialCondi
         return false;
     };
     if face == CoinFace::Heads {
-        state.recover_condition(card, condition);
+        recover_by_coin(state, card, condition);
     }
     true
 }
@@ -360,11 +360,20 @@ fn flip_to_wake(
         landed.push(face);
     }
     if landed.drain(..).all(|face| face == CoinFace::Heads) {
-        state.recover_condition(card, SpecialCondition::Asleep);
+        recover_by_coin(state, card, SpecialCondition::Asleep);
     } else if let Some(pokemon) = state.pokemon_id(card) {
         state.push_trigger_event(TriggerEvent::StayedAsleep { pokemon });
     }
     true
+}
+
+/// コインのオモテで `condition` から回復する。オモテでも回復しない効果を受けていれば、そのまま。
+fn recover_by_coin(state: &mut GameState, card: CardIdx, condition: SpecialCondition) {
+    let keeps = (state.derived().pokemon(card))
+        .is_some_and(|values| values.keeps_condition_on_heads(condition));
+    if !keeps {
+        state.recover_condition(card, condition);
+    }
 }
 
 /// `condition` の回復を確かめるコインを 1 回投げる。結果を待つなら `None`。

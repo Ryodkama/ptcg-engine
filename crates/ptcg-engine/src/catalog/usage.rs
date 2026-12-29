@@ -47,6 +47,8 @@ pub enum UseFrom {
     Discard,
     /// 自分の番のはじめに山札から引き、まだ手札に加えていない（「手札に加える前に使える」）。
     Drawn,
+    /// 自分の番に、ウラになっている自分のサイドからとり、まだ手札に加えていない。
+    Prize,
 }
 
 impl UseEffect {
@@ -127,6 +129,9 @@ pub enum UseCost {
     /// 「使ったなら、このカードをトラッシュする」。手札にあるときに使う特性
     /// （[`Ability::activated_in_hand`](super::Ability::activated_in_hand)）だけが持つ。効果の前に、手札からトラッシュする。
     DiscardThis,
+    /// 「このカードをベンチに出す」。[`UseCost::DiscardThis`] と同じく、手札にあるときに使う特性だけが持ち、
+    /// 効果の前に出す。
+    BenchThis,
 }
 
 impl UseCost {

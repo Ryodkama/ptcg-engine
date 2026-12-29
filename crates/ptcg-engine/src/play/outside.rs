@@ -1,13 +1,16 @@
-//! 場にも手札にも無いカードを使う：トラッシュにあるカードと、番のはじめに引いて手札に加える前のカード。
+//! 場にも手札にも無いカードを使う：トラッシュにあるカードと、番のはじめに引いたかサイドからとって、手札に加える
+//! 前のカード。
 
-use crate::applied::Origin;
+use crate::applied::{Origin, Phase};
+use crate::attachment;
 use crate::catalog::{Ability, EffectSlot, UseEffect, UseFrom};
 use crate::decision::{Choice, InternalError};
-use crate::effect::{CardSource, Destination, Effect, can_enter_bench};
+use crate::effect::{CardSource, Destination, Effect, EffectFrame, can_enter_bench};
 use crate::event::Event;
 use crate::ids::{AbilityIndex, CardId, CardIdx, PlayerId};
+use crate::stack::Frame;
 use crate::state::{GameState, ZoneError};
-use crate::zones::{Location, Zone};
+use crate::zones::{FieldPokemon, Location, Zone};
 
 use super::{PlayFrame, User, start, usable};
 
@@ -26,6 +29,56 @@ pub(crate) fn discard_choices(state: &GameState, player: PlayerId) -> Vec<Choice
 /// 番のはじめに引いた `card` を、手札に加える前に使う答え。
 pub(crate) fn drawn_choices(state: &GameState, player: PlayerId, card: CardIdx) -> Vec<Choice> {
     choices(state, player, card, UseFrom::Drawn)
+}
+
+/// `player` がとるサイド `card` に、手札に加える前の使い方があるか。今使えるかは見ない。
+///
+/// 自分の番に、ウラのサイドをとるときだけ使える。ロストゾーンに置くなら使えない（公式 Q&A のガメノデス
+/// 「ロストブロック」とトレジャーエネルギー）。
+pub(crate) fn has_use_as_prize(state: &GameState, player: PlayerId, card: CardIdx) -> bool {
+    let Some(id) = state.card(card).map(|card| card.id()) else {
+        return false;
+    };
+    (is_attachable_prize(state, id) || usages(state, id, UseFrom::Prize).next().is_some())
+        && (state.turn()).is_some_and(|turn| turn.player() == player && turn.phase() == Phase::Turn)
+        && !state.is_face_up_prize(card)
+        && !state.derived().loses_prizes(player)
+}
+
+fn is_attachable_prize(state: &GameState, id: CardId) -> bool {
+    let def = state.catalog().special_energy(id);
+    def.is_some_and(|def| def.attachable_as_prize)
+}
+
+/// サイドからとった `cards` を、手札に加える前に使う答え。ほかの効果で別の場所へ動いたカードは使えない。
+pub(crate) fn prize_choices(state: &GameState, player: PlayerId, cards: &[CardIdx]) -> Vec<Choice> {
+    let zones = state.zones(player);
+    // 前の版の保存データでは、まだサイドにある。
+    let held =
+        |&card: &CardIdx| zones.contains(Zone::Hand, card) || zones.contains(Zone::Prizes, card);
+    let held: Vec<CardIdx> = cards.iter().copied().filter(held).collect();
+    let held = state.distinct_cards(&held, |_| true);
+    held.into_iter()
+        .flat_map(|card| {
+            let mut uses = choices(state, player, card, UseFrom::Prize);
+            uses.extend(attach_choices(state, player, card));
+            uses
+        })
+        .collect()
+}
+
+/// サイドからとったエネルギー `card` をつける答え。手札からつけるのではないので、番に 1 回の数にも、手札から
+/// つけられなくする効果にもかからない。
+fn attach_choices(state: &GameState, player: PlayerId, card: CardIdx) -> Vec<Choice> {
+    let id = state.card(card).map(|card| card.id());
+    if !id.is_some_and(|id| is_attachable_prize(state, id)) {
+        return Vec::new();
+    }
+    let field = state.zones(player).field().map(FieldPokemon::card);
+    field
+        .filter(|&to| attachment::can_attach(state, card, to))
+        .map(|to| Choice::Attach { energy: card, to })
+        .collect()
 }
 
 /// `id` のカードに書かれている、`from` から使う効果。特性なら、その並び順を添える。
@@ -68,25 +121,28 @@ fn choices(state: &GameState, player: PlayerId, card: CardIdx, from: UseFrom) ->
                 && !(ability.is_some() && negated())
         })
         .map(|(ability, _)| match (ability, from) {
-            (Some(ability), UseFrom::Discard | UseFrom::Drawn) => Choice::UseAbility {
-                pokemon: card,
-                ability,
-            },
+            (Some(ability), UseFrom::Discard | UseFrom::Drawn | UseFrom::Prize) => {
+                Choice::UseAbility {
+                    pokemon: card,
+                    ability,
+                }
+            }
             (None, UseFrom::Discard) => Choice::UseInDiscard { card },
-            (None, UseFrom::Drawn) => Choice::Play { card },
+            (None, UseFrom::Drawn | UseFrom::Prize) => Choice::Play { card },
         })
         .collect()
 }
 
 /// `effect` が `card` 自身をベンチに出すなら、今出せるか。出せないカードで、後半の効果だけを使わせない。
 ///
-/// 手札から使う効果ではないので、手札から出せなくする効果は見ない。
+/// 手札から出せなくする効果は見ない。手札から使うなら、[`moves_itself`] と合わせて別に見る。
 pub(super) fn can_bench_itself(state: &GameState, card: CardIdx, effect: &Effect) -> bool {
-    !moves_itself(effect, Destination::Bench) || can_enter_bench(state, card)
+    !moves_itself(effect, Destination::Bench)
+        || can_enter_bench(state, card, Some(Origin::Ability(card)))
 }
 
 /// `effect` が、このカード自身を `wanted` に動かすか。
-fn moves_itself(effect: &Effect, wanted: Destination) -> bool {
+pub(super) fn moves_itself(effect: &Effect, wanted: Destination) -> bool {
     if let Effect::AndThen { first, .. } = effect {
         return moves_itself(first, wanted);
     }
@@ -134,10 +190,10 @@ pub(super) fn use_from(
         Some(_) => Origin::Ability(card),
         None => Origin::Trainer(card),
     };
-    // 引いたカードは手札に加える前に使うので、手札ではなく、使っているカードの場所に置く。
+    // 引いたカードとサイドからとったカードは手札に加える前に使うので、手札ではなく、使っているカードの場所に置く。
     let after = match from {
         UseFrom::Discard => None,
-        UseFrom::Drawn => {
+        UseFrom::Drawn | UseFrom::Prize => {
             let hand = Location::new(player, Zone::Hand);
             state.move_card(card, hand, Location::new(player, Zone::Playing))?;
             Some(match ability {
@@ -146,7 +202,21 @@ pub(super) fn use_from(
             })
         }
     };
-    start(state, &usage, origin, player, after)
+    match from {
+        UseFrom::Discard | UseFrom::Drawn => start(state, &usage, origin, player, after),
+        // サイドをとる途中なので、きぜつの確認は、とり終えたあとの手順に任せる。
+        UseFrom::Prize => {
+            let effect = EffectFrame::new(state, usage.effect, origin)?.used_by(player);
+            for frame in after
+                .map(Frame::Play)
+                .into_iter()
+                .chain([Frame::Effect(effect)])
+            {
+                state.push_frame(frame);
+            }
+            Ok(())
+        }
+    }
 }
 
 /// トラッシュの `card` の、手札に加えるなどのトレーナーズの効果を使う。
@@ -164,12 +234,33 @@ pub(crate) fn use_drawn(
     player: PlayerId,
     choice: Choice,
 ) -> Result<(), InternalError> {
-    let (card, ability) = if let Choice::UseAbility { pokemon, ability } = choice {
-        (pokemon, Some(ability))
-    } else if let Choice::Play { card } = choice {
-        (card, None)
-    } else {
-        return Err(InternalError::UnexpectedChoice(choice));
-    };
+    let (card, ability) = used_card(choice)?;
     use_from(state, player, card, ability, UseFrom::Drawn)
+}
+
+/// サイドからとったカードを、`choice` のとおりに使うか、つける。
+pub(crate) fn use_prize(
+    state: &mut GameState,
+    player: PlayerId,
+    choice: Choice,
+) -> Result<(), InternalError> {
+    if let Choice::Attach { energy, to } = choice {
+        // 手札からつけたときの効果が働かないように、手札を離れてからつける。
+        let [hand, playing] = [Zone::Hand, Zone::Playing].map(|zone| Location::new(player, zone));
+        state.move_card(energy, hand, playing)?;
+        return Ok(state.attach_energy(energy, playing, to)?);
+    }
+    let (card, ability) = used_card(choice)?;
+    use_from(state, player, card, ability, UseFrom::Prize)
+}
+
+/// 手札に加える前のカードを使う `choice` の、カードと、特性ならその並び順。
+fn used_card(choice: Choice) -> Result<(CardIdx, Option<AbilityIndex>), InternalError> {
+    if let Choice::UseAbility { pokemon, ability } = choice {
+        Ok((pokemon, Some(ability)))
+    } else if let Choice::Play { card } = choice {
+        Ok((card, None))
+    } else {
+        Err(InternalError::UnexpectedChoice(choice))
+    }
 }

@@ -22,16 +22,19 @@ use crate::catalog::{
 use crate::config::RuleSet;
 use crate::damage::DamageCounters;
 use crate::derived::PokemonDerived;
-use crate::effect::{Cond, Effect, Target, field_pokemon, holds_now, same_name};
+use crate::effect::{
+    CardFilter, Cond, Effect, Target, field_pokemon, holds_now, matches_filter, same_name,
+};
 use crate::ids::{CardIdx, PlayerId, PokemonId};
-use crate::knockout::AttackKnockOut;
+use crate::knockout::{AttackKnockOut, any_knocked_out};
 use crate::stack::Frame;
 use crate::state::GameState;
 use crate::turn::{TurnFrame, TurnInfo};
+use crate::zones::Zone;
 
 pub(crate) use declared::{
-    Opportunity, clear_opportunities, declared_choices, open_attached_opportunities,
-    open_move_opportunities, open_opportunities, use_declared,
+    Opportunity, clear_opportunities, declared_choices, declared_in_public,
+    open_attached_opportunities, open_move_opportunities, open_opportunities, use_declared,
 };
 pub(crate) use frame::TriggerFrame;
 
@@ -49,7 +52,7 @@ pub enum TriggerTiming {
     /// たねポケモンがベンチに出たか、バトルポケモンがベンチにもどったか、手札から進化させたあと。時期は [`TriggerTiming::OnAttachEnergy`] と同じで、その前に行う
     /// （同時のときの順はガイドに記述なし）。
     OnBenched,
-    /// カードが山札からトラッシュされたあと。時期は [`TriggerTiming::OnAttachEnergy`] と同じで、そのあとに行う
+    /// カードが山札か手札からトラッシュされたあと。時期は [`TriggerTiming::OnAttachEnergy`] と同じで、そのあとに行う
     /// （同時のときの順はガイドに記述なし）。
     OnDiscardedFromDeck,
     /// 番の終わり。
@@ -122,7 +125,13 @@ pub(crate) enum TriggerEvent {
         heard_by: Option<Origin>,
     },
     /// `owner` のたねポケモン `pokemon` が、場の外からベンチに出た。
-    BasicPutOnBench { pokemon: PokemonId, owner: PlayerId },
+    BasicPutOnBench {
+        pokemon: PokemonId,
+        owner: PlayerId,
+        /// 手札から出たか。
+        #[serde(default)]
+        from_hand: bool,
+    },
     /// `owner` のバトルポケモン `pokemon` がベンチにもどった。`facing` は、そのときの相手のバトルポケモン。
     Benched {
         pokemon: PokemonId,
@@ -145,6 +154,8 @@ pub(crate) enum TriggerEvent {
     EnergyDiscardedByAttack { energy: CardIdx, pokemon: PokemonId },
     /// `card` が、[`TriggerWhen::DiscardedFromDeckByOpponent`] の条件を満たして山札からトラッシュされた。
     DiscardedFromDeck { card: CardIdx },
+    /// `card` が、[`TriggerWhen::DiscardedFromHandByOpponent`] の条件を満たして手札からトラッシュされた。
+    DiscardedFromHand { card: CardIdx },
     /// ポケモンチェックのコインがウラで、`pokemon` がねむりから回復しなかった。
     StayedAsleep { pokemon: PokemonId },
     /// 場のポケモンがきぜつした。`attack` は、ワザのダメージを受けてきぜつしたときの記録。
@@ -199,7 +210,9 @@ impl TriggerEvent {
 
     fn facts(self) -> EventFacts {
         let (pokemon, counters) = match self {
-            TriggerEvent::DiscardedFromDeck { .. } => return EventFacts::default(),
+            TriggerEvent::DiscardedFromDeck { .. } | TriggerEvent::DiscardedFromHand { .. } => {
+                return EventFacts::default();
+            }
             TriggerEvent::Damaged {
                 pokemon, counters, ..
             } => (pokemon, counters),
@@ -225,7 +238,9 @@ impl TriggerEvent {
             | TriggerEvent::BasicPutOnBench { .. }
             | TriggerEvent::EvolvedFromHand { .. } => TriggerTiming::OnBenched,
             TriggerEvent::EnergyDiscardedByAttack { .. } => TriggerTiming::AfterAttack,
-            TriggerEvent::DiscardedFromDeck { .. } => TriggerTiming::OnDiscardedFromDeck,
+            TriggerEvent::DiscardedFromDeck { .. } | TriggerEvent::DiscardedFromHand { .. } => {
+                TriggerTiming::OnDiscardedFromDeck
+            }
             TriggerEvent::KnockedOut { .. } => TriggerTiming::OnKnockOut,
             TriggerEvent::StayedAsleep { .. } => TriggerTiming::Checkup,
         }
@@ -368,20 +383,38 @@ pub(crate) fn queue(state: &mut GameState, timing: TriggerTiming) {
     }
 }
 
-/// `player` が使った `origin` の効果で、`card` が山札からトラッシュされたあとに呼ぶ。それで働く特性を持つ
-/// カードなら、出来事を出す。
-pub(crate) fn discarded_from_deck(
+/// `player` が使った `origin` の効果で、`card` が `from` からトラッシュされたあとに呼ぶ。山札か手札からの
+/// トラッシュで働く特性を持つカードなら、出来事を出す。
+pub(crate) fn discarded_by_effect(
     state: &mut GameState,
     card: CardIdx,
+    from: Zone,
     player: PlayerId,
     origin: Origin,
 ) {
+    let (when, event) = match from {
+        Zone::Deck => (
+            TriggerWhen::DiscardedFromDeckByOpponent,
+            TriggerEvent::DiscardedFromDeck { card },
+        ),
+        Zone::Hand => (
+            TriggerWhen::DiscardedFromHandByOpponent,
+            TriggerEvent::DiscardedFromHand { card },
+        ),
+        Zone::Active
+        | Zone::Bench
+        | Zone::Prizes
+        | Zone::Discard
+        | Zone::Stadium
+        | Zone::Playing
+        | Zone::LostZone => return,
+    };
     let Some(instance) = state.card(card) else {
         return;
     };
     let abilities = state.catalog().abilities(instance.id()).iter();
     let mut triggers = abilities.flat_map(|ability| &ability.triggers);
-    if !triggers.any(is_discarded_from_deck) {
+    if !triggers.any(|trigger| trigger.when == when) {
         return;
     }
     let kind = |card| {
@@ -402,12 +435,8 @@ pub(crate) fn discarded_from_deck(
         derived.negates_out_of_play(state.catalog(), owner, instance.id())
     };
     if counts && opponents_turn && owner != player && !negated() {
-        state.push_trigger_event(TriggerEvent::DiscardedFromDeck { card });
+        state.push_trigger_event(event);
     }
-}
-
-fn is_discarded_from_deck(trigger: &Trigger) -> bool {
-    matches!(trigger.when, TriggerWhen::DiscardedFromDeckByOpponent)
 }
 
 /// 番の中の行動か効果で起きた、ポケモンの出入り、エネルギーをつけたこと、山札からトラッシュしたことを照合する。
@@ -417,13 +446,44 @@ pub(crate) fn queue_moves(state: &mut GameState) {
     queue(state, TriggerTiming::OnAttachEnergy);
     let mut events = state.triggers().events.iter();
     let evolved = events.any(|event| matches!(event, TriggerEvent::EvolvedFromHand { .. }));
+    let mut events = state.triggers().events.iter();
+    let put = events.any(|event| matches!(event, TriggerEvent::BasicPutOnBench { .. }));
     if let Some(frame) = take_matches(state, TriggerTiming::OnBenched) {
-        state.push_frame(Frame::Trigger(frame));
         // 選べる特性が無ければ、判断を出さずに進む。
-        if evolved {
+        let ask = evolved || put && order_matters(state, &frame);
+        state.push_frame(Frame::Trigger(frame));
+        if ask {
             state.push_frame(Frame::Turn(TurnFrame::DeclaredBeforeTriggers));
         }
     }
+}
+
+/// ベンチに出したときに使える特性と、`frame` の効果のどちらを先にするかで、結果が変わりうるか。
+///
+/// `frame` の効果を先に行うと、特性が使えなくなるか（公式 Q&A の大口の沼とネオラントV）、ポケモンがきぜつする
+/// とき。特性がスタジアムを動かすときも変わる。聞くかどうかで手札が相手に分からないように、両者に見えている
+/// ことだけで決める。
+fn order_matters(state: &GameState, frame: &TriggerFrame) -> bool {
+    let Some(turn) = state.turn() else {
+        return false;
+    };
+    let usable = |state: &GameState| declared_in_public(state, turn.player());
+    let before = usable(state);
+    if before.is_empty() {
+        return false;
+    }
+    if before
+        .iter()
+        .any(|&choice| declared::takes_stadium(state, choice))
+    {
+        return true;
+    }
+    // 複製の上で、先に行ってみる。
+    let mut after = state.clone();
+    if !matches!(frame.clone().finish(&mut after), Ok(true)) {
+        return true;
+    }
+    usable(&after) != before || !matches!(any_knocked_out(&after), Ok(false))
 }
 
 /// `player` が、手札の `card` で場のポケモンを進化させたあとに呼ぶ。
@@ -560,11 +620,17 @@ fn of_discarded_energy(state: &GameState, occasion: Occasion) -> Vec<Pending> {
         .collect()
 }
 
-/// 山札からトラッシュされたポケモンの、それで働く特性。場にいないので「このポケモン」は無い。特性がなくなっているか
-/// は、出来事を出すとき（[`discarded_from_deck`]）に見る。
+/// 山札か手札からトラッシュされたポケモンの、それで働く特性。場にいないので「このポケモン」は無い。特性がなくなって
+/// いるかは、出来事を出すとき（[`discarded_by_effect`]）に見る。
 fn of_discarded_pokemon(state: &GameState, occasion: Occasion) -> Vec<Pending> {
-    let Occasion::Event(TriggerEvent::DiscardedFromDeck { card }) = occasion else {
-        return Vec::new();
+    let (card, when) = match occasion {
+        Occasion::Event(TriggerEvent::DiscardedFromDeck { card }) => {
+            (card, TriggerWhen::DiscardedFromDeckByOpponent)
+        }
+        Occasion::Event(TriggerEvent::DiscardedFromHand { card }) => {
+            (card, TriggerWhen::DiscardedFromHandByOpponent)
+        }
+        Occasion::Event(_) | Occasion::EndOfTurn | Occasion::Checkup => return Vec::new(),
     };
     let Some(instance) = state.card(card) else {
         return Vec::new();
@@ -572,7 +638,7 @@ fn of_discarded_pokemon(state: &GameState, occasion: Occasion) -> Vec<Pending> {
     let abilities = state.catalog().abilities(instance.id()).iter();
     abilities
         .flat_map(|ability| &ability.triggers)
-        .filter(|trigger| is_discarded_from_deck(trigger))
+        .filter(|trigger| trigger.when == when)
         .map(|trigger| Pending {
             origin: Origin::Ability(card),
             holder: None,
@@ -590,7 +656,8 @@ fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pend
     let Occasion::Event(event) = occasion else {
         return Vec::new();
     };
-    let (TriggerEvent::BasicPutOnBench { pokemon, owner }
+    let (TriggerEvent::BasicPutOnBench { pokemon, owner, .. }
+    | TriggerEvent::Benched { pokemon, owner, .. }
     | TriggerEvent::EvolvedFromHand { pokemon, owner }
     | TriggerEvent::EnergyAttached {
         pokemon,
@@ -600,20 +667,47 @@ fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pend
     else {
         return Vec::new();
     };
-    let benched = matches!(event, TriggerEvent::BasicPutOnBench { .. });
-    let evolved = matches!(event, TriggerEvent::EvolvedFromHand { .. });
-    let own_turn = owner == turn.player();
-    let any = TriggerPokemon::Field(Whose::Both);
-    let hears = |trigger: &&Trigger| {
-        if let TriggerWhen::BasicPutOnBench { except } = trigger.when {
-            benched && own_turn && except.is_none_or(|except| !is_of_type(state, pokemon, except))
-        } else if evolved {
-            own_turn && trigger.when == TriggerWhen::EvolvedFromHand(any)
-        } else {
-            !benched
-                && trigger.when == TriggerWhen::EnergyAttachedFromHand(any)
+    let user = turn.player();
+    let own_turn = owner == user;
+    let hears = |trigger: &&Trigger| match (event, trigger.when) {
+        (TriggerEvent::BasicPutOnBench { .. }, TriggerWhen::BasicPutOnBench { except }) => {
+            own_turn && except.is_none_or(|except| !is_of_type(state, pokemon, except))
+        }
+        (TriggerEvent::BasicPutOnBench { from_hand, .. }, TriggerWhen::BasicPlayedToBench) => {
+            from_hand
+        }
+        (TriggerEvent::Benched { .. }, TriggerWhen::OwnActiveBenched) => own_turn,
+        (TriggerEvent::EnergyAttached { .. }, TriggerWhen::EnergyAttachedFromHand(of)) => {
+            is_about(state, None, user, of, pokemon, owner)
                 && this_qualifies(state, &trigger.effect, owner, Some(pokemon))
         }
+        (TriggerEvent::EvolvedFromHand { .. }, TriggerWhen::EvolvedFromHand(of)) => {
+            own_turn && is_about(state, None, user, of, pokemon, owner)
+        }
+        (
+            _,
+            TriggerWhen::Damaged
+            | TriggerWhen::DamagedInActiveByOpponent
+            | TriggerWhen::DamagedByOpponent
+            | TriggerWhen::OwnDamagedInActiveByOpponent(_)
+            | TriggerWhen::OwnNamedDamagedInActiveByOpponent(_)
+            | TriggerWhen::OpponentsActiveBenched(_)
+            | TriggerWhen::EnergyAttachedFromHand(_)
+            | TriggerWhen::EnergyOfAttachedFromHand(_)
+            | TriggerWhen::EvolvedFromHand(_)
+            | TriggerWhen::BasicPutOnBench { .. }
+            | TriggerWhen::BasicPlayedToBench
+            | TriggerWhen::OwnActiveBenched
+            | TriggerWhen::EnergyAttached(_)
+            | TriggerWhen::AttachedFromHand(_)
+            | TriggerWhen::DiscardedByHoldersAttack(_)
+            | TriggerWhen::DiscardedFromDeckByOpponent
+            | TriggerWhen::DiscardedFromHandByOpponent
+            | TriggerWhen::EndOfTurn(_)
+            | TriggerWhen::Checkup
+            | TriggerWhen::StayedAsleep
+            | TriggerWhen::KnockedOut { .. },
+        ) => false,
     };
     PlayerId::ALL
         .into_iter()
@@ -687,7 +781,7 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
                     state
                         .derived()
                         .pokemon(card)
-                        .is_some_and(PokemonDerived::tools_negated)
+                        .is_some_and(|values| values.tool_negated(tool))
                 };
                 if triggers.is_empty() || is_negated() {
                     continue;
@@ -858,7 +952,21 @@ impl Listener<'_> {
                     }
             }
             // スタジアムだけが持つ（[`of_stadium`]）。
-            TriggerWhen::BasicPutOnBench { .. } => false,
+            TriggerWhen::BasicPutOnBench { .. }
+            | TriggerWhen::BasicPlayedToBench
+            | TriggerWhen::OwnActiveBenched => false,
+            TriggerWhen::EnergyOfAttachedFromHand(wanted) => {
+                let Occasion::Event(TriggerEvent::EnergyAttached {
+                    pokemon,
+                    from_hand: Some(AttachedFromHand { energy, .. }),
+                    ..
+                }) = occasion
+                else {
+                    return false;
+                };
+                let filter = CardFilter::EnergyOf(wanted);
+                Some(pokemon) == self.holder && matches_filter(state, energy, &filter)
+            }
             TriggerWhen::EnergyAttachedFromHand(to) => matches!(
                 occasion,
                 Occasion::Event(TriggerEvent::EnergyAttached {
@@ -899,7 +1007,9 @@ impl Listener<'_> {
             // もう付いていないので、[`of_discarded_energy`] で照合する。
             TriggerWhen::DiscardedByHoldersAttack(_) => false,
             // 場のポケモンではない（[`of_discarded_pokemon`]）。
-            TriggerWhen::DiscardedFromDeckByOpponent => false,
+            TriggerWhen::DiscardedFromDeckByOpponent | TriggerWhen::DiscardedFromHandByOpponent => {
+                false
+            }
             TriggerWhen::EndOfTurn(whose) => {
                 matches!(occasion, Occasion::EndOfTurn) && is_whose(whose, self.user, turn.player())
             }
@@ -932,16 +1042,37 @@ impl Listener<'_> {
         pokemon: PokemonId,
         owner: PlayerId,
     ) -> bool {
-        match wanted {
-            TriggerPokemon::This => Some(pokemon) == self.holder,
-            TriggerPokemon::Field(whose) => is_whose(whose, self.user, owner),
-            TriggerPokemon::Active(whose) => {
-                let active = state.zones(owner).active();
-                is_whose(whose, self.user, owner) && active.is_some_and(|p| p.id() == pokemon)
-            }
-            TriggerPokemon::OfType(whose, wanted) => {
-                is_whose(whose, self.user, owner) && is_of_type(state, pokemon, wanted)
-            }
+        is_about(state, self.holder, self.user, wanted, pokemon, owner)
+    }
+}
+
+/// 出来事が起きた、`owner` の場のポケモン `pokemon` が、`wanted` のポケモンか。`wanted` は、「このポケモン」が
+/// `holder` で、`user` が使う効果のもの。
+fn is_about(
+    state: &GameState,
+    holder: Option<PokemonId>,
+    user: PlayerId,
+    wanted: TriggerPokemon,
+    pokemon: PokemonId,
+    owner: PlayerId,
+) -> bool {
+    match wanted {
+        TriggerPokemon::This => Some(pokemon) == holder,
+        TriggerPokemon::Field(whose) => is_whose(whose, user, owner),
+        TriggerPokemon::Active(whose) => {
+            let active = state.zones(owner).active();
+            is_whose(whose, user, owner) && active.is_some_and(|p| p.id() == pokemon)
+        }
+        TriggerPokemon::OfType(whose, wanted) => {
+            is_whose(whose, user, owner) && is_of_type(state, pokemon, wanted)
+        }
+        TriggerPokemon::ExceptType(whose, except) => {
+            is_whose(whose, user, owner) && !is_of_type(state, pokemon, except)
+        }
+        TriggerPokemon::WithTag(whose, tag) => {
+            let card = field_pokemon(state, pokemon).and_then(|pokemon| state.card(pokemon.card()));
+            is_whose(whose, user, owner)
+                && card.is_some_and(|card| state.catalog().tags(card.id()).contains(tag))
         }
     }
 }

@@ -314,6 +314,7 @@ fn a_saved_take_prizes_frame_that_needs_more_prizes_than_left_is_rejected() {
         count: 2,
         taken: 0,
         discarded: 0,
+        usable: Vec::new(),
     }));
     assert_eq!(
         state.check_invariants(),
@@ -344,6 +345,7 @@ fn running_out_of_prizes_while_taking_aborts_instead_of_panicking() {
         count: 1,
         taken: 0,
         discarded: 0,
+        usable: Vec::new(),
     }));
     assert_eq!(
         state.step(),
@@ -527,6 +529,7 @@ fn a_draw_ends_the_game_unless_tiebreak_is_enabled() {
             | DecisionKind::CheckupBefore
             | DecisionKind::DeclaredAbility
             | DecisionKind::DrawnCard { .. }
+            | DecisionKind::TakenPrizes
             | DecisionKind::SecondAttack
             | DecisionKind::EffectChoice { .. } => pending.choices()[0],
         };

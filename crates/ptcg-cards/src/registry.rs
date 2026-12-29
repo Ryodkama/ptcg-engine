@@ -81,6 +81,8 @@ pub enum TrainerText {
     },
     /// 番のはじめに引いたときに、手札に加える前にだけ使えるグッズを使うときの定義。
     WhenDrawn(Box<UseEffect>),
+    /// 自分の番にウラのサイドからとったときに、手札に加える前にだけ使えるグッズを使うときの定義。
+    WhenTakenAsPrize(Box<UseEffect>),
     /// 化石：場に出ているかぎりの決まり（「特殊状態にならず、にげられない」）。自分の番にトラッシュできることは、
     /// どの化石でも同じなので、エンジンが持つ。
     Fossil(Vec<Passive>),
@@ -140,6 +142,15 @@ pub fn only_by_replacing() -> Ability {
     Ability {
         enters_only_by_replacing: true,
         ..Ability::default()
+    }
+}
+
+/// 「このカードは、〜の特性「`name`」の効果によってしか場に出せない」特性。その効果でベンチに出す。
+#[must_use]
+pub fn benched_only_by(name: &str) -> Ability {
+    Ability {
+        benched_by_ability: Some(name.to_owned()),
+        ..only_by_replacing()
     }
 }
 

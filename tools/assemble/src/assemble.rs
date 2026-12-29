@@ -405,6 +405,7 @@ impl Assembler {
                 whole::reprints::ATTACKS,
                 whole::vstar::ATTACKS,
                 whole::sword_shield::ATTACKS,
+                whole::sword_shield::small::ATTACKS,
                 whole::sword_shield_large::ATTACKS,
                 whole::sword_shield_records::ATTACKS,
             ])
@@ -421,6 +422,7 @@ impl Assembler {
                 whole::reprints::ABILITIES,
                 whole::vstar::ABILITIES,
                 whole::sword_shield::ABILITIES,
+                whole::sword_shield::small::ABILITIES,
                 whole::sword_shield_large::ABILITIES,
                 whole::sword_shield_records::ABILITIES,
             ])
@@ -438,6 +440,7 @@ impl Assembler {
                 whole::reprints::TRAINERS,
                 whole::vstar::TRAINERS,
                 whole::sword_shield::TRAINERS,
+                whole::sword_shield::small::TRAINERS,
                 whole::sword_shield_large::TRAINERS,
                 whole::sword_shield_records::TRAINERS,
             ])
@@ -2026,6 +2029,7 @@ fn settled_before_attack(cond: &Cond) -> bool {
         | Cond::EnergiesOverCost(_)
         | Cond::Resists(..)
         | Cond::WeakToTypeOf(..)
+        | Cond::HandsShareName
         | Cond::Matches(..)
         | Cond::IsActive(_) => false,
     }
@@ -2107,6 +2111,7 @@ pub(crate) fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -
         | Effect::UseAttack(_)
         | Effect::UseTrainerEffect(_)
         | Effect::ReplaceCard { .. }
+        | Effect::PutInPlaceOf { .. }
         | Effect::Custom(_)
         | Effect::FlipCoins { .. }
         | Effect::FlipCoinForEach { .. }
@@ -2169,6 +2174,7 @@ pub(crate) fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -
         | Effect::ShufflePrizes { .. }
         | Effect::ShowPrize { .. }
         | Effect::SwapPrize { .. }
+        | Effect::SwapPrizeWithDeckTop { .. }
         | Effect::ForbidAttack { .. }
         | Effect::TakePrizes { .. } => pred(effect),
     }

@@ -39,11 +39,11 @@ pub(crate) fn hand_choices(
                 return Vec::new();
             };
             let mut choices = Vec::new();
-            if usable_from_hand(state, player, card, &usage, false) {
+            if usable_from_hand(state, player, card, &usage) {
                 choices.push(Choice::Play { card });
             }
             if let Some(usage) = &usage.or_together
-                && usable_from_hand(state, player, card, usage, true)
+                && usable_from_hand(state, player, card, usage)
             {
                 choices.push(Choice::PlayTogether { card });
             }
@@ -53,9 +53,9 @@ pub(crate) fn hand_choices(
         // （上級ガイド p.10）。
         TrainerKind::Supporter => {
             (!turn.is_first_players_first_turn() || allowed_on_first_turn(state, card))
-                && !turn.has_used(OncePerTurn::PlaySupporter)
+                && supporters_left(state, turn, player)
                 && trainer_usage(state, card)
-                    .is_some_and(|usage| usable_from_hand(state, player, card, &usage, false))
+                    .is_some_and(|usage| usable_from_hand(state, player, card, &usage))
         }
         TrainerKind::Stadium => {
             stadium_may_enter(state, turn, card)
@@ -81,16 +81,9 @@ pub(crate) fn hand_choices(
     }
 }
 
-/// 手札のグッズかサポート `card` を、同時に使う枚数がそろっていて、定義 `usage` で使えるか。`together` は、1 枚でも
-/// 使えるものを何枚か同時に使うか。
-fn usable_from_hand(
-    state: &GameState,
-    player: PlayerId,
-    card: CardIdx,
-    usage: &UseEffect,
-    together: bool,
-) -> bool {
-    played_together(state, player, card, together).is_some()
+/// 手札のグッズかサポート `card` を、同時に使う枚数がそろっていて、定義 `usage` で使えるか。
+fn usable_from_hand(state: &GameState, player: PlayerId, card: CardIdx, usage: &UseEffect) -> bool {
+    copies_in_hand(state, player, card, usize::from(usage.copies)).is_some()
         && trainer_usable(state, player, card, Some(card), usage)
 }
 
@@ -121,6 +114,16 @@ pub(crate) fn played_together(
         Some(usage) if together => usize::from(usage.copies),
         _ => usize::from(usage.copies),
     });
+    copies_in_hand(state, player, card, copies)
+}
+
+/// 手札の `card` と、同じ名前のカードを合わせて `copies` 枚。`card` がはじめ。足りなければ `None`。
+fn copies_in_hand(
+    state: &GameState,
+    player: PlayerId,
+    card: CardIdx,
+    copies: usize,
+) -> Option<Vec<CardIdx>> {
     if copies == 1 {
         return Some(vec![card]);
     }
@@ -368,6 +371,24 @@ pub(crate) fn play(
             Err(InternalError::UnexpectedChoice(Choice::Play { card }))
         }
     }
+}
+
+/// `player` が、この番にサポートをまだ使えるか。
+fn supporters_left(state: &GameState, turn: TurnInfo, player: PlayerId) -> bool {
+    if !turn.has_used(OncePerTurn::PlaySupporter) {
+        return true;
+    }
+    let most = usize::from(state.derived().supporters_a_turn(player));
+    if most <= 1 {
+        return false;
+    }
+    let is_supporter = |card: &CardIdx| {
+        let kind = state.card(*card).map(CardInstance::id);
+        let kind = kind.and_then(|id| state.catalog().kind(id));
+        kind.and_then(CardKind::trainer) == Some(TrainerKind::Supporter)
+    };
+    let played = state.history().played_this_turn(state.turn(), player);
+    played.filter(is_supporter).count() < most
 }
 
 /// 場のスタジアムと、その「自分の番ごとに1回」使える効果。スタジアムが無いか、効果が無ければ `None`。

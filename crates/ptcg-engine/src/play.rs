@@ -19,7 +19,7 @@ use crate::decision::{
 };
 use crate::effect::{
     CardFilter, ChoicePurpose, EffectFrame, Purpose, cabt_condition_holds, cabt_skips_check,
-    holds_when_playing, may_change,
+    can_enter_bench, holds_when_playing, may_change,
 };
 use crate::ids::{AbilityIndex, CardId, CardIdx, PlayerId, PokemonId};
 use crate::knockout::KnockOutFrame;
@@ -29,10 +29,12 @@ use crate::trigger;
 use crate::zones::{Location, Zone};
 
 pub(crate) use ability::{
-    ability_choices, benched_from_hand, hand_ability_choices, is_declared, prize_ability_choices,
-    use_ability, use_prize_ability,
+    ability_choices, benched_from_hand, hand_ability_choices, is_declared, use_ability,
 };
-pub(crate) use outside::{discard_choices, drawn_choices, use_drawn, use_in_discard};
+pub(crate) use outside::{
+    discard_choices, drawn_choices, has_use_as_prize, prize_choices, use_drawn, use_in_discard,
+    use_prize,
+};
 pub(crate) use trainer::{
     attach_tool, hand_choices, has_room_for_tool, play, played_together, stadium_choice,
     trainer_effect_usable, trainer_usage, use_stadium,
@@ -69,7 +71,7 @@ pub(crate) enum PlayFrame {
         /// 使ったカード。
         card: CardIdx,
     },
-    /// 番のはじめに引いて特性を使ったポケモンが、場に出るなどして動いていなければ、手札に加える。
+    /// 番のはじめに引いたかサイドからとって、特性を使ったポケモンが、場に出るなどして動いていなければ、手札に加える。
     AddToHand {
         /// 特性を使ったカード。
         card: CardIdx,
@@ -328,7 +330,8 @@ fn usable(state: &GameState, usage: &UseEffect, user: User) -> bool {
     let cost = usage.cost.as_ref();
     holds_when_playing(state, &usage.condition, player, pokemon, playing)
         && payable()
-        && (rule_skips_check(state, usage)
+        && (usage.cost == Some(UseCost::BenchThis)
+            || rule_skips_check(state, usage)
             || may_change(state, &usage.effect, player, pokemon, playing, cost))
 }
 
@@ -352,6 +355,11 @@ fn can_pay(state: &GameState, cost: &UseCost, user: User) -> bool {
         }
         UseCost::KnockOutThis => user.pokemon.is_some(),
         UseCost::DiscardThis => user.playing.is_some(),
+        UseCost::BenchThis => user.playing.is_some_and(|card| {
+            state.zones(user.player).bench_room() > 0
+                && can_enter_bench(state, card, None)
+                && state.derived().may_play_card(state, user.player, card)
+        }),
     }
 }
 
@@ -407,6 +415,11 @@ fn start(
         Some(UseCost::DiscardThis) => {
             let hand = Location::new(player, Zone::Hand);
             state.move_card(origin.card(), hand, Location::new(player, Zone::Discard))?;
+            None
+        }
+        Some(UseCost::BenchThis) => {
+            let hand = Location::new(player, Zone::Hand);
+            state.move_card(origin.card(), hand, Location::new(player, Zone::Bench))?;
             None
         }
         None => None,

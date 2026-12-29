@@ -310,8 +310,9 @@ pub enum DecisionKind {
     /// 行う（上級ガイド p.14、docs/design-effects.md 7.1）。
     CheckupBefore,
     /// 番の中の行動のほかで得た機会の、宣言して使う特性を使うか。ワザの効果か、きぜつのあとに、
-    /// ポケモンがベンチからバトル場に出たときや、サイドをとったときなど。[`Choice::UseAbility`] で使い、[`Choice::Done`] で
-    /// 使わずに進む。
+    /// ポケモンがベンチからバトル場に出たときなど。[`Choice::UseAbility`] で使い、[`Choice::Done`] で使わずに進む。
+    /// 番の中で進化させたかベンチに出したときも、同じときに働く効果より先に使うかを聞く。このときは、使わなくても、
+    /// その効果のあとで使える。手札の中身のせいで使えないときも、相手に分からないように [`Choice::Done`] だけで聞く。
     DeclaredAbility,
     /// 番のはじめに山札から引いたカードを、手札に加える前に使うか。[`Choice::UseAbility`] か [`Choice::Play`] で使い、
     /// [`Choice::Done`] で使わずに手札に加える。相手には、この判断を待っていることは分からない。
@@ -319,6 +320,10 @@ pub enum DecisionKind {
         /// 引いたカード。
         card: CardIdx,
     },
+    /// とったサイドのうち、手札に加える前に使えるカードを使うか。[`Choice::UseAbility`]、[`Choice::Play`]、
+    /// [`Choice::Attach`] で 1 枚ずつ使い、[`Choice::Done`] で残りを手札に加える。相手には、この判断を待っていることは
+    /// 分からない。
+    TakenPrizes,
     /// ワザを 2 回連続で使えるポケモンが、2 回目のワザを使うか。[`Choice::Attack`] か
     /// [`Choice::AttackOf`] で使い、[`Choice::Done`] で番を終える。
     SecondAttack,

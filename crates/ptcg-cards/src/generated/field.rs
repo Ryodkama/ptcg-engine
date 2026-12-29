@@ -17,6 +17,48 @@ use crate::registry::{
 };
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
+    // 全体 おたがいのバトルポケモンと、ついているすべてのカードを、トラッシュする。［バトル場に次のポケモンを出すのは自分から。］
+    Entry {
+        key: "おたがいのバトルポケモンと、ついているすべてのカードを、トラッシュする。\
+              ［バトル場に次のポケモンを出すのは自分から。］",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::seq([
+                    Effect::CollectPokemon {
+                        target: Target::Active(PlayerSpec::You),
+                        store: Var(1),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(1),
+                        to: Destination::Discard,
+                    },
+                ]),
+                Effect::seq([
+                    Effect::CollectPokemon {
+                        target: Target::Active(PlayerSpec::Opponent),
+                        store: Var(2),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(2),
+                        to: Destination::Discard,
+                    },
+                ]),
+                Effect::when(
+                    Cond::has_pokemon(PokemonGroup::Bench(PlayerSpec::You), PokemonFilter::Any),
+                    Effect::seq([
+                        Effect::ChoosePokemon {
+                            chooser: PlayerSpec::You,
+                            from: PokemonGroup::Bench(PlayerSpec::You),
+                            filter: PokemonFilter::Any,
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::PutInActive { card: Var(0) },
+                    ]),
+                ),
+            ])))
+        },
+    },
     // 句 おたがいのバトルポケモンをきぜつさせる。
     Entry {
         key: "おたがいのバトルポケモンをきぜつさせる。",
@@ -28,6 +70,21 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::KnockOut {
                     target: Target::Active(PlayerSpec::Opponent),
                 },
+            ])))
+        },
+    },
+    // 全体 このポケモンが進化前に持っていたワザを1つ選び、このワザとして使う。
+    Entry {
+        key: "このポケモンが進化前に持っていたワザを1つ選び、このワザとして使う。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseAttack {
+                    chooser: PlayerSpec::You,
+                    from: AttackSource::EvolvedFrom(Target::This),
+                    optional: false,
+                    store: Var(0),
+                },
+                Effect::UseAttack(Var(0)),
             ])))
         },
     },

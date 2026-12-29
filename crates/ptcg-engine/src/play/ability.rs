@@ -1,18 +1,17 @@
 //! 起動の特性を使う（上級ガイド p.56〜58、docs/design-effects.md 9.1）。
 
-use crate::applied::{Origin, Phase};
+use crate::applied::Origin;
 use crate::catalog::{Ability, AbilityLimit, Activated, EffectSlot, UseEffect, UseFrom};
 use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
-use crate::effect::{EffectFrame, holds_now};
+use crate::effect::{Destination, holds_now};
 use crate::event::Event;
 use crate::ids::{AbilityIndex, CardId, CardIdx, PlayerId, PokemonId};
-use crate::stack::Frame;
 use crate::state::{GameState, ZoneError};
 use crate::turn::TurnInfo;
 use crate::zones::FieldPokemon;
 
-use super::outside::{can_bench_itself, use_from};
+use super::outside::{can_bench_itself, moves_itself, use_from};
 use super::{UsedAbilities, User, start, usable};
 
 /// 手番のプレイヤーが使える起動の特性。バトル場、ベンチの順に、特性の並び順で並べる。どうぐの特性は、
@@ -73,11 +72,17 @@ pub(crate) fn hand_ability_choices(
         let derived = state.derived();
         derived.negates_out_of_play(state.catalog(), player, id)
     };
+    // 手札から出せないカードで、ベンチに出したあとの効果だけを使わせない（公式 Q&A のロケット団のアーボック）。
+    let stuck = |usage: &UseEffect| {
+        moves_itself(&usage.effect, Destination::Bench)
+            && !state.derived().may_play_card(state, player, card)
+    };
     usable_outside_play(state, player, card, id, |ability| {
         let activated = ability.activated_in_hand.as_ref()?;
+        let usage = &activated.usage;
         let once = activated.limit == AbilityLimit::OncePerTurnByName;
         let left = !once || !used_named(state, player, &ability.name);
-        (left && !negated()).then_some(&activated.usage)
+        (left && !negated() && !stuck(usage)).then_some(usage)
     })
 }
 
@@ -107,52 +112,6 @@ fn usable_outside_play(
             ability,
         })
         .collect()
-}
-
-/// `player` が、とろうとしているサイド `card` で、手札に加える前に使える特性。自分の番に、ウラのサイドをとるとき
-/// だけ使える（公式 Q&A のラッキー「ラッキーボーナス」）。ロストゾーンに置くなら使えない（公式 Q&A のガメノデス
-/// 「ロストブロック」とトレジャーエネルギー）。
-pub(crate) fn prize_ability_choices(
-    state: &GameState,
-    player: PlayerId,
-    card: CardIdx,
-) -> Vec<Choice> {
-    let own_turn =
-        (state.turn()).is_some_and(|turn| turn.player() == player && turn.phase() == Phase::Turn);
-    let Some(id) = state.card(card).map(|card| card.id()) else {
-        return Vec::new();
-    };
-    if !own_turn || state.is_face_up_prize(card) || state.derived().loses_prizes(player) {
-        return Vec::new();
-    }
-    usable_outside_play(state, player, card, id, |ability| {
-        ability.activated_as_prize.as_ref()
-    })
-}
-
-/// `player` が、とろうとしているサイド `card` の `index` 番目の特性を使う。残りのサイドをとる途中なので、きぜつの
-/// 確認は、とり終えたあとの手順に任せる。
-pub(crate) fn use_prize_ability(
-    state: &mut GameState,
-    player: PlayerId,
-    card: CardIdx,
-    index: AbilityIndex,
-) -> Result<(), InternalError> {
-    let id = state.card(card).ok_or(ZoneError::UnknownCard(card))?.id();
-    let usage = (state.catalog().abilities(id))
-        .get(usize::from(index.0))
-        .and_then(|ability| ability.activated_as_prize.clone())
-        .ok_or(InternalError::NoAbility(index))?;
-    if let Some(card) = state.card_view(card) {
-        state.emit(Event::HandAbilityUsed {
-            player,
-            card,
-            ability: index,
-        });
-    }
-    let effect = EffectFrame::new(state, usage.effect, Origin::Ability(card))?.used_by(player);
-    state.push_frame(Frame::Effect(effect));
-    Ok(())
 }
 
 /// 使える回数の制限の内か。

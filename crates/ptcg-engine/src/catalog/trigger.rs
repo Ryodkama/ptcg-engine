@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{EnergyType, KnockOutCondition, Position, Whose};
+use super::{CardTag, EnergyType, KnockOutCondition, Position, Whose};
 use crate::effect::{Cond, Effect};
 use crate::ids::{CardId, NamePartId};
 
@@ -42,6 +42,8 @@ pub enum TriggerWhen {
     OpponentsActiveBenched(Position),
     /// 手札からエネルギーをポケモンにつけるたび。効果で手札からつけたときも働く。
     EnergyAttachedFromHand(TriggerPokemon),
+    /// 自分の手札から、このエネルギーをこのポケモンにつけるたび。効果で手札からつけたときも働く。
+    EnergyOfAttachedFromHand(EnergyType),
     /// 手札からポケモンを出して進化させるたび。効果で手札から進化させたときも働く。進化したあとの場で照合する。
     EvolvedFromHand(TriggerPokemon),
     /// 番のプレイヤーが、たねポケモン（このタイプをのぞく）をベンチに出すたび。手札からでも、効果でほかの
@@ -50,6 +52,11 @@ pub enum TriggerWhen {
         /// のぞくタイプ。
         except: Option<EnergyType>,
     },
+    /// プレイヤーが、手札からたねポケモンをベンチに出すたび。効果で手札から出したときも、相手の番に相手の効果で
+    /// 出されたときも働く（公式 Q&A の大口の沼とベロリンガ「ベロでひきこむ」）。スタジアムだけが持つ。
+    BasicPlayedToBench,
+    /// 番のプレイヤーのバトルポケモンがベンチにもどるたび。入れ替えでも、にげるでも働く。スタジアムだけが持つ。
+    OwnActiveBenched,
     /// ポケモンにエネルギーをつけるたび。効果でつけたときも働き、つけた枚数ぶん働く（p.29、54）。
     EnergyAttached(TriggerPokemon),
     /// この特殊エネルギーを、手札からポケモンにつけたとき。特殊エネルギーだけが持つ。効果で手札からつけた
@@ -62,6 +69,8 @@ pub enum TriggerWhen {
     /// 相手の番に、このカードが相手のワザ・特性・グッズ・サポートの効果で山札からトラッシュされたとき。トラッシュで
     /// 働く。自分の番の効果や、自分のワザの効果では働かない（公式 Q&A のナットレイ）。ポケモンの特性だけが持つ。
     DiscardedFromDeckByOpponent,
+    /// [`TriggerWhen::DiscardedFromDeckByOpponent`] と同じで、山札ではなく手札からトラッシュされたとき。
+    DiscardedFromHandByOpponent,
     /// `Whose` の番の終わり（p.62）。
     EndOfTurn(Whose),
     /// ポケモンチェックのたび。特殊状態を確かめる前か後に行う（p.14）。
@@ -100,6 +109,10 @@ pub enum TriggerPokemon {
     Active(Whose),
     /// `Whose` の場の、このタイプのポケモンのどれか。
     OfType(Whose, EnergyType),
+    /// `Whose` の場の、このタイプではないポケモンのどれか。
+    ExceptType(Whose, EnergyType),
+    /// `Whose` の場の、このタグを持つポケモンのどれか。
+    WithTag(Whose, CardTag),
 }
 
 /// 宣言して使う「〜したとき、1 回使える」特性（p.53〜54）。

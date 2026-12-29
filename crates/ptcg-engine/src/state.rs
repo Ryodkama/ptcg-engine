@@ -1052,6 +1052,7 @@ impl GameState {
                 self.push_trigger_event(TriggerEvent::BasicPutOnBench {
                     pokemon,
                     owner: to.player,
+                    from_hand: from.zone == Zone::Hand,
                 });
             }
         }
@@ -1598,9 +1599,9 @@ impl GameState {
         Ok(())
     }
 
-    /// 場のポケモン `pokemon`（いちばん上のカード）のいちばん上のカードを、持ち主の山札かトラッシュの `card` と
+    /// 場のポケモン `pokemon`（いちばん上のカード）のいちばん上のカードを、持ち主の手札か山札かトラッシュの `card` と
     /// 入れ替え、もとのカードを `card` があった領域（山札なら上）に置く。ほかはすべてそのまま引きつぐ。`card` が
-    /// 持ち主の山札にもトラッシュにも無いか、ポケモンでなければ、何もせず `false`。
+    /// どこにも無いか、ポケモンでなければ、何もせず `false`。
     ///
     /// # Errors
     ///
@@ -1617,7 +1618,7 @@ impl GameState {
             .card(card)
             .and_then(|instance| self.catalog.kind(instance.id()))
             .is_some_and(CardKind::is_pokemon);
-        let from = [Zone::Deck, Zone::Discard]
+        let from = [Zone::Hand, Zone::Deck, Zone::Discard]
             .into_iter()
             .find(|&zone| self.zones(at.player).contains(zone, card));
         let Some(zone) = from.filter(|_| is_pokemon) else {
@@ -2383,15 +2384,6 @@ impl GameState {
         Ok(())
     }
 
-    /// 決まった位置の `card` を、出来事を出さずに `viewer` だけに見せる。相手に、見たことを伝えないときに使う。
-    pub(crate) fn peek_in_place(&mut self, card: CardIdx, viewer: PlayerId) {
-        if let Some(instance) = self.core.board.cards.get_mut(card.as_usize()) {
-            instance.set_known(viewer, true);
-            instance.set_placed(viewer, true);
-        }
-        self.deduce_prizes(viewer);
-    }
-
     /// `player` のサイドのうち、`card` がオモテになっているか。
     pub(crate) fn is_face_up_prize(&self, card: CardIdx) -> bool {
         self.card(card).is_some_and(CardInstance::is_face_up)
@@ -2468,6 +2460,55 @@ impl GameState {
         let prizes = Location::new(owner, Zone::Prizes);
         self.move_card_watched(card, hand, prizes, DeckEnd::Top, watchers)?;
         Ok(true)
+    }
+
+    /// ウラのサイド `prize` を、持ち主の山札のいちばん上のカードと、ウラのまま入れ替える。何枚目のサイドと、
+    /// いちばん上のカードが動くことは、両者に見える。入れ替えられなければ、何もせず `false`。
+    pub(crate) fn swap_prize_with_deck_top(&mut self, prize: CardIdx) -> bool {
+        let Some(owner) = self.card(prize).map(CardInstance::owner) else {
+            return false;
+        };
+        let [prizes, deck] = [Zone::Prizes, Zone::Deck].map(|zone| Location::new(owner, zone));
+        let zones = self.zones(owner);
+        let slot = zones.prizes().iter().position(|&other| other == prize);
+        let Some((slot, &top)) = slot.zip(zones.deck().last()) else {
+            return false;
+        };
+        if self.is_face_up_prize(prize) {
+            return false;
+        }
+        let blind_to_prize = self.blind_viewers(prize, prizes, deck, Facing::Up, Sight::default());
+        self.zones_mut(owner).remove(Zone::Prizes, prize);
+        self.update_knowledge(
+            prize,
+            prizes,
+            deck,
+            Facing::Up,
+            Watchers::NOBODY,
+            &blind_to_prize,
+        );
+        let only = [top];
+        let sight = Sight {
+            watchers: Watchers::NOBODY,
+            among: Some(&only),
+        };
+        let blind_to_top = self.blind_viewers(top, deck, prizes, Facing::Up, sight);
+        self.leave_deck(top, owner, sight, &blind_to_top);
+        let zones = self.zones_mut(owner);
+        zones.remove(Zone::Deck, top);
+        zones.insert_at(Zone::Deck, prize, DeckEnd::Top);
+        zones.insert_prize(slot, top);
+        self.update_knowledge(
+            top,
+            deck,
+            prizes,
+            Facing::Up,
+            Watchers::NOBODY,
+            &blind_to_top,
+        );
+        self.emit_move(prize, prizes, deck, blind_to_prize);
+        self.emit_move(top, deck, prizes, blind_to_top);
+        true
     }
 
     /// `cards` を、カード ID、番号の順に並べる。見えない領域のカードを続けて見せるときに使い、領域の中の
@@ -2574,6 +2615,8 @@ impl GameState {
                         KnockOutFrame::TrimBench { .. }
                             | KnockOutFrame::TrimTools { .. }
                             | KnockOutFrame::HandOrLostZone { .. }
+                            // とったサイドを使ったあとの確認が残っている。
+                            | KnockOutFrame::Resume { .. }
                     )
             )
         });

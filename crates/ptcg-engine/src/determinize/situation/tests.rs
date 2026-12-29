@@ -516,11 +516,31 @@ fn a_devolved_pokemon_does_not_count_as_evolved() {
     }
 }
 
+/// `step` が効果の順番の判断なら、選択肢のカード ID。
+fn trigger_sources(state: &GameState, step: &StepResult) -> Option<Vec<CardId>> {
+    let StepResult::Decision(decision) = step else {
+        return None;
+    };
+    if !matches!(decision.kind(), DecisionKind::TriggerOrder { .. }) {
+        return None;
+    }
+    let choices = decision.choices().iter();
+    choices
+        .map(|&choice| {
+            let Choice::Card(card) = choice else {
+                return None;
+            };
+            state.card(card).map(|card| card.id())
+        })
+        .collect()
+}
+
 /// 見えるものに出ない違いも無いことを確かめる。同じ仮定と乱数で最後まで進め、どの時点でも、両者の観測と
-/// 判断が同じ。
+/// 判断が同じ。効果の出どころがトラッシュの同じカードのどれかは書き出さないので、順番の選択肢がその番号だけ
+/// 違えば、その対戦はそこで終える。
 #[test]
 fn games_from_a_built_set_play_out_the_same_way() {
-    let (mut games, mut steps) = (0, 0);
+    let (mut games, mut steps, mut cut) = (0, 0, 0);
     main_scenes(50..58, 12, |state, info, rng| {
         let built = rebuild(&info, &info.situation().unwrap());
         let theirs = deck_of(state, info.me.opponent());
@@ -529,7 +549,13 @@ fn games_from_a_built_set_play_out_the_same_way() {
             [info, built].map(|info| info.determinize(&theirs, &mut sampler.clone()).unwrap());
         loop {
             let [one, other] = pair.each_mut().map(GameState::step);
-            assert_eq!(one, other);
+            if one != other {
+                let ids = [(&pair[0], &one), (&pair[1], &other)]
+                    .map(|(state, step)| trigger_sources(state, step));
+                assert!(ids[0].is_some() && ids[0] == ids[1], "{one:?} {other:?}");
+                cut += 1;
+                break;
+            }
             for player in PlayerId::ALL {
                 let [one, other] = pair.each_ref().map(|state| state.observe(player));
                 assert_eq!(one, other);
@@ -543,7 +569,10 @@ fn games_from_a_built_set_play_out_the_same_way() {
         }
         games += 1;
     });
-    assert!(games > 20 && steps > 1000, "{games} {steps}");
+    assert!(
+        games > 20 && steps > 1000 && cut < 5,
+        "{games} {steps} {cut}"
+    );
 }
 
 /// 書き出したものにあるカード ID は、見えているか前に見えたカードと、自分のデッキのものだけ。見えない
@@ -848,6 +877,7 @@ fn contradictions_are_told_apart() {
                     in_active: true,
                     more_prizes: 0,
                     user_card: Some(CardId(999)),
+                    at_full_hp: false,
                 };
                 s.opponent.public.knock_outs.push(KnockOutSituation {
                     turn: 3,

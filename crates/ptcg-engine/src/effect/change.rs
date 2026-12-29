@@ -7,8 +7,8 @@
 //! 分岐は、分岐の前の状態からそれぞれたどって合わせる。判定できないもの（カード固有の処理、
 //! 変数を使う式、使う前に中身が変わる領域の枚数）は、変わるかもしれないとして扱い、使えるほうに倒す。
 
-use crate::applied::Duration;
-use crate::catalog::{ContinuousEffect, EffectSlot, UseCost, UseEffect};
+use crate::applied::{Duration, Origin};
+use crate::catalog::{ContinuousEffect, Declared, EffectSlot, UseCost, UseEffect};
 use crate::config::RuleSet;
 use crate::derived::PokemonDerived;
 use crate::ids::{AttackRef, CardId, CardIdx, PlayerId, PokemonId};
@@ -42,13 +42,59 @@ pub(crate) fn may_change(
         pokemon,
         vars: &vars,
         playing,
-        source: playing,
+        source: playing.map(Origin::Trainer),
         knocked_out: &[],
         damage_dealt: 0,
         attacks: UsedAttacks::default(),
         event: EventFacts::default(),
     };
     Walker::new(scope, cost, Reading::Guide).walk(effect)
+}
+
+/// 宣言して使う特性 `declared` を使えるか。使える条件を満たし、[`may_change`] のとおり、状況が変わるかもしれない
+/// とき。カードの定義に C++ 版の条件があれば、互換モードではその条件だけで決める。`text` は特性の書かれた場所。
+/// `seen` の人の知らないカードで決まるなら、使えるとする。
+pub(crate) fn declared_may_be_used(
+    state: &GameState,
+    text: (CardId, EffectSlot),
+    declared: &Declared,
+    owner: PlayerId,
+    pokemon: PokemonId,
+    seen: SeenBy,
+) -> bool {
+    let vars = Vars::default();
+    let walker = || {
+        let scope = Scope {
+            state,
+            owner,
+            pokemon: Some(pokemon),
+            vars: &vars,
+            playing: None,
+            source: None,
+            knocked_out: &[],
+            damage_dealt: 0,
+            attacks: UsedAttacks::default(),
+            event: EventFacts::default(),
+        };
+        Walker {
+            seen,
+            ..Walker::new(scope, None, Reading::Guide)
+        }
+    };
+    let holds = |cond| walker().holds(cond).unwrap_or(true);
+    cabt_condition(state, text).map_or_else(
+        || holds(&declared.condition) && walker().walk(&declared.effect),
+        holds,
+    )
+}
+
+/// 使えるかを、誰の知っていることだけで決めるか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SeenBy {
+    /// 効果を使うプレイヤー。
+    Owner,
+    /// 両者。使うプレイヤーの手札の中身でも変わらない。
+    Both,
 }
 
 /// C++ 版が、ダメージの表記の無いワザ `parts`（行う順）を選ばせるかの近似（docs/design.md 7 章
@@ -93,7 +139,12 @@ pub(crate) fn cabt_attack_may_change(
 pub(crate) fn cabt_skips_check(usage: &UseEffect) -> bool {
     let limited = match &usage.cost {
         Some(UseCost::DiscardFromHand { filter, .. }) => *filter != CardFilter::Any,
-        Some(UseCost::LoseFromHand { .. } | UseCost::KnockOutThis | UseCost::DiscardThis)
+        Some(
+            UseCost::LoseFromHand { .. }
+            | UseCost::KnockOutThis
+            | UseCost::DiscardThis
+            | UseCost::BenchThis,
+        )
         | None => false,
     };
     limited
@@ -178,19 +229,24 @@ pub(crate) fn holds_when_playing(
 }
 
 /// カードの定義に C++ 版の条件（[`CardCatalog::cabt_condition`](crate::catalog::CardCatalog::cabt_condition)）が
-/// あれば、互換モードで、`slot` の効果をその条件で使えるか。公式ルールか、条件が無ければ `None`。
+/// あれば、互換モードで、`text` の効果をその条件で使えるか。公式ルールか、条件が無ければ `None`。
 pub(crate) fn cabt_condition_holds(
     state: &GameState,
-    (id, slot): (CardId, EffectSlot),
+    text: (CardId, EffectSlot),
     owner: PlayerId,
     pokemon: Option<PokemonId>,
     playing: Option<CardIdx>,
 ) -> Option<bool> {
-    let cond = match state.config().rules {
+    let cond = cabt_condition(state, text)?;
+    Some(holds_when_playing(state, cond, owner, pokemon, playing))
+}
+
+/// 互換モードで、`slot` の効果を使える条件の代わりに使う、C++ 版の条件。
+fn cabt_condition(state: &GameState, (id, slot): (CardId, EffectSlot)) -> Option<&Cond> {
+    match state.config().rules {
         RuleSet::Official => None,
         RuleSet::CabtCompatible => state.catalog().cabt_condition(id, slot),
-    }?;
-    Some(holds_when_playing(state, cond, owner, pokemon, playing))
+    }
 }
 
 /// 何を「変わる」とみなすか。
@@ -206,6 +262,7 @@ enum Reading {
 
 struct Walker<'a> {
     reading: Reading,
+    seen: SeenBy,
     /// 変数はいつも空。中身があるかもしれない変数は `filled` で持つ。
     scope: Scope<'a>,
     /// 効果の前に払うコスト。払ったあとの手札とトラッシュの枚数を求めるのに使う。
@@ -243,6 +300,7 @@ impl<'a> Walker<'a> {
     fn new(scope: Scope<'a>, cost: Option<&'a UseCost>, reading: Reading) -> Self {
         Self {
             reading,
+            seen: SeenBy::Owner,
             scope,
             cost,
             known: Known::default(),
@@ -280,6 +338,7 @@ impl<'a> Walker<'a> {
             filter,
             PokemonFilter::Other(_)
                 | PokemonFilter::OtherWithTag(..)
+                | PokemonFilter::OtherOfType(..)
                 | PokemonFilter::SkipsStage1Into(_)
                 | PokemonFilter::EvolvesInto(..)
         ) && self.scope.pokemon_group(*from, *filter).is_empty()
@@ -653,6 +712,11 @@ impl<'a> Walker<'a> {
             Effect::ShowPrize { prize: cards, .. } | Effect::PutInPrizes { cards } => {
                 self.known.filled.contains(*cards)
             }
+            Effect::SwapPrizeWithDeckTop { prize } => {
+                let owner = self.known.owners.get(*prize).copied();
+                self.known.filled.contains(*prize)
+                    && owner.is_none_or(|owner| !self.scope.state.zones(owner).deck().is_empty())
+            }
             Effect::SwapPrize { prize, card } => {
                 self.known.filled.contains(*prize) && self.known.filled.contains(*card)
             }
@@ -767,7 +831,7 @@ impl<'a> Walker<'a> {
                 false
             }
             Effect::WinGame { .. } => true,
-            Effect::ReplaceCard { card, pokemon } => {
+            Effect::ReplaceCard { card, pokemon } | Effect::PutInPlaceOf { card, pokemon } => {
                 self.known.filled.contains(*card) && self.any_target(*pokemon, |_| true)
             }
             // 選ぶだけでは何も変わらない。C++ 版は、選んだワザがさらに選ぶワザなら、選べるかを見ない。
@@ -776,7 +840,10 @@ impl<'a> Walker<'a> {
                     self.reading == Reading::CabtAttack && self.scope.attacks.used.len() > 1;
                 let known = match from {
                     AttackSource::Pokemon(..) if nested => return true,
-                    AttackSource::Pokemon(..) => Some(self.scope.attack_options(from, true).len()),
+                    AttackSource::EvolvedFrom(Target::Chosen(_)) => return true,
+                    AttackSource::Pokemon(..) | AttackSource::EvolvedFrom(_) => {
+                        Some(self.scope.attack_options(from, true).len())
+                    }
                     AttackSource::Cards(var, _) => (!self.known.filled.contains(*var)).then_some(0),
                 };
                 self.known.chosen.remove(*store);
@@ -994,7 +1061,7 @@ impl<'a> Walker<'a> {
         self.zone_count(player, CardZone::Hand, &CardFilter::Any) != Some(0)
     }
 
-    /// `player` の `zone` に、効果を使うプレイヤーの知らないカードがあるか。
+    /// `player` の `zone` に、`seen` の人の知らないカードがあるか。
     fn has_unknown_cards(&self, player: PlayerSpec, zone: CardZone) -> bool {
         let state = self.scope.state;
         let zones = state.zones(self.scope.player(player));
@@ -1003,9 +1070,11 @@ impl<'a> Walker<'a> {
             CardZone::Hand => zones.hand(),
             CardZone::Discard | CardZone::LostZone => return false,
         };
-        cards
-            .iter()
-            .any(|&card| !state.is_known(card, self.scope.owner))
+        let owner = self.scope.owner;
+        cards.iter().any(|&card| {
+            !state.is_known(card, owner)
+                || self.seen == SeenBy::Both && !state.is_known(card, owner.opponent())
+        })
     }
 
     /// 効果を行うときの、`player` の `zone` にある `filter` のカードの枚数。コストは手札から
@@ -1032,7 +1101,9 @@ impl<'a> Walker<'a> {
         let (payable, count, paid_to) = match self.cost.filter(|_| player == PlayerSpec::You) {
             Some(UseCost::DiscardFromHand { filter, count }) => (filter, count, CardZone::Discard),
             Some(UseCost::LoseFromHand { count }) => (&CardFilter::Any, count, CardZone::LostZone),
-            Some(UseCost::KnockOutThis | UseCost::DiscardThis) | None => return Some(now),
+            Some(UseCost::KnockOutThis | UseCost::DiscardThis | UseCost::BenchThis) | None => {
+                return Some(now);
+            }
         };
         let count = u32::from(*count);
         let payable = cards_in(CardZone::Hand, payable);
@@ -1070,6 +1141,10 @@ impl<'a> Walker<'a> {
                 from: CardSource::Zone { player, zone },
                 filter,
             } => self.zone_count(*player, *zone, filter),
+            Expr::SelectableCards {
+                from: CardSource::Zone { player, zone },
+                ..
+            } if self.seen == SeenBy::Both && self.has_unknown_cards(*player, *zone) => None,
             // 与えるダメージは、使う前には求めない。
             Expr::DamageDealt => None,
             Expr::CardsMatching { .. }
@@ -1121,6 +1196,8 @@ impl<'a> Walker<'a> {
             | Cond::VstarPowerUsed(_) => Some(self.scope.holds(cond)),
             // 与えるダメージは、使う前には求めない。
             Cond::KnockedOutByThisAttack(_) => None,
+            // 相手の手札は見えない。
+            Cond::HandsShareName => None,
             Cond::Matches(target, filter) => {
                 let of_chosen = matches!(target, Target::Chosen(_)) || filter_uses_vars(*filter);
                 (!of_chosen).then(|| self.scope.holds(cond))
@@ -1165,6 +1242,33 @@ fn in_order(effect: &Effect) -> Vec<&Effect> {
     }
 }
 
+/// `effect` の中に、場のスタジアムを選ぶか集める効果があるか。
+pub(crate) fn picks_stadium(effect: &Effect) -> bool {
+    if let Effect::ChooseCards { from, .. } | Effect::CollectCards { from, .. } = effect {
+        matches!(from, CardSource::Stadium | CardSource::StadiumOf(_))
+    } else if let Effect::Seq(effects)
+    | Effect::ChooseOne {
+        options: effects, ..
+    } = effect
+    {
+        effects.iter().any(picks_stadium)
+    } else if let Effect::If {
+        then, otherwise, ..
+    } = effect
+    {
+        picks_stadium(then) || otherwise.as_deref().is_some_and(picks_stadium)
+    } else if let Effect::AndThen { first, then } = effect {
+        picks_stadium(first) || picks_stadium(then)
+    } else if let Effect::Optional { effect: body, .. }
+    | Effect::Repeat { body, .. }
+    | Effect::ForEachPokemon { body, .. } = effect
+    {
+        picks_stadium(body)
+    } else {
+        false
+    }
+}
+
 /// `filter` が、選んだポケモンかカードで決まるか。
 fn depends_on_chosen(filter: &CardFilter) -> bool {
     match filter {
@@ -1198,6 +1302,10 @@ fn depends_on_chosen(filter: &CardFilter) -> bool {
         | CardFilter::PokemonWithAbility
         | CardFilter::WithSkill(_)
         | CardFilter::SameNameAsField(_)
+        | CardFilter::EvolvesFromCard(_)
+        | CardFilter::EvolvesFromNameContains(_)
+        | CardFilter::DifferentNameFromPicked
+        | CardFilter::SameNameAsDiscarded(_)
         | CardFilter::ResistsType(_)
         | CardFilter::SkipsStage1 => false,
     }
@@ -1208,6 +1316,7 @@ fn filter_uses_vars(filter: PokemonFilter) -> bool {
     match filter {
         PokemonFilter::Other(_)
         | PokemonFilter::OtherWithTag(..)
+        | PokemonFilter::OtherOfType(..)
         | PokemonFilter::SkipsStage1Into(_)
         | PokemonFilter::EvolvesInto(..) => true,
         PokemonFilter::Any

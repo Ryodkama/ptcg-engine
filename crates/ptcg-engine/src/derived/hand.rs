@@ -24,6 +24,10 @@ pub(super) enum HandEffect {
     OnlyType(EnergyType),
     /// トレーナーズを使う前にコインを投げる。
     TrainerCoin,
+    /// エネルギーをつける前にコインを投げる。
+    EnergyCoin,
+    /// 番に使えるサポートの枚数を変える。
+    Supporters(u8),
     /// 受けるポケモンに、エネルギーをつけられない。
     EnergyToPokemon,
     /// 受けるポケモンを、出したポケモンに進化させられない。
@@ -44,12 +48,20 @@ impl HandEffect {
             }
             ContinuousEffect::OnlyTypeInPlay(energy_type) => Self::OnlyType(energy_type),
             ContinuousEffect::TrainersNeedHeads => Self::TrainerCoin,
+            ContinuousEffect::EnergyFromHandNeedsHeads => Self::EnergyCoin,
             ContinuousEffect::NoEnergyFromHand => Self::EnergyToPokemon,
+            ContinuousEffect::SupporterLimit(count) => Self::Supporters(count),
             ContinuousEffect::CannotEvolveByHand => Self::EvolvingPokemon,
             ContinuousEffect::NegateAbilities
             | ContinuousEffect::NegateSelfKnockOutAbilities
             | ContinuousEffect::NegateAbilitiesOutOfPlay(..)
             | ContinuousEffect::NegateTools
+            | ContinuousEffect::NegateToolsExcept(..)
+            | ContinuousEffect::TypesOfOwnBasicEnergy
+            | ContinuousEffect::AttackAsleepOrParalyzed
+            | ContinuousEffect::TurnContinuesAfter(..)
+            | ContinuousEffect::KeepsConditionOnHeads(..)
+            | ContinuousEffect::DamageToOpponents { .. }
             | ContinuousEffect::NegateSpecialEnergy(..)
             | ContinuousEffect::AddType(..)
             | ContinuousEffect::MaxHp(..)
@@ -134,6 +146,7 @@ impl HandEffect {
             | ContinuousEffect::NoPrizesTaken(..)
             | ContinuousEffect::PrizesTakenDiscarded(..)
             | ContinuousEffect::RetreatEnergyToHand
+            | ContinuousEffect::BasicRetreatEnergyToHand
             | ContinuousEffect::AddTypesOfOwnBench
             | ContinuousEffect::AttackCostNamed { .. }
             | ContinuousEffect::HealsDouble
@@ -151,7 +164,9 @@ impl HandEffect {
             | Self::Evolving
             | Self::PokemonWithAbility { .. }
             | Self::OnlyType(_)
-            | Self::TrainerCoin => true,
+            | Self::TrainerCoin
+            | Self::EnergyCoin
+            | Self::Supporters(_) => true,
             Self::EnergyToPokemon | Self::EvolvingPokemon | Self::Other => false,
         }
     }
@@ -178,7 +193,11 @@ impl HandLimit {
     /// `player` が受ける `entry`。出せなくする効果でなければ `None`。
     pub(super) fn on_player(player: PlayerId, entry: &Entry) -> Option<Self> {
         let effect = HandEffect::of(entry.effect);
-        let limits = effect.is_on_player() && effect != HandEffect::TrainerCoin;
+        let may_play = matches!(
+            effect,
+            HandEffect::TrainerCoin | HandEffect::EnergyCoin | HandEffect::Supporters(_)
+        );
+        let limits = effect.is_on_player() && !may_play;
         limits.then(|| Self::new(LimitReceiver::Player(player), entry))
     }
 
@@ -214,6 +233,10 @@ pub(super) struct HandLimits {
     pub(super) only_types: Vec<EnergyType>,
     /// トレーナーズを使う前にコインを投げさせる効果の出どころ。
     pub(super) trainer_coin: Option<Source>,
+    /// 手札からエネルギーをつける前にコインを投げさせる効果の出どころ。2 つ以上あれば、最初のもの。
+    pub(super) energy_coin: Option<Source>,
+    /// 番に使えるサポートの枚数。変わっていなければ `None`。
+    pub(super) supporters: Option<u8>,
 }
 
 impl HandLimits {
@@ -231,6 +254,8 @@ impl HandLimits {
             HandEffect::PokemonWithAbility { except } => self.pokemon_with_ability.push(except),
             HandEffect::OnlyType(energy_type) => self.only_types.push(energy_type),
             HandEffect::TrainerCoin => self.trainer_coin = self.trainer_coin.or(Some(source)),
+            HandEffect::EnergyCoin => self.energy_coin = self.energy_coin.or(Some(source)),
+            HandEffect::Supporters(count) => self.supporters = self.supporters.max(Some(count)),
             HandEffect::EnergyToPokemon | HandEffect::EvolvingPokemon | HandEffect::Other => {}
         }
     }

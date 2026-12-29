@@ -152,7 +152,8 @@ class ChoicePurpose(TypedDict):
     """これから選ぶものも含めた、のせるダメカンか、個数で選ぶエネルギーの残りの数。"""
     by_choice: list[str]
     """選択肢ごとに使いみちが違うときの、`actions` と同じ並びの使いみち（きぜつしたポケモンを手札にもどすか、
-    ロストゾーンに置くかを選ぶ判断）。ほかの判断では空。"""
+    ロストゾーンに置くかを選ぶ判断と、行き先の違うエネルギーがある `RetreatEnergy`）。選び終える行動は `"Unknown"`。
+    ほかの判断では空。"""
 
 @type_check_only
 class Event(TypedDict):

@@ -273,6 +273,9 @@ pub(crate) enum TurnFrame {
         /// トレーナーズを使う行動。
         choice: Choice,
     },
+    /// 手番のプレイヤーが手札の `energy` を `to` につける前に、コインを投げる。オモテならつけ、ウラなら
+    /// トラッシュする。
+    AttachCoin { energy: CardIdx, to: CardIdx },
     /// 手番のプレイヤーがにげるために、バトルポケモンのエネルギーを 1 つずつ選んでトラッシュする。
     ///
     /// にげるプレイヤーは手番から導く。必要な数は、エネルギーをトラッシュすると変わりうるので、にげると
@@ -297,8 +300,10 @@ pub(crate) enum TurnFrame {
     },
     /// 番の中の行動のほかで得た機会の、宣言して使う特性を使う。
     DeclaredAbilities,
-    /// 手札から進化させたときに働くトリガーの前に、宣言して使う特性を使うかを選ぶ。順番は、進化させた
-    /// プレイヤーが決める（公式 Q&A のロケット団のデンリュウ「ダークインパルス」とヨルノズク「ほうせきさがし」）。
+    /// 手札から進化させたか、ベンチに出したときに働くトリガーの前に、宣言して使う特性を使うかを選ぶ。順番は、
+    /// そのポケモンの持ち主が決める（公式 Q&A のロケット団のデンリュウ「ダークインパルス」とヨルノズク
+    /// 「ほうせきさがし」、大口の沼とネオラントV「ルミナスサイン」）。ベンチに出したときは、順番で結果が
+    /// 変わりうるときだけ聞く。
     DeclaredBeforeTriggers,
     /// 1 回目のワザのあと、ワザを 2 回連続で使えるポケモンが 2 回目を使うかを選ぶ。使えなければ何もしない。
     SecondAttack {
@@ -349,10 +354,25 @@ impl TurnFrame {
             TurnFrame::KnockedOutNewActive { player } => {
                 new_active(state, player, NewActiveReason::KnockedOut)
             }
-            TurnFrame::DeclaredAbilities | TurnFrame::DeclaredBeforeTriggers => {
+            TurnFrame::DeclaredAbilities => {
                 let player = state.turn()?.player();
                 let choices = trigger::declared_choices(state, player, state.derived());
                 or_done(player, DecisionKind::DeclaredAbility, choices)
+            }
+            // 聞かれなければ手札に使えるカードが無いと相手に分かるので、使えなくても、使わない選択だけで聞く。
+            TurnFrame::DeclaredBeforeTriggers => {
+                let player = state.turn()?.player();
+                if trigger::declared_in_public(state, player).is_empty() {
+                    return None;
+                }
+                let mut choices = trigger::declared_choices(state, player, state.derived());
+                choices.push(Choice::Done);
+                PendingDecision::new(
+                    player,
+                    DecisionKind::DeclaredAbility,
+                    choices,
+                    Picks::up_to(1),
+                )
             }
             TurnFrame::SecondAttack { attacker, own } => {
                 let turn = state.turn()?;
@@ -362,6 +382,7 @@ impl TurnFrame {
             TurnFrame::Draw
             | TurnFrame::RetreatCoin { .. }
             | TurnFrame::TrainerCoin { .. }
+            | TurnFrame::AttachCoin { .. }
             | TurnFrame::End
             | TurnFrame::Ended => None,
         }
@@ -398,6 +419,9 @@ impl TurnFrame {
             TurnFrame::Drawn { .. } => state.push_frame(Frame::Turn(TurnFrame::Main)),
             TurnFrame::RetreatCoin { cost } => return actions::flip_to_retreat(state, cost),
             TurnFrame::TrainerCoin { choice } => return actions::flip_to_play(state, choice),
+            TurnFrame::AttachCoin { energy, to } => {
+                return actions::flip_to_attach(state, energy, to);
+            }
             // 選び終えて判断が自動で終わった。エネルギーが足りずに終わったのなら、
             // にげられるかの判定と食い違っている。
             TurnFrame::RetreatEnergy {
@@ -442,20 +466,25 @@ impl TurnFrame {
     pub(crate) fn choice_purpose(&self, state: &GameState) -> Option<ChoicePurpose> {
         match *self {
             TurnFrame::RetreatEnergy { .. } => {
-                let player = state.turn()?.player();
-                Some(ChoicePurpose::only(
-                    if actions::retreat_energy_returns(state, player) {
-                        Purpose::ToHand
-                    } else {
-                        Purpose::Discard
-                    },
-                ))
+                let decision = self.decision(state)?;
+                let choices = decision.choices().iter();
+                let by_choice: Vec<Purpose> = choices
+                    .map(|&choice| {
+                        if let Choice::Card(energy) = choice {
+                            actions::retreat_energy_purpose(state, decision.player(), energy)
+                        } else {
+                            Purpose::Unknown
+                        }
+                    })
+                    .collect();
+                Some(ChoicePurpose::by_choice_of(by_choice).unless_the_same())
             }
             TurnFrame::Draw
             | TurnFrame::Drawn { .. }
             | TurnFrame::Main
             | TurnFrame::RetreatCoin { .. }
             | TurnFrame::TrainerCoin { .. }
+            | TurnFrame::AttachCoin { .. }
             | TurnFrame::RetreatSwitch
             | TurnFrame::KnockedOutNewActive { .. }
             | TurnFrame::DeclaredAbilities
@@ -496,6 +525,7 @@ impl TurnFrame {
             TurnFrame::Draw
             | TurnFrame::RetreatCoin { .. }
             | TurnFrame::TrainerCoin { .. }
+            | TurnFrame::AttachCoin { .. }
             | TurnFrame::End
             | TurnFrame::Ended => Err(InternalError::UnexpectedChoice(choice)),
         }
@@ -549,6 +579,10 @@ impl TurnFrame {
             TurnFrame::TrainerCoin { choice } => state.turn().is_some_and(|turn| {
                 actions::trainer_to_play(state, choice)
                     .is_some_and(|card| state.zones(turn.player()).hand().contains(&card))
+            }),
+            TurnFrame::AttachCoin { energy, to } => state.turn().is_some_and(|turn| {
+                let zones = state.zones(turn.player());
+                zones.hand().contains(&energy) && zones.find_pokemon(to).is_some()
             }),
             TurnFrame::Drawn { card } => state
                 .turn()

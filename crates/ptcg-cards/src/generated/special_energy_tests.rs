@@ -1291,3 +1291,37 @@ fn energy_comes_back_before_the_abilities_of_a_switch() {
     assert_eq!(game.id_of(benched.card()), HOLDER);
     assert_eq!(benched.energies().len(), 1);
 }
+
+/// サイドからとったとき、手札に加える前に、自分のポケモンにつけられる。番に 1 回の手札からつける行動は、そのまま残る
+/// （公式 Q&A のトレジャーエネルギー）。
+#[effect_test(
+    "このカードは、ポケモンについているかぎり、無色エネルギー1個ぶんとしてはたらく。自分の番に、ウラになっている自分のサイドからこのカードをとったとき、手札に加える前に、このカードを自分のポケモンにつけてよい。"
+)]
+fn an_energy_taken_as_a_prize_is_attached_before_it_is_added_to_the_hand() {
+    const TREASURE: &str = "このカードは、ポケモンについているかぎり、無色エネルギー1個ぶんとしてはたらく。\n自分の番に、ウラになっている自分のサイドからこのカードをとったとき、手札に加える前に、このカードを自分のポケモンにつけてよい。";
+    for attaches in [true, false] {
+        let you = Side::new().active(FIGHTER).bench(HOLDER);
+        let you = you.prizes([SPECIAL, FIRE]).deck([FIRE; 3]);
+        let opponent = Side::new().active(HOLDER).bench(HOLDER);
+        let opponent = opponent.prizes([FIRE; 2]).deck([FIRE; 3]);
+        let mut game = Table::new(TREASURE)
+            .scenario()
+            .you(you)
+            .opponent(opponent)
+            .build();
+        game.use_attack(0);
+        game.decision();
+        game.take_prize(0);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::TakenPrizes));
+        let energy = game.in_hand(YOU, SPECIAL);
+        let to = game.bench(YOU, 0).card();
+        if attaches {
+            game.apply(Choice::Attach { energy, to });
+        } else {
+            game.done();
+        }
+        game.decision();
+        assert_eq!(game.bench(YOU, 0).energies().len(), usize::from(attaches));
+        assert_eq!(game.ids(YOU, Zone::Hand).len(), usize::from(!attaches));
+    }
+}

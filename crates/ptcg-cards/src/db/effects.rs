@@ -73,6 +73,7 @@ impl CardEffects {
             | TrainerText::UseAndFromDiscard { played: usage, .. } => Some(usage),
             TrainerText::Passives(_)
             | TrainerText::WhenDrawn(_)
+            | TrainerText::WhenTakenAsPrize(_)
             | TrainerText::ReplacingStadium { .. }
             | TrainerText::Triggers(_)
             | TrainerText::Fossil(_)
@@ -80,25 +81,27 @@ impl CardEffects {
         }
     }
 
-    /// トラッシュにあるか、番のはじめに引いたときに使う定義。
+    /// トラッシュにあるか、番のはじめに引いたか、サイドからとったときに使う定義。
     pub(crate) fn trainer_effect_from(&self, from: UseFrom) -> Option<&UseEffect> {
         match (self.trainer.as_ref()?, from) {
             (TrainerText::UseAndFromDiscard { in_discard, .. }, UseFrom::Discard) => {
                 Some(in_discard)
             }
-            (TrainerText::WhenDrawn(usage), UseFrom::Drawn) => Some(usage),
+            (TrainerText::WhenDrawn(usage), UseFrom::Drawn)
+            | (TrainerText::WhenTakenAsPrize(usage), UseFrom::Prize) => Some(usage),
             (
                 TrainerText::Use(_)
                 | TrainerText::StadiumUse(_)
                 | TrainerText::UseWithPassives(..)
                 | TrainerText::UseAndFromDiscard { .. }
                 | TrainerText::WhenDrawn(_)
+                | TrainerText::WhenTakenAsPrize(_)
                 | TrainerText::Passives(_)
                 | TrainerText::ReplacingStadium { .. }
                 | TrainerText::Triggers(_)
                 | TrainerText::Fossil(_)
                 | TrainerText::Machine { .. },
-                UseFrom::Discard | UseFrom::Drawn,
+                UseFrom::Discard | UseFrom::Drawn | UseFrom::Prize,
             ) => None,
         }
     }
@@ -117,6 +120,7 @@ impl CardEffects {
                 | TrainerText::StadiumUse(_)
                 | TrainerText::UseAndFromDiscard { .. }
                 | TrainerText::WhenDrawn(_)
+                | TrainerText::WhenTakenAsPrize(_)
                 | TrainerText::Triggers(_),
             )
             | None => &[],
@@ -131,6 +135,7 @@ impl CardEffects {
                 | TrainerText::UseWithPassives(..)
                 | TrainerText::UseAndFromDiscard { .. }
                 | TrainerText::WhenDrawn(_)
+                | TrainerText::WhenTakenAsPrize(_)
                 | TrainerText::StadiumUse(_)
                 | TrainerText::Passives(_)
                 | TrainerText::ReplacingStadium { .. }
@@ -218,9 +223,11 @@ pub enum EffectError {
     Attack(AttackTextError),
     /// トレーナーズの種類と、登録の定義の形（使う効果か、場にあるかぎり働く効果か）が合わない。
     TrainerKind(TrainerKind),
-    /// 手札にあるときに使う特性（[`Ability::activated_in_hand`]）が、[`UseCost::DiscardThis`] のコストを持たず、
-    /// 名前で 1 回に限られてもいない。
+    /// 手札にあるときに使う特性（[`Ability::activated_in_hand`]）が、コストでそのカードが手札を離れるものでも、名前で
+    /// 1 回に限られるものでもない。
     HandAbilityCost,
+    /// サイドからとったときに使う効果に、コストがある。
+    PrizeCost,
 }
 
 impl fmt::Display for EffectError {
@@ -232,10 +239,13 @@ impl fmt::Display for EffectError {
             EffectError::TrainerKind(kind) => {
                 write!(f, "{kind:?} に合わない形の定義を登録している")
             }
+            EffectError::PrizeCost => {
+                write!(f, "サイドからとったときに使う効果に、コストがある")
+            }
             EffectError::HandAbilityCost => {
                 write!(
                     f,
-                    "手札にあるときに使う特性が、使ったカードをトラッシュしない"
+                    "手札にあるときに使う特性で、使ったカードが手札を離れない"
                 )
             }
         }
@@ -378,12 +388,19 @@ fn attacks_and_abilities(
         });
         // トラッシュしないなら、回数を数えないと、何度でも使えてしまう。
         let in_hand = built.activated_in_hand.as_ref();
+        let leaves = |usage: &UseEffect| {
+            matches!(usage.cost, Some(UseCost::DiscardThis | UseCost::BenchThis))
+        };
         if in_hand.is_some_and(|activated| match activated.limit {
-            AbilityLimit::Unlimited => activated.usage.cost != Some(UseCost::DiscardThis),
+            AbilityLimit::Unlimited => !leaves(&activated.usage),
             AbilityLimit::OncePerTurnByName => false,
             AbilityLimit::OncePerTurn | AbilityLimit::VstarPower => true,
         }) {
             return Err(fail(EffectError::HandAbilityCost));
+        }
+        let as_prize = built.activated_as_prize.as_ref();
+        if as_prize.is_some_and(|usage| usage.cost.is_some()) {
+            return Err(fail(EffectError::PrizeCost));
         }
         effects.sources.push((slot, source));
         effects.abilities.push(Ability {
@@ -445,9 +462,9 @@ fn trainer(
     // 化石の文は、場に出たときの値を持つカードだけに当てる。
     let fits = matches!(built, TrainerText::Fossil(_)) == t.fossil.is_some()
         && match &built {
-            TrainerText::Fossil(_) | TrainerText::WhenDrawn(_) => {
-                t.trainer_kind == TrainerKind::Item
-            }
+            TrainerText::Fossil(_)
+            | TrainerText::WhenDrawn(_)
+            | TrainerText::WhenTakenAsPrize(_) => t.trainer_kind == TrainerKind::Item,
             TrainerText::Use(_)
             | TrainerText::UseWithPassives(..)
             | TrainerText::UseAndFromDiscard { .. } => {
@@ -466,10 +483,17 @@ fn trainer(
                 (on_field || t.trainer_kind == TrainerKind::Tool)
                     && triggers.all(|trigger| {
                         let both = TriggerPokemon::Field(Whose::Both);
-                        let from_field =
-                            matches!(trigger.when, TriggerWhen::BasicPutOnBench { .. })
-                                || trigger.when == TriggerWhen::EvolvedFromHand(both)
-                                || trigger.when == TriggerWhen::EnergyAttachedFromHand(both);
+                        let from_field = matches!(
+                            trigger.when,
+                            TriggerWhen::BasicPutOnBench { .. }
+                                | TriggerWhen::BasicPlayedToBench
+                                | TriggerWhen::OwnActiveBenched
+                                | TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::ExceptType(
+                                    Whose::Both,
+                                    _
+                                ))
+                        ) || trigger.when == TriggerWhen::EvolvedFromHand(both)
+                            || trigger.when == TriggerWhen::EnergyAttachedFromHand(both);
                         from_field == on_field
                     })
             }
@@ -480,6 +504,9 @@ fn trainer(
         };
     if !fits {
         return Err(fail(EffectError::TrainerKind(t.trainer_kind)));
+    }
+    if matches!(&built, TrainerText::WhenTakenAsPrize(usage) if usage.cost.is_some()) {
+        return Err(fail(EffectError::PrizeCost));
     }
     effects.trainer = Some(built);
     effects.sources.push((EffectSlot::Trainer, source));
@@ -499,9 +526,9 @@ mod tests {
     use crate::generated::GeneratedEntries;
     use crate::registry::{
         AttackText, Entry, Registrations, RegistryError, TemplateError, TextKind,
-        activated_in_hand, also_damage, passives, stadium_use,
+        activated_as_prize, activated_in_hand, also_damage, passives, stadium_use,
     };
-    use crate::testing::{ability as ability_data, attack as attack_data, basic, energy};
+    use crate::testing::{ability as ability_data, attack as attack_data, basic, energy, trainer};
 
     const NOTHING: Registrations = Registrations {
         attacks: GeneratedEntries::NONE,
@@ -879,6 +906,43 @@ mod tests {
                     error,
                     CardDbError::Effect {
                         error: EffectError::HandAbilityCost,
+                        ..
+                    }
+                ),
+                "{error:?}"
+            );
+        }
+    }
+
+    /// サイドからとったときに使う効果は、コストを払う段が無いので、コストがあれば受け付けない。
+    #[test]
+    fn effects_used_as_a_prize_cannot_have_a_cost() {
+        fn usage() -> UseEffect {
+            let draw = Effect::Draw {
+                player: PlayerSpec::You,
+                count: Expr::Const(1),
+            };
+            UseEffect::new(draw).cost(UseCost::LoseFromHand { count: 1 })
+        }
+        const ABILITIES: &[&[Entry<Ability>]] = &[&[Entry {
+            key: "コスト。",
+            build: |_| Ok(activated_as_prize(usage())),
+        }]];
+        const TRAINERS: &[&[Entry<TrainerText>]] = &[&[Entry {
+            key: "コスト。",
+            build: |_| Ok(TrainerText::WhenTakenAsPrize(Box::new(usage()))),
+        }]];
+        let item = trainer(1, TrainerKind::Item, "コスト。");
+        for loaded in [
+            load(holders(&["コスト。"]), abilities_only(ABILITIES)),
+            load(vec![item], trainers_only(TRAINERS)),
+        ] {
+            let error = loaded.unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    CardDbError::Effect {
+                        error: EffectError::PrizeCost,
                         ..
                     }
                 ),

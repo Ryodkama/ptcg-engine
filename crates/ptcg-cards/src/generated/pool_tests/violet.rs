@@ -886,7 +886,7 @@ fn the_taken_prize_goes_to_the_bench() {
     const TEXT: &str = "自分の番に、ウラになっている自分のサイドからこのカードをとったとき、自分のベンチに空きがあるなら、手札に加える前に使える。このポケモンを自分のベンチに出す。その後、コインを1回投げオモテなら、さらにサイドを1枚とる。";
     for (coin, prizes) in [(Heads, 4), (Tails, 5)] {
         let mut game = lucky(TEXT, &[coin], 4);
-        assert_eq!(game.waiting(), (YOU, DecisionKind::DeclaredAbility));
+        assert_eq!(game.waiting(), (YOU, DecisionKind::TakenPrizes));
         use_ability(&mut game);
         finish_knock_outs(&mut game);
         assert_eq!(bench_ids(&game, YOU).last(), Some(&HOLDER));

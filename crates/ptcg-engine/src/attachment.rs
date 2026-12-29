@@ -87,10 +87,14 @@ fn discard_tools(state: &mut GameState, player: PlayerId) -> Result<bool, ZoneEr
         let holder = pokemon.card();
         let mut found = pokemon.tools().iter().filter(ends).peekable();
         // 派生値は重いので、あるときだけ求める。
-        let negated = found.peek().is_some()
-            && (state.derived().pokemon(holder)).is_some_and(PokemonDerived::tools_negated);
-        if !negated {
-            discard.extend(found.map(|&tool| (holder, tool)));
+        if found.peek().is_some() {
+            let values = state.derived().pokemon(holder);
+            let works = |tool| !values.is_some_and(|values| values.tool_negated(tool));
+            discard.extend(
+                found
+                    .filter(|&&tool| works(tool))
+                    .map(|&tool| (holder, tool)),
+            );
         }
     }
     for &(holder, tool) in &discard {
