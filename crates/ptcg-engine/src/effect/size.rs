@@ -96,6 +96,8 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::MoveCards { .. }
         | Effect::MoveCardsRevealed { .. }
         | Effect::Reveal { .. }
+        | Effect::TellName { .. }
+        | Effect::AnswerHp { .. }
         | Effect::ShuffleDeck { .. }
         | Effect::ShuffleHandIntoDeck { .. }
         | Effect::ShuffleToDeckBottom { .. }
@@ -123,9 +125,12 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::ReturnToHand { .. }
         | Effect::LosePokemon { .. }
         | Effect::PutInActive { .. }
+        | Effect::DiscardPokemon { .. }
         | Effect::ChangePrizes { .. }
         | Effect::ReplacePrizes { .. }
         | Effect::ChooseFaceDownPrize { .. }
+        | Effect::LookAtPrizes { .. }
+        | Effect::ShufflePrizes { .. }
         | Effect::ShowPrize { .. }
         | Effect::SwapPrize { .. }
         | Effect::ForbidAttack { .. }
@@ -176,6 +181,7 @@ fn of_expr(expr: &Expr, depth: u32) -> Option<u64> {
         | Expr::EnergiesOfEither(..)
         | Expr::EnergiesOverCostOf(_)
         | Expr::RetreatCost(_)
+        | Expr::TypesOn(_)
         | Expr::RemainingCounters(_)
         | Expr::DamageDealt
         | Expr::CountersReceived
@@ -281,6 +287,7 @@ fn most(expr: &Expr) -> u64 {
         | Expr::EnergiesOfEither(..)
         | Expr::EnergiesOverCostOf(_)
         | Expr::RetreatCost(_)
+        | Expr::TypesOn(_)
         | Expr::RemainingCounters(_)
         | Expr::DamageDealt
         | Expr::CountersReceived

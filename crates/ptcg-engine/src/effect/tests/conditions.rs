@@ -39,6 +39,7 @@ fn shuffling_or_flipping_alone_does_not_count_for_and_then() {
     assert_eq!(game.damage_counters(OPPONENT), DamageCounters(0));
 
     let flipped = Effect::FlipCoins {
+        player: PlayerSpec::You,
         flips: Flips::Times(Expr::Const(1)),
         store: V0,
     };
@@ -109,6 +110,7 @@ fn if_branches_on_the_coin() {
     let effect = || {
         Effect::seq([
             Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::Times(Expr::Const(1)),
                 store: V0,
             },

@@ -506,10 +506,6 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
             without_rule(evolved()),
         ),
         (
-            "にげるためのエネルギーが4個のポケモン",
-            CardFilter::RetreatCostIs(RetreatCost(4)),
-        ),
-        (
             "、にげるためのエネルギーがないポケモン",
             CardFilter::RetreatCostIs(RetreatCost(0)),
         ),

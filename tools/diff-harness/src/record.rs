@@ -530,6 +530,12 @@ impl Recorder {
                 self.events.push(Event::DrawCount(player, count));
             }
             // C++ 版の選択に読み替えていない（README の既知の違い）。
+            DecisionKind::EffectChoice {
+                prompt: EffectPrompt::Hp { .. },
+                ..
+            } => {
+                return Err(Skip::Unmapped("名前を伝えられたポケモンの HP".to_owned()));
+            }
             DecisionKind::CheckupBefore => {
                 return Err(Skip::Unmapped(
                     "ポケモンチェックで特殊状態の前に行う効果".to_owned(),
@@ -778,8 +784,11 @@ fn deck_moves(event: &EngineEvent) -> Vec<(CardIdx, Location, Option<Location>)>
         | EngineEvent::BasicPokemonAnnounced { .. }
         | EngineEvent::Mulligan { .. }
         | EngineEvent::DeckShuffled { .. }
+        | EngineEvent::PrizesShuffled { .. }
         | EngineEvent::CardRevealed { .. }
         | EngineEvent::HiddenCardRevealed { .. }
+        | EngineEvent::NameTold { .. }
+        | EngineEvent::HpAnswered { .. }
         | EngineEvent::TurnedFaceUp { .. }
         | EngineEvent::TurnStarted { .. }
         | EngineEvent::EnergyMoved { .. }
@@ -941,6 +950,14 @@ fn action(state: &GameState, player: PlayerId, choice: Choice) -> Option<Action>
         Choice::UseStadium => Action::Stadium,
         Choice::Attack { attack } => Action::Attack(attack),
         Choice::AttackOf { card, attack } => Action::AttackOf(id(card)?, attack),
+        Choice::BenchAttack {
+            pokemon,
+            of,
+            attack,
+        } => {
+            let pos = pos_of(state, player, pokemon)?;
+            Action::BenchAttack(pos, id(of.unwrap_or(pokemon))?, attack)
+        }
         Choice::Retreat => Action::Retreat,
         Choice::EndTurn => Action::End,
         Choice::GoFirst
@@ -951,7 +968,9 @@ fn action(state: &GameState, player: PlayerId, choice: Choice) -> Option<Action>
         | Choice::Done
         | Choice::Yes
         | Choice::No
-        | Choice::Option(_) => return None,
+        | Choice::Option(_)
+        | Choice::Number(_)
+        | Choice::OtherNumber => return None,
     })
 }
 

@@ -34,6 +34,7 @@ fn bonus_when(cond: &Cond, amount: u16) -> AttackText {
 pub(super) fn when_heads(flips: Flips, coins: Var, then: Effect) -> Effect {
     Effect::seq([
         Effect::FlipCoins {
+            player: YOU,
             flips,
             store: coins,
         },
@@ -50,7 +51,7 @@ pub(super) fn choose(
     choose_by(YOU, from, filter, selection, store)
 }
 
-fn choose_by(
+pub(super) fn choose_by(
     chooser: PlayerSpec,
     from: CardSource,
     filter: CardFilter,
@@ -66,7 +67,7 @@ fn choose_by(
     }
 }
 
-fn move_to(cards: Var, to: Destination) -> Effect {
+pub(super) fn move_to(cards: Var, to: Destination) -> Effect {
     Effect::MoveCards { cards, to }
 }
 
@@ -104,7 +105,7 @@ fn discard_basics_or_fail(p: &Bound, count: u16, v: &mut Vars) -> Result<AttackT
 }
 
 /// 自分のトラッシュか手札の基本エネルギーを `selection` の数だけ選び、`to` の `among` に好きなようにつける。
-fn attach_freely(
+pub(super) fn attach_freely(
     from: CardSource,
     filter: CardFilter,
     selection: Selection,
@@ -1035,6 +1036,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
         build: |p, v| {
             let coins = v.fresh()?;
             let flip = Effect::FlipCoins {
+                player: OPPONENT,
                 flips: Flips::Times(Expr::PokemonCount(Target::Bench(OPPONENT))),
                 store: coins,
             };

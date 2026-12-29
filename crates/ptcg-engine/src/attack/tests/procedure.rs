@@ -197,6 +197,7 @@ fn an_attack_failing_by_its_own_condition_is_still_used() {
     // 効果も行わず、与える側のダメージ追加の効果も加えない。
     let fails_on_tails = Effect::seq([
         Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(1)),
             store: V0,
         },
@@ -427,6 +428,7 @@ fn attacks_without_printed_damage_follow_the_written_conditions_in_compat_mode()
     // C++ 版は、ダメージの無いワザに、選ぶ元（相手の手札、ベンチなど）があることだけを条件に書く。
     let coin_discard = Effect::seq([
         Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(1)),
             store: V0,
         },
@@ -499,6 +501,7 @@ fn attacks_without_printed_damage_follow_the_written_conditions_in_compat_mode()
         .attack_without_damage(&[])
         .effect(Effect::seq([
             Effect::FlipCoins {
+                player: PlayerSpec::You,
                 flips: Flips::UntilTails,
                 store: V0,
             },
@@ -693,6 +696,7 @@ fn times_attacker() -> TestPokemon {
     fire()
         .attack_marked(&[], 20, Some(DamageMark::Times))
         .before_damage(Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(2)),
             store: V0,
         })

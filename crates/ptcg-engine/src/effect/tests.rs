@@ -7,7 +7,9 @@ mod field;
 mod flow;
 mod instructions;
 mod lost_zone;
+mod prizes;
 mod sources;
+mod telling;
 mod turns;
 
 use std::sync::Arc;

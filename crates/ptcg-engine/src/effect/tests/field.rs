@@ -333,6 +333,40 @@ fn another_type_cannot_enter_play_in_any_way() {
     }
 }
 
+/// ベンチポケモンも、空いたバトル場に出せる。ダメカンとエネルギーはそのまま。
+#[test]
+fn a_benched_pokemon_can_fill_the_empty_active_spot() {
+    let benched = pokemon(OTHER).counters(2).energies([FIRE_ENERGY]);
+    let you = Side::new().active(MON).bench(benched).bench(MON);
+    let mut game = game(you, Side::new().active(MON));
+    let card = game.bench(YOU, 0).card();
+    game.resolve(Effect::seq([
+        Effect::CollectPokemon {
+            target: Target::This,
+            store: V1,
+        },
+        Effect::MoveCards {
+            cards: V1,
+            to: Destination::Discard,
+        },
+        Effect::ChoosePokemon {
+            chooser: YOURS,
+            from: PokemonGroup::Bench(YOURS),
+            filter: PokemonFilter::Any,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::PutInActive { card: V0 },
+    ]));
+    game.choose(card);
+    assert_resolved(&mut game);
+    check_saved(&mut game);
+    let active = game.active(YOU);
+    assert_eq!((active.card(), active.energies().len()), (card, 1));
+    assert_eq!(active.damage_counters().0, 2);
+    assert_eq!(game.state().zones(YOU).bench().len(), 1);
+}
+
 /// トラッシュのポケモンと入れ替えると、もとのカードはトラッシュに置かれる。
 #[test]
 fn replacing_from_the_discard_puts_the_old_card_there() {

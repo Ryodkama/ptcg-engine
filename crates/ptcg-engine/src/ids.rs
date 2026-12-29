@@ -19,6 +19,13 @@ pub struct CardId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NameId(pub u32);
 
+/// ポケモンのカードの名前。どのカードかは表さない。
+///
+/// その名前のポケモンのうち、いちばん小さい [`CardId`] で表す。名前だけが分かっていて、どのカードかは分からない
+/// ときに使う。[`NameId`] と違い、保存する。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct CardName(pub CardId);
+
 /// 名前と効果が同じカードの ID。再録のように ID だけが違うカードは同じ値を持つ。
 ///
 /// 効果の実装を共有する単位に使う（docs/design-cards.md 3 章）。[`NameId`] と同じく、

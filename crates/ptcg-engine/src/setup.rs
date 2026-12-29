@@ -216,8 +216,11 @@ impl SetupFrame {
             SetupFrame::Bench { player, picks } => {
                 // 保存データでベンチの枠が減っていても、満杯のベンチに出す選択肢は出さない。
                 let picks = picks.capped(bench_room(state, player));
-                let basics = hand_choices(state, player, |card| is_basic(state, card));
-                let choices = picks.choices(basics)?;
+                let placeable = hand_choices(state, player, |card| {
+                    let instance = state.card(card);
+                    instance.is_some_and(|card| state.catalog().may_start_on_bench(card.id()))
+                });
+                let choices = picks.choices(placeable)?;
                 PendingDecision::new(player, DecisionKind::SetupBench, choices, picks)
             }
             SetupFrame::ExtraDraw {
@@ -607,14 +610,14 @@ fn is_basic(state: &GameState, card: CardIdx) -> bool {
         .is_some_and(|instance| state.catalog().is_basic_pokemon(instance.id()))
 }
 
-/// 対戦準備でバトル場にだけ出せるカードか。
+/// たねポケモンではないが、対戦準備でバトル場に出せるカードか。
 fn is_starter(state: &GameState, card: CardIdx) -> bool {
     state
         .card(card)
         .is_some_and(|instance| state.catalog().may_start_in_active(instance.id()))
 }
 
-/// 手札に、たねポケモンは無いが、対戦準備でバトル場にだけ出せるカードがあるか。
+/// 手札に、たねポケモンは無いが、対戦準備でバトル場に出せるカードがあるか。
 fn has_only_starters(state: &GameState, player: PlayerId) -> bool {
     let mut hand = state.zones(player).hand().iter();
     !has_basic(state, player) && hand.any(|&card| is_starter(state, card))
@@ -626,8 +629,9 @@ fn hand_choices(
     player: PlayerId,
     may_place: impl Fn(CardIdx) -> bool,
 ) -> Vec<Choice> {
+    let kinds = |kind: CardKind| kind.is_pokemon() || kind.trainer().is_some();
     state
-        .distinct_cards(state.zones(player).hand(), CardKind::is_pokemon)
+        .distinct_cards(state.zones(player).hand(), kinds)
         .into_iter()
         .filter(|&card| may_place(card))
         .map(Choice::Card)
