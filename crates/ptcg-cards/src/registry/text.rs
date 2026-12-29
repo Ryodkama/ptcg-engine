@@ -20,7 +20,7 @@ pub enum Placeholder {
     Type,
     /// `{condition}`：特殊状態（マヒ、ねむり、どく、やけど、こんらん）。
     Condition,
-    /// `{card_name}`：「」の中のカード名。型には `「{card_name}」` と書く。
+    /// `{card_name}`：「」の中のカード名。型には `「{card_name}」` と書く。「」の中の「」は『』になる。
     CardName,
 }
 
@@ -302,7 +302,10 @@ const KIND_WORDS: [&str; 5] = [
 ];
 
 /// 「「●●（『ポケモンex』をふくむ）」」の、名前のあと。
-pub const WITH_EX: &str = "（『ポケモンex』をふくむ）」";
+const WITH_EX: &str = "（『ポケモンex』をふくむ）」";
+
+/// `{card_name}` の前と後の書き方。
+pub const NAME_QUOTES: [(&str, &str); 3] = [("「", "」"), ("「", WITH_EX), ("『", "』")];
 
 /// 型の区切り。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -326,7 +329,7 @@ pub enum TemplateError {
     Unbalanced,
     /// 変数が並んでいて、境目が決まらない。
     AdjacentPlaceholders,
-    /// `{card_name}` が「」で囲まれていない。
+    /// `{card_name}` が「」か『』で囲まれていない。
     BareCardName,
 }
 
@@ -336,7 +339,7 @@ impl fmt::Display for TemplateError {
             TemplateError::UnknownPlaceholder(name) => write!(f, "分からない変数 {{{name}}}"),
             TemplateError::Unbalanced => f.write_str("{ と } が対応していない"),
             TemplateError::AdjacentPlaceholders => f.write_str("変数が続けて並んでいる"),
-            TemplateError::BareCardName => f.write_str("{card_name} が「」で囲まれていない"),
+            TemplateError::BareCardName => f.write_str("{card_name} が「」か『』で囲まれていない"),
         }
     }
 }
@@ -363,10 +366,10 @@ impl Template {
             }
             let placeholder = Placeholder::from_name(name)
                 .ok_or_else(|| TemplateError::UnknownPlaceholder(name.to_owned()))?;
-            // カード名は「」の中だけにして、任意の文に当てはまらないようにする
+            // カード名は「」か『』の中だけにして、任意の文に当てはまらないようにする
             if placeholder == Placeholder::CardName
-                && !(literal.ends_with('「')
-                    && (after.starts_with('」') || after.starts_with(WITH_EX)))
+                && !(NAME_QUOTES.iter())
+                    .any(|(open, close)| literal.ends_with(open) && after.starts_with(close))
             {
                 return Err(TemplateError::BareCardName);
             }
@@ -454,7 +457,7 @@ fn candidates(kind: Placeholder, text: &str) -> Vec<(Value, usize)> {
             // 「（『ポケモンex』をふくむ）」は、1 つの名前ではなく 2 つの名前を指す。
             .take_while(|&end| {
                 text.get(..end)
-                    .is_some_and(|name| !name.contains(['「', '」', '『']))
+                    .is_some_and(|name| !name.contains(['「', '」', '『', '』']))
             })
             .filter(|&end| end > 0)
             .filter_map(|end| Some((text.get(..end)?, end)))
@@ -619,6 +622,24 @@ mod tests {
         assert!(
             t.matches("自分の場の「ピカチュウ」の数×40ダメージ。")
                 .is_none()
+        );
+    }
+
+    /// 「」の中の名前は『』で囲む。種類の言葉は、名前として読まない。
+    #[test]
+    fn a_card_name_can_be_in_nested_quotes() {
+        let t = template("「『{card_name}』をのぞく。」という効果の特性を持つ。");
+        let read = |name: &str| {
+            let text = format!("「『{name}』をのぞく。」という効果の特性を持つ。");
+            let p = t.matches(&text)?;
+            p.card_name(0).ok().map(str::to_owned)
+        };
+        assert_eq!(read("ピカチュウ").as_deref(), Some("ピカチュウ"));
+        assert_eq!(read("ピカチュウ』と『ピチュー"), None);
+        assert_eq!(read("ポケモンVMAX"), None);
+        assert_eq!(
+            Template::parse("『{card_name}」"),
+            Err(TemplateError::BareCardName)
         );
     }
 

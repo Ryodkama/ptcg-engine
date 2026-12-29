@@ -212,6 +212,16 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
         },
     },
     Whole {
+        key: "このポケモンは、場をはなれるまで「相手の場の『ポケモンV』（『{card_name}』をのぞく）の特性は、\
+              すべてなくなる。」という効果の特性を持つ。",
+        build: |p, _| {
+            let others = theirs()
+                .tagged(TagFilter::With(CardTag::V))
+                .except_named(p.params.card(0)?);
+            Ok(grant_ability(others, ContinuousEffect::NegateAbilities))
+        },
+    },
+    Whole {
         key: "この番が終わったら、もう{n}回自分の番を始める。",
         build: |p, _| Ok(effects(extra_turn(p.n(0)?)?)),
     },

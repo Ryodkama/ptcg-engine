@@ -7,7 +7,7 @@ use ptcg_engine::{
     DamageCondition, DamageSpec, Destination, Duration, Effect, EnergyType, EvolveTiming, Expr,
     FieldFilter, Flips, Hp, KnockOutCondition, LastAttacker, Passive, PlayerSpec, PokemonFilter,
     PokemonGroup, PokemonTraits, Position, Recipients, Selection, SpecialCondition, Stage,
-    SwitchReceiver, Target, TrainerKind, Var, Whose,
+    SwitchReceiver, TagFilter, Target, TrainerKind, Var, Whose,
 };
 
 use super::{continuous, mul, n, optional, owned_by};
@@ -183,6 +183,28 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 ]),
                 Var(0),
             )))
+        },
+    },
+    // 全体 このポケモンは、場をはなれるまで「相手の場の『ポケモンV』（『{card_name}』をのぞく）の特性は、すべてなくなる。」という効果の特性を持つ。
+    // 規則 注記 ［対戦中、自分はVSTARパワーを1回しか使えない。］
+    Entry {
+        key: "このポケモンは、\
+              場をはなれるまで「相手の場の『ポケモンV』（『{card_name}』を\
+              のぞく）の特性は、すべてなくなる。」という効果の特性を持つ。\
+              ［対戦中、自分はVSTARパワーを1回しか使えない。］",
+        build: |p| {
+            Ok(effects(Effect::GrantAbility {
+                target: Target::This,
+                ability: Box::new(Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Opponent, Position::Any)
+                            .tagged(TagFilter::With(CardTag::V))
+                            .except_named(p.card(0)?),
+                    ),
+                    ContinuousEffect::NegateAbilities,
+                )),
+            })
+            .and(vstar_power()))
         },
     },
     // 全体 このポケモンは、場をはなれるまで「相手の場のポケモン全員の弱点は、すべて{type}タイプになる。」という効果の特性を持つ。［弱点は「×2」で計算する。］（値 超）
