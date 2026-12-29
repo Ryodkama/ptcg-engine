@@ -10,7 +10,9 @@ use ptcg_engine::{
 };
 
 use super::{ability_named, continuous, mul, n, optional, owned_by, sub};
-use crate::registry::{AttackText, Entry, alternate_cost, effects, usable_when, vstar_power};
+use crate::registry::{
+    AttackText, Entry, alternate_cost, effects, gx_attack, usable_when, vstar_power,
+};
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     // 全体 おたがいのバトルポケモンにのっているダメカンを、すべてのせ替える。
@@ -548,6 +550,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Cond::Compare(Expr::DamageCounters(Target::This), Cmp::Ge, n(1)),
                 [EnergyType::Lightning],
             ))
+        },
+    },
+    // 全体 このワザは、前の自分の番に「{card_name}」が「{card_name}」を使っていなければ使えない。相手のバトルポケモンを{condition}にする。（値 マヒ）
+    Entry {
+        key: "このワザは、\
+              前の自分の番に「{card_name}」が「{card_name}」を使\
+              っていなければ使えない。相手のバトルポケモンをマヒにする。",
+        build: |p| {
+            Ok(usable_when(Cond::AttackedLastTurn {
+                player: PlayerSpec::You,
+                user: LastAttacker::Named(p.card(0)?),
+                attack: Some(p.card_name(1)?.to_owned()),
+            })
+            .and(effects(Effect::apply_condition(
+                Target::Active(PlayerSpec::Opponent),
+                SpecialCondition::Paralyzed,
+            ))))
         },
     },
     // 規則 〜なら、：この番、このポケモンが「{card_name}」から進化していた ＋ 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
@@ -2110,6 +2129,33 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         },
     },
     // 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
+    // 句 このポケモンと、ついているすべてのカードを、手札にもどす。
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "相手のバトルポケモンをマヒにする。\
+              このポケモンと、ついているすべてのカードを、手札にもどす。\
+              ［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Paralyzed,
+                ),
+                Effect::seq([
+                    Effect::CollectPokemon {
+                        target: Target::This,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Hand,
+                    },
+                ]),
+            ]))
+            .and(gx_attack()))
+        },
+    },
+    // 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
     // 句 このポケモンと、ついているすべてのカードを、自分の山札にもどして切る。
     Entry {
         key: "相手のバトルポケモンをマヒにする。\
@@ -2931,6 +2977,28 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     amount: n(80),
                 },
             ])))
+        },
+    },
+    // 全体 自分のベンチポケモン2匹のHPを、すべて回復する。
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "自分のベンチポケモン2匹のHPを、すべて回復する。\
+              ［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Bench(PlayerSpec::You),
+                    filter: PokemonFilter::Any,
+                    selection: Selection::Exactly(n(2)),
+                    store: Var(0),
+                },
+                Effect::Heal {
+                    target: Target::Chosen(Var(0)),
+                    amount: mul(Expr::DamageCounters(Target::Chosen(Var(0))), n(10)),
+                },
+            ]))
+            .and(gx_attack()))
         },
     },
     // 句 {who}のHPを「{n}」回復する。（値 30、自分のベンチポケモン1匹）

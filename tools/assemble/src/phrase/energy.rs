@@ -83,6 +83,10 @@ fn on_holder(p: &Bound) -> Result<ProvidesWhen, BuildError> {
 /// 働くタイプと個数、つけられるポケモン、番の終わりのトラッシュを決める文。
 pub(crate) const ENERGIES: &[EnergyPhrase] = &[
     EnergyPhrase {
+        key: "このカードはポケモンについているかぎり{type}エネルギー{n}個ぶんとしてはたらく。",
+        build: |p| Ok(typed(p)?.into()),
+    },
+    EnergyPhrase {
         key: "このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。",
         build: |p| Ok(typed(p)?.into()),
     },
@@ -151,6 +155,25 @@ pub(crate) const ENERGIES: &[EnergyPhrase] = &[
             Ok(EnergyParts {
                 attach_to: Some(AttachTo::OfType(p.params.energy_type(0)?)),
                 ..every_type(p)?.into()
+            })
+        },
+    },
+    EnergyPhrase {
+        key: "このカードは、進化ポケモンにしかつけられず、つけた番の終わりにトラッシュする。",
+        build: |_| {
+            Ok(EnergyParts {
+                attach_to: Some(AttachTo::Evolved),
+                discarded_at_end_of_turn: true,
+                ..EnergyParts::default()
+            })
+        },
+    },
+    EnergyPhrase {
+        key: "（このカードが進化ポケモン以外についているなら、トラッシュする。）",
+        build: |_| {
+            Ok(EnergyParts {
+                attach_to: Some(AttachTo::Evolved),
+                ..EnergyParts::default()
             })
         },
     },

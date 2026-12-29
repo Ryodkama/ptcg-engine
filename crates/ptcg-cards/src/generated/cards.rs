@@ -11,10 +11,38 @@ use ptcg_engine::{
 
 use super::{add, min, mul, n, name_part, optional, owned_by, sub};
 use crate::registry::{
-    AttackText, Entry, before_damage, bonus_damage, effects, usable_when, vstar_power,
+    AttackText, Entry, before_damage, bonus_damage, effects, gx_attack, usable_when, vstar_power,
 };
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
+    // 全体 「{card_name}」から進化するカードを、自分の山札から{n}枚選び、相手に見せて、手札に加える。そして山札を切る。（値 1）
+    Entry {
+        key: "「{card_name}」から進化するカードを、自分の山札から1枚選び、\
+              相手に見せて、手札に加える。そして山札を切る。",
+        build: |p| {
+            Ok(effects(Effect::seq([
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Deck,
+                        },
+                        filter: CardFilter::EvolvesFromCard(p.card(0)?),
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::MoveCardsRevealed {
+                        cards: Var(0),
+                        to: Destination::Hand,
+                    },
+                ]),
+                Effect::ShuffleDeck {
+                    player: PlayerSpec::You,
+                },
+            ])))
+        },
+    },
     // 句 「{card_name}」がついている自分のポケモン全員に、山札から{cards}を1枚ずつつける。（値 基本エネルギー）
     // 規則 そして山札を切る。
     Entry {
@@ -6179,6 +6207,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 自分の山札から、名前に「化石」とつくグッズから進化するポケモンを{n}枚まで選び、ベンチに出す。そして山札を切る。（値 2）
+    Entry {
+        key: "自分の山札から、\
+              名前に「化石」とつくグッズから進化するポケモンを2枚まで選び、\
+              ベンチに出す。そして山札を切る。",
+        build: |_| {
+            Ok(effects(Effect::search_deck(
+                CardFilter::AllOf(vec![
+                    CardFilter::EvolvesFromNameContains(name_part("化石")?),
+                    CardFilter::CanBeBenched,
+                ]),
+                Selection::UpTo(n(2)),
+                Destination::Bench,
+                Var(0),
+            )))
+        },
+    },
     // 全体 自分の山札から、抵抗力が{type}タイプのポケモンを{n}枚まで選び、相手に見せて、手札に加える。そして山札を切る。（値 闘、2）
     Entry {
         key: "自分の山札から、抵抗力が闘タイプのポケモンを2枚まで選び、相手に見せて、\
@@ -9027,6 +9072,46 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Destination::Bench,
                 Var(0),
             )))
+        },
+    },
+    // 句 自分の山札から{cards}を{n}枚まで選び、自分のポケモンに好きなようにつける。（値 5、エネルギー）
+    // 規則 そして山札を切る。
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "自分の山札にあるエネルギーを5枚まで、\
+              自分のポケモンに好きなようにつける。そして山札を切る。\
+              ［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                Effect::seq([
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Deck,
+                            },
+                            filter: CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                                CardFilter::Pokemon,
+                                CardFilter::AnyTrainer,
+                            ]))),
+                            selection: Selection::UpTo(n(5)),
+                            store: Var(0),
+                        },
+                        Effect::attach_freely(
+                            Var(0),
+                            PokemonGroup::Field(PlayerSpec::You),
+                            Var(1),
+                            Var(2),
+                        ),
+                    ]),
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
+                ]),
+            ))
+            .and(gx_attack()))
         },
     },
     // 句 自分の山札から{cards}を{n}枚まで選び、相手に見せて、手札に加える。（値 2、基本エネルギー）

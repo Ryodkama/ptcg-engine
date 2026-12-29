@@ -11,11 +11,11 @@ use ptcg_cards::parts::{
     triggered,
 };
 use ptcg_engine::{
-    Ability, AbilityLimit, AttachedTo, CardZone, Cmp, Cond, ContinuousEffect, DamageCondition,
-    Declared, DeclaredWhen, Effect, Expr, FieldFilter, KnockOutCondition, MovedPokemon, Passive,
-    PassiveCondition, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTraits, Recipients,
-    SpecialEnergyDef, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost,
-    UseEffect, Whose,
+    Ability, AbilityLimit, AttachedTo, CardTag, CardZone, Cmp, Cond, ContinuousEffect,
+    DamageCondition, Declared, DeclaredWhen, Effect, Expr, FieldFilter, KnockOutCondition,
+    MovedPokemon, Passive, PassiveCondition, PlayerSpec, PokemonFilter, PokemonGroup,
+    PokemonTraits, Recipients, SpecialEnergyDef, Target, TrainerKind, Trigger, TriggerPokemon,
+    TriggerWhen, UseCost, UseEffect, Whose,
 };
 
 use crate::assemble::{
@@ -1080,7 +1080,8 @@ impl Assembler {
                     format!(
                         "このカードをつけている{pokemon}が、バトル場で相手のポケモンからワザのダメージを受けたとき、"
                     ),
-                    of_type,
+                    TriggerWhen::DamagedInActiveByOpponent,
+                    PokemonFilter::OfType(of_type),
                 ));
             }
             occasions.push((
@@ -1095,11 +1096,17 @@ impl Assembler {
                 TriggerWhen::DiscardedByHoldersAttack(of_type),
             ));
         }
+        // 「ポケモンV」は、VMAX と VSTAR も含む。2 枚ついていれば、それぞれが働く（公式 Q&A のリゲインエネルギー）。
+        holders.push((
+            "このカードをつけている「ポケモンV」を、手札から出したポケモンに進化させるたび、"
+                .to_owned(),
+            TriggerWhen::EvolvedFromHand(TriggerPokemon::This),
+            PokemonFilter::WithTag(CardTag::V),
+        ));
         let mut readings = Vec::new();
-        let when = TriggerWhen::DamagedInActiveByOpponent;
-        occasions.extend(holders.iter().map(|(text, _)| (text.clone(), when)));
+        occasions.extend(holders.iter().map(|(text, when, _)| (text.clone(), *when)));
         for (text, when) in occasions {
-            let of_type = holders.iter().find(|(holder, _)| *holder == text);
+            let holder = holders.iter().find(|(holder, ..)| *holder == text);
             let Some(tail) = sentence.strip_prefix(text.as_str()) else {
                 continue;
             };
@@ -1111,8 +1118,8 @@ impl Assembler {
             let more = [&self.usage.on_holder, &self.usage.energy_phrases];
             let read = self.trigger_on(&occasion, tail, rest, &more, card);
             readings.push(read.map(|(mut steps, mut trigger)| {
-                if let Some((_, of_type)) = of_type {
-                    let holder = Cond::Matches(Target::This, PokemonFilter::OfType(*of_type));
+                if let Some((.., filter)) = holder {
+                    let holder = Cond::Matches(Target::This, *filter);
                     trigger.effect = Effect::when(holder, trigger.effect);
                 }
                 let note = vec![Rule::Note(text.clone())];

@@ -15,11 +15,28 @@ use super::{
 };
 use crate::registry::{
     AttackText, Entry, also_damage, also_damage_by, become_damage, before_damage, bonus_damage,
-    damage_weakness, effects, ignoring_effects, minus_damage, times_damage, unprinted, usable_when,
-    vstar_power, without_weakness,
+    damage_weakness, effects, gx_attack, ignoring_effects, minus_damage, times_damage, unprinted,
+    usable_when, vstar_power, without_weakness,
 };
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
+    // 全体 「ポケモンのどうぐ」がついている相手のポケモン全員に、それぞれ{n}ダメージ。［ベンチは弱点・抵抗力を計算しない。］（値 90）
+    Entry {
+        key: "「ポケモンのどうぐ」がついている相手のポケモン全員に、\
+              それぞれ90ダメージ。［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| {
+            Ok(before_damage(Effect::CollectPokemonMatching {
+                from: PokemonGroup::Field(PlayerSpec::Opponent),
+                filter: PokemonFilter::AllOf(PokemonTraits {
+                    with_tool: true,
+                    ..PokemonTraits::default()
+                }),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 90))
+            .and(unprinted()))
+        },
+    },
     // 句 {count}×{n}ダメージ。（値 20、おたがいのバトルポケモンについているエネルギーの数）
     Entry {
         key: "おたがいのバトルポケモンについているエネルギーの数×20ダメージ。",
@@ -365,6 +382,41 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     ),
                 ),
                 n(100),
+            ))))
+        },
+    },
+    // 全体 おたがいの手札を見せ合い、その中にそれぞれ同じ名前のカードがあるなら、{n}ダメージ追加。（値 90）
+    Entry {
+        key: "おたがいの手札を見せ合い、その中にそれぞれ同じ名前のカードがあるなら、\
+              90ダメージ追加。",
+        build: |_| {
+            Ok(before_damage(Effect::seq([
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::Reveal { cards: Var(0) },
+                ]),
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::Opponent,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::Any,
+                        store: Var(1),
+                    },
+                    Effect::Reveal { cards: Var(1) },
+                ]),
+            ]))
+            .and(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::HandsShareName)),
+                n(90),
             ))))
         },
     },
@@ -832,6 +884,37 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 ),
                 n(90),
             )))
+        },
+    },
+    // 全体 このポケモンに「ポケモンのどうぐ」がついているなら、{n}ダメージ追加。その場合、このワザのダメージは抵抗力を計算しない。（値 90）
+    Entry {
+        key: "このポケモンに「ポケモンのどうぐ」がついているなら、90ダメージ追加。\
+              その場合、このワザのダメージは抵抗力を計算しない。",
+        build: |_| {
+            Ok(before_damage(Effect::when(
+                Cond::Matches(
+                    Target::This,
+                    PokemonFilter::AllOf(PokemonTraits {
+                        with_tool: true,
+                        ..PokemonTraits::default()
+                    }),
+                ),
+                continuous(
+                    Target::This,
+                    ContinuousEffect::IgnoresResistance,
+                    Duration::ThisTurn,
+                ),
+            ))
+            .and(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::Matches(
+                    Target::This,
+                    PokemonFilter::AllOf(PokemonTraits {
+                        with_tool: true,
+                        ..PokemonTraits::default()
+                    }),
+                ))),
+                n(90),
+            ))))
         },
     },
     // 句 {count}×{n}ダメージ。（値 30、このポケモンについているエネルギーの数）
@@ -3661,6 +3744,22 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "このワザのダメージは抵抗力を計算しない。",
         build: |_| Ok(damage_weakness(WeaknessRule::NoResistance)),
+    },
+    // 全体 このワザは、前の自分の番に「{card_name}」が「{card_name}」を使っていなければ使えない。相手のポケモン全員に、それぞれ{n}ダメージ。［ベンチは弱点・抵抗力を計算しない。］（値 60）
+    Entry {
+        key: "このワザは、\
+              前の自分の番に「{card_name}」が「{card_name}」を使\
+              っていなければ使えない。相手のポケモン全員に、それぞれ60ダメージ。\
+              ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |p| {
+            Ok(usable_when(Cond::AttackedLastTurn {
+                player: PlayerSpec::You,
+                user: LastAttacker::Named(p.card(0)?),
+                attack: Some(p.card_name(1)?.to_owned()),
+            })
+            .and(also_damage(Target::Field(PlayerSpec::Opponent), 60))
+            .and(unprinted()))
+        },
     },
     // 全体 このワザは、自分のトラッシュにサポートが1枚もないときにしか使えない。相手のポケモン1匹に、{n}ダメージ。［ベンチは弱点・抵抗力を計算しない。］（値 100）
     Entry {
@@ -6892,6 +6991,37 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     attack: None,
                 })),
                 n(150),
+            )))
+        },
+    },
+    // 全体 前の自分の番、自分の「{card_name}」が「{card_name}」を使っていたなら、{n}ダメージ追加。（値 180）
+    Entry {
+        key: "前の自分の番、\
+              自分の「{card_name}」が「{card_name}」を使っていた\
+              なら、180ダメージ追加。",
+        build: |p| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::AttackedLastTurn {
+                    player: PlayerSpec::You,
+                    user: LastAttacker::Named(p.card(0)?),
+                    attack: Some(p.card_name(1)?.to_owned()),
+                })),
+                n(180),
+            )))
+        },
+    },
+    // 全体 前の自分の番、自分の「{card_name}」がワザを使っていたなら、{n}ダメージ追加。（値 100）
+    Entry {
+        key: "前の自分の番、自分の「{card_name}」がワザを使っていたなら、\
+              100ダメージ追加。",
+        build: |p| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::AttackedLastTurn {
+                    player: PlayerSpec::You,
+                    user: LastAttacker::Named(p.card(0)?),
+                    attack: None,
+                })),
+                n(100),
             )))
         },
     },
@@ -12385,6 +12515,13 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 n(20),
             ))))
         },
+    },
+    // 全体 自分のサイドの枚数×{n}ダメージ。（値 40）
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "自分のサイドの枚数×40ダメージ。\
+              ［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |_| Ok(times_damage(Expr::PrizesRemaining(PlayerSpec::You), 40).and(gx_attack())),
     },
     // 規則 〜なら、：自分のサイドの残り枚数が{n}枚（値 6） ＋ 句 {n}ダメージ追加。（値 200）
     Entry {

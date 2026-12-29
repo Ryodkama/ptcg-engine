@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod small;
+
 type Mark = Option<(u16, Option<DamageMark>)>;
 
 const NONE: Mark = None;

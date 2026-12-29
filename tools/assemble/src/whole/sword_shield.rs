@@ -17,6 +17,9 @@ use ptcg_engine::{
 };
 
 use super::Whole;
+
+pub(crate) mod small;
+
 use super::decks::{place, small};
 use super::pool_attacks::{attach, choose, when_heads};
 use crate::phrase::field::{own_discard, place_until};
