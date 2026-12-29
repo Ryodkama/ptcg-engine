@@ -12,8 +12,8 @@ use ptcg_engine::{
 
 use super::{continuous, mul, n, optional, owned_by};
 use crate::registry::{
-    AttackText, Entry, alternate_cost, before_damage, bonus_damage, effects, times_damage,
-    unprinted, usable_from_bench, usable_on_first_turn, usable_when, vstar_power,
+    AttackText, Entry, alternate_cost, before_damage, bonus_damage, effects, gx_attack,
+    times_damage, unprinted, usable_from_bench, usable_on_first_turn, usable_when, vstar_power,
 };
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
@@ -429,6 +429,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 句 このポケモンをベンチポケモンと入れ替える。
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "このポケモンをベンチポケモンと入れ替える。\
+              ［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |_| Ok(effects(Effect::switch_own_active(Var(0))).and(gx_attack())),
+    },
+    // 規則 〜なら、：このワザのダメージで、相手のポケモンがきぜつした ＋ 句 このポケモンをベンチポケモンと入れ替える。
+    Entry {
+        key: "このワザのダメージで、相手のポケモンがきぜつしたなら、\
+              このポケモンをベンチポケモンと入れ替える。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::KnockedOutByThisAttack(PlayerSpec::Opponent),
+                Effect::switch_own_active(Var(0)),
+            )))
+        },
+    },
     // 規則 〜なら、：このワザのダメージで、相手のポケモンがきぜつした ＋ 句 サイドを{n}枚多くとる。（値 1）
     Entry {
         key: "このワザのダメージで、相手のポケモンがきぜつしたなら、\
@@ -447,6 +465,28 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     per: None,
                 },
             )))
+        },
+    },
+    // 規則 〜なら、：このワザのダメージで、相手のポケモンがきぜつした ＋ 句 サイドを{n}枚多くとる。（値 2）
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "このワザのダメージで、相手のポケモンがきぜつしたなら、\
+              サイドを2枚多くとる。［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::KnockedOutByThisAttack(PlayerSpec::Opponent),
+                Effect::ApplyContinuousToPlayer {
+                    player: PlayerSpec::You,
+                    recipients: Recipients::Field(FieldFilter::new(Whose::Opponent, Position::Any)),
+                    effect: ContinuousEffect::PrizesTaken {
+                        amount: 2,
+                        when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                    },
+                    duration: Duration::ThisTurn,
+                    per: None,
+                },
+            ))
+            .and(gx_attack()))
         },
     },
     // 全体 このワザは、このポケモンがベンチにいても使える。
@@ -474,6 +514,11 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 ],
             ))
         },
+    },
+    // 句 このワザは、先攻プレイヤーの最初の番でも使える。
+    Entry {
+        key: "このワザは、先攻プレイヤーの最初の番でも使える。",
+        build: |_| Ok(usable_on_first_turn()),
     },
     // 句 このワザは、先攻プレイヤーの最初の番でも使える。
     // 句 このポケモンから進化するカードを、自分の山札から{n}枚選び、このポケモンにのせて進化させる。（値 1）
@@ -723,6 +768,20 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         },
     },
     // 句 このワザは、後攻プレイヤーの最初の番にだけ使える。
+    // 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
+    Entry {
+        key: "このワザは、後攻プレイヤーの最初の番にだけ使える。\
+              相手のバトルポケモンをマヒにする。",
+        build: |_| {
+            Ok(
+                usable_when(Cond::SecondPlayersFirstTurn).and(effects(Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Paralyzed,
+                ))),
+            )
+        },
+    },
+    // 句 このワザは、後攻プレイヤーの最初の番にだけ使える。
     // 句 相手のベンチポケモンを{n}匹選び、そのポケモンと、ついているすべてのカードを、相手の山札にもどして切る。（値 1）
     Entry {
         key: "このワザは、後攻プレイヤーの最初の番にだけ使える。\
@@ -749,6 +808,21 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         },
                     ),
                 ]))),
+            )
+        },
+    },
+    // 句 このワザは、後攻プレイヤーの最初の番にだけ使える。
+    // 句 相手の場のポケモンについている{energy}を{n}個選び、トラッシュする。（値 1、エネルギー）
+    Entry {
+        key: "このワザは、後攻プレイヤーの最初の番にだけ使える。\
+              相手の場のポケモンについているエネルギーを、1個トラッシュする。",
+        build: |_| {
+            Ok(
+                usable_when(Cond::SecondPlayersFirstTurn).and(effects(Effect::discard_energy(
+                    Target::Field(PlayerSpec::Opponent),
+                    Selection::Units(n(1)),
+                    Var(0),
+                ))),
             )
         },
     },
@@ -936,6 +1010,13 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         },
     },
     // 全体 この番が終わったら、もう{n}回自分の番を始める。（値 1）
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "この番が終わったら、もう1回自分の番を始める。\
+              ［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |_| Ok(effects(Effect::ExtraTurn).and(gx_attack())),
+    },
+    // 全体 この番が終わったら、もう{n}回自分の番を始める。（値 1）
     // 規則 注記 ［対戦中、自分はVSTARパワーを1回しか使えない。］
     Entry {
         key: "この番が終わったら、もう1回自分の番を始める。\
@@ -1095,6 +1176,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     // 全体 ウラになっている相手のサイドを1枚選び、そのカードのオモテを見て、もとにもどす。
     Entry {
         key: "ウラになっている相手のサイドを1枚選び、そのカードのオモテを見て、\
+              もとにもどす。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseFaceDownPrize {
+                    player: PlayerSpec::Opponent,
+                    store: Var(0),
+                },
+                Effect::ShowPrize {
+                    prize: Var(0),
+                    face_up: false,
+                },
+            ])))
+        },
+    },
+    // 全体 ウラになっている相手のサイドを1枚選び、そのカードのオモテを見て、もとにもどす。
+    Entry {
+        key: "ウラになっている相手のサイドを1枚選び、そのカードのオモテを見てから、\
               もとにもどす。",
         build: |_| {
             Ok(effects(Effect::seq([
@@ -1608,6 +1706,50 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ))))
         },
     },
+    // 規則 〜なら、：{who}が特殊状態（値 相手のバトルポケモン） ＋ 句 そのポケモンをきぜつさせる。
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "相手のバトルポケモンが特殊状態なら、そのポケモンをきぜつさせる。\
+              ［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |_| {
+            Ok(unprinted()
+                .and(effects(Effect::when(
+                    Cond::InCondition(Target::Active(PlayerSpec::Opponent), None),
+                    Effect::KnockOut {
+                        target: Target::Active(PlayerSpec::Opponent),
+                    },
+                )))
+                .and(gx_attack()))
+        },
+    },
+    // 規則 〜なら、：相手のバトルポケモンが{kind}（値 進化ポケモン） ＋ 句 このポケモンをベンチポケモンと入れ替える。
+    Entry {
+        key: "相手のバトルポケモンが進化ポケモンなら、\
+              このポケモンをベンチポケモンと入れ替える。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::Or(vec![
+                    Cond::has_pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::OfStage(Stage::Stage1),
+                    ),
+                    Cond::has_pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::OfStage(Stage::Stage2),
+                    ),
+                    Cond::has_pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::OfStage(Stage::VMax),
+                    ),
+                    Cond::has_pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::OfStage(Stage::VStar),
+                    ),
+                ]),
+                Effect::switch_own_active(Var(0)),
+            )))
+        },
+    },
     // 句 相手のバトルポケモンと、ついているすべてのカードを、トラッシュする。
     // 規則 〜なら、：この番、このポケモンが「{card_name}」から進化していない ＋ 句 このワザは失敗。
     Entry {
@@ -1629,6 +1771,25 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     to: Destination::Discard,
                 },
             ]))))
+        },
+    },
+    // 句 相手のバトルポケモンと、ついているすべてのカードを、トラッシュする。
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "相手のバトルポケモンと、ついているすべてのカードを、トラッシュする。\
+              ［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::CollectPokemon {
+                    target: Target::Active(PlayerSpec::Opponent),
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+            ]))
+            .and(gx_attack()))
         },
     },
     // 句 相手のバトルポケモンについている「ポケモンのどうぐ」と「特殊エネルギー」を1枚ずつ選び、トラッシュする。
@@ -1669,6 +1830,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         to: Destination::Discard,
                     },
                 ]),
+            ])))
+        },
+    },
+    // 句 相手のバトルポケモンについている「ポケモンのどうぐ」をトラッシュする。
+    Entry {
+        key: "相手のバトルポケモンについている「ポケモンのどうぐ」をトラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::CollectCards {
+                    from: CardSource::Tools(Target::Active(PlayerSpec::Opponent)),
+                    filter: CardFilter::Any,
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
             ])))
         },
     },
@@ -1860,6 +2038,17 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| Ok(effects(Effect::gust_opponent(Var(0)))),
     },
     // 句 相手のベンチポケモンを{n}匹選び、バトルポケモンと入れ替える。（値 1）
+    // 規則 その後、 ＋ 句 このポケモンをベンチポケモンと入れ替える。
+    Entry {
+        key: "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
+              その後、このポケモンをベンチポケモンと入れ替える。",
+        build: |_| {
+            Ok(effects(
+                Effect::gust_opponent(Var(0)).and_then(Effect::switch_own_active(Var(1))),
+            ))
+        },
+    },
+    // 句 相手のベンチポケモンを{n}匹選び、バトルポケモンと入れ替える。（値 1）
     // 規則 その後、 ＋ 句 新しく出てきたポケモンに{n}ダメージ。（値 120）
     // 規則 〜なら、：この番、手札から「{card_name}」を出して使っていない ＋ 句 このワザは失敗。
     Entry {
@@ -1924,6 +2113,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         },
     },
     // 句 相手のベンチポケモンを{n}匹選び、バトルポケモンと入れ替える。（値 1）
+    // 規則 その後、 ＋ 句 新しく出てきたポケモンに{n}ダメージ。（値 50）
+    Entry {
+        key: "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
+              その後、新しく出てきたポケモンに50ダメージ。",
+        build: |_| {
+            Ok(
+                unprinted().and(effects(Effect::gust_opponent(Var(0)).and_then(
+                    Effect::Damage(DamageSpec::new(Target::Active(PlayerSpec::Opponent), n(50))),
+                ))),
+            )
+        },
+    },
+    // 句 相手のベンチポケモンを{n}匹選び、バトルポケモンと入れ替える。（値 1）
     // 規則 その後、 ＋ 句 新しく出てきたポケモンに{n}ダメージ。（値 70）
     Entry {
         key: "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
@@ -1951,6 +2153,20 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         },
     },
     // 句 相手のベンチポケモンを{n}匹選び、バトルポケモンと入れ替える。（値 1）
+    // 規則 その後、 ＋ 句 新しく出てきたポケモンを{condition}にする。（値 どく）
+    Entry {
+        key: "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
+              その後、新しく出てきたポケモンをどくにする。",
+        build: |_| {
+            Ok(effects(Effect::gust_opponent(Var(0)).and_then(
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Poisoned,
+                ),
+            )))
+        },
+    },
+    // 句 相手のベンチポケモンを{n}匹選び、バトルポケモンと入れ替える。（値 1）
     // 規則 その後、 ＋ 句 新しく出てきたポケモンを{condition}にする。（値 ねむり）
     Entry {
         key: "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
@@ -1961,6 +2177,26 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     Target::Active(PlayerSpec::Opponent),
                     SpecialCondition::Asleep,
                 ),
+            )))
+        },
+    },
+    // 句 相手のベンチポケモンを{n}匹選び、バトルポケモンと入れ替える。（値 1）
+    // 規則 その後、 ＋ 句 新しく出てきたポケモンを{condition}と{condition}にする。（値 やけど、こんらん）
+    Entry {
+        key: "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
+              その後、新しく出てきたポケモンをやけどとこんらんにする。",
+        build: |_| {
+            Ok(effects(Effect::gust_opponent(Var(0)).and_then(
+                Effect::seq([
+                    Effect::apply_condition(
+                        Target::Active(PlayerSpec::Opponent),
+                        SpecialCondition::Burned,
+                    ),
+                    Effect::apply_condition(
+                        Target::Active(PlayerSpec::Opponent),
+                        SpecialCondition::Confused,
+                    ),
+                ]),
             )))
         },
     },
@@ -2040,6 +2276,27 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     target: Target::Chosen(Var(0)),
                 },
             ])))
+        },
+    },
+    // 句 相手の場のポケモンが持っているワザを{n}つ選び、このワザとして使う。（値 1）
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "相手の場のポケモンが持っているワザを1つ選び、このワザとして使う。\
+              ［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseAttack {
+                    chooser: PlayerSpec::You,
+                    from: AttackSource::Pokemon(
+                        PokemonGroup::Field(PlayerSpec::Opponent),
+                        PokemonFilter::Any,
+                    ),
+                    optional: false,
+                    store: Var(0),
+                },
+                Effect::UseAttack(Var(0)),
+            ]))
+            .and(gx_attack()))
         },
     },
     // 全体 相手の場のポケモンについている「ポケモンのどうぐ」を{n}枚まで選び、トラッシュする。（値 2）
@@ -2263,6 +2520,31 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 自分の場のポケモンについている{type}エネルギーを好きなだけ選び、自分のポケモンに好きなようにつけ替える。（値 草）
+    Entry {
+        key: "自分の場のポケモンについている草エネルギーを好きなだけ選び、\
+              自分のポケモンに好きなようにつけ替える。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::has_pokemon(PokemonGroup::Field(PlayerSpec::You), PokemonFilter::Any),
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                        filter: CardFilter::EnergyOf(EnergyType::Grass),
+                        selection: Selection::AnyNumber,
+                        store: Var(0),
+                    },
+                    Effect::attach_freely(
+                        Var(0),
+                        PokemonGroup::Field(PlayerSpec::You),
+                        Var(1),
+                        Var(2),
+                    ),
+                ]),
+            )))
+        },
+    },
     // 全体 自分の場のポケモンについている{type}エネルギーを好きなだけ選び、自分のポケモンに好きなようにつけ替える。（値 超）
     Entry {
         key: "自分の場のポケモンについている超エネルギーを好きなだけ選び、\
@@ -2360,6 +2642,11 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 ]),
             )))
         },
+    },
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |_| Ok(gx_attack()),
     },
     // 全体 ［相手］についている「エネルギー」の数ぶんコインを投げる。1枚でも「おもて」なら、「どく・ねむり・こんらん」の中から1つを選び、相手をその状態にする。
     Entry {

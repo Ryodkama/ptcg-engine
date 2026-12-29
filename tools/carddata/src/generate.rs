@@ -1,6 +1,6 @@
 //! 公式データから基本データを作る。
 //!
-//! 対象は剣盾期より後のカードのうち、使える進化段階（たね、1 進化、2 進化）の
+//! 対象はサン&ムーン期より後のカードのうち、使える進化段階（たね、1 進化、2 進化など）の
 //! ポケモン、エネルギー、トレーナーズ。対象外のカードは理由ごとに数え、対象のカードで項目が
 //! 足りないか矛盾するものはエラーにする。
 
@@ -31,8 +31,8 @@ const EVOLUTIONS_VERSION: u32 = 1;
 /// ptcg-ai-toolkit が進化の系統を取る対象（`fetch_card_texts.py` の `EVO_OLD_SETS`）とそろえる。
 const OLD_M_SETS: [&str; 5] = ["MPS08", "MDB", "MG_pcgbw", "MMB-P", "MMB-S"];
 
-/// `S` で始まるが、剣盾期より古いエキスパンション。`SM` で始まるもの（サン&ムーン期）も除く。
-const OLD_S_SETS: [&str; 5] = ["SC", "SZD", "SNPr", "SNPo", "SM-XY"];
+/// `S` で始まるが、サン&ムーン期より古いエキスパンション。
+const OLD_S_SETS: [&str; 4] = ["SC", "SZD", "SNPr", "SNPo"];
 
 /// 25 周年の、前の期のカードの再録。元の期のカードと同じく扱う。
 const REPRINT_SET: &str = "S8a-P";
@@ -106,7 +106,7 @@ pub(crate) struct Report {
 /// 対象外として生成しなかった理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum SkipReason {
-    /// 剣盾期より前のカード
+    /// サン&ムーン期より前のカード
     OlderEra,
     /// V-UNION、レベルアップなど、まだ扱わない進化段階
     UnsupportedStage,
@@ -115,7 +115,7 @@ pub(crate) enum SkipReason {
 impl fmt::Display for SkipReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = match self {
-            SkipReason::OlderEra => "剣盾期より前",
+            SkipReason::OlderEra => "サン&ムーン期より前",
             SkipReason::UnsupportedStage => "まだ扱わない進化段階（V-UNION など）",
         };
         f.write_str(text)
@@ -871,7 +871,7 @@ impl Sources<'_> {
         .ok_or(CardErrorKind::MissingTrainerKind)?;
         let trainer_kind = match tags.kinds.as_slice() {
             [] => return Err(CardErrorKind::MissingTrainerKind),
-            [kind] => *kind,
+            [kind] => corrections::trainer_kind(id.0, *kind),
             kinds => return Err(CardErrorKind::ConflictingTrainerKinds(kinds.to_vec())),
         };
         let name = clean_name(raw_name)?;
@@ -889,6 +889,10 @@ impl Sources<'_> {
             if sentences.any(|sentence| own_rules.contains(&sentence.trim())) {
                 own_rules.extend(kind_rules(TrainerKind::Item));
             }
+        }
+        if attacks.iter().any(|attack| attack.text.ends_with(GX_NOTE)) {
+            // ワザの注記が、効果文と並んで入っている印刷がある
+            own_rules.push(GX_NOTE);
         }
         let (text, printed) = effect_text(&own_rules, &text)?;
         let text = corrections::text(id.0, &text);
@@ -1046,14 +1050,12 @@ fn check_owners<'a>(texts: impl IntoIterator<Item = &'a String>) -> Result<(), C
     Ok(())
 }
 
-/// 剣盾期より後のエキスパンションか。
+/// サン&ムーン期より後のエキスパンションか。
 fn is_in_scope(set: &str) -> bool {
-    let sword_shield = set.starts_with('S')
-        && !set.starts_with("SM")
-        && !OLD_S_SETS.contains(&set)
-        && set != REPRINT_SET;
+    // `SM`（サン&ムーン期）、`S`、`SV`
+    let since_sun_moon = set.starts_with('S') && !OLD_S_SETS.contains(&set) && set != REPRINT_SET;
     let mega = set.starts_with('M') && !OLD_M_SETS.contains(&set);
-    sword_shield || mega || set == BASIC_ENERGY_SET
+    since_sun_moon || mega || set == BASIC_ENERGY_SET
 }
 
 /// 剣盾期までの「ポケモンのどうぐ」のルールの文。どうぐはグッズの一種だったので、グッズのルールの文も付く。
@@ -1101,6 +1103,11 @@ fn effect_text(
         .map(|s| (s, true))
         .chain(text.texts.iter().map(|s| (s, false)));
     for (sentence, in_rules) in sentences {
+        // ルールの文と効果文が、改行をはさんで 1 つになっている印刷がある
+        let sentence = match sentence.trim().split_once('\n') {
+            Some((rule, effect)) if own_rules.contains(&rule.trim()) => effect,
+            Some(_) | None => sentence,
+        };
         let trimmed = sentence.trim();
         if trimmed.is_empty() || own_rules.contains(&trimmed) {
             continue;
@@ -1110,13 +1117,13 @@ fn effect_text(
             continue;
         }
         if in_rules || KIND_RULE_PREFIXES.iter().any(|p| trimmed.starts_with(p)) {
-            return Err(CardErrorKind::UnknownTrainerRule(sentence.clone()));
+            return Err(CardErrorKind::UnknownTrainerRule(sentence.to_owned()));
         }
         effects.push(sentence);
     }
     match effects.as_slice() {
         [] => Err(CardErrorKind::MissingTrainerText),
-        [effect] => Ok(((*effect).clone(), printed)),
+        [effect] => Ok(((*effect).to_owned(), printed)),
         _ => Err(CardErrorKind::MultipleTrainerTexts),
     }
 }
@@ -1291,7 +1298,10 @@ fn parse_attacks(
 }
 
 fn parse_attack(id: CardId, attack: &TextAttack) -> Result<PokemonAttack, CardErrorKind> {
-    let text = corrections::text(id.0, &attack.text);
+    let mut text = corrections::text(id.0, &attack.text);
+    if corrections::lacks_gx_note(id.0) && !text.ends_with(GX_NOTE) {
+        text.push_str(GX_NOTE);
+    }
     if let Some(section) = &attack.section
         && !is_vstar_power(section, &text)
         && !(section == GX_SECTION && text.ends_with(GX_NOTE))
@@ -2254,15 +2264,14 @@ mod tests {
     }
 
     #[test]
-    fn the_scope_starts_at_sword_and_shield() {
+    fn the_scope_starts_at_sun_and_moon() {
         for set in [
-            "SA", "S-P", "S1W", "S12a", "SI", "S8a-G", "SV1S", "SV-P", "M1L", "ENE",
+            "SM1S", "SMP", "SM-XY", "SA", "S-P", "S1W", "S12a", "SI", "S8a-G", "SV1S", "SV-P",
+            "M1L", "ENE",
         ] {
             assert!(is_in_scope(set), "{set}");
         }
-        for set in [
-            "SM1S", "SMP", "SM-XY", "SC", "SZD", "S8a-P", "XY1", "MDB", "",
-        ] {
+        for set in ["SC", "SZD", "S8a-P", "XY1", "MDB", ""] {
             assert!(!is_in_scope(set), "{set}");
         }
     }
@@ -3050,6 +3059,31 @@ mod tests {
         let effect = "このカードは、自分の手札を2枚トラッシュしなければ使えない。\n自分の山札からポケモンを1枚選び、手札に加える。";
         f.add_trainer(40, "ボール", &["tr"], json!({"texts": [effect, ITEM_RULE]}));
         assert_eq!(trainer(&f.report(), 40).text, effect);
+    }
+
+    /// ドラゴンZ ドラゴンクローの形。ルールの文と効果文が 1 つになり、ワザの注記が効果文と並んでいる。
+    #[test]
+    fn a_rule_joined_to_the_text_and_a_stray_gx_note_are_split_off() {
+        let mut f = Fixture::new();
+        let texts = json!({
+            "texts": [format!("{OLD_TOOL_RULE}\n効果文。"), GX_NOTE],
+            "attacks": [{"name": "ドラゴンバーンGX", "text": "80ダメージ。", "cost": ["none"], "damage": "80×"}],
+        });
+        f.add_trainer(36898, "ドラゴンZ", &["tool"], texts);
+        let report = f.report();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let tool = trainer(&report, 36898);
+        assert_eq!(tool.text, "効果文。");
+        let [attack] = tool.attacks.as_slice() else {
+            panic!("ワザは 1 つ");
+        };
+        assert_eq!(attack.text, format!("80ダメージ。{GX_NOTE}"));
+
+        // ワザの無いカードの注記は、知らない効果文として残す
+        let mut f = Fixture::new();
+        let texts = json!({"texts": [OLD_TOOL_RULE, "効果文。", GX_NOTE]});
+        f.add_trainer(40, "どうぐ", &["tool"], texts);
+        assert_eq!(only_error(&f, 40), CardErrorKind::MultipleTrainerTexts);
     }
 
     #[test]

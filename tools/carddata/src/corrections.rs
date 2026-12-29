@@ -2,7 +2,7 @@
 //!
 //! 直す前の値と違っていれば使わない。公式データが直ったときに、古い直しが残らないようにするため。
 
-use ptcg_cards::CardTag;
+use ptcg_cards::{CardTag, TrainerKind};
 
 use crate::input::TextAttack;
 
@@ -71,7 +71,7 @@ const MISSING_ATTACKS: [(u32, &str, &[&str], &str, &str); 1] = [(
 pub(crate) const UNTAGGED_SET: &str = "SI";
 
 /// 進化元。カードの ID、公式データの値（系統が無ければ空）、カードの値。
-const EVOLVES_FROM: [(u32, &[&str], &str); 8] = [
+const EVOLVES_FROM: [(u32, &[&str], &str); 14] = [
     // アップリュー
     (37896, &[], "カジッチュ"),
     (38663, &[], "カジッチュ"),
@@ -84,7 +84,24 @@ const EVOLVES_FROM: [(u32, &[&str], &str); 8] = [
     (41496, &["スボミー"], "ロゼリア"),
     // アローラ ロコンVSTAR。カードの名前には空白がある
     (41984, &["アローラロコンV"], "アローラ ロコンV"),
+    // アローラ ベトベトンGX
+    (33896, &[], "アローラ ベトベター"),
+    (35650, &[], "アローラ ベトベター"),
+    // アローラ ゴローニャGX
+    (34147, &[], "アローラ ゴローン"),
+    (35665, &[], "アローラ ゴローン"),
+    // アローラ ラッタGX
+    (34545, &[], "アローラ コラッタ"),
+    // ムウマージ
+    (36358, &[], "ムウマ"),
 ];
+
+/// ワザの効果文に、GX ワザを使える回数の注記が無いカード。ヒコウZ エアスラッシュ、ドラゴンZ ドラゴンクロー。
+const MISSING_GX_NOTES: [u32; 2] = [36700, 36898];
+
+/// トレーナーズの種類。カードの ID、索引の値、カードの値。エスケープボード（ほかの刷りはポケモンのどうぐ）。
+const TRAINER_KINDS: [(u32, TrainerKind, TrainerKind); 1] =
+    [(36966, TrainerKind::Item, TrainerKind::Tool)];
 
 /// 詳細に無い特別なルールの文。
 const MISSING_RULES: [(u32, &str); 2] = [
@@ -111,6 +128,19 @@ pub(crate) fn missing_rule(id: u32) -> Option<&'static str> {
         .iter()
         .find(|&&(card, _)| card == id)
         .map(|&(_, rule)| rule)
+}
+
+/// `id` のカードのワザの効果文に、GX ワザの注記を足すか。
+pub(crate) fn lacks_gx_note(id: u32) -> bool {
+    MISSING_GX_NOTES.contains(&id)
+}
+
+/// `id` のトレーナーズの種類。
+pub(crate) fn trainer_kind(id: u32, listed: TrainerKind) -> TrainerKind {
+    TRAINER_KINDS
+        .iter()
+        .find(|&&(card, wrong, _)| (card, wrong) == (id, listed))
+        .map_or(listed, |&(_, _, printed)| printed)
 }
 
 /// `id` のカードの、公式データに無いワザ。
@@ -210,6 +240,8 @@ mod tests {
         assert_eq!(evolves_from(41467, &[]), Some("フクスロー"));
         assert_eq!(evolves_from(41467, &listed("フクスロー")), None);
         assert_eq!(evolves_from(1, &[]), None);
+        assert_eq!(trainer_kind(36966, TrainerKind::Item), TrainerKind::Tool);
+        assert_eq!(trainer_kind(1, TrainerKind::Item), TrainerKind::Item);
         assert_eq!(
             missing_groups(39262).collect::<Vec<_>>(),
             [CardTag::SingleStrike]

@@ -475,6 +475,7 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
             without_rule(CardFilter::BasicPokemon),
         ),
         ("「ポケモンex」", CardFilter::PokemonWithTag(CardTag::Ex)),
+        ("「ポケモンGX」", CardFilter::PokemonWithTag(CardTag::Gx)),
         (
             "「メガシンカex」",
             CardFilter::PokemonWithTag(CardTag::MegaEx),
