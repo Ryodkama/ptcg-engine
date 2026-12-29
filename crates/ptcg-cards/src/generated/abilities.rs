@@ -8830,6 +8830,52 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ))
         },
     },
+    // 全体 自分の番に1回使える。自分のトラッシュから1進化ポケモン（「{card_name}」をのぞく）を1枚選ぶ。その後、このポケモンと、ついているすべてのカードを、トラッシュし、このポケモンがいた場所に、選んだポケモンを出す。
+    Entry {
+        key: "自分の番に1回使える。\
+              自分のトラッシュから1進化ポケモン（「{card_name}」をのぞく）\
+              を1枚選ぶ。\
+              その後、このポケモンと、ついているすべてのカードを、トラッシュし、\
+              このポケモンがいた場所に、選んだポケモンを出す。",
+        build: |p| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Discard,
+                        },
+                        filter: CardFilter::AllOf(vec![
+                            CardFilter::PokemonOfStage(Stage::Stage1),
+                            CardFilter::Not(Box::new(CardFilter::SameName(p.card(0)?))),
+                        ]),
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::PutInPlaceOf {
+                        card: Var(0),
+                        pokemon: Target::This,
+                    },
+                ]))
+                .when(Cond::Compare(
+                    Expr::CardsMatching {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Discard,
+                        },
+                        filter: CardFilter::AllOf(vec![
+                            CardFilter::PokemonOfStage(Stage::Stage1),
+                            CardFilter::Not(Box::new(CardFilter::SameName(p.card(0)?))),
+                        ]),
+                    },
+                    Cmp::Ge,
+                    n(1),
+                )),
+            ))
+        },
+    },
     // 規則 自分の番に1回使える。
     // 句 自分のトラッシュから「{card_name}」を{n}枚まで選び、相手に見せて、手札に加える。（値 2）
     Entry {

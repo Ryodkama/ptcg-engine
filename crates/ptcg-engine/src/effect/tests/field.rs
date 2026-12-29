@@ -314,6 +314,18 @@ fn another_type_cannot_enter_play_in_any_way() {
         let id = replacing.id_of(replacing.active(YOU).card());
         assert_eq!(id == WET, enters);
 
+        let mut placing = scene(Side::new().discard([WET]));
+        placing.resolve(Effect::seq([
+            first(CardZone::Discard),
+            Effect::PutInPlaceOf {
+                card: V0,
+                pokemon: Target::This,
+            },
+        ]));
+        assert_resolved(&mut placing);
+        let id = placing.id_of(placing.active(YOU).card());
+        assert_eq!(id == WET, enters);
+
         let mut putting = scene(Side::new().deck([WET]));
         putting.resolve(Effect::seq([
             first(CardZone::Deck),
@@ -393,6 +405,49 @@ fn replacing_from_the_discard_puts_the_old_card_there() {
     assert_eq!(game.id_of(game.active(YOU).card()), OTHER);
     assert_eq!(game.damage_counters(YOU).0, 2);
     assert_eq!(game.state().zones(YOU).discard(), [old]);
+}
+
+/// ついているカードごとトラッシュし、いた場所に、トラッシュのポケモンを新しく出す。ベンチが無くても、対戦は続く
+/// （公式 Q&A のゾロアーク「げんえいへんげ」）。
+#[test]
+fn a_pokemon_from_the_discard_takes_the_place() {
+    let change = |pokemon| {
+        Effect::seq([
+            Effect::CollectCards {
+                from: CardSource::Zone {
+                    player: YOURS,
+                    zone: CardZone::Discard,
+                },
+                filter: CardFilter::Pokemon,
+                store: V0,
+            },
+            Effect::PutInPlaceOf { card: V0, pokemon },
+        ])
+    };
+    let worn = || pokemon(MON).counters(2).energies([FIRE_ENERGY]);
+    let you = Side::new().active(worn()).discard([OTHER]);
+    let mut active = game(you, Side::new().active(MON));
+    active.resolve(change(Target::This));
+    let you = Side::new().active(MON).bench(worn()).discard([OTHER]);
+    let mut bench = game(you, Side::new().active(MON));
+    bench.resolve(change(Target::Bench(YOURS)));
+    for (game, on_bench) in [(&mut active, false), (&mut bench, true)] {
+        assert_resolved(game);
+        check_saved(game);
+        let entered = if on_bench {
+            game.bench(YOU, 0)
+        } else {
+            game.active(YOU)
+        };
+        assert_eq!(game.id_of(entered.card()), OTHER);
+        assert_eq!(entered.damage_counters().0, 0);
+        assert!(entered.energies().is_empty());
+        let mut discard = game.ids(YOU, Zone::Discard);
+        discard.sort_unstable();
+        let mut expected = [MON, FIRE_ENERGY];
+        expected.sort_unstable();
+        assert_eq!(discard, expected);
+    }
 }
 
 /// サイドを山札の下にもどし、同じ枚数を山札の上から置く。どのカードが置かれたかは、だれも知らない。

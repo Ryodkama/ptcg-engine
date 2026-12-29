@@ -470,3 +470,61 @@ fn a_ball_taken_as_a_prize_finds_a_pokemon() {
     assert_eq!(game.id_of(game.bench(YOU, 0).card()), STAGE1);
     assert_eq!(game.ids(YOU, Zone::Discard), [CARD]);
 }
+
+/// トラッシュの 1 進化ポケモンが、ついているカードごとトラッシュしたこのポケモンのいた場所に出る。出した番には
+/// 進化できない（公式 Q&A のゾロアークとヌマクロー）。
+#[effect_test(
+    "自分の番に1回使える。自分のトラッシュから1進化ポケモン（「ゾロアーク」をのぞく）を1枚選ぶ。その後、このポケモンと、ついているすべてのカードを、トラッシュし、このポケモンがいた場所に、選んだポケモンを出す。"
+)]
+fn a_stage_1_pokemon_in_the_discard_takes_the_place() {
+    const TEXT: &str = "自分の番に1回使える。自分のトラッシュから1進化ポケモン（「ゾロアーク」をのぞく）を1枚選ぶ。その後、このポケモンと、ついているすべてのカードを、トラッシュし、このポケモンがいた場所に、選んだポケモンを出す。";
+    const ONLY_BY_CHANGE: &str =
+        "このカードは、「イルカマン」の特性「マイティチェンジ」の効果によってしか場に出せない。";
+    let changing = |discard: Vec<CardId>, stuck: bool| {
+        let mut holder = with_ability(TEXT);
+        holder.name = "ゾロアーク".to_owned();
+        holder.stage = Stage::Stage1;
+        holder.evolves_from = Some("ふつうのポケモン".to_owned());
+        let mut next = evolution(
+            FIRST,
+            "いれかわるポケモン",
+            Stage::Stage1,
+            "ふつうのポケモン",
+        );
+        if stuck {
+            next.abilities.push(ability(ONLY_BY_CHANGE));
+        }
+        let cards = vec![CardData::Pokemon(next)];
+        let you = Side::new().active(pokemon(HOLDER).energies([GRASS]).counters(3));
+        let you = you.discard(discard).deck([FIRE; 3]);
+        place(cards, holder, no_card(), you, plain()).build()
+    };
+    let mut changed = changing(vec![HOLDER, LEAF, FIRST], false);
+    let ability = ability_offered(&mut changed).unwrap();
+    changed.apply(ability);
+    assert_eq!(offered(&mut changed), [FIRST]);
+    pick(&mut changed, FIRST);
+    main_phase(&mut changed);
+    assert_eq!(changed.id_of(changed.active(YOU).card()), FIRST);
+    assert_eq!(attached(&changed, YOU), [0]);
+    assert_eq!(counters(&changed, YOU), 0);
+    let mut discard = changed.ids(YOU, Zone::Discard);
+    discard.sort_unstable();
+    let mut expected = [HOLDER, HOLDER, LEAF, GRASS];
+    expected.sort_unstable();
+    assert_eq!(discard, expected);
+
+    // 選べるポケモンが無ければ使えない。
+    let mut none = changing(vec![HOLDER, LEAF], false);
+    assert_eq!(ability_offered(&mut none), None);
+
+    // 場に出せないポケモンを選んだら、このポケモンは場に残り、同じ番にはもう使えない（公式 Q&A のイルカマンex）。
+    let mut stuck = changing(vec![FIRST], true);
+    let ability = ability_offered(&mut stuck).unwrap();
+    stuck.apply(ability);
+    pick(&mut stuck, FIRST);
+    main_phase(&mut stuck);
+    assert_eq!(stuck.id_of(stuck.active(YOU).card()), HOLDER);
+    assert_eq!(attached(&stuck, YOU), [1]);
+    assert_eq!(ability_offered(&mut stuck), None);
+}

@@ -2,12 +2,13 @@
 //! （[`super`]、#294）。
 
 use ptcg_cards::parts::{
-    AttackText, TrainerText, activated_in_discard, activated_when_drawn, effects, passives,
+    AttackText, TrainerText, activated_in_discard, activated_when, activated_when_drawn, effects,
+    passives,
 };
 use ptcg_engine::{
-    Ability, CardFilter, CardSource, Cmp, Cond, ContinuousEffect, DamageCondition, Destination,
-    Duration, Effect, EnergyType, Expr, FieldFilter, Passive, PlayerSpec, Position, Recipients,
-    Target, UseCost, UseEffect, Var, Whose,
+    Ability, AbilityLimit, CardFilter, CardSource, Cmp, Cond, ContinuousEffect, DamageCondition,
+    Destination, Duration, Effect, EnergyType, Expr, FieldFilter, Passive, PlayerSpec, Position,
+    Recipients, Stage, Target, UseCost, UseEffect, Var, Whose,
 };
 
 use super::Whole;
@@ -96,6 +97,30 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
         build: |p, v| {
             let draws = draw(p.n(0)?);
             Ok(activated_when_drawn(bench_this(v.fresh()?, [draws])))
+        },
+    },
+    // 場に出せないポケモンも選べ、使ったことになる（公式 Q&A のイルカマンex）。
+    Whole {
+        key: "自分の番に1回使える。自分のトラッシュから1進化ポケモン（「{card_name}」をのぞく）を1枚選ぶ。\
+              その後、このポケモンと、ついているすべてのカードを、トラッシュし、\
+              このポケモンがいた場所に、選んだポケモンを出す。",
+        build: |p, v| {
+            let chosen = v.fresh()?;
+            let other = CardFilter::Not(Box::new(CardFilter::SameName(p.params.card(0)?)));
+            let stage1 = CardFilter::PokemonOfStage(Stage::Stage1).and(other);
+            let found = Expr::CardsMatching {
+                from: own_discard(),
+                filter: stage1.clone(),
+            };
+            let change = Effect::seq([
+                choose(own_discard(), stage1, exactly(1), chosen),
+                Effect::PutInPlaceOf {
+                    card: chosen,
+                    pokemon: Target::This,
+                },
+            ]);
+            let usage = UseEffect::new(change).when(at_least_one(found));
+            Ok(activated_when(AbilityLimit::OncePerTurn, usage))
         },
     },
     // エネルギーを選ぶことはできる（公式 Q&A のホーホーとクラッシュハンマー）。

@@ -496,7 +496,7 @@ impl<'a> Tracer<'a> {
             Effect::UseTrainerEffect(card) => {
                 self.add_if(self.holds(*card), Purpose::Unknown);
             }
-            Effect::ReplaceCard { card, pokemon } => {
+            Effect::ReplaceCard { card, pokemon } | Effect::PutInPlaceOf { card, pokemon } => {
                 self.add_if(self.holds(*card), Purpose::ReplaceWith);
                 self.add_if(self.aims_at(*pokemon), Purpose::Replace);
             }

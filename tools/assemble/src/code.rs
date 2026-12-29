@@ -895,6 +895,11 @@ impl<'a> Writer<'a> {
                 self.var(*card),
                 self.target(*pokemon)
             ),
+            Effect::PutInPlaceOf { card, pokemon } => format!(
+                "Effect::PutInPlaceOf {{ card: {}, pokemon: {} }}",
+                self.var(*card),
+                self.target(*pokemon)
+            ),
             Effect::RecoverConditions { target } => format!(
                 "Effect::RecoverConditions {{ target: {} }}",
                 self.target(*target)

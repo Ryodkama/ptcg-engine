@@ -311,6 +311,15 @@ pub enum Effect {
         /// 出すカード。
         card: Var,
     },
+    /// `pokemon` のポケモンと、ついているカードをすべてトラッシュし、いた場所（バトル場かベンチ）に、`card` の
+    /// トラッシュのポケモン（最初の 1 枚）を出す。出すポケモンは新しいポケモンで、何も引きつがない。場に出せない
+    /// カードなら、何もしない（公式 Q&A のゾロアーク「げんえいへんげ」とイルカマンex）。
+    PutInPlaceOf {
+        /// 出すカード。
+        card: Var,
+        /// トラッシュするポケモン。
+        pokemon: Target,
+    },
     /// `player` の場の `pokemon` のポケモンを、ついているカードごとトラッシュする（「相手は相手自身のベンチ
     /// ポケモンが3匹になるまで、ポケモンをトラッシュする」）。[`Effect::MoveCards`] と違い、`player` が受ける効果
     /// なので、ポケモンを守る効果では防げない（上級ガイド p.37）。
@@ -1344,6 +1353,9 @@ impl Effect {
             | Effect::RecoverConditions { target }
             | Effect::RecoverCondition { target, .. }
             | Effect::AttachTool { to: target, .. }
+            | Effect::PutInPlaceOf {
+                pokemon: target, ..
+            }
             | Effect::ReplaceCard {
                 pokemon: target, ..
             }

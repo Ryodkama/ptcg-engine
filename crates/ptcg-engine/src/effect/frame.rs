@@ -2198,6 +2198,16 @@ impl EffectFrame {
                     self.mark_performed();
                 }
             }
+            Effect::PutInPlaceOf { card, pokemon } => {
+                if let (Some(&card), Some(&pokemon)) = (
+                    self.vars.cards(card).first(),
+                    self.target_cards(state, pokemon).first(),
+                ) && !shielded.contains(&pokemon)
+                    && put_in_place_of(state, card, pokemon)?
+                {
+                    self.mark_performed();
+                }
+            }
             Effect::Damage(spec) => self.tasks.push(Task::Damage {
                 spec,
                 coins: Vec::new(),
@@ -4025,6 +4035,33 @@ fn put_in_active(state: &mut GameState, card: CardIdx) -> Result<bool, ZoneError
     }
     let from = Location::new(owner, from);
     state.move_card(card, from, Location::new(owner, Zone::Active))?;
+    Ok(true)
+}
+
+/// 場の `pokemon` をついているカードごとトラッシュし、いた場所に、同じ持ち主のトラッシュの `card` を出す。
+/// 出せないなら、トラッシュもしない。
+fn put_in_place_of(
+    state: &mut GameState,
+    card: CardIdx,
+    pokemon: CardIdx,
+) -> Result<bool, ZoneError> {
+    let Some(place) = state.find_pokemon(pokemon) else {
+        return Ok(false);
+    };
+    let owner = place.player;
+    let enters = state.zones(owner).contains(Zone::Discard, card) && can_enter_bench(state, card);
+    if !enters
+        || !move_card(
+            state,
+            pokemon,
+            Destination::Discard,
+            false,
+            Sight::default(),
+        )?
+    {
+        return Ok(false);
+    }
+    state.move_card(card, Location::new(owner, Zone::Discard), place)?;
     Ok(true)
 }
 
