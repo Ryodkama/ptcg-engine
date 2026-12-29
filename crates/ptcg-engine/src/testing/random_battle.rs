@@ -1002,6 +1002,11 @@ fn lose_large_hand() -> Effect {
 }
 
 pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
+    test_cards(&[]).build()
+}
+
+/// `prism_stars` のカードを、◇（プリズムスター）にしたカード。
+fn test_cards(prism_stars: &[CardId]) -> TestCatalog {
     let mut catalog = TestCatalog::new();
     let pokemon = pokemon().into_iter().chain(moving_pokemon());
     for (id, pokemon) in pokemon
@@ -1009,7 +1014,15 @@ pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
         .chain(prize_pokemon())
         .chain(outside_pokemon())
     {
+        let pokemon = if prism_stars.contains(&id) {
+            pokemon.tags([CardTag::PrismStar])
+        } else {
+            pokemon
+        };
         catalog = catalog.add_pokemon(id, pokemon);
+    }
+    for &card in prism_stars {
+        catalog = catalog.tagged(card, [CardTag::PrismStar]);
     }
     let cost_one = UseCost::DiscardFromHand {
         filter: CardFilter::Any,
@@ -1251,7 +1264,6 @@ pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
                 ),
             ],
         )
-        .build()
 }
 
 /// 手札のポケモンを 1 枚選んで名前だけを伝え、相手が HP を外せば 1 枚引く。
@@ -1410,11 +1422,19 @@ fn play(
 /// `games` 回回し、勝ち・引き分けの数と、結果を混ぜた値（同じシードで同じになる）を返す。
 /// 失敗した対戦があれば、その番号と理由で panic する。
 fn run(rules: RuleSet, seed: u64, games: u64) -> ([u64; 3], u64) {
-    let catalog = catalog();
+    run_with(&catalog(), rules, seed, games)
+}
+
+fn run_with(
+    catalog: &Arc<dyn CardCatalog>,
+    rules: RuleSet,
+    seed: u64,
+    games: u64,
+) -> ([u64; 3], u64) {
     let mut counts = [0_u64; 3];
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for index in 0..games {
-        let (end, decisions) = match play(&catalog, rules, seed, index) {
+        let (end, decisions) = match play(catalog, rules, seed, index) {
             Ok(result) => result,
             Err(reason) => panic!("対戦 {index}：{reason}"),
         };
@@ -1436,6 +1456,39 @@ fn random_games_with_effect_cards_finish_cleanly() {
     let (counts, hash) = run(RuleSet::Official, 1, 20);
     assert_eq!(counts.iter().sum::<u64>(), 20);
     assert_eq!(run(RuleSet::Official, 1, 20), (counts, hash));
+}
+
+/// ◇のカードが、どの効果でもトラッシュに残らない。残れば、不変条件の違反になる。
+#[test]
+fn random_games_with_prism_stars_finish_cleanly() {
+    let prism_stars = [
+        EMBER,
+        BLAZE,
+        SCOUT,
+        MARTYR,
+        TENDER,
+        KEEPER,
+        MIMIC,
+        BURR,
+        RISER,
+        CHANGER,
+        ENERGY,
+        DOUBLE,
+        TREASURE,
+        DRAW_ITEM,
+        RESEARCH,
+        NARROW,
+        TOOL,
+        RETRY_TOOL,
+        MANTLE,
+        DREAM_ITEM,
+        LOST_STADIUM,
+    ];
+    let catalog = test_cards(&prism_stars).build();
+    for rules in [RuleSet::Official, RuleSet::CabtCompatible] {
+        let (counts, _) = run_with(&catalog, rules, 1, 40);
+        assert_eq!(counts.iter().sum::<u64>(), 40);
+    }
 }
 
 #[test]

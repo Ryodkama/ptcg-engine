@@ -131,6 +131,9 @@ struct AttackChain {
     /// ワザのダメージできぜつせず、残り HP が 10 で残ったポケモン。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     survivors: Vec<Survivor>,
+    /// ダメージを与える前にトラッシュしようとして、ロストゾーンに置いたカード。ダメージのあとの効果では動かせない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    lost: Vec<CardIdx>,
 }
 
 /// 効果を進めた結果。
@@ -596,10 +599,33 @@ impl EffectFrame {
         let using = self.using.get_or_insert_default();
         using.used.push(attack);
         using.energy = None;
+        using.lost.clear();
         self.vars = Vars::default();
         self.watchers.clear();
         self.looked = None;
         self.kept_deck = None;
+    }
+
+    /// ダメージのあとの効果に進む。
+    ///
+    /// トラッシュに行けないカードがロストゾーンに置かれるのは、ダメージを与えたあとなので、「その後、トラッシュした
+    /// エネルギーをつける」で、つけられない（公式 Q&A のふんかだん）。同じ効果の中なら、つけられる（サイトウ）。
+    pub(crate) fn pass_damage(&mut self, state: &GameState) {
+        if !state.catalog().traits_in_game().never_discarded {
+            return;
+        }
+        let vars = self.vars.card_vars().into_iter();
+        let lost = vars
+            .flat_map(|var| self.vars.cards(var))
+            .copied()
+            .filter(|&card| replaces_discard(state, card))
+            .collect();
+        self.using.get_or_insert_default().lost = lost;
+    }
+
+    /// 変数に入っていても、[`EffectFrame::pass_damage`] でもう動かせないか。
+    fn out_of_reach(&self, card: CardIdx) -> bool {
+        (self.using.as_ref()).is_some_and(|using| using.lost.contains(&card))
     }
 
     /// ワザを使うポケモンの、ダメージを計算するときのエネルギーを覚える。
@@ -3208,7 +3234,7 @@ impl EffectFrame {
         shielded: &[CardIdx],
     ) -> Result<bool, ZoneError> {
         let from = holder(state, card);
-        if from.is_some_and(|from| shielded.contains(&from)) {
+        if from.is_some_and(|from| shielded.contains(&from)) || self.out_of_reach(card) {
             return Ok(false);
         }
         let refused = shielded.contains(&pokemon);
@@ -3250,7 +3276,7 @@ impl EffectFrame {
         for card in self.scope(state).cards_to_move(cards) {
             let blocked = holder(state, card).is_some_and(|holder| {
                 shielded.contains(&holder) || self.keeps_energy(state, holder, card, to)
-            });
+            }) || self.out_of_reach(card);
             let among = self.range_of(&[card]);
             let sight = Sight {
                 watchers,
@@ -4066,7 +4092,7 @@ fn move_card(
         Destination::DeckTop | Destination::DeckBottom => Zone::Deck,
         Destination::Bench => Zone::Bench,
     };
-    let target = Location::new(owner, zone);
+    let target = state.resting_place(card, Location::new(owner, zone));
     let from_discard = matches!(&place, Place::Pile(from) if from.zone == Zone::Discard);
     let stays = |card: &CardInstance| state.catalog().stays_in_discard(card.id());
     let returns = matches!(
@@ -4226,6 +4252,15 @@ fn move_pile(
         state.show(card, None)?;
     }
     state.move_to_deck(card, from, end, sight)
+}
+
+/// `card` が、トラッシュに行けないカードで、ロストゾーンにあるか。
+fn replaces_discard(state: &GameState, card: CardIdx) -> bool {
+    let Some(Place::Pile(at)) = locate(state, card) else {
+        return false;
+    };
+    let discard = Location::new(at.player, Zone::Discard);
+    at.zone == Zone::LostZone && state.resting_place(card, discard) != discard
 }
 
 /// 場のポケモンか、それについている `card` を、手札にもどせないか。

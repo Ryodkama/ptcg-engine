@@ -14,7 +14,7 @@ use crate::derived::PokemonDerived;
 use crate::ids::{AttackRef, CardId, CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
 use crate::trigger::EventFacts;
-use crate::zones::{FieldPokemon, Zone};
+use crate::zones::{FieldPokemon, Location, Zone};
 
 use super::eval::{Scope, UsedAttacks, Vars, matches_filter};
 use super::tree::{
@@ -1089,17 +1089,25 @@ impl<'a> Walker<'a> {
             return None;
         }
         let (payable, count, paid_to) = match self.cost.filter(|_| player == PlayerSpec::You) {
-            Some(UseCost::DiscardFromHand { filter, count }) => (filter, count, CardZone::Discard),
-            Some(UseCost::LoseFromHand { count }) => (&CardFilter::Any, count, CardZone::LostZone),
+            Some(UseCost::DiscardFromHand { filter, count }) => (filter, count, Zone::Discard),
+            Some(UseCost::LoseFromHand { count }) => (&CardFilter::Any, count, Zone::LostZone),
             Some(UseCost::KnockOutThis | UseCost::DiscardThis | UseCost::BenchThis) | None => {
                 return Some(now);
             }
         };
         let count = u32::from(*count);
         let payable = cards_in(CardZone::Hand, payable);
+        let to = Location::new(self.scope.player(player), paid_to);
+        // 払ったカードで、数える領域の枚数が変わるか。トラッシュに行けないカードは、ロストゾーンに増える。
+        let changes = |card| match zone {
+            CardZone::Hand => true,
+            CardZone::Deck => false,
+            CardZone::Discard => self.scope.state.resting_place(card, to).zone == Zone::Discard,
+            CardZone::LostZone => self.scope.state.resting_place(card, to).zone == Zone::LostZone,
+        };
         let counted = payable
             .iter()
-            .filter(|&&card| matches_filter(self.scope.state, card, filter))
+            .filter(|&&card| changes(card) && matches_filter(self.scope.state, card, filter))
             .count();
         // 払うカードのうち、`filter` のものの枚数の幅。
         let most = count.min(len(counted));
@@ -1107,10 +1115,9 @@ impl<'a> Walker<'a> {
         match zone {
             CardZone::Deck => Some(now),
             CardZone::Hand => (most == least).then(|| now.saturating_sub(most)),
-            CardZone::Discard | CardZone::LostZone if zone == paid_to => {
+            CardZone::Discard | CardZone::LostZone => {
                 (most == least).then(|| now.saturating_add(most))
             }
-            CardZone::Discard | CardZone::LostZone => Some(now),
         }
     }
 

@@ -901,6 +901,9 @@ impl AttackFrame {
                         self.ctx.resolver.remember_energy(self.energy(state));
                     }
                     AttackPart::Effects => {
+                        if def.effect(AttackPart::Damage).is_some() {
+                            self.ctx.resolver.pass_damage(state);
+                        }
                         if !self.ctx.resolver.remembers_energy() {
                             self.ctx.resolver.remember_energy(self.energy(state));
                         }
