@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::applied::Duration;
-use crate::catalog::{ContinuousEffect, Passive, Recipients, Whose};
+use crate::catalog::{ContinuousEffect, FieldFilter, Passive, Position, Recipients, Whose};
 use crate::damage::DamageSpec;
 use crate::state::GameState;
 use crate::testing::{OPPONENT, pokemon};
@@ -448,6 +448,45 @@ fn a_pokemon_from_the_discard_takes_the_place() {
         expected.sort_unstable();
         assert_eq!(discard, expected);
     }
+}
+
+/// もとのポケモンの特性がなくしていた相手の特性は、いた場所に出るポケモンの特性より先に働き始める（公式の記述なし）。
+#[test]
+fn an_ability_entering_in_place_works_after_the_others() {
+    let silence = || {
+        TestPokemon::basic(EnergyType::Colorless, 100).ability([Passive::new(
+            Recipients::Field(FieldFilter::new(Whose::Both, Position::Any)),
+            ContinuousEffect::NegateAbilities,
+        )])
+    };
+    let cards = TestCatalog::new()
+        .add_pokemon(MON, silence())
+        .add_pokemon(OTHER, silence());
+    let mut game = Scenario::new(cards.build())
+        .turn(3)
+        .you(Side::new().active(MON).discard([OTHER]).deck([MON]))
+        .opponent(Side::new().active(MON).deck([MON]))
+        .build();
+    game.waiting();
+    let [mine, theirs] = [YOU, OPPONENT].map(|player| game.active(player).card());
+    game.resolve(Effect::seq([
+        Effect::CollectCards {
+            from: CardSource::Zone {
+                player: YOURS,
+                zone: CardZone::Discard,
+            },
+            filter: CardFilter::Pokemon,
+            store: V0,
+        },
+        Effect::PutInPlaceOf {
+            card: V0,
+            pokemon: Target::This,
+        },
+    ]));
+    assert_ne!(game.state().ability_order(), [theirs]);
+    assert_resolved(&mut game);
+    assert_ne!(game.active(YOU).card(), mine);
+    assert_eq!(game.state().ability_order(), [theirs]);
 }
 
 /// サイドを山札の下にもどし、同じ枚数を山札の上から置く。どのカードが置かれたかは、だれも知らない。

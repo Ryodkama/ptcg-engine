@@ -4065,6 +4065,8 @@ fn put_in_place_of(
     {
         return Ok(false);
     }
+    // もとのポケモンがいなくなって働き始めた特性は、新しく出るポケモンの特性より先とする。
+    state.update_ability_order();
     state.move_card(card, Location::new(owner, Zone::Discard), place)?;
     Ok(true)
 }
