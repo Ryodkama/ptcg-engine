@@ -143,7 +143,8 @@ pub trait CardCatalog: Send + Sync {
         None
     }
 
-    /// `id` のポケモンの特性。並びはカードの表記どおり。特性が無いか、知らない ID なら空。
+    /// `id` のポケモンか、どうぐの特性。並びはカードの表記どおり。特性が無いか、知らない ID なら空。
+    /// どうぐの特性は、[`AttackLender::ThisTool`] を受けているポケモンが使う。
     fn abilities(&self, _id: CardId) -> &[Ability] {
         &[]
     }
@@ -387,6 +388,18 @@ pub enum Stage {
     Stage1,
     /// 2 進化
     Stage2,
+    /// ポケモン VMAX の V 進化。1 進化でも 2 進化でもないが、進化ポケモン（公式 Q&A のハイパーアロマ、
+    /// しんかのおこう）。
+    #[serde(rename = "vmax")]
+    VMax,
+    /// ポケモン VSTAR の V 進化。進化ポケモンとしての扱いは VMAX と同じ。
+    #[serde(rename = "vstar")]
+    VStar,
+}
+
+impl Stage {
+    /// 進化ポケモンの進化段階。
+    pub const EVOLVED: [Stage; 4] = [Stage::Stage1, Stage::Stage2, Stage::VMax, Stage::VStar];
 }
 
 /// ポケモンとエネルギーのタイプ。
@@ -607,7 +620,7 @@ impl Catalog {
         self.0.def_id(id)
     }
 
-    /// `id` のポケモンの特性。
+    /// `id` のポケモンか、どうぐの特性。
     pub(crate) fn abilities(&self, id: CardId) -> &[Ability] {
         self.0.abilities(id)
     }

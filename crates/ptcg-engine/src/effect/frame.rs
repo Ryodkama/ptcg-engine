@@ -2029,6 +2029,10 @@ impl EffectFrame {
                     self.vars.cards(card).first(),
                     self.target_cards(state, pokemon).first(),
                 ) && !shielded.contains(&pokemon)
+                    && state.card(card).is_some_and(|instance| {
+                        let (catalog, owner) = (state.catalog(), instance.owner());
+                        (state.derived()).may_put_in_play(catalog, owner, instance.id())
+                    })
                     && state.replace_card(card, pokemon)?
                 {
                     self.mark_performed();
@@ -2164,6 +2168,7 @@ impl EffectFrame {
                 | Origin::Tool(_)
                 | Origin::Energy(_) => state.end_turn_early()?,
             },
+            Effect::ExtraTurn => state.grant_extra_turn()?,
             Effect::Custom(id) => self.tasks.push(Task::Custom {
                 id,
                 stage: CustomStage(0),
@@ -2569,11 +2574,14 @@ impl EffectFrame {
         let stage = state
             .card(target)
             .and_then(|card| state.catalog().stage(card.id()));
+        let tags = damage::pokemon_tags(state, target);
         // 多くとるのは、相手のポケモンがきぜつしたときだけ。
         let more_prizes = derived
             .pokemon(attacker)
             .filter(|_| at.is_some_and(|at| at.player != self.owner))
-            .map_or(0, |attacker| attacker.more_prizes(stage, in_active));
+            .map_or(0, |attacker| {
+                attacker.more_prizes(stage, in_active.then_some(tags))
+            });
         AttackKnockOut {
             user: self.owner,
             in_active,
@@ -3632,11 +3640,12 @@ fn move_card(
                 move_pile(state, card, from, target, DeckEnd::Top, reveal, sight)?;
             }
             Destination::Bench => {
-                let benchable = state
-                    .card(card)
-                    .is_some_and(|instance| state.catalog().can_be_benched(instance.id()))
-                    && (from.zone != Zone::Hand
-                        || state.derived().may_play_card(state, owner, card));
+                let benchable = state.card(card).is_some_and(|instance| {
+                    let (catalog, id) = (state.catalog(), instance.id());
+                    catalog.can_be_benched(id)
+                        && state.derived().may_put_in_play(catalog, owner, id)
+                }) && (from.zone != Zone::Hand
+                    || state.derived().may_play_card(state, owner, card));
                 if !benchable || !state.zones(owner).has_room(Zone::Bench) {
                     return Ok(false);
                 }
@@ -3689,7 +3698,8 @@ fn put_in_active(state: &mut GameState, card: CardIdx) -> Result<bool, ZoneError
         return Err(ZoneError::UnknownCard(card));
     };
     let owner = instance.owner();
-    let enters = state.catalog().can_be_benched(instance.id());
+    let (catalog, id) = (state.catalog(), instance.id());
+    let enters = catalog.can_be_benched(id) && state.derived().may_put_in_play(catalog, owner, id);
     let zones = state.zones(owner);
     let from = if zones.bench().iter().any(|pokemon| pokemon.card() == card) {
         Zone::Bench

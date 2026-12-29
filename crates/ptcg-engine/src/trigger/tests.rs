@@ -837,6 +837,7 @@ fn using_a_declared_ability_is_reported_as_an_event() {
         [Event::AbilityUsed {
             pokemon,
             ability: AbilityIndex(0),
+            of: None,
         }]
     );
 }

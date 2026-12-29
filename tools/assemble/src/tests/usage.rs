@@ -143,7 +143,7 @@ fn own() -> FieldFilter {
 }
 
 fn evolved() -> CardFilter {
-    CardFilter::PokemonOfStage(Stage::Stage1).or(CardFilter::PokemonOfStage(Stage::Stage2))
+    CardFilter::AnyOf(Stage::EVOLVED.map(CardFilter::PokemonOfStage).to_vec())
 }
 
 fn less_damage(n: i16) -> ContinuousEffect {
@@ -1809,6 +1809,8 @@ fn committed_usage_registrations_match_the_phrases() {
         .chain(whole::decks::ABILITIES)
         .chain(whole::pool_abilities::ABILITIES)
         .chain(whole::sv::ABILITIES)
+        .chain(whole::older::ABILITIES)
+        .chain(whole::vstar::ABILITIES)
         .chain(whole::promo::ABILITIES)
         .chain(whole::obsidian::ABILITIES)
         .chain(whole::violet::ABILITIES);
@@ -1829,6 +1831,8 @@ fn committed_usage_registrations_match_the_phrases() {
         .chain(whole::decks::TRAINERS)
         .chain(whole::shown::TRAINERS)
         .chain(whole::sv::TRAINERS)
+        .chain(whole::older::TRAINERS)
+        .chain(whole::vstar::TRAINERS)
         .chain(whole::promo::TRAINERS)
         .chain(whole::obsidian::TRAINERS)
         .chain(whole::violet::TRAINERS)
@@ -1906,6 +1910,8 @@ fn every_usage_phrase_is_used_and_can_be_written_as_code() {
         .chain(whole::decks::ABILITIES.iter().map(|w| w.key))
         .chain(whole::pool_abilities::ABILITIES.iter().map(|w| w.key))
         .chain(whole::sv::ABILITIES.iter().map(|w| w.key))
+        .chain(whole::older::ABILITIES.iter().map(|w| w.key))
+        .chain(whole::vstar::ABILITIES.iter().map(|w| w.key))
         .chain(whole::promo::ABILITIES.iter().map(|w| w.key))
         .chain(whole::obsidian::ABILITIES.iter().map(|w| w.key))
         .chain(whole::violet::ABILITIES.iter().map(|w| w.key))
@@ -1913,6 +1919,8 @@ fn every_usage_phrase_is_used_and_can_be_written_as_code() {
         .chain(whole::decks::TRAINERS.iter().map(|w| w.key))
         .chain(whole::shown::TRAINERS.iter().map(|w| w.key))
         .chain(whole::sv::TRAINERS.iter().map(|w| w.key))
+        .chain(whole::older::TRAINERS.iter().map(|w| w.key))
+        .chain(whole::vstar::TRAINERS.iter().map(|w| w.key))
         .chain(whole::promo::TRAINERS.iter().map(|w| w.key))
         .chain(whole::obsidian::TRAINERS.iter().map(|w| w.key))
         .chain(whole::violet::TRAINERS.iter().map(|w| w.key))

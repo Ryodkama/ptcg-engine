@@ -231,26 +231,31 @@ impl<'a> DeckPool<'a> {
         deck
     }
 
-    /// たねから始まる系統。進化先があれば、その中から 1 つずつ選んで 2 進化まで伸ばす。
+    /// たねから始まる系統。進化先があれば、その中から 1 つずつ選んで、進化先が無くなるまで伸ばす。
     fn line(&self, rng: &mut ChaCha8Rng, basic: &'a Pokemon) -> Vec<(&'a Pokemon, usize)> {
         let mut line = vec![(basic, BASIC_COPIES)];
-        let Some(stage1) = self.evolution(rng, basic, Stage::Stage1) else {
+        let Some(stage1) = self.evolution(rng, basic, |stage| stage != Stage::Stage2) else {
             return line;
         };
         line.push((stage1, STAGE1_COPIES));
-        if let Some(stage2) = self.evolution(rng, stage1, Stage::Stage2) {
+        if let Some(stage2) = self.evolution(rng, stage1, |stage| stage == Stage::Stage2) {
             line.push((stage2, STAGE2_COPIES));
         }
         line
     }
 
-    fn evolution(&self, rng: &mut ChaCha8Rng, base: &Pokemon, stage: Stage) -> Option<&'a Pokemon> {
+    fn evolution(
+        &self,
+        rng: &mut ChaCha8Rng,
+        base: &Pokemon,
+        fits: impl Fn(Stage) -> bool,
+    ) -> Option<&'a Pokemon> {
         let candidates: Vec<&Pokemon> = self
             .evolutions
             .get(&self.db.name_id(base.id)?)?
             .iter()
             .copied()
-            .filter(|p| p.stage == stage)
+            .filter(|p| fits(p.stage))
             .collect();
         pick(rng, &candidates).copied()
     }
@@ -469,7 +474,7 @@ pub(crate) mod tests {
     #[test]
     fn same_name_cards_with_different_ids_are_limited_to_four() {
         let db = CardDb::from_json(
-            r#"{"v": 11, "cards": [
+            r#"{"v": 12, "cards": [
               {"kind": "pokemon", "id": 1, "name": "ヒノコグマ", "expansion": "SV1S", "regulations": [], "stage": "basic", "hp": 70,
                "type": "fire", "weakness": null, "resistance": null, "retreat": 1,
                "attacks": [{"name": "ひっかく", "cost": ["fire"], "damage": {"base": 10, "mark": null}}],

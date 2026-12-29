@@ -713,14 +713,17 @@ impl Owed {
     }
 }
 
-/// 次の番を行うプレイヤー、その相手の順。きぜつの処理は番の中か、番を終えたあとの
-/// ポケモンチェック（M2）で行うので、どちらも次の番は今の手番の相手。
+/// 次の番を行うプレイヤー、その相手の順。きぜつの処理は番の中か、番を終えたあとのポケモンチェックで行う。
+/// もう 1 回番を行うなら、次も今の手番のプレイヤー（公式 Q&A のディアルガGX「タイムレスGX」とアローラ
+/// サンドパン）。
 fn next_turn_order(state: &GameState) -> Result<[PlayerId; 2], InternalError> {
-    let next = state
-        .turn()
-        .ok_or(InternalError::NotInTurn)?
-        .player()
-        .opponent();
+    let turn = state.turn().ok_or(InternalError::NotInTurn)?;
+    let now = turn.player();
+    let next = if turn.has_extra_turn() {
+        now
+    } else {
+        now.opponent()
+    };
     Ok([next, next.opponent()])
 }
 

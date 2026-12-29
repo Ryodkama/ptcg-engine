@@ -7,7 +7,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::card::CardInstance;
 use crate::catalog::{
     AttackerTraits, CardKind, CardTags, EnergyType, Hp, Position, Resistance, Stage, Weakness,
     WeaknessModifier,
@@ -380,12 +379,12 @@ pub(crate) fn attacker_traits<'a>(
     let values = derived.pokemon(attacker)?;
     let at = state.find_pokemon(attacker)?;
     let (_, pokemon) = state.zones(at.player).find_pokemon(attacker)?;
-    let card = state.card(attacker).map(CardInstance::id);
-    let stage = card.and_then(|card| state.catalog().stage(card));
+    let card = state.card(attacker)?.id();
+    let catalog = state.catalog();
     Some(AttackerTraits {
-        catalog: state.catalog(),
+        stage: catalog.stage(card),
+        catalog,
         card,
-        stage,
         types: values.types(),
         tags: pokemon_tags(state, attacker),
         has_ability: values.abilities_active(),

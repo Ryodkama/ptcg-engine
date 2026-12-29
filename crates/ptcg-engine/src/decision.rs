@@ -448,7 +448,7 @@ pub enum Choice {
     /// （[`Ability::activated_in_hand`](crate::Ability::activated_in_hand)）、サイドをとったときに使う特性
     /// （[`Ability::activated_as_prize`](crate::Ability::activated_as_prize)）がある。
     UseAbility {
-        /// 特性を持つ、場か手札かサイドのポケモン。
+        /// 特性を持つ、場か手札かサイドのポケモン。どうぐに書かれている特性なら、そのどうぐ。
         pokemon: CardIdx,
         /// 特性の並び順。
         ability: AbilityIndex,

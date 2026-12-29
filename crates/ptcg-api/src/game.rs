@@ -37,12 +37,13 @@ pub use timeline::{
 };
 
 /// 画面とやり取りする JSON の形の版。[`View`]、[`Preview`]、[`Answer`] のどれかの形を変えたら上げる。
-/// 2 で [`Event::DamageCountersMoved`] を、3 で [`Event::HandAbilityUsed`] を足した。
-pub const VIEW_FORMAT: u32 = 3;
+/// 2 で [`Event::DamageCountersMoved`] を、3 で [`Event::HandAbilityUsed`] を足した。4 で
+/// [`Event::AbilityUsed`] にどうぐ（`of`）を、対戦の状況に VSTAR パワーを使ったかを足した。
+pub const VIEW_FORMAT: u32 = 4;
 
 /// 保存の形の版。形を変えたら上げる。2 で一人回しを、3 で
-/// [`Event::DamageCountersMoved`] を、4 で [`Event::HandAbilityUsed`] を足した。
-const SAVE_FORMAT: u32 = 4;
+/// [`Event::DamageCountersMoved`] を、4 で [`Event::HandAbilityUsed`] を、5 で VSTAR パワーと、続けて行う番を足した。
+const SAVE_FORMAT: u32 = 5;
 
 /// 読める最も古い形の版。足したものが無いだけで、ほかは今と同じ。
 const OLDEST_SAVE_FORMAT: u32 = 1;

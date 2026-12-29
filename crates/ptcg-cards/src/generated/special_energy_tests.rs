@@ -69,6 +69,7 @@ impl Table {
             Stage::Basic => None,
             Stage::Stage1 => Some("しんかまえ".to_owned()),
             Stage::Stage2 => Some("とちゅう".to_owned()),
+            Stage::VMax | Stage::VStar => Some("しんかまえ".to_owned()),
         };
         self
     }

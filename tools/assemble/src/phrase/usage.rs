@@ -335,13 +335,12 @@ pub(super) fn own_field(p: &Bound, index: usize) -> Result<Recipients, BuildErro
 pub(crate) fn single_kind(p: &Bound, index: usize) -> Result<PokemonFilter, BuildError> {
     match p.kind(index)? {
         [filter] => Ok(*filter),
-        [
-            PokemonFilter::OfStage(Stage::Stage1),
-            PokemonFilter::OfStage(Stage::Stage2),
-        ] => Ok(traits(PokemonTraits {
-            evolved: true,
-            ..PokemonTraits::default()
-        })),
+        kinds if *kinds == Stage::EVOLVED.map(PokemonFilter::OfStage) => {
+            Ok(traits(PokemonTraits {
+                evolved: true,
+                ..PokemonTraits::default()
+            }))
+        }
         _ => Err(BuildError::Unsupported("1 つの条件で表せる種類だけ")),
     }
 }

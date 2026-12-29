@@ -44,6 +44,9 @@ pub struct TurnInfo {
     /// 「使ったなら、番は終わる」の効果を使い、ほかの行動をせずに番を終えるか。
     #[serde(default, skip_serializing_if = "is_false")]
     ending: bool,
+    /// この番が終わったら、同じプレイヤーがもう 1 回番を行うか。
+    #[serde(default, skip_serializing_if = "is_false")]
+    extra_turn: bool,
 }
 
 /// 前の版の保存データと観測の形を変えないよう、`false` は書かない。
@@ -97,6 +100,7 @@ impl TurnInfo {
             used: UsedThisTurn::default(),
             checkup: false,
             ending: false,
+            extra_turn: false,
         }
     }
 
@@ -133,7 +137,8 @@ impl TurnInfo {
         Self { number, ..self }.player() == player
     }
 
-    /// 何番目の番か。先攻の最初の番が 1 で、番ごとに 1 つ増える。
+    /// 何番目の番か。先攻の最初の番が 1 で、番ごとに 1 つ増える。もう 1 回行う番は、相手の番のぶんをとばして
+    /// 2 つ増える（奇数番目が先攻の番であることは変わらない）。
     #[must_use]
     pub fn number(self) -> u32 {
         self.number.get()
@@ -201,14 +206,22 @@ impl TurnInfo {
         self.used.stadium_effect
     }
 
+    /// この番が終わったら、同じプレイヤーがもう 1 回番を行うか。
+    #[must_use]
+    pub fn has_extra_turn(self) -> bool {
+        self.extra_turn
+    }
+
     /// 次の番。この番にしたことは引き継がない。番の数があふれるなら `None`。
     fn next(self) -> Option<Self> {
+        let step = if self.extra_turn { 2 } else { 1 };
         Some(Self {
-            number: self.number.checked_add(1)?,
+            number: self.number.checked_add(step)?,
             first: self.first,
             used: UsedThisTurn::default(),
             checkup: false,
             ending: false,
+            extra_turn: false,
         })
     }
 
@@ -392,6 +405,9 @@ impl TurnFrame {
                 // ポケモンチェックで働いた効果がかけた「この番」の効果も、次の番へ持ち越さない。
                 state.end_effects(turn.number_nonzero());
                 let next = turn.next().ok_or(InternalError::TurnOverflow)?;
+                if turn.extra_turn {
+                    state.skip_turn_after(turn);
+                }
                 state.emit(Event::TurnEnded {
                     player: turn.player(),
                 });
@@ -520,6 +536,14 @@ impl GameState {
     pub(crate) fn end_turn_early(&mut self) -> Result<(), InternalError> {
         let mut turn = self.turn().ok_or(InternalError::NotInTurn)?;
         turn.ending = true;
+        self.set_turn(turn);
+        Ok(())
+    }
+
+    /// 今の番が終わったら、手番のプレイヤーがもう 1 回番を行うようにする。
+    pub(crate) fn grant_extra_turn(&mut self) -> Result<(), InternalError> {
+        let mut turn = self.turn().ok_or(InternalError::NotInTurn)?;
+        turn.extra_turn = true;
         self.set_turn(turn);
         Ok(())
     }

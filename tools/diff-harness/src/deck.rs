@@ -166,11 +166,12 @@ impl<'a> DeckPool<'a> {
         deck
     }
 
-    /// たねから始まる系統。進化先があれば 1 つずつ選んで 2 進化まで伸ばす。
+    /// たねから始まる系統。進化先があれば 1 つずつ選んで伸ばす。
     fn line(&self, rng: &mut ChaCha8Rng, basic: &'a Pokemon) -> Vec<&'a Pokemon> {
         let mut line = vec![basic];
         let mut base = basic;
-        for stage in [Stage::Stage1, Stage::Stage2] {
+        let first = [Stage::Stage1, Stage::VMax, Stage::VStar];
+        for stages in [&first[..], &[Stage::Stage2]] {
             let candidates: Vec<&Pokemon> = self
                 .db
                 .name_id(base.id)
@@ -178,7 +179,7 @@ impl<'a> DeckPool<'a> {
                 .into_iter()
                 .flatten()
                 .copied()
-                .filter(|p| p.stage == stage)
+                .filter(|p| stages.contains(&p.stage))
                 .collect();
             let Some(&next) = pick(rng, &candidates) else {
                 break;

@@ -567,10 +567,10 @@ fn check_pokemon(cards: &[CardData]) -> Result<(), CardDbError> {
         match (p.stage, &p.evolves_from) {
             (Stage::Basic, None) => {}
             (Stage::Basic, Some(_)) => return Err(CardDbError::BasicWithEvolvesFrom(p.id)),
-            (Stage::Stage1 | Stage::Stage2, None) => {
+            (Stage::Stage1 | Stage::Stage2 | Stage::VMax | Stage::VStar, None) => {
                 return Err(CardDbError::MissingEvolvesFrom(p.id));
             }
-            (Stage::Stage1 | Stage::Stage2, Some(name)) => {
+            (Stage::Stage1 | Stage::Stage2 | Stage::VMax | Stage::VStar, Some(name)) => {
                 if !names.contains(name.as_str()) {
                     return Err(CardDbError::UnresolvedEvolvesFrom {
                         id: p.id,
@@ -704,7 +704,7 @@ fn pokemon_names(cards: &[CardData], groups: &[Groups]) -> BTreeMap<NameId, Poke
 }
 
 /// 名前が同じ 2 枚が、同じ効果を持つか。効果は、ポケモンではワザ（効果文を含む）と特性、
-/// 基本エネルギーでは出すタイプ、特殊エネルギーでは効果文、トレーナーズでは種類、効果文、化石の値、ワザ。
+/// 基本エネルギーでは出すタイプ、特殊エネルギーでは効果文、トレーナーズでは種類、効果文、化石の値、ワザと特性。
 ///
 /// HP などの数値とタグはカード ID ごとに引き、エキスパンションとレギュレーションは効果の実装に関わらないので
 /// 比べない（docs/design-cards.md 3 章）。ACE SPEC だけは、同じ効果文でもデッキの決まりが違うので分ける。
@@ -754,6 +754,7 @@ fn same_effects(a: &CardData, b: &CardData) -> bool {
                 text,
                 fossil,
                 attacks,
+                abilities,
                 stadium_partner,
             } = a;
             // 組み合わせる 2 種類は、効果が同じでも、たがいの代わりにならない
@@ -764,6 +765,7 @@ fn same_effects(a: &CardData, b: &CardData) -> bool {
                 && *text == b.text
                 && *fossil == b.fossil
                 && *attacks == b.attacks
+                && *abilities == b.abilities
         }
         (CardData::SpecialEnergy(a), CardData::SpecialEnergy(b)) => {
             let SpecialEnergy {
@@ -801,7 +803,7 @@ pub enum CardDbError {
     ZeroPrizes(CardId),
     /// たねなのに進化元がある
     BasicWithEvolvesFrom(CardId),
-    /// 1 進化か 2 進化なのに進化元が無い
+    /// 進化するポケモンなのに進化元が無い
     MissingEvolvesFrom(CardId),
     /// 進化元の名前のポケモンが無い
     UnresolvedEvolvesFrom {
@@ -915,7 +917,7 @@ mod tests {
 
     /// 架空のたね「アカネズミ」（ID 10）、その 1 進化「アカラット」（ID 20）、基本エネルギー（ID 30）。
     fn file() -> Value {
-        json!({"v": 11, "cards": [
+        json!({"v": 12, "cards": [
             {
                 "kind": "pokemon", "id": 20, "name": "アカラット", "expansion": "M1L",
                 "regulations": ["standard", "extra"], "stage": "stage1", "hp": 90,

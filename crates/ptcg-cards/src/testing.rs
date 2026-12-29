@@ -157,6 +157,7 @@ pub(crate) fn trainer(id: u32, kind: TrainerKind, text: &str) -> CardData {
         tags: CardTags::default(),
         text: text.to_owned(),
         fossil: None,
+        abilities: Vec::new(),
         attacks: Vec::new(),
         stadium_partner: None,
     })
