@@ -24,6 +24,7 @@ use crate::slot::{
 };
 
 pub(crate) mod ability;
+pub(crate) mod black_white;
 pub(crate) mod cards;
 pub(crate) mod energy;
 pub(crate) mod field;
@@ -42,6 +43,7 @@ pub(crate) const TABLES: &[&[Phrase]] = &[
     fossils::PHRASES,
     lost_zone::PHRASES,
     older::PHRASES,
+    black_white::PHRASES,
 ];
 
 /// 条件の句の型の表。
@@ -51,11 +53,15 @@ pub(crate) const CONDITION_TABLES: &[&[Condition]] = &[
     field::CONDITIONS,
     lost_zone::CONDITIONS,
     older::CONDITIONS,
+    black_white::CONDITIONS,
 ];
 
 /// 「」の名前のカードを指す条件の句の型の表。
-pub(crate) const NAMED_CONDITION_TABLES: &[&[Condition]] =
-    &[field::NAMED_CONDITIONS, older::NAMED_CONDITIONS];
+pub(crate) const NAMED_CONDITION_TABLES: &[&[Condition]] = &[
+    field::NAMED_CONDITIONS,
+    older::NAMED_CONDITIONS,
+    black_white::NAMED_CONDITIONS,
+];
 
 /// 「」の名前のカードを指す句の型の表。
 pub(crate) const NAMED_TABLES: &[&[Phrase]] = &[
@@ -65,6 +71,7 @@ pub(crate) const NAMED_TABLES: &[&[Phrase]] = &[
     field::NAMED,
     fossils::NAMED,
     older::NAMED,
+    black_white::NAMED,
 ];
 
 const YOU: PlayerSpec = PlayerSpec::You;

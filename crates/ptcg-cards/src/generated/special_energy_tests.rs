@@ -66,7 +66,7 @@ impl Table {
         self.holder.pokemon_type = pokemon_type;
         self.holder.stage = stage;
         self.holder.evolves_from = match stage {
-            Stage::Basic => None,
+            Stage::Basic | Stage::Restored => None,
             Stage::Stage1 => Some("しんかまえ".to_owned()),
             Stage::Stage2 => Some("とちゅう".to_owned()),
             Stage::VMax | Stage::VStar => Some("しんかまえ".to_owned()),

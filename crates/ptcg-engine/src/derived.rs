@@ -3148,7 +3148,7 @@ fn provides_when(board: Board<'_>, pokemon: &OnField<'_>, when: ProvidesWhen) ->
     let stage = pokemon.printed.map(|(stage, _)| stage);
     match when {
         ProvidesWhen::OnBasic => stage == Some(Stage::Basic),
-        ProvidesWhen::OnEvolved => stage.is_some_and(|stage| stage != Stage::Basic),
+        ProvidesWhen::OnEvolved => stage.is_some_and(Stage::is_evolved),
         ProvidesWhen::OnStage2 => stage == Some(Stage::Stage2),
         ProvidesWhen::OnPokemonWith(tag) => pokemon.tags().contains(tag),
         ProvidesWhen::OnPokemonWithout(tag) => !pokemon.tags().contains(tag),

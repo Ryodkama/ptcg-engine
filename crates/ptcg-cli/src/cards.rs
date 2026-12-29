@@ -553,6 +553,7 @@ fn stage_name(stage: Stage) -> &'static str {
         Stage::Stage2 => "2 進化",
         Stage::VMax => "VMAX",
         Stage::VStar => "VSTAR",
+        Stage::Restored => "復元",
     }
 }
 

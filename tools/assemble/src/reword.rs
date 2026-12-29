@@ -3,6 +3,8 @@
 //! そのままでは組み立てられない効果文だけを、句の型にある言い回しに直してから読む。登録の鍵は、カードに書かれた
 //! 効果文のままにする。
 
+mod black_white;
+
 use crate::Step;
 
 /// 読み替えの規則。前の言い回しと、後の言い回し。上から順に、当てはまるすべての場所を直す。
@@ -262,8 +264,33 @@ impl Reworded {
     /// 効果文 `text` を読み替える。`this` なら、「この「●●」」を「このポケモン」とも読む。当てはまる規則が無ければ
     /// `None`。
     pub(crate) fn of(text: &str, this: bool) -> Option<Self> {
+        Self::by(text, text.chars().zip(0..).collect(), &[], this)
+    }
+
+    /// BW 期の言い回しを読み替えてから、[`Reworded::of`] と同じに読み替える。
+    pub(crate) fn of_black_white(text: &str, this: bool) -> Option<Self> {
         let mut chars: Vec<(char, usize)> = text.chars().zip(0..).collect();
-        for (from, to) in RULES.iter().copied().chain(this.then_some(THIS)) {
+        let frame = black_white::TRAILING_FRAMES
+            .iter()
+            .find(|(from, _)| text.ends_with(from) && text != *from);
+        if let Some((from, to)) = frame {
+            let start = chars.len().saturating_sub(from.chars().count());
+            chars.truncate(start);
+            // 文頭に移した文は、元の効果文では文末にあるので、位置を持たない（0 とする）
+            chars.splice(0..0, to.chars().map(|c| (c, 0)));
+        }
+        Self::by(text, chars, black_white::RULES, this)
+    }
+
+    /// `chars` を、`rules`、[`RULES`]、[`THIS`] の順に読み替える。
+    fn by(
+        text: &str,
+        mut chars: Vec<(char, usize)>,
+        rules: &[(&str, &str)],
+        this: bool,
+    ) -> Option<Self> {
+        let rules = rules.iter().chain(RULES).copied();
+        for (from, to) in rules.chain(this.then_some(THIS)) {
             chars = replace(&chars, &parts(from), &parts(to));
         }
         let changed = !chars.iter().map(|&(c, _)| c).eq(text.chars());
@@ -423,6 +450,30 @@ mod tests {
         assert_eq!(Reworded::of("この「ザクロ」を選ぶ。", false), None);
     }
 
+    /// 特性を使えるときの文は、文頭に移して読む。移した文は最後の文に付ける。
+    #[test]
+    fn a_trailing_frame_is_read_first() {
+        let text =
+            "自分の山札を1枚引く。その後、コインを1回投げる。この特性は、自分の番に1回使える。";
+        let new = Reworded::of_black_white(text, true).unwrap();
+        let read = new.text();
+        assert_eq!(
+            read,
+            "自分の番に1回使える。自分の山札を1枚引く。その後、コインを1回投げる。"
+        );
+        let mut steps: Vec<Step> = read.split_inclusive('。').map(step).collect();
+        new.restore(text, &mut steps);
+        let restored: Vec<&str> = steps.iter().map(|step| step.text.as_str()).collect();
+        assert_eq!(
+            restored,
+            [
+                "",
+                "自分の山札を1枚引く。",
+                "その後、コインを1回投げる。この特性は、自分の番に1回使える。"
+            ]
+        );
+    }
+
     /// 文を合わせても分けても、つなげると元の効果文になる。
     #[test]
     fn steps_get_back_the_text_of_the_card() {
@@ -453,7 +504,8 @@ mod tests {
 
     #[test]
     fn every_rule_changes_the_words_and_uses_only_its_own_variables() {
-        for (from, to) in RULES.iter().copied().chain([THIS]) {
+        let rules = RULES.iter().chain(black_white::RULES);
+        for (from, to) in rules.copied().chain([THIS]) {
             assert_ne!(from, to);
             let known = parts(from);
             for part in parts(to) {

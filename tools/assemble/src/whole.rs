@@ -5,6 +5,7 @@
 //! 分ける前に照合し、文ごとの組み立てでも読める効果文はエラーにする。1 つの効果文の定義を
 //! 1 か所だけにするため。
 
+pub(crate) mod black_white;
 pub(crate) mod decks;
 pub(crate) mod obsidian;
 pub(crate) mod older;

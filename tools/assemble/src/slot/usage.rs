@@ -293,6 +293,10 @@ fn kinds_of_pokemon() -> Vec<(String, FieldFilter)> {
             except: CardTag::Future,
         }),
     ));
+    kinds.push((
+        super::black_white::NO_OLD_EX.to_owned(),
+        super::black_white::without_old_ex(),
+    ));
     for (label, tag) in groups() {
         let tagged = any.tagged(TagFilter::With(tag));
         kinds.push((
