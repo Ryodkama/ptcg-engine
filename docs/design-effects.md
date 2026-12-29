@@ -58,7 +58,7 @@ enum AttackOrder {
 
 design.md 5 章の `Effect` と、design-cards.md 9.4 の候補 B を、次の形にしました（`crates/ptcg-engine/src/effect`）。候補 D（普通の関数とやり直し）は後で足します。
 
-- フレームは、効果の木を値で持ち、これから行うことの列（`Task`）に分けて 1 つずつ行います。design.md 4 章の `EffectProgramRef` と `pc` の代わりです。木は小さく、カードの定義を引き直さずに保存・復元できるためです。
+- フレームは、効果の木を値で持ち、これから行うことの列（`Task`）に分けて 1 つずつ行います。木は小さく、カードの定義を引き直さずに保存・復元できるためです（#182）。
 - 途中の結果（選んだカード、見たカード、コインの結果）は、効果ごとの変数（`Var`）に入れ、あとの命令が使います。
 - 効果の中の判断は、フレームが待っている選択と盤面から作り、状態が変われば作り直します（design-decisions.md 2.4）。判断は `DecisionKind::EffectChoice { source, prompt }` で、カード、ポケモン、順番、はい・いいえ、1 つを選ぶ、ワザ、の 6 種類です。選ぶ数は、下限と上限（`Selection::Between`）や、同じものを何度も選ぶ形（`Selection::Repeated`）でも表します。何度選んでも、選んだポケモンは 1 匹と数え、回数は `Expr::TimesPicked` で読みます（#226）。
 - コインは状態の乱数から投げ、`Event::EffectCoinFlipped` に出します。
