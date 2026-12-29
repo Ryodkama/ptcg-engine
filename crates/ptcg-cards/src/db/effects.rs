@@ -275,16 +275,18 @@ pub(crate) fn resolve(
     registry: &Registry,
 ) -> Result<Vec<CardEffects>, CardDbError> {
     let names = Names::new(cards);
-    cards
-        .iter()
-        .map(|card| match card {
-            CardData::Pokemon(_) => attacks_and_abilities(card, registry, &names),
-            CardData::BasicEnergy(_) => Ok(CardEffects::default()),
-            CardData::SpecialEnergy(e) => special_energy(e, registry, &names),
-            CardData::Trainer(t) => trainer(card, t, registry, &names),
-        })
-        .map(|effects| effects.map(CardEffects::with_traits))
-        .collect()
+    // `Result` に集めると、必要な数が分からず、伸ばすたびに写す。
+    let mut resolved = Vec::with_capacity(cards.len());
+    for card in cards {
+        let effects = match card {
+            CardData::Pokemon(_) => attacks_and_abilities(card, registry, &names)?,
+            CardData::BasicEnergy(_) => CardEffects::default(),
+            CardData::SpecialEnergy(e) => special_energy(e, registry, &names)?,
+            CardData::Trainer(t) => trainer(card, t, registry, &names)?,
+        };
+        resolved.push(effects.with_traits());
+    }
+    Ok(resolved)
 }
 
 /// 正規化した名前ごとの、その名前を持つ ID の最も小さいカード。空白だけが違う別の名前があれば、
@@ -342,6 +344,9 @@ fn attacks_and_abilities(
             .iter()
             .map(crate::data::PokemonAttack::to_attack)
             .collect(),
+        attack_defs: Vec::with_capacity(card.attacks().len()),
+        abilities: Vec::with_capacity(card.abilities().len()),
+        sources: Vec::with_capacity(card.attacks().len() + card.abilities().len()),
         ..CardEffects::default()
     };
     for (i, attack) in card.attacks().iter().enumerate() {

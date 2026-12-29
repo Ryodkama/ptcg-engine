@@ -152,6 +152,7 @@ impl CardDb {
             return Err(CardDbError::UnsupportedVersion(file.v));
         }
         let mut cards = file.cards;
+        cards.shrink_to_fit();
         cards.sort_by_key(CardData::id);
         if let Some(id) = first_duplicate(&cards) {
             return Err(CardDbError::DuplicateCardId(id));
