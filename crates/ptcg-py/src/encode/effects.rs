@@ -45,6 +45,7 @@ pub(super) fn on_pokemon(db: &CardDb, turn: i32, view: &PokemonEffectView) -> Ef
         recipients: v::recipients_code(recipients),
         conditional: i32::from(condition != PassiveCondition::Always),
         is_ability: i32::from(is_ability),
+        while_user_active: i32::from(view.while_user_active()),
         signature: signature(view.effect()),
         ..common(db, turn, view.period(), view.source())
     }
@@ -202,6 +203,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::CannotEvolveFromHand
         | E::TrainersNeedHeads
         | E::CannotPlayPokemonWithAbility { except: None }
+        | E::NoSupporterEffectsOnPlayer
         | E::RetreatNeedsHeads => NOTHING,
         E::AddType(energy_type)
         | E::EvolveOnEnteredTurn(energy_type)
@@ -354,9 +356,9 @@ fn continuous(effect: ContinuousEffect) -> Detail {
             },
             ..when(damage_condition(condition))
         },
-        E::KnockedOutToHand(condition) | E::NoPrizesTaken(condition) => {
-            when(knock_out_condition(condition))
-        }
+        E::KnockedOutToHand(condition)
+        | E::NoPrizesTaken(condition)
+        | E::PrizesTakenDiscarded(condition) => when(knock_out_condition(condition)),
         E::MorePrizes { count, from } => Detail {
             argument: match from {
                 PrizeSource::Active => Argument::Active,

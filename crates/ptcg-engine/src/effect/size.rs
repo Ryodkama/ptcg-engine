@@ -131,6 +131,8 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::ChangePrizes { .. }
         | Effect::ReplacePrizes { .. }
         | Effect::ChooseFaceDownPrize { .. }
+        | Effect::ChoosePrizes { .. }
+        | Effect::PutInPrizes { .. }
         | Effect::LookAtPrizes { .. }
         | Effect::ShufflePrizes { .. }
         | Effect::ShowPrize { .. }
@@ -213,6 +215,9 @@ fn of_cond(cond: &Cond, depth: u32) -> Option<u64> {
         | Cond::SameNameMayRemain(_)
         | Cond::ToolAttachedFromHand(_)
         | Cond::MovedFromBench(_)
+        | Cond::MovedFromBenchLastTurn(_)
+        | Cond::RetreatedLastTurn(_)
+        | Cond::AttackCoinTails(_)
         | Cond::Healed(_)
         | Cond::InCondition(..)
         | Cond::IsActive(_)

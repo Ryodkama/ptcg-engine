@@ -110,6 +110,7 @@ impl HandEffect {
             | ContinuousEffect::KeepsTrainersInDiscard
             | ContinuousEffect::KeepsEnergies { .. }
             | ContinuousEffect::SupportersOnlyDraw(..)
+            | ContinuousEffect::NoSupporterEffectsOnPlayer
             | ContinuousEffect::CoinsAreTails
             | ContinuousEffect::SleepCoins(..)
             | ContinuousEffect::OnlyInSetup
@@ -131,6 +132,7 @@ impl HandEffect {
             | ContinuousEffect::PrizesTakenOncePerGame { .. }
             | ContinuousEffect::MorePrizes { .. }
             | ContinuousEffect::NoPrizesTaken(..)
+            | ContinuousEffect::PrizesTakenDiscarded(..)
             | ContinuousEffect::RetreatEnergyToHand
             | ContinuousEffect::AddTypesOfOwnBench
             | ContinuousEffect::AttackCostNamed { .. }

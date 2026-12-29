@@ -21,6 +21,8 @@ pub struct SpecialEnergyDef {
     pub triggers: Vec<Trigger>,
     /// 自分の番の終わりにトラッシュするか。
     pub discarded_at_end_of_turn: bool,
+    /// 手札からポケモンにつけるときに、手札からトラッシュするほかのカードの枚数。足りなければ、つけられない。
+    pub hand_cost: u8,
 }
 
 impl SpecialEnergyDef {

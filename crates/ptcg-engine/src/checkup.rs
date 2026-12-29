@@ -210,6 +210,7 @@ impl CheckupFrame {
             | Choice::Attach { .. }
             | Choice::AttachTool { .. }
             | Choice::Play { .. }
+            | Choice::PlayTogether { .. }
             | Choice::Retreat
             | Choice::Attack { .. }
             | Choice::AttackOf { .. }

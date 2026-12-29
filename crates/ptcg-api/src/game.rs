@@ -40,15 +40,16 @@ pub use timeline::{
 /// 2 で [`Event::DamageCountersMoved`] を、3 で [`Event::HandAbilityUsed`] を足した。4 で
 /// [`Event::AbilityUsed`] にどうぐ（`of`）を、対戦の状況に VSTAR パワーを使ったかを足した。5 で
 /// ロストゾーンを、6 で効果で持った特性を、7 で GX ワザを使ったかを、8 で選択肢ごとの行き先（`by_choice`）を、
-/// 9 で場にも手札にも無いカードを使う判断、[`Event::UsedOutsidePlay`]、ジャンケンを足した。
-pub const VIEW_FORMAT: u32 = 9;
+/// 9 で場にも手札にも無いカードを使う判断、[`Event::UsedOutsidePlay`]、ジャンケンを、
+/// 10 で [`Choice::PlayTogether`]、ポケモンの前の番の記録、使ったポケモンがいるあいだ続く効果を足した。
+pub const VIEW_FORMAT: u32 = 10;
 
 /// 保存の形の版。形を変えたら上げる。2 で一人回しを、3 で
 /// [`Event::DamageCountersMoved`] を、4 で [`Event::HandAbilityUsed`] を、5 で VSTAR パワーと、続けて行う番を、
 /// 6 でロストゾーンを、7 で受けたワザのダメージに、それを聞く効果を、8 で効果で持った特性を、9 で GX ワザを使ったかを、
 /// 10 で場にも手札にも無いカードを使う判断、[`Event::UsedOutsidePlay`]、ジャンケンを、
-/// 11 で特性をなくす効果などが働き始めた順を足した。
-const SAVE_FORMAT: u32 = 11;
+/// 11 で特性をなくす効果などが働き始めた順を、12 で前の番の記録と、使ったポケモンがいるあいだ続く効果を足した。
+const SAVE_FORMAT: u32 = 12;
 
 /// 読める最も古い形の版。足したものが無いだけで、ほかは今と同じ。
 const OLDEST_SAVE_FORMAT: u32 = 1;

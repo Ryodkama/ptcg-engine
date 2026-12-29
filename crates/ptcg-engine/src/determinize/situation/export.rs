@@ -299,7 +299,7 @@ impl InformationSet {
             Some(UsedAbilitySituation {
                 card: id(card)?,
                 ability,
-                pokemon: self.field_number(player, pokemon),
+                pokemon: pokemon.and_then(|pokemon| self.field_number(player, pokemon)),
             })
         });
         Some(PublicSide {
@@ -360,6 +360,7 @@ impl InformationSet {
                 period: recorded.period,
                 source: self.source_card(recorded.origin)?,
                 user: recorded.user?,
+                while_user_active: recorded.while_active.is_some(),
             })
         });
         Some(PokemonSituation {
@@ -373,6 +374,8 @@ impl InformationSet {
             conditions: *pokemon.conditions(),
             effects: effects.collect(),
             moved_from_bench: this_turn.moved_from_bench(),
+            moved_from_bench_last_turn: this_turn.moved_from_bench_last_turn(),
+            retreated: this_turn.retreated(),
             healed: this_turn.healed(),
             tool_attached_from_hand: this_turn.tool_attached_from_hand(),
             attack_damage_taken: this_turn.attack_damage_taken(),

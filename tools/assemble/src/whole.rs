@@ -17,6 +17,7 @@ pub(crate) mod shown;
 pub(crate) mod sv;
 pub(crate) mod sword_shield;
 pub(crate) mod sword_shield_large;
+pub(crate) mod sword_shield_records;
 pub(crate) mod violet;
 pub(crate) mod vstar;
 

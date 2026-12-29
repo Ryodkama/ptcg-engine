@@ -74,7 +74,7 @@ fn placed(game: &Game, viewer: PlayerId) -> usize {
     seen.player(YOU).prizes().positions().len()
 }
 
-fn assert_hides(game: &mut Game, viewer: PlayerId) {
+pub(super) fn assert_hides(game: &mut Game, viewer: PlayerId) {
     let (state, catalog) = (game.state(), game.catalog());
     assert_eq!(state.check_invariants(), Ok(()));
     let saved = serde_json::to_value(state).unwrap();

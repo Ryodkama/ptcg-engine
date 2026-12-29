@@ -273,6 +273,9 @@ pub struct RareTraits {
     pub ability_order_matters: bool,
     /// 場にあるかぎり、手札のサポートの効果を変える（[`ContinuousEffect::SupportersOnlyDraw`]）。
     pub changes_supporters: bool,
+    /// 場にあるかぎり、プレイヤーが相手のサポートの効果を受けない
+    /// （[`ContinuousEffect::NoSupporterEffectsOnPlayer`]）。
+    pub shields_player: bool,
     /// トラッシュから使える（[`UseFrom::Discard`]）。
     pub used_from_discard: bool,
     /// 番のはじめに引いたとき、手札に加える前に使える（[`UseFrom::Drawn`]）。
@@ -305,6 +308,7 @@ impl RareTraits {
     fn add(&mut self, Passive { effect, .. }: &Passive) {
         self.makes_coins_tails |= *effect == ContinuousEffect::CoinsAreTails;
         self.changes_supporters |= matches!(effect, ContinuousEffect::SupportersOnlyDraw(_));
+        self.shields_player |= *effect == ContinuousEffect::NoSupporterEffectsOnPlayer;
     }
 
     /// 特性 `abilities` か、`from` から使えるかを `trainer` が答えるトレーナーズの効果を、場にも手札にも無いときに
@@ -327,6 +331,7 @@ impl RareTraits {
             makes_coins_tails: self.makes_coins_tails || other.makes_coins_tails,
             ability_order_matters: self.ability_order_matters || other.ability_order_matters,
             changes_supporters: self.changes_supporters || other.changes_supporters,
+            shields_player: self.shields_player || other.shields_player,
             used_from_discard: self.used_from_discard || other.used_from_discard,
             used_when_drawn: self.used_when_drawn || other.used_when_drawn,
         }

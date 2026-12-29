@@ -605,6 +605,19 @@ pub enum Effect {
         /// 入れる変数。
         store: Var,
     },
+    /// 自分のサイドを 1 枚以上 `up_to` 枚まで、位置で選び、選んだ順に変数に入れる。まだオモテは見ない。オモテに
+    /// なっているサイドも選べる。無ければ空。
+    ChoosePrizes {
+        /// 選ぶ枚数の最大。
+        up_to: u8,
+        /// 入れる変数。
+        store: Var,
+    },
+    /// 変数に入れた自分の手札のカードを、入れた順に、ウラにして自分のサイドの後ろに置く。
+    PutInPrizes {
+        /// 置くカード。
+        cards: Var,
+    },
     /// `player` の、ウラになっているサイドのオモテを、効果を使ったプレイヤーがすべて見る。見たカードを、並びの順に
     /// `store` に入れる。サイドの並びは変えない。
     LookAtPrizes {
@@ -1217,8 +1230,18 @@ pub enum Cond {
     ToolAttachedFromHand(Target),
     /// この番に、対象のどれかがベンチからバトル場に出ていた（上級ガイド p.63〜64）。
     MovedFromBench(Target),
+    /// 前の番に、対象のどれかがベンチからバトル場に出ていた（「前の相手の番に、相手のバトルポケモンが、ベンチから
+    /// バトル場に出ていたなら」）。進化か退化をしたポケモンには数えない（公式 Q&A のデカグース）。
+    MovedFromBenchLastTurn(Target),
+    /// 前の番に、対象のどれかがバトル場からにげていた（「前の相手の番に、そのポケモンがバトル場からにげていた
+    /// なら」）。進化か退化をしたポケモンには数えない（公式 Q&A のスカタンクV）。
+    RetreatedLastTurn(Target),
     /// この番に、対象のどれかが HP を回復していた。10 以上の回復だけを数える（上級ガイド p.65）。
     Healed(Target),
+    /// この番に、対象のどれかが使ったワザのダメージや効果で、持ち主が投げたコインにウラが出ていた（「ワザのダメージや
+    /// 効果で自分がコインを投げてウラが出たなら」）。投げなおしたら、あとの結果で決める（公式 Q&A のからぶりほけんと
+    /// ルミナスメイズの森）。
+    AttackCoinTails(Target),
     /// 対象のどれかが、この特殊状態になっている（「相手のバトルポケモンがどくなら」）。`None` なら、
     /// どの特殊状態でもよい（「特殊状態なら」）。
     InCondition(Target, Option<SpecialCondition>),
@@ -1310,6 +1333,7 @@ impl Effect {
             | Effect::UseTrainerEffect(_)
             | Effect::PickUnseen { .. }
             | Effect::ChooseFaceDownPrize { .. }
+            | Effect::ChoosePrizes { .. }
             | Effect::LookAtPrizes { .. }
             | Effect::SetNumber { .. }
             | Effect::ChangePrizes { .. } => Recipient::Nobody,
@@ -1318,6 +1342,7 @@ impl Effect {
             | Effect::MoveCardsRevealed { cards, .. }
             | Effect::ShowPrize { prize: cards, .. }
             | Effect::SwapPrize { prize: cards, .. }
+            | Effect::PutInPrizes { cards }
             | Effect::ShuffleToDeckBottom { cards } => Recipient::HoldersOf(*cards),
             Effect::Draw { player, .. }
             | Effect::DrawFromBottom { player, .. }

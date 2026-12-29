@@ -603,9 +603,11 @@ impl EnergyReading {
             provision,
             attach_to,
             discarded_at_end_of_turn,
+            hand_cost,
         } = parts;
         self.def.provisions.extend(provision);
         self.def.discarded_at_end_of_turn |= discarded_at_end_of_turn;
+        self.def.hand_cost += hand_cost;
         if attach_to.is_some() {
             if self.def.attach_to.is_some() && self.def.attach_to != attach_to {
                 return Err(rule(sentence, "つけられるポケモンが 2 つある"));

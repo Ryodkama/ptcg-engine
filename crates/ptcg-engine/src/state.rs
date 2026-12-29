@@ -990,6 +990,7 @@ impl GameState {
                 let returns_to_bench = from.zone == Zone::Active && to.zone == Zone::Bench;
                 if from.zone == Zone::Active && to.zone != Zone::Active {
                     self.core.board.player_effects.left_active(pokemon.id());
+                    self.core.board.effects.left_active(pokemon.id());
                 }
                 if returns_to_bench {
                     // 領域から取り除いたあとなので、特殊状態はここで回復させる。
@@ -1565,6 +1566,7 @@ impl GameState {
         if let Some(benched) = benched {
             self.clear_attack_effects(active, benched);
             self.core.board.player_effects.left_active(active);
+            self.core.board.effects.left_active(active);
         }
         if let Some(promoted) = promoted {
             let turn = self.core.board.turn;
@@ -2451,6 +2453,23 @@ impl GameState {
         true
     }
 
+    /// 手札の `card` を、ウラにして持ち主のサイドの後ろに置く。`watchers` は、どのカードが動くかを知っている。
+    /// 手札に無ければ、何もせず `false`。
+    pub(crate) fn put_in_prizes(
+        &mut self,
+        card: CardIdx,
+        watchers: Watchers,
+    ) -> Result<bool, ZoneError> {
+        let owner = self.card(card).ok_or(ZoneError::UnknownCard(card))?.owner();
+        let hand = Location::new(owner, Zone::Hand);
+        if !self.zones(owner).contains(Zone::Hand, card) {
+            return Ok(false);
+        }
+        let prizes = Location::new(owner, Zone::Prizes);
+        self.move_card_watched(card, hand, prizes, DeckEnd::Top, watchers)?;
+        Ok(true)
+    }
+
     /// `cards` を、カード ID、番号の順に並べる。見えない領域のカードを続けて見せるときに使い、領域の中の
     /// 並び（いつ引いたかなど）が、出来事の順から分からないようにする。
     pub(crate) fn sort_for_showing(&self, cards: &mut [CardIdx]) {
@@ -2893,7 +2912,8 @@ impl GameState {
             }
         }
         let actives = PlayerId::ALL.map(|player| self.zones(player).active().map(FieldPokemon::id));
-        for pokemon in self.core.board.player_effects.needed_active() {
+        let needed = self.core.board.player_effects.needed_active();
+        for pokemon in needed.chain(self.core.board.effects.needed_active()) {
             if !actives.contains(&Some(pokemon)) {
                 violations.push(InvariantViolation::EffectNotInPlay(pokemon));
             }

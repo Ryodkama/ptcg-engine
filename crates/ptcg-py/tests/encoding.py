@@ -26,7 +26,13 @@ PURPOSE = (
     "decision_purpose_third",
     "decision_remaining",
 )
-THIS_TURN = ("healed", "moved_from_bench", "tool_attached_from_hand")
+THIS_TURN = (
+    "healed",
+    "moved_from_bench",
+    "moved_from_bench_last_turn",
+    "retreated",
+    "tool_attached_from_hand",
+)
 
 
 def tables(encoded):
@@ -310,7 +316,7 @@ def expected(cards, observation):
     def now(view):
         turn, stats = view["this_turn"], view["stats"]
         result = {
-            "this_turn": tuple(turn[name] for name in THIS_TURN),
+            "this_turn": tuple(turn.get(name, False) for name in THIS_TURN),
             "attack_damage_taken": turn["attack_damage_taken"] * 10,
             "stats": False,
         }

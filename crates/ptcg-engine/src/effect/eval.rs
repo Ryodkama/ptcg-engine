@@ -968,6 +968,11 @@ impl<'a> Scope<'a> {
                 .iter()
                 .any(|pokemon| history.happened(turn, pokemon.id(), happening))
         };
+        let any_happened_last_turn = |target: Target, happening| {
+            self.targets(target)
+                .iter()
+                .any(|pokemon| history.happened_last_turn(turn, pokemon.id(), happening))
+        };
         match cond {
             Cond::And(conds) => conds.iter().all(|cond| self.holds(cond)),
             Cond::Or(conds) => conds.iter().any(|cond| self.holds(cond)),
@@ -1038,6 +1043,13 @@ impl<'a> Scope<'a> {
                     && turn.is_some_and(|turn| pokemon.entered_turn() == Some(turn.number()))
             }),
             &Cond::MovedFromBench(target) => any_happened(target, Happening::MovedFromBench),
+            &Cond::MovedFromBenchLastTurn(target) => {
+                any_happened_last_turn(target, Happening::MovedFromBench)
+            }
+            &Cond::RetreatedLastTurn(target) => {
+                any_happened_last_turn(target, Happening::Retreated)
+            }
+            &Cond::AttackCoinTails(target) => any_happened(target, Happening::AttackCoinTails),
             &Cond::Healed(target) => any_happened(target, Happening::Healed),
             &Cond::InCondition(target, condition) => {
                 self.targets(target).iter().any(|pokemon| match condition {

@@ -9,6 +9,7 @@ mod hand_signs;
 mod instructions;
 mod lost_zone;
 mod prizes;
+mod records;
 mod sources;
 mod telling;
 mod turns;

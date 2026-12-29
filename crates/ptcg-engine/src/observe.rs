@@ -449,6 +449,8 @@ pub struct PokemonEffectView {
     period: EffectPeriod,
     source: Option<EffectSource>,
     user: Option<PlayerId>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    while_user_active: bool,
 }
 
 /// 受けている効果を出したカード。種類で、防ぐ効果（「ワザの効果を受けない」）が働くかが変わる。
@@ -495,6 +497,12 @@ impl PokemonEffectView {
     #[must_use]
     pub fn source(&self) -> Option<EffectSource> {
         self.source
+    }
+
+    /// 効果を使ったポケモンが、バトル場をはなれたら消えるか。
+    #[must_use]
+    pub fn while_user_active(&self) -> bool {
+        self.while_user_active
     }
 
     /// 効果を使ったプレイヤー。リスナーの「自分」。対戦の中では `None` にならない。
@@ -865,6 +873,7 @@ impl GameState {
                 period: recorded.period,
                 source: self.effect_source(recorded.origin),
                 user: recorded.user,
+                while_user_active: recorded.while_active.is_some(),
             });
         }
         views
@@ -1660,6 +1669,7 @@ mod tests {
             period,
             source: Some(EffectSource::Trainer(ITEM)),
             user: Some(YOU),
+            while_user_active: false,
         };
         let retreat = on_pokemon(
             PokemonEffect::Continuous(cannot_retreat),

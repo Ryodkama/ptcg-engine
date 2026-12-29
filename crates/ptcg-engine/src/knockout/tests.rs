@@ -313,6 +313,7 @@ fn a_saved_take_prizes_frame_that_needs_more_prizes_than_left_is_rejected() {
         player: P0,
         count: 2,
         taken: 0,
+        discarded: 0,
     }));
     assert_eq!(
         state.check_invariants(),
@@ -342,6 +343,7 @@ fn running_out_of_prizes_while_taking_aborts_instead_of_panicking() {
         player: P0,
         count: 1,
         taken: 0,
+        discarded: 0,
     }));
     assert_eq!(
         state.step(),

@@ -66,7 +66,9 @@ fn id_of(state: &GameState, card: CardIdx) -> Option<CardId> {
 pub(crate) fn used_by(state: &GameState, player: PlayerId, choice: Choice) -> Option<Use> {
     let id = |card| id_of(state, card);
     match choice {
-        Choice::Play { card } | Choice::AttachTool { tool: card, .. } => id(card).map(Use::Played),
+        Choice::Play { card }
+        | Choice::PlayTogether { card }
+        | Choice::AttachTool { tool: card, .. } => id(card).map(Use::Played),
         Choice::UseAbility { pokemon, ability } => id(pokemon).map(|c| Use::Ability(c, ability)),
         Choice::UseStadium => PlayerId::ALL
             .into_iter()

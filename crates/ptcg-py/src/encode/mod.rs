@@ -752,6 +752,7 @@ impl Encoding {
                 Choice::Card(card)
                 | Choice::PlayBasic { card }
                 | Choice::Play { card }
+                | Choice::PlayTogether { card }
                 | Choice::UseInDiscard { card } => (self.place(card), NOWHERE, None),
                 Choice::Evolve { card, target }
                 | Choice::Attach {
@@ -871,6 +872,8 @@ fn pokemon_row(pokemon: &PokemonView) -> PokemonRow {
     let mut row = PokemonRow {
         healed: i32::from(turn.healed()),
         moved_from_bench: i32::from(turn.moved_from_bench()),
+        moved_from_bench_last_turn: i32::from(turn.moved_from_bench_last_turn()),
+        retreated: i32::from(turn.retreated()),
         tool_attached_from_hand: i32::from(turn.tool_attached_from_hand()),
         coins_reflipped: i32::from(turn.coins_reflipped()),
         attack_damage_taken: i32::from(turn.attack_damage_taken().0).saturating_mul(10),

@@ -628,6 +628,14 @@ impl<'a> Walker<'a> {
                 self.fill(*store, usize::try_from(count).ok(), &one);
                 false
             }
+            Effect::ChoosePrizes { up_to, store } => {
+                let prizes = self.scope.state.zones(self.scope.owner).prizes().len();
+                self.known.chosen.remove(*store);
+                self.known.owners.insert(*store, self.scope.owner);
+                let selection = Selection::UpTo(Expr::Const((*up_to).into()));
+                self.fill(*store, Some(prizes), &selection);
+                false
+            }
             // 見れば、知識が変わる。見る前には、どのカードがあるか分からない。
             Effect::LookAtPrizes { player, store } => {
                 let any = self.scope.eval(&Expr::FaceDownPrizes(*player)) > 0;
@@ -642,7 +650,9 @@ impl<'a> Walker<'a> {
             // 切るだけでは、変えたことにならない。
             Effect::ShufflePrizes { .. } => false,
             // 見れば、知識が変わる。
-            Effect::ShowPrize { prize, .. } => self.known.filled.contains(*prize),
+            Effect::ShowPrize { prize: cards, .. } | Effect::PutInPrizes { cards } => {
+                self.known.filled.contains(*cards)
+            }
             Effect::SwapPrize { prize, card } => {
                 self.known.filled.contains(*prize) && self.known.filled.contains(*card)
             }
@@ -1124,6 +1134,9 @@ impl<'a> Walker<'a> {
             | Cond::HasPreEvolution(target)
             | Cond::ToolAttachedFromHand(target)
             | Cond::MovedFromBench(target)
+            | Cond::MovedFromBenchLastTurn(target)
+            | Cond::RetreatedLastTurn(target)
+            | Cond::AttackCoinTails(target)
             | Cond::Healed(target)
             | Cond::InCondition(target, _)
             | Cond::Resists(target, _)

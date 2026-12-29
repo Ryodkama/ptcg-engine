@@ -168,6 +168,8 @@ struct Replacements {
     /// 対戦中に 1 回だけ働くもの。効果を持つカードと、増減する枚数、働く条件。
     prizes_once: Vec<(CardIdx, i8, KnockOutCondition)>,
     no_prizes: Vec<KnockOutCondition>,
+    /// 相手がとるサイドを、手札に加えず、トラッシュする。
+    prizes_discarded: Vec<KnockOutCondition>,
     retreat_energy_to_hand: bool,
 }
 
@@ -707,6 +709,19 @@ impl PokemonDerived {
         })
     }
 
+    /// `owner` のこのポケモンがきぜつしたことで相手がとるサイドを、手札に加えず、トラッシュするか。
+    pub(crate) fn discards_prizes(
+        &self,
+        catalog: &Catalog,
+        attack: Option<AttackKnockOut>,
+        owner: PlayerId,
+    ) -> bool {
+        self.receives(|received| {
+            let mut conditions = received.replacements.prizes_discarded.iter();
+            conditions.any(|when| when.holds(catalog, attack, owner))
+        })
+    }
+
     /// 対戦中に 1 回だけ働く、とられるサイドの枚数を変える効果のうち、このきぜつに働くもの。効果を持つカードと、
     /// 増減する枚数。
     pub(crate) fn prizes_taken_once(
@@ -807,6 +822,11 @@ impl Derived {
     /// `player` の手札にあるサポートの効果が「自分の山札を●枚引く。」になっているなら、その枚数。
     pub(crate) fn supporters_only_draw(&self, player: PlayerId) -> Option<u8> {
         self.rules(player).supporters_only_draw
+    }
+
+    /// `player` とその手札が、相手が手札から使ったサポートの効果を受けないか。
+    pub(crate) fn no_supporter_effects(&self, player: PlayerId) -> bool {
+        self.rules(player).no_supporter_effects
     }
 
     /// `player` が投げるコインが、すべてウラになるか。
@@ -1036,6 +1056,7 @@ struct PlayerRules {
     cannot_take_from_discard: bool,
     keeps_trainers_in_discard: bool,
     supporters_only_draw: Option<u8>,
+    no_supporter_effects: bool,
     coins_are_tails: bool,
     loses_prizes: bool,
 }
@@ -1051,6 +1072,8 @@ impl PlayerRules {
             self.keeps_trainers_in_discard = true;
         } else if let ContinuousEffect::SupportersOnlyDraw(count) = effect {
             self.supporters_only_draw = self.supporters_only_draw.max(Some(count));
+        } else if effect == ContinuousEffect::NoSupporterEffectsOnPlayer {
+            self.no_supporter_effects = true;
         } else if effect == ContinuousEffect::CoinsAreTails {
             self.coins_are_tails = true;
         } else if effect == ContinuousEffect::PrizesToLostZone {
@@ -2726,12 +2749,16 @@ impl Received {
                 }
             }
             ContinuousEffect::NoPrizesTaken(when) => self.replacements.no_prizes.push(when),
+            ContinuousEffect::PrizesTakenDiscarded(when) => {
+                self.replacements.prizes_discarded.push(when);
+            }
             // プレイヤーが受ける。
             ContinuousEffect::BenchCapacity(_)
             | ContinuousEffect::KeepsDeck
             | ContinuousEffect::CannotTakeFromDiscard
             | ContinuousEffect::KeepsTrainersInDiscard
             | ContinuousEffect::SupportersOnlyDraw(_)
+            | ContinuousEffect::NoSupporterEffectsOnPlayer
             | ContinuousEffect::CoinsAreTails
             | ContinuousEffect::PrizesToLostZone
             | ContinuousEffect::NegateAbilitiesOutOfPlay(_) => {}

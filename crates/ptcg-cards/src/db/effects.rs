@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use ptcg_engine::{
-    Ability, AbilityIndex, Attack, AttackDef, AttackIndex, CardId, EffectSlot, Passive, RareTraits,
-    SpecialEnergyDef, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect,
-    UseFrom, Whose,
+    Ability, AbilityIndex, AbilityLimit, Attack, AttackDef, AttackIndex, CardId, EffectSlot,
+    Passive, RareTraits, SpecialEnergyDef, TrainerKind, Trigger, TriggerPokemon, TriggerWhen,
+    UseCost, UseEffect, UseFrom, Whose,
 };
 
 use super::CardDbError;
@@ -218,7 +218,8 @@ pub enum EffectError {
     Attack(AttackTextError),
     /// トレーナーズの種類と、登録の定義の形（使う効果か、場にあるかぎり働く効果か）が合わない。
     TrainerKind(TrainerKind),
-    /// 手札にあるときに使う特性（[`Ability::activated_in_hand`]）のコストが、[`UseCost::DiscardThis`] でない。
+    /// 手札にあるときに使う特性（[`Ability::activated_in_hand`]）が、[`UseCost::DiscardThis`] のコストを持たず、
+    /// 名前で 1 回に限られてもいない。
     HandAbilityCost,
 }
 
@@ -375,9 +376,13 @@ fn attacks_and_abilities(
             effects.missing.push(slot);
             (Ability::default(), EffectSource::Missing)
         });
-        // 手札を離れないと、何度でも使えてしまう。
+        // トラッシュしないなら、回数を数えないと、何度でも使えてしまう。
         let in_hand = built.activated_in_hand.as_ref();
-        if in_hand.is_some_and(|usage| usage.cost != Some(UseCost::DiscardThis)) {
+        if in_hand.is_some_and(|activated| match activated.limit {
+            AbilityLimit::Unlimited => activated.usage.cost != Some(UseCost::DiscardThis),
+            AbilityLimit::OncePerTurnByName => false,
+            AbilityLimit::OncePerTurn | AbilityLimit::VstarPower => true,
+        }) {
             return Err(fail(EffectError::HandAbilityCost));
         }
         effects.sources.push((slot, source));

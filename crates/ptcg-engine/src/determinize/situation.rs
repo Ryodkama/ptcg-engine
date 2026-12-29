@@ -402,6 +402,12 @@ pub struct PokemonSituation {
     /// 今の番に、ベンチからバトル場に出たか。
     #[serde(default)]
     pub moved_from_bench: bool,
+    /// 1 つ前の番に、ベンチからバトル場に出たか。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved_from_bench_last_turn: bool,
+    /// 持ち主の最後の番（今が持ち主の番なら今の番）に、バトル場からにげたか。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retreated: bool,
     /// 今の番に、HP を回復したか。
     #[serde(default)]
     pub healed: bool,
@@ -428,6 +434,8 @@ impl PokemonSituation {
             conditions: SpecialConditions::default(),
             effects: Vec::new(),
             moved_from_bench: false,
+            moved_from_bench_last_turn: false,
+            retreated: false,
             healed: false,
             tool_attached_from_hand: false,
             attack_damage_taken: DamageCounters::default(),
@@ -462,6 +470,10 @@ pub struct PokemonEffectSituation {
     pub source: SourceCard,
     /// 効果を使ったプレイヤー。
     pub user: PlayerId,
+    /// 効果を使ったポケモンが、バトル場をはなれたら消えるか。使ったポケモンは
+    /// [`PlayerEffectSituation::while_user_active`] と同じ。
+    #[serde(default)]
+    pub while_user_active: bool,
 }
 
 /// プレイヤーが受けている効果 1 つ。

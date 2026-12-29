@@ -521,11 +521,13 @@ impl<'a> Tracer<'a> {
                 self.add_if(self.holds(*attack), Purpose::ForbidAttack);
                 self.add_if(self.aims_at(*target), Purpose::ReceiveEffect);
             }
-            Effect::ChooseFaceDownPrize { store, .. } | Effect::LookAtPrizes { store, .. } => {
+            Effect::ChooseFaceDownPrize { store, .. }
+            | Effect::ChoosePrizes { store, .. }
+            | Effect::LookAtPrizes { store, .. } => {
                 self.store(*store, false);
             }
             // カードを選ぶ判断では選ばない。
-            Effect::ShowPrize { .. } => {}
+            Effect::ShowPrize { .. } | Effect::PutInPrizes { .. } => {}
             Effect::SwapPrize { prize, .. } => self.add_if(self.holds(*prize), Purpose::ToHand),
             // 残りは、後の文が使う。
             Effect::Exclude { .. } => {}
