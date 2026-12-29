@@ -1189,6 +1189,7 @@ impl<'a> Walker<'a> {
             | Cond::PlayedThisTurn(..)
             | Cond::AttackedLastTurn { .. }
             | Cond::EnergiesOverCost(_)
+            | Cond::EnergiesOverCostOfEach(_)
             | Cond::UsedAbilityNamed(..)
             | Cond::VstarPowerUsed(_) => Some(self.scope.holds(cond)),
             // 与えるダメージは、使う前には求めない。

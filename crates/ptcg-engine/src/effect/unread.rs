@@ -433,6 +433,7 @@ pub(super) fn in_cond(cond: &Cond, var: Var) -> bool {
         | Cond::SecondPlayersFirstTurn
         | Cond::AttackedLastTurn { .. }
         | Cond::EnergiesOverCost(_)
+        | Cond::EnergiesOverCostOfEach(_)
         | Cond::UsedAbilityNamed(..)
         | Cond::HandsShareName
         | Cond::VstarPowerUsed(_) => false,

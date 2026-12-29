@@ -1115,6 +1115,13 @@ impl<'a> Scope<'a> {
                 let attached = self.eval(&Expr::Energies(Target::This));
                 cost.is_some_and(|cost| attached >= cost.saturating_add(more.into()))
             }
+            Cond::EnergiesOverCostOfEach(types) => {
+                let declared = self.attacks.used.first();
+                let holds = declared.and_then(|&attack| {
+                    crate::attack::has_spare_of_each(self.state, self.pokemon?, attack, types)
+                });
+                holds.unwrap_or(false)
+            }
             Cond::UsedAbilityNamed(player, part) => {
                 self.state
                     .used_abilities()
