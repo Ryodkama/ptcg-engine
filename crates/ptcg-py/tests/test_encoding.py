@@ -108,6 +108,8 @@ EFFECTS = [
     "TrainersNeedHeads",
     "AddTypesOfOwnBench",
     {"AttackCostNamed": {"attack": 0, "amount": -1}},
+    "KnockedOutToLostZone",
+    "PrizesToLostZone",
     "HealsDouble",
     {"DamageToOpponentsBench": 30},
     "IgnoresResistance",

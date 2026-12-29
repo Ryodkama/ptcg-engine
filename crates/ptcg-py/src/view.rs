@@ -165,6 +165,7 @@ impl<'a> Visible<'a> {
                 add(zone.known());
             }
             add(view.discard());
+            add(view.lost_zone());
             add(view.playing());
             add(view.stadium().as_slice());
             add(view.stadium_partner().as_slice());

@@ -81,6 +81,8 @@ pub(crate) struct Reads {
     pub(crate) prizes: bool,
     /// 手札の枚数。
     pub(crate) hands: bool,
+    /// ロストゾーンの枚数。
+    pub(crate) lost_zones: bool,
     /// トラッシュにある、この名前のカードの枚数。
     pub(crate) discarded: Option<CardId>,
     /// このプレイヤーのトラッシュに、名前にこの言葉がつくカードがあるか。
@@ -105,6 +107,7 @@ impl Passive {
             | PassiveCondition::FewerThan { filter: wanted, .. }
             | PassiveCondition::AtLeast { filter: wanted, .. } => filter(wanted),
             PassiveCondition::Hand(_) => reads.hands = true,
+            PassiveCondition::OwnLostZoneAtLeast(_) => reads.lost_zones = true,
             PassiveCondition::Discarded(whose, part) => reads.discarded_part = Some((whose, part)),
             PassiveCondition::Always
             | PassiveCondition::MorePrizesRemaining
@@ -218,6 +221,8 @@ pub enum PassiveCondition {
     /// トラッシュに、名前にこの言葉がつくカードがあるあいだ（「相手のトラッシュに、名前に「●●」とつく
     /// カードがあるなら」）。
     Discarded(Whose, NamePartId),
+    /// 自分のロストゾーンに、カードがこの枚数以上あるあいだ。
+    OwnLostZoneAtLeast(u8),
     /// 特性を持つポケモンと、相手のバトルポケモンについているエネルギーの個数が同じあいだ。どちらもついていないときも
     /// 満たす（公式 Q&A のバリヤード「ものまねバリア」）。
     EnergiesMatchOpponentsActive,
@@ -881,6 +886,13 @@ pub enum ContinuousEffect {
     /// 置き換え：きぜつしたとき、トラッシュせず、ポケモンのカードを手札にもどす。ポケモン以外の
     /// カードはトラッシュする（きぜつの処理の手順 3）。
     KnockedOutToHand(KnockOutCondition),
+    /// 置き換え：きぜつしたとき、トラッシュせず、ポケモンのカードをロストゾーンに置く。ポケモン以外のカードは
+    /// トラッシュする。手札にもどす効果も受けていれば、どちらを先に行うかを持ち主が選ぶ（公式 Q&A のランクルスと
+    /// ロストシティ）。
+    KnockedOutToLostZone,
+    /// 層 4：プレイヤーがサイドをとるとき、手札に加えず、オモテにしてロストゾーンに置く。とるときに働いているかを
+    /// 見る（公式 Q&A のガメノデス「ロストブロック」）。[`Recipients::Players`] と組み合わせる。
+    PrizesToLostZone,
     /// とられるサイドの枚数を増減する（きぜつの処理の手順 4）。
     PrizesTaken {
         /// 増減する枚数。

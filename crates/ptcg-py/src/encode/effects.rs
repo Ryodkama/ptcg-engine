@@ -183,6 +183,8 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::NoOpponentsAbilityEffects
         | E::CountersCannotMove
         | E::StaysInDiscard
+        | E::KnockedOutToLostZone
+        | E::PrizesToLostZone
         | E::NoEnergyFromHand
         | E::CannotReturnToHand
         | E::CannotEvolveFromHand

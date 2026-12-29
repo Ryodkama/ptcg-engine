@@ -21,8 +21,9 @@ use super::{Game, Mismatch, Replay, ReplayError, ReplayStep, Waiting};
 /// 3 で [`Event::HandAbilityUsed`](ptcg_engine::event::Event::HandAbilityUsed) を、
 /// 4 で [`Event::NameTold`](ptcg_engine::event::Event::NameTold) と
 /// [`Event::HpAnswered`](ptcg_engine::event::Event::HpAnswered) を、
-/// 5 で [`Event::AbilityUsed`](ptcg_engine::event::Event::AbilityUsed) の `of` を足した。
-pub const TIMELINE_FORMAT: u32 = 5;
+/// 5 で [`Event::AbilityUsed`](ptcg_engine::event::Event::AbilityUsed) の `of` を、
+/// 6 でロストゾーンを足した。
+pub const TIMELINE_FORMAT: u32 = 6;
 
 /// 画面に出す、カードの名前。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]

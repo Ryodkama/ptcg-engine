@@ -28,7 +28,12 @@ use crate::whole::{self, Whole};
 /// 「そして山札を切る。」
 const SHUFFLE: &str = "そして山札を切る。";
 /// 「〜し、」の句の終わり。
-const LEAD_ENDS: [&str; 3] = ["トラッシュし、", "手札にもどし、", "もどして切り、"];
+const LEAD_ENDS: [&str; 4] = [
+    "トラッシュし、",
+    "手札にもどし、",
+    "もどして切り、",
+    "ロストゾーンに置き、",
+];
 /// 「{n}ダメージ追加し、」の、数のあと。
 const ALSO_BONUS: &str = "ダメージ追加し、";
 /// 「ウラが出るまで」投げたコインの面を条件にする言葉。
@@ -2095,6 +2100,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::Draw { .. }
         | Effect::DrawFromBottom { .. }
         | Effect::DiscardDeckTop { .. }
+        | Effect::LoseDeckTop { .. }
         | Effect::ShuffleDeck { .. }
         | Effect::ShuffleHandIntoDeck { .. }
         | Effect::ShuffleToDeckBottom { .. }
@@ -2124,6 +2130,7 @@ fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -> bool {
         | Effect::Evolve { .. }
         | Effect::Devolve { .. }
         | Effect::ReturnToHand { .. }
+        | Effect::LosePokemon { .. }
         | Effect::PutInActive { .. }
         | Effect::DiscardPokemon { .. }
         | Effect::ChangePrizes { .. }

@@ -1415,6 +1415,7 @@ fn eval(e: &Expr) -> u16 {
         | Expr::TypesOf(_)
         | Expr::CardsIn { .. }
         | Expr::CardsMatching { .. }
+        | Expr::SelectableCards { .. }
         | Expr::RetreatCost(_)
         | Expr::TypesOn(_)
         | Expr::RemainingCounters(_)

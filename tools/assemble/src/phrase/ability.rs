@@ -147,6 +147,10 @@ pub(crate) const WHILES: &[While] = &[
         },
     },
     While {
+        key: "自分のロストゾーンにカードが{n}枚以上ある",
+        build: |p| Ok(PassiveCondition::OwnLostZoneAtLeast(small(p.n(0)?)?)),
+    },
+    While {
         key: "自分の手札と相手の手札が同じ枚数",
         build: |_| Ok(PassiveCondition::Hand(HandCondition::Same)),
     },

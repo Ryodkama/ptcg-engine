@@ -57,13 +57,13 @@ const full = !("player" in data);
 const PLAYERS = ["P0", "P1"];
 const PLAYER_NAMES = { P0: "プレイヤー0", P1: "プレイヤー1" };
 const ZONES = { Deck: "山札", Hand: "手札", Discard: "トラッシュ", Prizes: "サイド", Active: "バトル場", Bench: "ベンチ",
-  Stadium: "スタジアム", Playing: "使用中" };
+  Stadium: "スタジアム", Playing: "使用中", LostZone: "ロストゾーン" };
 const CONDITIONS = { Poisoned: "どく", Burned: "やけど", Asleep: "ねむり", Paralyzed: "マヒ", Confused: "こんらん" };
 const DECISIONS = { ChooseTurnOrder: "先攻か後攻か", MulliganExtraDraw: "追加で引く枚数", Mulligan: "引き直すか",
   SetupActive: "バトル場に出すポケモン", SetupBench: "ベンチに出すポケモン", MainAction: "番の中の行動",
   RetreatEnergy: "にげるためのエネルギー", NewActive: "新しいバトルポケモン", TrimBench: "トラッシュするベンチポケモン",
   TrimTools: "トラッシュするポケモンのどうぐ",
-  TakePrize: "とるサイド", UseCost: "使うためにトラッシュするカード", TriggerOrder: "次に行う効果",
+  TakePrize: "とるサイド", UseCost: "使うために手放すカード", TriggerOrder: "次に行う効果",
   CheckupBefore: "特殊状態の前に行う効果", DeclaredAbility: "特性を使うか", SecondAttack: "2 回目のワザ",
   EffectChoice: "効果の中の選択" };
 const REASONS = { Conceded: "投了", TimeOut: "時間切れ", Other: "その他" };
@@ -242,6 +242,9 @@ function playerNode(frame, player) {
   box.append(hiddenNode("サイド", seen.prizes, hidden.prizes));
   box.append(hiddenNode("山札", seen.deck, hidden.deck));
   box.append(hiddenNode("トラッシュ", { count: seen.discard.length, known: seen.discard }));
+  if (seen.lost_zone.length) {
+    box.append(hiddenNode("ロストゾーン", { count: seen.lost_zone.length, known: seen.lost_zone }));
+  }
   return box;
 }
 

@@ -379,6 +379,8 @@ fn vocabulary_names_match_the_dictionary() {
             E::CoinsAreTails,
             E::KeepsTrainersInDiscard,
             E::SleepCoins(2),
+            E::KnockedOutToLostZone,
+            E::PrizesToLostZone,
             E::NegateAbilitiesOutOfPlay(AbilityHolder::OfStage(Stage::Basic)),
         ],
     );

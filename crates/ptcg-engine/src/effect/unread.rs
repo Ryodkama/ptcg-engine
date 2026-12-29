@@ -97,6 +97,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         Effect::LookAtDeckTop { count, store, .. }
         | Effect::LookAtDeckBottom { count, store, .. }
         | Effect::DiscardDeckTop { count, store, .. }
+        | Effect::LoseDeckTop { count, store, .. }
         | Effect::PickUnseen { count, store, .. } => Use::storing(in_expr(count, var), *store, var),
         Effect::ChooseCards {
             from,
@@ -194,6 +195,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::ChangePrizes { target, .. }
         | Effect::Devolve { target, .. }
         | Effect::ReturnToHand { target }
+        | Effect::LosePokemon { target }
         | Effect::RecoverCondition { target, .. }
         | Effect::RecoverConditions { target } => Use::reading(in_target(*target, var)),
         Effect::ChooseAttack { from, store, .. } => {
@@ -272,6 +274,7 @@ pub(super) fn in_source(from: CardSource, var: Var) -> bool {
         CardSource::Looked(cards) | CardSource::Chosen(cards) => cards == var,
         CardSource::Attached(target) | CardSource::Tools(target) => in_target(target, var),
         CardSource::Zone { .. }
+        | CardSource::WholeDiscard(_)
         | CardSource::ThisCard
         | CardSource::Playing
         | CardSource::Stadium
@@ -363,7 +366,7 @@ pub(super) fn in_expr(expr: &Expr, var: Var) -> bool {
             *read == var
         }
         Expr::CountOf(read, filter) => *read == var || in_card_filter(filter, var),
-        Expr::CardsMatching { from, filter } => {
+        Expr::CardsMatching { from, filter } | Expr::SelectableCards { from, filter } => {
             in_source(*from, var) || in_card_filter(filter, var)
         }
         Expr::PokemonCount(target)

@@ -290,6 +290,9 @@ pub struct PublicSide {
     /// トラッシュ。トラッシュした順。
     #[serde(default)]
     pub discard: Vec<CardId>,
+    /// ロストゾーン。置いた順。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lost_zone: Vec<CardId>,
     /// このプレイヤーが出した、場のスタジアム。2 枚を組み合わせたスタジアムは、どちらか 1 枚を書く。もう 1 枚も、
     /// 場にあるものとして数える。
     #[serde(default)]
@@ -336,6 +339,7 @@ impl PublicSide {
             bench_capacity: None,
             trims_first: None,
             discard: Vec::new(),
+            lost_zone: Vec::new(),
             stadium: None,
             effects: Vec::new(),
             listeners: Vec::new(),

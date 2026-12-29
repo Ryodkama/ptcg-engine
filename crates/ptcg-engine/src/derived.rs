@@ -162,6 +162,8 @@ pub(crate) struct PokemonDerived {
 struct Replacements {
     survive_attack: Vec<(bool, DamageCondition)>,
     to_hand: Vec<KnockOutCondition>,
+    /// きぜつしたときに、ロストゾーンに置く効果のカード。
+    to_lost_zone: Option<CardIdx>,
     prizes: Vec<(i8, KnockOutCondition)>,
     /// 対戦中に 1 回だけ働くもの。効果を持つカードと、増減する枚数、働く条件。
     prizes_once: Vec<(CardIdx, i8, KnockOutCondition)>,
@@ -652,6 +654,11 @@ impl PokemonDerived {
         })
     }
 
+    /// このポケモンがきぜつしたとき、トラッシュせずロストゾーンに置く効果のカード。
+    pub(crate) fn knocked_out_to_lost_zone(&self) -> Option<CardIdx> {
+        self.received.as_deref()?.replacements.to_lost_zone
+    }
+
     /// `owner` のこのポケモンがきぜつしたとき、相手がとるサイドの枚数。`printed` はカードの枚数。
     /// 「とれない」は増減より優先し、増減は合計して 0 枚より少なくはしない（ガイドに記述なし）。
     pub(crate) fn prizes_taken(
@@ -799,6 +806,11 @@ impl Derived {
     /// ベンチの数を変えているスタジアムの持ち主。
     pub(crate) fn bench_stadium_owner(&self) -> Option<PlayerId> {
         self.bench.stadium_owner
+    }
+
+    /// `player` が、とるサイドを手札に加えず、ロストゾーンに置くか。
+    pub(crate) fn loses_prizes(&self, player: PlayerId) -> bool {
+        self.rules(player).loses_prizes
     }
 
     /// 定義のある特殊エネルギーが、どちらかの場のポケモンに付いているか。
@@ -1013,6 +1025,7 @@ struct PlayerRules {
     cannot_take_from_discard: bool,
     keeps_trainers_in_discard: bool,
     coins_are_tails: bool,
+    loses_prizes: bool,
 }
 
 impl PlayerRules {
@@ -1026,6 +1039,8 @@ impl PlayerRules {
             self.keeps_trainers_in_discard = true;
         } else if effect == ContinuousEffect::CoinsAreTails {
             self.coins_are_tails = true;
+        } else if effect == ContinuousEffect::PrizesToLostZone {
+            self.loses_prizes = true;
         } else {
             return false;
         }
@@ -1400,6 +1415,7 @@ fn needs_remaining_hp(entry: &Entry) -> bool {
         | PassiveCondition::EnergiesMatchOpponentsActive
         | PassiveCondition::AllInPlay(_)
         | PassiveCondition::Discarded(..)
+        | PassiveCondition::OwnLostZoneAtLeast(_)
         | PassiveCondition::Hand(_) => false,
     };
     condition || matches!(entry.recipients, Recipients::Field(filter) if by_hp(filter))
@@ -1822,6 +1838,9 @@ fn holds(
             whose_matches(whose, entry.owner, player)
                 && board.inputs.counts.has_discarded_part(player, part)
         }),
+        PassiveCondition::OwnLostZoneAtLeast(count) => {
+            board.inputs.counts.lost_zone(entry.owner) >= usize::from(count)
+        }
         PassiveCondition::Hand(condition) => {
             let hand = |player| board.inputs.counts.hand(player);
             let (own, opponents) = (hand(entry.owner), hand(entry.owner.opponent()));
@@ -2452,6 +2471,10 @@ impl Received {
                 self.replacements.survive_attack.push((full_hp, when));
             }
             ContinuousEffect::KnockedOutToHand(when) => self.replacements.to_hand.push(when),
+            ContinuousEffect::KnockedOutToLostZone => {
+                let first = self.replacements.to_lost_zone;
+                self.replacements.to_lost_zone = first.or(Some(entry.source.printed_on()));
+            }
             ContinuousEffect::PrizesTaken { amount, when } => {
                 self.replacements.prizes.push((amount, when));
             }
@@ -2467,8 +2490,9 @@ impl Received {
             | ContinuousEffect::KeepsDeck
             | ContinuousEffect::CannotTakeFromDiscard
             | ContinuousEffect::KeepsTrainersInDiscard
-            | ContinuousEffect::NegateAbilitiesOutOfPlay(_)
-            | ContinuousEffect::CoinsAreTails => {}
+            | ContinuousEffect::CoinsAreTails
+            | ContinuousEffect::PrizesToLostZone
+            | ContinuousEffect::NegateAbilitiesOutOfPlay(_) => {}
             ContinuousEffect::ReflipAttackCoins => {
                 self.coin_reflips.push(entry.source.printed_on());
             }

@@ -625,6 +625,7 @@ impl EffectFrame {
                     }
                     CardSource::Zone { .. }
                     | CardSource::Tools(_)
+                    | CardSource::WholeDiscard(_)
                     | CardSource::ThisCard
                     | CardSource::Playing
                     | CardSource::Stadium
@@ -1369,11 +1370,12 @@ impl EffectFrame {
                 ..
             } => Watchers::NOBODY,
             CardSource::Zone {
-                zone: CardZone::Discard,
+                zone: CardZone::Discard | CardZone::LostZone,
                 ..
             }
             | CardSource::Attached(_)
             | CardSource::Tools(_)
+            | CardSource::WholeDiscard(_)
             | CardSource::ThisCard
             | CardSource::Playing
             | CardSource::Stadium
@@ -1659,6 +1661,24 @@ impl EffectFrame {
                     trigger::discarded_from_deck(state, card, self.owner, self.origin);
                 }
                 self.set_cards(store, discarded, Watchers::EVERYONE);
+            }
+            Effect::LoseDeckTop {
+                player,
+                count,
+                store,
+            } => {
+                let player = self.player(player);
+                let count = self.scope(state).eval(&count);
+                let lost_zone = Location::new(player, Zone::LostZone);
+                let mut lost = Vec::new();
+                for _ in 0..count {
+                    if state.zones(player).deck().is_empty() {
+                        break;
+                    }
+                    lost.push(state.move_deck_top(player, lost_zone)?);
+                    self.mark_performed();
+                }
+                self.set_cards(store, lost, Watchers::EVERYONE);
             }
             Effect::PickUnseen {
                 player,
@@ -2132,6 +2152,14 @@ impl EffectFrame {
                 for card in self.target_cards(state, target) {
                     if !shielded.contains(&card) && !stays_on_field(state, card) {
                         state.return_pokemon_to_hand(card)?;
+                        self.mark_performed();
+                    }
+                }
+            }
+            Effect::LosePokemon { target } => {
+                for card in self.target_cards(state, target) {
+                    if !shielded.contains(&card) {
+                        state.lose_pokemon(card)?;
                         self.mark_performed();
                     }
                 }
@@ -2846,7 +2874,9 @@ impl EffectFrame {
                             Destination::DeckTop | Destination::DeckBottom => {
                                 self.keeps_trainer(state, from.player, card)
                             }
-                            Destination::Discard | Destination::Bench => false,
+                            Destination::Discard | Destination::LostZone | Destination::Bench => {
+                                false
+                            }
                         }
             });
             let moved = !blocked && !kept && move_card(state, card, to, reveal, sight)?;
@@ -2866,7 +2896,7 @@ impl EffectFrame {
         }
         // 見える所に置いたカードは、選んだことも両者に分かる。
         let seen = match to {
-            Destination::Discard | Destination::Bench => true,
+            Destination::Discard | Destination::LostZone | Destination::Bench => true,
             Destination::Hand | Destination::DeckTop | Destination::DeckBottom => reveal,
         };
         if seen && moved_all {
@@ -3222,15 +3252,16 @@ impl EffectFrame {
                 match zone {
                     CardZone::Deck => zones.deck().to_vec(),
                     CardZone::Hand if player != chooser => zones.hand().to_vec(),
-                    CardZone::Hand | CardZone::Discard => Vec::new(),
+                    CardZone::Hand | CardZone::Discard | CardZone::LostZone => Vec::new(),
                 }
             }
             CardSource::Looked(_) | CardSource::Chosen(_) => {
                 self.scope(state).source_cards(from, &CardFilter::Any)
             }
-            // 場のカードは、どれも誰にも見えている。
+            // 場とトラッシュのカードは、どれも誰にも見えている。
             CardSource::Attached(_)
             | CardSource::Tools(_)
+            | CardSource::WholeDiscard(_)
             | CardSource::ThisCard
             | CardSource::Playing
             | CardSource::Stadium
@@ -3257,12 +3288,13 @@ impl EffectFrame {
                 match zone {
                     CardZone::Deck => true,
                     CardZone::Hand => player == chooser,
-                    CardZone::Discard => false,
+                    CardZone::Discard | CardZone::LostZone => false,
                 }
             }
             CardSource::Looked(_) => true,
             CardSource::Attached(_)
             | CardSource::Tools(_)
+            | CardSource::WholeDiscard(_)
             | CardSource::ThisCard
             | CardSource::Playing
             | CardSource::Stadium
@@ -3387,33 +3419,32 @@ fn usable_effect(state: &GameState, player: PlayerId, card: CardIdx) -> Option<E
         return None;
     }
     let usage = state.catalog().trainer_effect(state.card(card)?.id())?;
-    let cost = match &usage.cost {
+    let (filter, count, to) = match &usage.cost {
         Some(UseCost::DiscardFromHand { filter, count }) => {
-            let paid = Var(0);
-            let count = Expr::Const(u16::from(*count));
-            Effect::seq([
-                Effect::ChooseCards {
-                    chooser: PlayerSpec::You,
-                    from: CardSource::Zone {
-                        player: PlayerSpec::You,
-                        zone: CardZone::Hand,
-                    },
-                    filter: filter.clone(),
-                    // コストは、手札に無いことにして減らせない。
-                    selection: Selection::Between(count.clone(), count),
-                    store: paid,
-                },
-                Effect::MoveCards {
-                    cards: paid,
-                    to: Destination::Discard,
-                },
-                Effect::Clear(paid),
-            ])
+            (filter.clone(), *count, Destination::Discard)
         }
+        Some(UseCost::LoseFromHand { count }) => (CardFilter::Any, *count, Destination::LostZone),
         // トレーナーズには「このポケモン」が無い。
         Some(UseCost::KnockOutThis | UseCost::DiscardThis) => return None,
         None => return Some(usage.effect.clone()),
     };
+    let paid = Var(0);
+    let count = Expr::Const(u16::from(count));
+    let cost = Effect::seq([
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Hand,
+            },
+            filter,
+            // コストは、手札に無いことにして減らせない。
+            selection: Selection::Between(count.clone(), count),
+            store: paid,
+        },
+        Effect::MoveCards { cards: paid, to },
+        Effect::Clear(paid),
+    ]);
     Some(Effect::seq([cost, usage.effect.clone()]))
 }
 
@@ -3435,6 +3466,7 @@ fn must_take_any(from: CardSource, filter: &CardFilter, selection: &Selection) -
         CardSource::Looked(_) => true,
         CardSource::Attached(_)
         | CardSource::Tools(_)
+        | CardSource::WholeDiscard(_)
         | CardSource::ThisCard
         | CardSource::Playing
         | CardSource::Stadium
@@ -3520,7 +3552,10 @@ fn receivers_now(state: &GameState, player: PlayerId, effect: &Effect) -> Vec<Ca
 /// `from` から選ぶとき、同じカードを 1 つの選択肢にまとめるか。
 fn merges_copies(from: CardSource) -> bool {
     match from {
-        CardSource::Zone { .. } | CardSource::Looked(_) | CardSource::Chosen(_) => true,
+        CardSource::Zone { .. }
+        | CardSource::WholeDiscard(_)
+        | CardSource::Looked(_)
+        | CardSource::Chosen(_) => true,
         CardSource::Attached(_)
         | CardSource::Tools(_)
         | CardSource::ThisCard
@@ -3617,13 +3652,18 @@ fn move_card(
     let zone = match to {
         Destination::Hand => Zone::Hand,
         Destination::Discard => Zone::Discard,
+        Destination::LostZone => Zone::LostZone,
         Destination::DeckTop | Destination::DeckBottom => Zone::Deck,
         Destination::Bench => Zone::Bench,
     };
     let target = Location::new(owner, zone);
     let from_discard = matches!(&place, Place::Pile(from) if from.zone == Zone::Discard);
     let stays = |card: &CardInstance| state.catalog().stays_in_discard(card.id());
-    if from_discard && zone != Zone::Bench && state.card(card).is_some_and(stays) {
+    let returns = matches!(
+        to,
+        Destination::Hand | Destination::DeckTop | Destination::DeckBottom
+    );
+    if from_discard && returns && state.card(card).is_some_and(stays) {
         return Ok(false);
     }
     match place {
@@ -3634,7 +3674,7 @@ fn move_card(
             Destination::DeckBottom => {
                 move_pile(state, card, from, target, DeckEnd::Bottom, reveal, sight)?;
             }
-            Destination::Hand | Destination::Discard => {
+            Destination::Hand | Destination::Discard | Destination::LostZone => {
                 if from == target {
                     return Ok(false);
                 }
@@ -3657,13 +3697,16 @@ fn move_card(
         Place::Pokemon(from) => match to {
             Destination::DeckTop => state.move_to_deck(card, from, DeckEnd::Top, sight)?,
             Destination::DeckBottom => state.move_to_deck(card, from, DeckEnd::Bottom, sight)?,
-            Destination::Hand | Destination::Discard => state.move_card(card, from, target)?,
+            Destination::Hand | Destination::Discard | Destination::LostZone => {
+                state.move_card(card, from, target)?;
+            }
             // 場のポケモンはもう場にいる。
             Destination::Bench => return Ok(false),
         },
         Place::Attached | Place::Tool(_) => {
             let pile = match to {
                 Destination::Discard => Pile::Discard,
+                Destination::LostZone => Pile::LostZone,
                 Destination::Hand => Pile::Hand,
                 Destination::DeckTop => Pile::Deck(DeckEnd::Top),
                 Destination::DeckBottom => Pile::Deck(DeckEnd::Bottom),
@@ -3690,6 +3733,7 @@ fn devolve(state: &mut GameState, pokemon: CardIdx, to: Destination) -> Result<b
         Destination::DeckTop => state.devolve(pokemon, Pile::Deck(DeckEnd::Top)),
         Destination::DeckBottom => state.devolve(pokemon, Pile::Deck(DeckEnd::Bottom)),
         Destination::Discard => state.devolve(pokemon, Pile::Discard),
+        Destination::LostZone => state.devolve(pokemon, Pile::LostZone),
         Destination::Bench => Ok(false),
     }
 }
@@ -3842,7 +3886,7 @@ fn attach_energy(
 
 /// カードのある場所。
 enum Place {
-    /// 山札、手札、トラッシュ、サイド、場のスタジアム、使っているトレーナーズ。
+    /// 山札、手札、トラッシュ、ロストゾーン、サイド、場のスタジアム、使っているトレーナーズ。
     Pile(Location),
     /// 場のポケモンのいちばん上のカード。
     Pokemon(Location),
@@ -3863,6 +3907,7 @@ fn locate(state: &GameState, card: CardIdx) -> Option<Place> {
             Zone::Prizes,
             Zone::Stadium,
             Zone::Playing,
+            Zone::LostZone,
         ] {
             if zones.contains(zone, card) {
                 return Some(Place::Pile(Location::new(player, zone)));
