@@ -16,6 +16,34 @@ use crate::registry::{
 };
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
+    // 全体 「{card_name}」から進化するカードを、自分の山札から{n}枚選び、相手に見せて、手札に加える。そして山札を切る。（値 1）
+    Entry {
+        key: "「{card_name}」から進化するカードを、自分の山札から1枚選び、\
+              相手に見せて、手札に加える。そして山札を切る。",
+        build: |p| {
+            Ok(effects(Effect::seq([
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Deck,
+                        },
+                        filter: CardFilter::EvolvesFromCard(p.card(0)?),
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::MoveCardsRevealed {
+                        cards: Var(0),
+                        to: Destination::Hand,
+                    },
+                ]),
+                Effect::ShuffleDeck {
+                    player: PlayerSpec::You,
+                },
+            ])))
+        },
+    },
     // 句 「{card_name}」がついている自分のポケモン全員に、山札から{cards}を1枚ずつつける。（値 基本エネルギー）
     // 規則 そして山札を切る。
     Entry {
@@ -6302,6 +6330,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     CardFilter::NameContains(name_part("ロトム")?),
                 ]),
                 Selection::AnyNumber,
+                Destination::Bench,
+                Var(0),
+            )))
+        },
+    },
+    // 全体 自分の山札から、名前に「化石」とつくグッズから進化するポケモンを{n}枚まで選び、ベンチに出す。そして山札を切る。（値 2）
+    Entry {
+        key: "自分の山札から、\
+              名前に「化石」とつくグッズから進化するポケモンを2枚まで選び、\
+              ベンチに出す。そして山札を切る。",
+        build: |_| {
+            Ok(effects(Effect::search_deck(
+                CardFilter::AllOf(vec![
+                    CardFilter::EvolvesFromNameContains(name_part("化石")?),
+                    CardFilter::CanBeBenched,
+                ]),
+                Selection::UpTo(n(2)),
                 Destination::Bench,
                 Var(0),
             )))

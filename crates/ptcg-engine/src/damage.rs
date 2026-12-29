@@ -8,8 +8,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{
-    AttackerTraits, CardKind, CardTags, EnergyType, Hp, Position, Resistance, Stage, Weakness,
-    WeaknessModifier,
+    AttackerTraits, CardKind, CardTags, DamageReceiver, EnergyType, Hp, Position, Resistance,
+    Stage, Weakness, WeaknessModifier,
 };
 use crate::config::RuleSet;
 use crate::derived::{DamageModifier, Derived, ModifierStep, PokemonDerived};
@@ -271,6 +271,13 @@ pub(crate) fn attack_damage(
         .card(target)
         .and_then(|card| state.catalog().stage(card.id()))
         .is_some_and(|stage| stage != Stage::Basic);
+    let receives = |receiver: DamageReceiver| match receiver {
+        DamageReceiver::WithTag(tag) => receiver_tags.contains(tag),
+        DamageReceiver::OfType(wanted) => defender_values.types().contains(&wanted),
+        DamageReceiver::OfAttackersWeakness => attacker_values
+            .weakness()
+            .is_some_and(|weakness| defender_values.types().contains(&weakness.energy_type)),
+    };
     let total = |holder: CardIdx, step: ModifierStep| {
         derived
             .damage_modifiers()
@@ -286,7 +293,7 @@ pub(crate) fn attack_damage(
                     }
                     && (receiver_evolved || !m.receiver_evolved)
                     && (!m.receiver_with_ability || defender_values.abilities_active())
-                    && m.receiver_tag.is_none_or(|tag| receiver_tags.contains(tag))
+                    && m.receiver.is_none_or(receives)
                     && m.from.is_none_or(|from| from.matches(traits))
             })
             .fold(0_i32, |sum, m| sum.saturating_add(m.amount))
@@ -390,6 +397,9 @@ pub(crate) fn attacker_traits<'a>(
         has_ability: values.abilities_active(),
         has_special_energy: energy.special,
         energies: energy.units,
+        remaining_hp: values.max_hp().map_or(0, |hp| {
+            u32::from(hp.0).saturating_sub(pokemon.damage_counters().damage())
+        }),
         conditions: pokemon.conditions(),
     })
 }

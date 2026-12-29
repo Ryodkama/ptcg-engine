@@ -4,7 +4,7 @@ use crate::applied::{Origin, Phase};
 use crate::catalog::{Ability, AbilityLimit, Activated, EffectSlot, UseEffect, UseFrom};
 use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
-use crate::effect::{EffectFrame, holds_now};
+use crate::effect::{Destination, EffectFrame, holds_now};
 use crate::event::Event;
 use crate::ids::{AbilityIndex, CardId, CardIdx, PlayerId, PokemonId};
 use crate::stack::Frame;
@@ -12,7 +12,7 @@ use crate::state::{GameState, ZoneError};
 use crate::turn::TurnInfo;
 use crate::zones::FieldPokemon;
 
-use super::outside::{can_bench_itself, use_from};
+use super::outside::{can_bench_itself, moves_itself, use_from};
 use super::{UsedAbilities, User, start, usable};
 
 /// 手番のプレイヤーが使える起動の特性。バトル場、ベンチの順に、特性の並び順で並べる。どうぐの特性は、
@@ -73,8 +73,14 @@ pub(crate) fn hand_ability_choices(
         let derived = state.derived();
         derived.negates_out_of_play(state.catalog(), player, id)
     };
+    // 手札から出せないカードで、ベンチに出したあとの効果だけを使わせない（公式 Q&A のロケット団のアーボック）。
+    let stuck = |usage: &UseEffect| {
+        moves_itself(&usage.effect, Destination::Bench)
+            && !state.derived().may_play_card(state, player, card)
+    };
     usable_outside_play(state, player, card, id, |ability| {
-        ability.activated_in_hand.as_ref().filter(|_| !negated())
+        let usage = ability.activated_in_hand.as_ref()?;
+        (!negated() && !stuck(usage)).then_some(usage)
     })
 }
 

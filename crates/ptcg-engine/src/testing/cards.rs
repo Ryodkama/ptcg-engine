@@ -830,9 +830,10 @@ impl TestPokemon {
     /// 名前が `name` で、手札にあるときに自身をトラッシュして `usage` を使える特性を、特性の並びの最後に足す。
     #[must_use]
     pub fn activated_in_hand(mut self, name: &str, usage: UseEffect) -> Self {
+        let cost = usage.cost.clone().unwrap_or(UseCost::DiscardThis);
         self.abilities.push(Ability {
             name: name.to_owned(),
-            activated_in_hand: Some(usage.cost(UseCost::DiscardThis)),
+            activated_in_hand: Some(usage.cost(cost)),
             ..Ability::default()
         });
         self

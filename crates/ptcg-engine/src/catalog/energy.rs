@@ -117,4 +117,6 @@ pub enum AttachTo {
     Tagged(CardTag),
     /// このタイプを持つポケモン（「ドラゴンポケモンにしかつけられず」）。効果で足されたタイプも数える。
     OfType(EnergyType),
+    /// 進化ポケモン。いちばん上のカードで判定する。
+    Evolved,
 }

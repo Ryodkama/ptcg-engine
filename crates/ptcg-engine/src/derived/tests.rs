@@ -571,6 +571,58 @@ fn the_first_players_ability_stays_when_both_start_together() {
     }
 }
 
+/// 順番で負けて特性がなくなったポケモンも、「特性を持つポケモンをのぞく」に当たらない（公式 Q&A のフルフェイスガード）。
+/// 残った特性が、相手の「ツールジャマー」の効果をなくすかも、順番で決まる。
+#[test]
+fn tools_follow_the_ability_that_stays() {
+    const JAMMER: CardId = CardId(62);
+    let active = || opponents(Position::Active);
+    let catalog = catalog_with(|c| {
+        let guard = this(ContinuousEffect::NoRetreatCost);
+        c.add_pokemon(ABILITY_A, negator())
+            .add_pokemon(
+                ABILITY_B,
+                with_ability([
+                    Passive::new(active(), ContinuousEffect::NegateAbilities),
+                    Passive::new(active(), ContinuousEffect::NegateTools),
+                ]),
+            )
+            .add_tool(
+                TOOL,
+                [guard.only_while(PassiveCondition::HolderWithoutAbility)],
+            )
+            .add_tool(
+                JAMMER,
+                [Passive::new(
+                    active(),
+                    ContinuousEffect::NegateToolsExcept(JAMMER),
+                )],
+            )
+    });
+    let free = |rival, tools: [CardId; 2], turn| {
+        let side = |id, tool| {
+            let side = Side::new().active(pokemon(id).tools([tool]));
+            side.deck([PLAIN; 3]).prizes([PLAIN; 6])
+        };
+        let game = Scenario::new(Arc::clone(&catalog)).turn(turn);
+        let game = game
+            .you(side(ABILITY_A, tools[0]))
+            .opponent(side(rival, tools[1]));
+        let mut game = game.from_turn_start().build();
+        game.waiting();
+        let d = derived(&game);
+        let negated =
+            of(&d, game.active(OPPONENT).card()).tool_negated(game.active(OPPONENT).tools()[0]);
+        let costs = [YOU, OPPONENT].map(|player| of(&d, game.active(player).card()).retreat_cost());
+        (costs.map(|cost| cost == Some(RetreatCost(0))), negated)
+    };
+    // 番の数が奇数なら、`YOU` の特性が残る。
+    assert_eq!(free(ABILITY_A, [TOOL; 2], 3), ([false, true], false));
+    assert_eq!(free(ABILITY_A, [TOOL; 2], 2), ([true, false], false));
+    assert!(free(ABILITY_B, [JAMMER, TOOL], 3).1);
+    assert!(!free(ABILITY_B, [JAMMER, TOOL], 2).1);
+}
+
 /// 先に働いていた特性が残る。効果の途中で、まだ順の決まっていない特性は、決まっているものより後とする
 /// （決めたこと。docs/design-effects.md 8.3）。
 #[test]
@@ -790,7 +842,7 @@ fn damage_modifiers_are_split_by_who_has_them() {
                 amount: -20,
                 when: DamageCondition::Always,
                 to: Position::Any,
-                receiver_tag: None,
+                receiver: None,
                 receiver_evolved: false,
                 receiver_with_ability: false,
                 used_up: None,
@@ -803,7 +855,7 @@ fn damage_modifiers_are_split_by_who_has_them() {
                 amount: 30,
                 when: DamageCondition::OpponentsPokemon,
                 to: Position::Any,
-                receiver_tag: None,
+                receiver: None,
                 receiver_evolved: false,
                 receiver_with_ability: false,
                 used_up: None,

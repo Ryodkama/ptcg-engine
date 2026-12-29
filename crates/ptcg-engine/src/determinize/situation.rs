@@ -524,6 +524,9 @@ pub struct KnockOutAttack {
     /// ワザを使ったポケモンの、いちばん上のカード。
     #[serde(default)]
     pub user_card: Option<CardId>,
+    /// ダメージを受ける前は、HP がまんたんだったか。
+    #[serde(default)]
+    pub at_full_hp: bool,
 }
 
 /// ある番の中でとったサイド。番の後のポケモンチェックでとったものは含まない。
