@@ -279,15 +279,13 @@ impl<'a> Walker<'a> {
         {
             return self.holds(cond) == Some(false) || self.lacks_source(then);
         }
-        let Some(Effect::ChooseCards {
-            from: from @ CardSource::Zone { player, zone },
-            filter,
-            ..
-        }) = effects.first()
-        else {
+        let Some(Effect::ChooseCards { from, filter, .. }) = effects.first() else {
             return false;
         };
-        let zones = self.scope.state.zones(self.scope.player(*player));
+        let Some((player, zone)) = from.zone() else {
+            return false;
+        };
+        let zones = self.scope.state.zones(self.scope.player(player));
         match zone {
             CardZone::Deck => zones.deck().is_empty(),
             CardZone::Hand => zones.hand().is_empty(),
@@ -778,7 +776,7 @@ impl<'a> Walker<'a> {
     ) -> bool {
         self.known.chosen.remove(store);
         self.known.owners.remove(store);
-        if let CardSource::Zone { player, .. } = from {
+        if let Some((player, _)) = from.zone() {
             self.known.owners.insert(store, self.scope.player(player));
         }
         let chooser = self.scope.player(chooser);
@@ -795,6 +793,7 @@ impl<'a> Walker<'a> {
             CardSource::Looked(_)
             | CardSource::Attached(_)
             | CardSource::Tools(_)
+            | CardSource::WholeDiscard(_)
             | CardSource::ThisCard
             | CardSource::Playing
             | CardSource::Stadium
@@ -820,7 +819,7 @@ impl<'a> Walker<'a> {
     fn collect_cards(&mut self, from: CardSource, filter: &CardFilter, store: Var) {
         self.known.chosen.remove(store);
         self.known.owners.remove(store);
-        if let CardSource::Zone { player, .. } = from {
+        if let Some((player, _)) = from.zone() {
             self.known.owners.insert(store, self.scope.player(player));
         }
         // 見えない領域なら、合うカードがあるかを使う前に知ることはできない。空かどうかだけで決める。
@@ -839,6 +838,7 @@ impl<'a> Walker<'a> {
             | CardSource::Looked(_)
             | CardSource::Attached(_)
             | CardSource::Tools(_)
+            | CardSource::WholeDiscard(_)
             | CardSource::ThisCard
             | CardSource::Playing
             | CardSource::Stadium
@@ -875,6 +875,7 @@ impl<'a> Walker<'a> {
             CardSource::Looked(_)
             | CardSource::Attached(_)
             | CardSource::Tools(_)
+            | CardSource::WholeDiscard(_)
             | CardSource::ThisCard
             | CardSource::Playing
             | CardSource::Stadium
@@ -1190,6 +1191,7 @@ fn uses_vars(expr: &Expr, emptied: VarSet) -> bool {
                 matches!(target, Target::Chosen(_))
             }
             CardSource::Zone { .. }
+            | CardSource::WholeDiscard(_)
             | CardSource::ThisCard
             | CardSource::Playing
             | CardSource::Stadium

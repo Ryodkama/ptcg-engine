@@ -262,6 +262,7 @@ impl<'a> Tracer<'a> {
                 false
             }
             CardSource::Zone { .. }
+            | CardSource::WholeDiscard(_)
             | CardSource::ThisCard
             | CardSource::Playing
             | CardSource::Stadium

@@ -609,6 +609,7 @@ impl EffectFrame {
                     }
                     CardSource::Zone { .. }
                     | CardSource::Tools(_)
+                    | CardSource::WholeDiscard(_)
                     | CardSource::ThisCard
                     | CardSource::Playing
                     | CardSource::Stadium
@@ -1276,6 +1277,7 @@ impl EffectFrame {
             }
             | CardSource::Attached(_)
             | CardSource::Tools(_)
+            | CardSource::WholeDiscard(_)
             | CardSource::ThisCard
             | CardSource::Playing
             | CardSource::Stadium
@@ -3036,9 +3038,10 @@ impl EffectFrame {
             CardSource::Looked(_) | CardSource::Chosen(_) => {
                 self.scope(state).source_cards(from, &CardFilter::Any)
             }
-            // 場のカードは、どれも誰にも見えている。
+            // 場とトラッシュのカードは、どれも誰にも見えている。
             CardSource::Attached(_)
             | CardSource::Tools(_)
+            | CardSource::WholeDiscard(_)
             | CardSource::ThisCard
             | CardSource::Playing
             | CardSource::Stadium
@@ -3071,6 +3074,7 @@ impl EffectFrame {
             CardSource::Looked(_) => true,
             CardSource::Attached(_)
             | CardSource::Tools(_)
+            | CardSource::WholeDiscard(_)
             | CardSource::ThisCard
             | CardSource::Playing
             | CardSource::Stadium
@@ -3241,6 +3245,7 @@ fn must_take_any(from: CardSource, filter: &CardFilter, selection: &Selection) -
         CardSource::Looked(_) => true,
         CardSource::Attached(_)
         | CardSource::Tools(_)
+        | CardSource::WholeDiscard(_)
         | CardSource::ThisCard
         | CardSource::Playing
         | CardSource::Stadium
@@ -3292,7 +3297,10 @@ fn reaches_field(effect: &Effect) -> bool {
 /// `from` から選ぶとき、同じカードを 1 つの選択肢にまとめるか。
 fn merges_copies(from: CardSource) -> bool {
     match from {
-        CardSource::Zone { .. } | CardSource::Looked(_) | CardSource::Chosen(_) => true,
+        CardSource::Zone { .. }
+        | CardSource::WholeDiscard(_)
+        | CardSource::Looked(_)
+        | CardSource::Chosen(_) => true,
         CardSource::Attached(_)
         | CardSource::Tools(_)
         | CardSource::ThisCard
@@ -3396,7 +3404,11 @@ fn move_card(
     let target = Location::new(owner, zone);
     let from_discard = matches!(&place, Place::Pile(from) if from.zone == Zone::Discard);
     let stays = |card: &CardInstance| state.catalog().stays_in_discard(card.id());
-    if from_discard && zone != Zone::Bench && state.card(card).is_some_and(stays) {
+    let returns = matches!(
+        to,
+        Destination::Hand | Destination::DeckTop | Destination::DeckBottom
+    );
+    if from_discard && returns && state.card(card).is_some_and(stays) {
         return Ok(false);
     }
     match place {

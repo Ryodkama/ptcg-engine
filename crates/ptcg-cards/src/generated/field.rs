@@ -1270,10 +1270,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(effects(Effect::seq([
                 Effect::ChooseCards {
                     chooser: PlayerSpec::You,
-                    from: CardSource::Zone {
-                        player: PlayerSpec::Opponent,
-                        zone: CardZone::Discard,
-                    },
+                    from: CardSource::WholeDiscard(PlayerSpec::Opponent),
                     filter: CardFilter::Any,
                     selection: Selection::Exactly(n(2)),
                     store: Var(0),

@@ -268,6 +268,7 @@ pub(super) fn in_source(from: CardSource, var: Var) -> bool {
         CardSource::Looked(cards) | CardSource::Chosen(cards) => cards == var,
         CardSource::Attached(target) | CardSource::Tools(target) => in_target(target, var),
         CardSource::Zone { .. }
+        | CardSource::WholeDiscard(_)
         | CardSource::ThisCard
         | CardSource::Playing
         | CardSource::Stadium

@@ -851,6 +851,7 @@ pub(crate) fn attach_chosen_among(
     let store = vars.fresh()?;
     let filter = match from {
         CardSource::Zone { zone, .. } => attachable(zone, filter),
+        CardSource::WholeDiscard(_) => attachable(CardZone::Discard, filter),
         CardSource::Attached(_)
         | CardSource::Tools(_)
         | CardSource::Looked(_)

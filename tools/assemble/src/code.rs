@@ -2340,6 +2340,12 @@ impl<'a> Writer<'a> {
                 self.name("PlayerSpec", &player),
                 self.name("CardZone", &zone)
             ),
+            CardSource::WholeDiscard(player) => {
+                format!(
+                    "CardSource::WholeDiscard({})",
+                    self.name("PlayerSpec", &player)
+                )
+            }
             CardSource::Looked(var) => format!("CardSource::Looked({})", self.var(var)),
             CardSource::Attached(target) => {
                 format!("CardSource::Attached({})", self.target(target))
@@ -2676,7 +2682,8 @@ impl Call {
                         selection,
                         store,
                     }],
-                    CardSource::Looked(_)
+                    CardSource::WholeDiscard(_)
+                    | CardSource::Looked(_)
                     | CardSource::Tools(_)
                     | CardSource::ThisCard
                     | CardSource::Playing

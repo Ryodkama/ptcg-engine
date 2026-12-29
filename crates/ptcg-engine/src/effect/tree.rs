@@ -798,6 +798,9 @@ pub enum CardSource {
         /// 領域。
         zone: CardZone,
     },
+    /// `PlayerSpec` のトラッシュ。手札にも山札にももどせないカード
+    /// （[`ContinuousEffect::StaysInDiscard`](crate::ContinuousEffect::StaysInDiscard)）も入る。
+    WholeDiscard(PlayerSpec),
     /// [`Effect::LookAtDeckTop`] か [`Effect::LookAtDeckBottom`] で見たカードのうち、まだ山札にあるもの。
     Looked(Var),
     /// `target` のポケモンに付いているエネルギー。
@@ -1903,6 +1906,22 @@ impl Selection {
 }
 
 impl CardSource {
+    /// 1 つの領域なら、その持ち主と領域。
+    pub(crate) fn zone(self) -> Option<(PlayerSpec, CardZone)> {
+        match self {
+            CardSource::Zone { player, zone } => Some((player, zone)),
+            CardSource::WholeDiscard(player) => Some((player, CardZone::Discard)),
+            CardSource::Looked(_)
+            | CardSource::Attached(_)
+            | CardSource::Tools(_)
+            | CardSource::ThisCard
+            | CardSource::Playing
+            | CardSource::Stadium
+            | CardSource::StadiumOf(_)
+            | CardSource::Chosen(_) => None,
+        }
+    }
+
     /// どのカードがあるかも、どれを選んだかも、両者に見えるか。
     pub(crate) fn is_public(self) -> bool {
         match self {
@@ -1912,6 +1931,7 @@ impl CardSource {
             },
             CardSource::Attached(_)
             | CardSource::Tools(_)
+            | CardSource::WholeDiscard(_)
             | CardSource::ThisCard
             | CardSource::Playing
             | CardSource::Stadium

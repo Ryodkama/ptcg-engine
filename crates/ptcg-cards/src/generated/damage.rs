@@ -12287,13 +12287,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分のトラッシュにある「ポケモンのどうぐ」を好きなだけロストゾーンに置き\
               、その枚数×40ダメージ追加。",
         build: |_| {
-            Ok(before_damage(Effect::take_cards(
-                CardZone::Discard,
-                CardFilter::Trainer(TrainerKind::Tool),
-                Selection::AnyNumber,
-                Destination::LostZone,
-                Var(0),
-            ))
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::WholeDiscard(PlayerSpec::You),
+                    filter: CardFilter::Trainer(TrainerKind::Tool),
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::LostZone,
+                },
+            ]))
             .and(bonus_damage(mul(Expr::Count(Var(0)), n(40)))))
         },
     },

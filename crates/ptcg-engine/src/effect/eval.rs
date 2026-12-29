@@ -747,7 +747,7 @@ impl<'a> Scope<'a> {
                     // 山札は上から順にする。
                     CardZone::Deck => zones.deck().iter().rev().copied().filter(keep).collect(),
                     CardZone::Hand => self.hand(player).filter(keep).collect(),
-                    // 動かせないカードは、選べない。
+                    // 手札にも山札にももどせないカードは、選べない。
                     CardZone::Discard => {
                         let id = |card| state.card(card).map(CardInstance::id);
                         let stays = |&card: &CardIdx| {
@@ -759,6 +759,7 @@ impl<'a> Scope<'a> {
                     CardZone::LostZone => zones.lost_zone().iter().copied().filter(keep).collect(),
                 };
             }
+            CardSource::WholeDiscard(player) => state.zones(self.player(player)).discard().to_vec(),
             CardSource::Looked(var) => self
                 .vars
                 .cards(var)
