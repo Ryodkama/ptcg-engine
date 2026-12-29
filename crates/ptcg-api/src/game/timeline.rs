@@ -23,7 +23,8 @@ use super::{Game, Mismatch, Replay, ReplayError, ReplayStep, Waiting};
 /// [`Event::HpAnswered`](ptcg_engine::event::Event::HpAnswered) を、
 /// 5 で [`Event::AbilityUsed`](ptcg_engine::event::Event::AbilityUsed) の `of` を、
 /// 6 でロストゾーンを、7 で効果で持った特性を、
-/// 8 で [`Event::UsedOutsidePlay`](ptcg_engine::event::Event::UsedOutsidePlay) を足した。
+/// 8 で [`Event::UsedOutsidePlay`](ptcg_engine::event::Event::UsedOutsidePlay) と
+/// [`Event::HandSignsShown`](ptcg_engine::event::Event::HandSignsShown) を足した。
 pub const TIMELINE_FORMAT: u32 = 8;
 
 /// 画面に出す、カードの名前。

@@ -278,3 +278,53 @@ fn playable(game: &mut Game) -> bool {
     let card = game.in_hand(YOU, CARD);
     game.offers(Choice::Play { card })
 }
+
+/// あいこのあと、`won` のとおりに勝負をつける。
+fn play_signs(game: &mut Game, won: bool) {
+    let signs = [HandSign::Rock, HandSign::Rock, HandSign::Paper];
+    let last = if won {
+        HandSign::Rock
+    } else {
+        HandSign::Scissors
+    };
+    for sign in signs.into_iter().chain([last]) {
+        game.apply(Choice::HandSign(sign));
+    }
+}
+
+/// あいこなら、勝ち負けが決まるまで続ける（公式 Q&A のバリヤード「トリックビンタ」）。
+#[effect_test(
+    "相手プレイヤーとジャンケンをし、自分が勝ったなら、次の相手の番、このポケモンはワザのダメージや効果を受けない。"
+)]
+fn winning_the_hand_game_guards_the_user() {
+    const TEXT: &str = "相手プレイヤーとジャンケンをし、自分が勝ったなら、次の相手の番、このポケモンはワザのダメージや効果を受けない。";
+    for (won, taken) in [(true, 0), (false, 10)] {
+        let attacker = with_text(Some((90, None)), TEXT);
+        let you = Side::new().deck([FIRE; 2]);
+        let mut game = holder_game(attacker, HOLDER.into(), you, plain().deck([FIRE; 2]));
+        game.use_attack(0);
+        play_signs(&mut game, won);
+        hit(&mut game);
+        assert_eq!(counters(&game, OPPONENT), 9);
+        assert_eq!(counters(&game, YOU), taken);
+    }
+}
+
+/// 山札が 2 枚でもジャンケンをする（公式 Q&A のダンペイ）。
+#[effect_test(
+    "自分の山札を2枚引く。相手プレイヤーとジャンケンをし、自分が勝ったなら、さらに2枚引く。"
+)]
+fn winning_the_hand_game_draws_more() {
+    const TEXT: &str =
+        "自分の山札を2枚引く。相手プレイヤーとジャンケンをし、自分が勝ったなら、さらに2枚引く。";
+    for (won, deck, drawn) in [(true, 5, 4), (false, 5, 2), (true, 2, 2)] {
+        let card = trainer(CARD.0, TrainerKind::Supporter, TEXT);
+        let you = plain().hand([CARD]).deck(vec![FIRE; deck]);
+        let mut game = scenario(holder(), card, you, plain()).build();
+        play(&mut game);
+        play_signs(&mut game, won);
+        main_phase(&mut game);
+        assert_eq!(hand(&game, YOU).len(), drawn);
+        assert_eq!(deck_size(&game, YOU), deck - drawn);
+    }
+}

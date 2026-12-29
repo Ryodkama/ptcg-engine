@@ -5,6 +5,7 @@ mod conditions;
 mod evolution;
 mod field;
 mod flow;
+mod hand_signs;
 mod instructions;
 mod lost_zone;
 mod prizes;

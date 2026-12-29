@@ -53,7 +53,8 @@ pub use copies::ChoiceCopies;
 pub use damage::{DamageCounters, DamageSpec, WeaknessRule};
 pub use decision::{
     AbortReason, ChanceKind, ChanceNode, ChanceOutcome, Choice, ChoiceError, DecisionKind,
-    EffectPrompt, InternalError, NewActiveReason, Outcome, PendingDecision, Picks, StepResult,
+    EffectPrompt, HandSign, InternalError, NewActiveReason, Outcome, PendingDecision, Picks,
+    StepResult,
 };
 pub use determinize::{
     AssumedZone, Assumption, Contents, DeckCard, DeckCardGroup, DeckPlace, DeckSituation,

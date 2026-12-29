@@ -309,6 +309,7 @@ names! {
         Reflip "Reflip" = EffectPrompt::Reflip { .. },
         Prize "Prize" = EffectPrompt::Prize { .. },
         Hp "Hp" = EffectPrompt::Hp { .. },
+        RockPaperScissors "RockPaperScissors" = EffectPrompt::RockPaperScissors { .. },
     }
 }
 
@@ -397,6 +398,7 @@ names! {
         Number "Number" = Choice::Number(_),
         OtherNumber "OtherNumber" = Choice::OtherNumber,
         UseInDiscard "UseInDiscard" = Choice::UseInDiscard { .. },
+        HandSign "HandSign" = Choice::HandSign(_),
     }
 }
 

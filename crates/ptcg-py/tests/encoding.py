@@ -523,7 +523,7 @@ def decision(view, paths, active, stadium):
     kind, detail = split(view["kind"])
     prompt, option = split(detail["prompt"]) if "prompt" in detail else (None, {})
     count = {**detail, **option}
-    number = count.get("count", count.get("max", count.get("cost", 0)))
+    number = count.get("count", count.get("max", count.get("cost", count.get("round", 0))))
     source = paths.get(detail.get("source", detail.get("card")))
     picks = view["picks"]
 
@@ -532,7 +532,9 @@ def decision(view, paths, active, stadium):
         order = ("card", "energy", "tool", "pokemon", "of", "target", "to")
         cards = [paths[fields[key]] for key in order if fields.get(key) is not None]
         value = next((fields[key] for key in ("attack", "ability", "value") if key in fields), -1)
-        if name == "Card":
+        if name == "HandSign":
+            value = ("Rock", "Scissors", "Paper").index(value)
+        elif name == "Card":
             cards, value = [paths[value]], -1
         elif name in ("Retreat", "Attack"):
             cards = [active]

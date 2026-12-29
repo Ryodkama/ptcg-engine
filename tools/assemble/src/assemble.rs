@@ -395,6 +395,7 @@ impl Assembler {
                 whole::older::ATTACKS,
                 whole::violet::ATTACKS,
                 whole::vstar::ATTACKS,
+                whole::sword_shield::ATTACKS,
             ])
             .map_err(table_error)?,
             whole_abilities: Matcher::of_tables(&[
@@ -2096,6 +2097,7 @@ pub(crate) fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -
         | Effect::Reveal { .. }
         | Effect::TellName { .. }
         | Effect::AnswerHp { .. }
+        | Effect::PlayRockPaperScissors { .. }
         | Effect::Draw { .. }
         | Effect::DrawFromBottom { .. }
         | Effect::DiscardDeckTop { .. }

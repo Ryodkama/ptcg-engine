@@ -312,7 +312,8 @@ impl Agent<'_> {
             | Choice::No
             | Choice::Option(_)
             | Choice::Number(_)
-            | Choice::OtherNumber => None,
+            | Choice::OtherNumber
+            | Choice::HandSign(_) => None,
         };
         built.is_some_and(|built| self.is(built))
     }

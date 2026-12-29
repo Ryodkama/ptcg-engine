@@ -1,11 +1,13 @@
 //! ソード＆シールドのカードのうち、場や手札のほかで使うカードなど、大きな仕組みを使う効果文の全体の型
 //! （[`super`]、#294）。
 
-use ptcg_cards::parts::{TrainerText, activated_in_discard, activated_when_drawn, passives};
+use ptcg_cards::parts::{
+    AttackText, TrainerText, activated_in_discard, activated_when_drawn, effects, passives,
+};
 use ptcg_engine::{
-    Ability, CardFilter, CardSource, Cmp, Cond, ContinuousEffect, Destination, Duration, Effect,
-    EnergyType, Expr, FieldFilter, Passive, PlayerSpec, Position, Recipients, Target, UseCost,
-    UseEffect, Var, Whose,
+    Ability, CardFilter, CardSource, Cmp, Cond, ContinuousEffect, DamageCondition, Destination,
+    Duration, Effect, EnergyType, Expr, FieldFilter, Passive, PlayerSpec, Position, Recipients,
+    Target, UseCost, UseEffect, Var, Whose,
 };
 
 use super::Whole;
@@ -13,7 +15,7 @@ use super::decks::{draw, small};
 use super::pool_attacks::{attach, choose, move_to};
 use crate::phrase::field::own_discard;
 use crate::phrase::passive::at;
-use crate::phrase::{at_least_one, hand, up_to};
+use crate::phrase::{at_least_one, continuous, hand, up_to};
 
 const YOU: PlayerSpec = PlayerSpec::You;
 
@@ -146,6 +148,32 @@ fn own_field_of(of_type: EnergyType) -> Recipients {
     })
 }
 
+/// 相手とジャンケンをし、勝ったなら `then` を行う。
+fn when_won(won: Var, then: Effect) -> Effect {
+    Effect::seq([
+        Effect::PlayRockPaperScissors { store: won },
+        Effect::If {
+            cond: at_least_one(Expr::Count(won)),
+            then: Box::new(then),
+            otherwise: None,
+        },
+    ])
+}
+
+/// ワザの効果文の全体の型。
+pub(crate) const ATTACKS: &[Whole<AttackText>] = &[Whole {
+    key: "相手プレイヤーとジャンケンをし、自分が勝ったなら、次の相手の番、\
+          このポケモンはワザのダメージや効果を受けない。",
+    build: |_, v| {
+        let guarded = [
+            ContinuousEffect::NoAttackDamage(DamageCondition::Always),
+            ContinuousEffect::NoAttackEffects(DamageCondition::Always),
+        ]
+        .map(|guard| continuous(Target::This, guard, Duration::OpponentsNextTurn));
+        Ok(effects(when_won(v.fresh()?, Effect::seq(guarded))))
+    },
+}];
+
 /// トレーナーズの効果文の全体の型。
 pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
     // 自分の場に闘ポケモンがいなくても使える（公式 Q&A のザクロ）。
@@ -189,6 +217,15 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
         build: |p, _| {
             let usage = UseEffect::new(draw(p.n(0)?));
             Ok(TrainerText::WhenDrawn(Box::new(usage)))
+        },
+    },
+    // 山札が 2 枚でも、ジャンケンをする（公式 Q&A のダンペイ）。
+    Whole {
+        key: "自分の山札を{n}枚引く。相手プレイヤーとジャンケンをし、自分が勝ったなら、さらに{n}枚引く。",
+        build: |p, v| {
+            let more = when_won(v.fresh()?, draw(p.n(1)?));
+            let usage = UseEffect::new(Effect::seq([draw(p.n(0)?), more]));
+            Ok(TrainerText::Use(Box::new(usage)))
         },
     },
 ];

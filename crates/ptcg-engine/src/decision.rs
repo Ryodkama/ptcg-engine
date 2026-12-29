@@ -370,6 +370,40 @@ pub enum EffectPrompt {
         /// 伝えられた名前。
         name: CardName,
     },
+    /// ジャンケンの手を選ぶ。[`Choice::HandSign`] で答える。
+    ///
+    /// 両者が同時に出すのと同じになるように、先に選んだ手は、両方が選び終えるまで相手に見せない。
+    RockPaperScissors {
+        /// 何回目か（1 から）。あいこのたびに増える。
+        round: u32,
+    },
+}
+
+/// ジャンケンの手。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum HandSign {
+    /// グー。
+    Rock,
+    /// チョキ。
+    Scissors,
+    /// パー。
+    Paper,
+}
+
+impl HandSign {
+    /// すべての手。
+    pub const ALL: [HandSign; 3] = [HandSign::Rock, HandSign::Scissors, HandSign::Paper];
+
+    /// `other` に勝つか。
+    #[must_use]
+    pub fn beats(self, other: HandSign) -> bool {
+        matches!(
+            (self, other),
+            (HandSign::Rock, HandSign::Scissors)
+                | (HandSign::Scissors, HandSign::Paper)
+                | (HandSign::Paper, HandSign::Rock)
+        )
+    }
 }
 
 /// 新しいバトルポケモンを出す理由。
@@ -487,6 +521,8 @@ pub enum Choice {
     Number(u16),
     /// 選択肢の [`Choice::Number`] のどれでもない数を答える。必ず不正解になる。
     OtherNumber,
+    /// ジャンケンで、この手を出す。
+    HandSign(HandSign),
 }
 
 /// 不正な選択。どちらのときも、状態は変わらない。

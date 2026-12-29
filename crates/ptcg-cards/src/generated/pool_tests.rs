@@ -24,8 +24,8 @@ use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, PokemonSpec, Scenario, Side, YOU, pokemon};
 use ptcg_engine::{
     AbilityIndex, AttackIndex, CardId, CardIdx, CardTag, CardTags, Choice, CoinFace,
-    CoinFace::Heads, CoinFace::Tails, DamageMark, DecisionKind, EnergyType, Hp, Outcome, PlayerId,
-    PrizeCount, Resistance, RetreatCost, SpecialCondition, Stage, TrainerKind, Weakness,
+    CoinFace::Heads, CoinFace::Tails, DamageMark, DecisionKind, EnergyType, HandSign, Hp, Outcome,
+    PlayerId, PrizeCount, Resistance, RetreatCost, SpecialCondition, Stage, TrainerKind, Weakness,
     WeaknessModifier, Zone,
 };
 

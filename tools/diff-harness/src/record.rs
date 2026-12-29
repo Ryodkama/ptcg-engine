@@ -536,6 +536,12 @@ impl Recorder {
             } => {
                 return Err(Skip::Unmapped("名前を伝えられたポケモンの HP".to_owned()));
             }
+            DecisionKind::EffectChoice {
+                prompt: EffectPrompt::RockPaperScissors { .. },
+                ..
+            } => {
+                return Err(Skip::Unmapped("ジャンケン".to_owned()));
+            }
             DecisionKind::DrawnCard { .. } => {
                 return Err(Skip::Unmapped("引いたときに使うカード".to_owned()));
             }
@@ -792,6 +798,7 @@ fn deck_moves(event: &EngineEvent) -> Vec<(CardIdx, Location, Option<Location>)>
         | EngineEvent::HiddenCardRevealed { .. }
         | EngineEvent::NameTold { .. }
         | EngineEvent::HpAnswered { .. }
+        | EngineEvent::HandSignsShown { .. }
         | EngineEvent::TurnedFaceUp { .. }
         | EngineEvent::TurnStarted { .. }
         | EngineEvent::EnergyMoved { .. }
@@ -975,7 +982,8 @@ fn action(state: &GameState, player: PlayerId, choice: Choice) -> Option<Action>
         | Choice::Option(_)
         | Choice::Number(_)
         | Choice::UseInDiscard { .. }
-        | Choice::OtherNumber => return None,
+        | Choice::OtherNumber
+        | Choice::HandSign(_) => return None,
     })
 }
 

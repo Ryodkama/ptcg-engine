@@ -16,7 +16,7 @@ use crate::catalog::{
     CounterChange, CounterCondition, DamageCondition, DeclaredWhen, EnergyType, FieldFilter,
     KnockOutCondition, MovedPokemon, Passive, PassiveCondition, PokemonAction, Position, Provides,
     Recipients, Stage, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect,
-    Whose,
+    UseFrom, Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::config::{GameConfig, RuleSet};
@@ -151,8 +151,21 @@ const LOSE_ITEM: CardId = CardId(56);
 /// きぜつしたポケモンを、ロストゾーンに置く。
 const LOST_STADIUM: CardId = CardId(57);
 
+/// トラッシュにあるか、番のはじめに引いたとき、ベンチに出せる。ワザはジャンケンに勝つとダメカンを増やす。
+const RISER: CardId = CardId(26);
+/// 自分のポケモンのエネルギーを相手のグッズとサポートから守り、相手の手札のサポートを、引くだけの効果に変える。
+const GAOLER: CardId = CardId(27);
+/// 番のはじめに引いたら、山札を 1 枚引けるグッズ。
+const GOLD_ITEM: CardId = CardId(58);
+/// 山札を 1 枚引くサポート。トラッシュにあるなら、手札を 1 枚トラッシュして、手札に加えられる。
+const MANTLE: CardId = CardId(59);
+/// ジャンケンをし、勝ったなら 2 枚引く。
+const DUEL_ITEM: CardId = CardId(60);
+/// 相手の場のエネルギーを 1 個、トラッシュする。
+const HAMMER_ITEM: CardId = CardId(61);
+
 /// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
-const POOL: [CardId; 48] = [
+const POOL: [CardId; 54] = [
     EMBER,
     BLAZE,
     SCOUT,
@@ -201,10 +214,16 @@ const POOL: [CardId; 48] = [
     DRIFTER,
     LOSE_ITEM,
     LOST_STADIUM,
+    RISER,
+    GAOLER,
+    GOLD_ITEM,
+    MANTLE,
+    DUEL_ITEM,
+    HAMMER_ITEM,
 ];
-const BASICS: [CardId; 14] = [
+const BASICS: [CardId; 16] = [
     EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER, HOARDER, BURR, LUCKY, SNIPER,
-    DRIFTER,
+    DRIFTER, RISER, GAOLER,
 ];
 
 fn counters_on(target: Target, count: u16) -> Effect {
@@ -686,20 +705,87 @@ fn drifter() -> TestPokemon {
         ]))
 }
 
-/// サイド、ベンチからのワザ、コインについての効果のポケモン。
-fn prize_pokemon() -> [(CardId, TestPokemon); 2] {
-    use EnergyType::{Colorless, Fire};
-    let bench = Effect::seq([
+/// このカードを `to` に移す。
+fn this_to(to: Destination) -> Effect {
+    Effect::seq([
         Effect::CollectCards {
             from: CardSource::ThisCard,
             filter: CardFilter::Any,
             store: V0,
         },
-        Effect::MoveCards {
-            cards: V0,
-            to: Destination::Bench,
+        Effect::MoveCards { cards: V0, to },
+    ])
+}
+
+/// ジャンケンをし、勝ったなら `then` を行う。
+fn duel(then: Effect) -> Effect {
+    let won = Cond::Compare(Expr::Count(V0), Cmp::Ge, Expr::Const(1));
+    Effect::PlayRockPaperScissors { store: V0 }.and_then(Effect::when(won, then))
+}
+
+/// トラッシュのカード、引いたカード、相手のグッズとサポート、ジャンケンについてのポケモン（#294）。
+fn outside_pokemon() -> [(CardId, TestPokemon); 2] {
+    use EnergyType::{Colorless, Lightning};
+    let room = Cond::Compare(Expr::BenchRoom(PlayerSpec::You), Cmp::Ge, Expr::Const(1));
+    let rise = || UseEffect::new(this_to(Destination::Bench)).when(room.clone());
+    let keeps = ContinuousEffect::KeepsEnergies {
+        basic_only: false,
+        returning: true,
+    };
+    let own = FieldFilter::new(Whose::Own, Position::Any);
+    let only_draw = Passive::new(
+        Recipients::Players(Whose::Opponent),
+        ContinuousEffect::SupportersOnlyDraw(2),
+    );
+    [
+        (
+            RISER,
+            TestPokemon::basic(Lightning, 70)
+                .retreat(1)
+                .activated_from("うかぶ", UseFrom::Discard, rise())
+                .activated_from("出る", UseFrom::Drawn, rise())
+                .attack(&[Colorless], 20)
+                .effect(duel(counters_on(opponent_active(), 3))),
+        ),
+        (
+            GAOLER,
+            TestPokemon::basic(Colorless, 100)
+                .retreat(1)
+                .ability([Passive::new(Recipients::Field(own), keeps)])
+                .ability([only_draw])
+                .attack(&[Colorless, Colorless], 40),
+        ),
+    ]
+}
+
+/// 相手の場のポケモンを 1 匹選び、そのエネルギーを 1 枚トラッシュする。
+fn hammer() -> Effect {
+    Effect::seq([
+        Effect::ChoosePokemon {
+            chooser: PlayerSpec::You,
+            from: PokemonGroup::Field(PlayerSpec::Opponent),
+            filter: PokemonFilter::Any,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V0,
         },
-    ]);
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: CardSource::Attached(Target::Chosen(V0)),
+            filter: CardFilter::Any,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V1,
+        },
+        Effect::MoveCards {
+            cards: V1,
+            to: Destination::Discard,
+        },
+    ])
+}
+
+/// サイド、ベンチからのワザ、コインについての効果のポケモン。
+fn prize_pokemon() -> [(CardId, TestPokemon); 2] {
+    use EnergyType::{Colorless, Fire};
+    let bench = this_to(Destination::Bench);
     let more = Effect::seq([
         Effect::FlipCoins {
             player: PlayerSpec::You,
@@ -875,7 +961,11 @@ fn lose_large_hand() -> Effect {
 pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
     let mut catalog = TestCatalog::new();
     let pokemon = pokemon().into_iter().chain(moving_pokemon());
-    for (id, pokemon) in pokemon.chain(later_pokemon()).chain(prize_pokemon()) {
+    for (id, pokemon) in pokemon
+        .chain(later_pokemon())
+        .chain(prize_pokemon())
+        .chain(outside_pokemon())
+    {
         catalog = catalog.add_pokemon(id, pokemon);
     }
     let cost_one = UseCost::DiscardFromHand {
@@ -1080,6 +1170,18 @@ pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
             ]))),
         )
         .add_item(QUIZ_ITEM, UseEffect::new(quiz()))
+        .add_drawn_item(GOLD_ITEM, UseEffect::new(draw(1)))
+        .add_supporter(MANTLE, UseEffect::new(draw(1)))
+        .used_from(
+            MANTLE,
+            UseFrom::Discard,
+            UseEffect::new(this_to(Destination::Hand)).cost(UseCost::DiscardFromHand {
+                filter: CardFilter::Not(Box::new(CardFilter::SameName(MANTLE))),
+                count: 1,
+            }),
+        )
+        .add_item(DUEL_ITEM, UseEffect::new(duel(draw(2))))
+        .add_item(HAMMER_ITEM, UseEffect::new(hammer()))
         .add_tool(
             RETRY_TOOL,
             [Passive::new(

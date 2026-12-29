@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::{Hp, UseFrom};
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
-use crate::decision::Outcome;
+use crate::decision::{HandSign, Outcome};
 use crate::effect::field_pokemon;
 use crate::ids::{
     AbilityIndex, AttackIndex, AttackRef, CardId, CardIdx, CardName, PlayerId, PokemonId,
@@ -113,6 +113,15 @@ pub enum Event {
         player: PlayerId,
         /// 答えた HP。その名前のどのカードの HP でもない数なら `None`。
         hp: Option<Hp>,
+    },
+    /// ジャンケンで、両者が手を出した。両者が選び終えてから、まとめて出す。同じ手なら、あいこ。
+    HandSignsShown {
+        /// ジャンケンをする効果を使ったプレイヤー。
+        player: PlayerId,
+        /// `player` の手。
+        sign: HandSign,
+        /// 相手の手。
+        opponents: HandSign,
     },
     /// 裏向きの場のポケモンを表にした（準備で、サイドを置いたあと）。
     TurnedFaceUp {
@@ -417,6 +426,7 @@ impl Event {
             | Event::PrizesShuffled { .. }
             | Event::NameTold { .. }
             | Event::HpAnswered { .. }
+            | Event::HandSignsShown { .. }
             | Event::TurnedFaceUp { .. }
             | Event::TurnStarted { .. }
             | Event::EnergyAttached { .. }

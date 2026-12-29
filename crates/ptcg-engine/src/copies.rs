@@ -6,7 +6,7 @@
 use serde::Serialize;
 
 use crate::card::CardInstance;
-use crate::decision::{Choice, ChoiceError, PendingDecision};
+use crate::decision::{Choice, ChoiceError, DecisionKind, EffectPrompt, PendingDecision};
 use crate::ids::{CardIdx, PlayerId};
 use crate::play::PlayFrame;
 use crate::setup::SetupFrame;
@@ -106,6 +106,7 @@ impl GameState {
     /// - 乱数（コイン、山札を切る、無作為に選ぶ）を使った
     /// - 山札かサイドか相手の手札が動いた。中身を推理できていても、どの位置にあったかは新しく分かる
     /// - 対戦準備で、判断の種類が変わった。相手に出せるたねポケモンが無いと判断を飛ばすので、相手の手札が分かる
+    /// - ジャンケンで、相手が先に選んだ手に答えた。勝ち負けから、その手が分かる
     ///
     /// 写した状態で先を試した結果を、確定する前に見せてよいかを決めるのに使う。
     #[must_use]
@@ -121,8 +122,20 @@ impl GameState {
             (known, placed, card.group_of(me))
         };
         let kind = |state: &GameState| state.pending_decision().map(|d| d.kind());
+        let signs_shown = earlier.pending_decision().is_some_and(|decision| {
+            decision.player() == me
+                && kind(self) != Some(decision.kind())
+                && matches!(
+                    decision.kind(),
+                    DecisionKind::EffectChoice {
+                        prompt: EffectPrompt::RockPaperScissors { .. },
+                        ..
+                    }
+                )
+        });
         let mut cards = self.cards().iter().zip(earlier.cards());
-        !self.same_rng(earlier)
+        signs_shown
+            || !self.same_rng(earlier)
             || PlayerId::ALL.into_iter().any(moved)
             || (self.turn().is_none() && kind(self) != kind(earlier))
             || cards.any(|(now, before)| knowledge(now) != knowledge(before))
@@ -183,6 +196,7 @@ fn mergeable_card(choice: Choice) -> Option<CardIdx> {
         | Choice::Option(_)
         | Choice::Number(_)
         | Choice::OtherNumber
+        | Choice::HandSign(_)
         | Choice::Done => None,
     }
 }
@@ -217,6 +231,7 @@ fn with_card(choice: Choice, card: CardIdx) -> Choice {
         | Choice::Option(_)
         | Choice::Number(_)
         | Choice::OtherNumber
+        | Choice::HandSign(_)
         | Choice::Done => choice,
     }
 }

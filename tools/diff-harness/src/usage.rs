@@ -107,7 +107,8 @@ pub(crate) fn used_by(state: &GameState, player: PlayerId, choice: Choice) -> Op
         | Choice::Option(_)
         | Choice::Number(_)
         | Choice::UseInDiscard { .. }
-        | Choice::OtherNumber => None,
+        | Choice::OtherNumber
+        | Choice::HandSign(_) => None,
     }
 }
 

@@ -11610,6 +11610,30 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 自分の山札を{n}枚引く。相手プレイヤーとジャンケンをし、自分が勝ったなら、さらに{n}枚引く。（値 2、2）
+    Entry {
+        key: "自分の山札を2枚引く。\
+              相手プレイヤーとジャンケンをし、自分が勝ったなら、さらに2枚引く。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::Draw {
+                    player: PlayerSpec::You,
+                    count: n(2),
+                },
+                Effect::seq([
+                    Effect::PlayRockPaperScissors { store: Var(0) },
+                    Effect::when(
+                        Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                        Effect::Draw {
+                            player: PlayerSpec::You,
+                            count: n(2),
+                        },
+                    ),
+                ]),
+            ]))
+            .into())
+        },
+    },
     // 句 自分の山札を{n}枚引く。（値 2）
     // 句 自分のトラッシュから{cards}を{n}枚選び、相手に見せて、手札に加える。（値 1、基本エネルギー）
     Entry {

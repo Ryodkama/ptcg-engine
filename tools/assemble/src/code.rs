@@ -848,6 +848,10 @@ impl<'a> Writer<'a> {
             Effect::TellName { card } => {
                 format!("Effect::TellName {{ card: {} }}", self.var(*card))
             }
+            Effect::PlayRockPaperScissors { store } => format!(
+                "Effect::PlayRockPaperScissors {{ store: {} }}",
+                self.var(*store)
+            ),
             Effect::AnswerHp {
                 chooser,
                 card,
