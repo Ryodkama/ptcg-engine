@@ -2318,12 +2318,12 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
         build: |_, v| {
             let (seen, card) = (v.fresh()?, v.fresh()?);
             let supporter = CardFilter::Trainer(TrainerKind::Supporter);
-            Ok(Effect::seq([
-                look_at_hand(seen),
-                choose(hand_of(OPPONENT), supporter, up_to(1), card),
+            let any = at_least_one(selectable(hand_of(OPPONENT), supporter.clone()));
+            let borrow = Effect::seq([
+                choose(hand_of(OPPONENT), supporter, exactly(1), card),
                 Effect::UseTrainerEffect(card),
-            ])
-            .into())
+            ]);
+            Ok(Effect::seq([look_at_hand(seen), Effect::when(any, optional(YOU, borrow))]).into())
         },
     },
     // 追加のコストは、山札が 0 枚なら払えない。トラッシュにサポートが無ければ、追加のコストを払うときだけ使える

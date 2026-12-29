@@ -8819,17 +8819,32 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     },
                     Effect::Reveal { cards: Var(0) },
                 ]),
-                Effect::ChooseCards {
-                    chooser: PlayerSpec::You,
-                    from: CardSource::Zone {
-                        player: PlayerSpec::Opponent,
-                        zone: CardZone::Hand,
-                    },
-                    filter: CardFilter::Trainer(TrainerKind::Supporter),
-                    selection: Selection::UpTo(n(1)),
-                    store: Var(1),
-                },
-                Effect::UseTrainerEffect(Var(1)),
+                Effect::when(
+                    Cond::Compare(
+                        Expr::SelectableCards {
+                            from: CardSource::Zone {
+                                player: PlayerSpec::Opponent,
+                                zone: CardZone::Hand,
+                            },
+                            filter: CardFilter::Trainer(TrainerKind::Supporter),
+                        },
+                        Cmp::Ge,
+                        n(1),
+                    ),
+                    optional(Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::Opponent,
+                                zone: CardZone::Hand,
+                            },
+                            filter: CardFilter::Trainer(TrainerKind::Supporter),
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(1),
+                        },
+                        Effect::UseTrainerEffect(Var(1)),
+                    ])),
+                ),
             ]))
             .into())
         },
