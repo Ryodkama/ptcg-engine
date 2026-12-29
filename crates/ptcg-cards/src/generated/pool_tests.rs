@@ -5,6 +5,7 @@ mod attaching;
 mod attacks;
 mod continuous;
 mod damaged;
+mod gx;
 mod hand;
 mod last_cards;
 mod lost_zone;

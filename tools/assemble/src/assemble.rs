@@ -6,7 +6,7 @@ use std::fmt;
 
 use ptcg_cards::parts::{
     AttackText, TextPart, TrainerText, also_damage_by, before_damage, bonus_damage, effects,
-    normalize, unprinted, usable_when, vstar_power,
+    gx_attack, normalize, unprinted, usable_when, vstar_power,
 };
 use ptcg_cards::{AttackTextError, TemplateError};
 use ptcg_engine::{
@@ -342,14 +342,22 @@ impl std::error::Error for TableError {}
 /// VSTAR パワーのワザか特性の、終わりの注記。
 const VSTAR_NOTE: &str = "［対戦中、自分はVSTARパワーを1回しか使えない。］";
 
+/// GX ワザの、終わりの注記。
+const GX_NOTE: &str = "［対戦中、自分はGXワザを1回しか使えない。］";
+
 /// 正規化した効果文 `text` の終わりの [`VSTAR_NOTE`] を分ける。無ければ `None`。
 pub(crate) fn split_vstar_note(text: &str) -> (&str, Option<Step>) {
-    match text.strip_suffix(VSTAR_NOTE) {
+    split_note(text, VSTAR_NOTE)
+}
+
+/// 正規化した効果文 `text` の終わりの注記 `note` を分ける。無ければ `None`。
+fn split_note<'a>(text: &'a str, note: &str) -> (&'a str, Option<Step>) {
+    match text.strip_suffix(note) {
         None => (text, None),
         Some(body) => {
             let note = Step {
-                text: VSTAR_NOTE.to_owned(),
-                rules: vec![Rule::Note(VSTAR_NOTE.to_owned())],
+                text: note.to_owned(),
+                rules: vec![Rule::Note(note.to_owned())],
                 phrase: None,
             };
             (body, Some(note))
@@ -447,7 +455,8 @@ impl Assembler {
         };
         let text = normalize(text);
         let (body, note) = split_vstar_note(&text);
-        let mut assembly = if body.is_empty() && note.is_some() {
+        let (body, gx_note) = split_note(body, GX_NOTE);
+        let mut assembly = if body.is_empty() && (note.is_some() || gx_note.is_some()) {
             Assembly {
                 steps: Vec::new(),
                 parts: AttackText::default(),
@@ -467,6 +476,10 @@ impl Assembler {
         if let Some(note) = note {
             assembly.steps.push(note);
             assembly.parts = assembly.parts.and(vstar_power());
+        }
+        if let Some(note) = gx_note {
+            assembly.steps.push(note);
+            assembly.parts = assembly.parts.and(gx_attack());
         }
         Ok(assembly)
     }

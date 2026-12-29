@@ -798,6 +798,9 @@ impl<'a> Table<'a> {
         if side.vstar_power_used {
             log.history.record_vstar_power(player);
         }
+        if side.gx_attack_used {
+            log.history.record_gx_attack(player);
+        }
         for taken in &side.prizes_taken {
             let number = self.past_turn(taken.turn)?;
             log.history.add_prizes(number, player, taken.count);
