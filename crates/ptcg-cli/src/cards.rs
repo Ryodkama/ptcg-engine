@@ -441,7 +441,10 @@ fn write_effect(
     let (heading, tree) = match (card, slot) {
         (_, EffectSlot::Attack(i)) => {
             let attack = card.attacks().get(usize::from(i.0)).context("ワザが無い")?;
-            let cost: String = attack.cost.iter().map(|t| type_symbol(*t)).collect();
+            let mut cost: String = attack.cost.iter().map(|t| type_symbol(*t)).collect();
+            if attack.extra_cost {
+                cost.push('＋');
+            }
             let damage = attack.damage.map_or_else(String::new, damage_text);
             (
                 format!("ワザ {}【{cost}】{damage}", attack.name),

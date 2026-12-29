@@ -11,7 +11,7 @@ use ptcg_engine::{
 use serde::{Deserialize, Serialize};
 
 /// ファイルの形の版。形を変えたら上げる。
-pub const FORMAT_VERSION: u32 = 12;
+pub const FORMAT_VERSION: u32 = 13;
 
 /// ファイル全体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,8 +169,12 @@ pub struct Pokemon {
 pub struct PokemonAttack {
     /// ワザの名前。
     pub name: String,
-    /// 空ならエネルギーなしで使える。
+    /// 空ならエネルギーなしで使える。`extra_cost` の「＋」は含まない。
     pub cost: Vec<EnergyType>,
+    /// コストの終わりに「＋」があるか。TAG TEAM の GX ワザの、「追加で雷エネルギーが3個ついているなら、」の
+    /// ような文の印。無くてもワザは使える。追加に要るエネルギーのタイプと個数は `text` が決める。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extra_cost: bool,
     /// ダメージの表記が無いワザは `None`。
     pub damage: Option<Damage>,
     /// 効果文。公式の表記のまま。効果文の無いワザは空。

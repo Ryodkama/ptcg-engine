@@ -1296,6 +1296,7 @@ fn parse_attack(id: CardId, attack: &TextAttack) -> Result<PokemonAttack, CardEr
     Ok(PokemonAttack {
         name: name.unwrap_or(&attack.name).to_owned(),
         cost: parse_cost(&attack.cost)?,
+        extra_cost: false,
         damage: parse_damage(corrections::damage(id.0, &attack.name, &attack.damage))?,
         text: corrections::text(id.0, &attack.text),
     })
@@ -1660,6 +1661,7 @@ mod tests {
                 attacks: vec![PokemonAttack {
                     name: "ひのこ".to_owned(),
                     cost: vec![EnergyType::Fire],
+                    extra_cost: false,
                     damage: Some(Damage {
                         base: 30,
                         mark: None,
@@ -1705,7 +1707,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&file).unwrap(),
-            json!({"v": 12, "cards": [
+            json!({"v": 13, "cards": [
                 {
                     "kind": "pokemon", "id": 1, "name": "ヒトカゲ", "expansion": "SV1S",
                     "regulations": ["extra", "hall_of_fame"], "stage": "basic", "hp": 70,
@@ -3111,6 +3113,7 @@ mod tests {
             [PokemonAttack {
                 name: "ワザ".to_owned(),
                 cost: vec![EnergyType::Colorless],
+                extra_cost: false,
                 damage: Some(Damage {
                     base: 30,
                     mark: None,
