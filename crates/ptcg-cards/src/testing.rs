@@ -122,6 +122,7 @@ pub(crate) fn attack(damage: Option<(u16, Option<DamageMark>)>, text: &str) -> P
     PokemonAttack {
         name: "ワザ".to_owned(),
         cost: Vec::new(),
+        extra_cost: false,
         damage: damage.map(|(base, mark)| Damage { base, mark }),
         text: text.to_owned(),
     }
