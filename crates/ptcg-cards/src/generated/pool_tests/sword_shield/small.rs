@@ -523,6 +523,29 @@ fn the_swamp_hurts_basics_pulled_from_the_other_hand() {
     assert_eq!(on_bench(&game, OPPONENT), [2, 2]);
 }
 
+/// 公式 Q&A の大口の沼とスピアー「しんしゅつきぼつ」、エンペルト「きんきゅうふじょう」：特性でベンチに出した
+/// 進化ポケモンには、ダメカンをのせない。
+#[test]
+fn the_swamp_spares_evolved_pokemon_benched_by_their_own_ability() {
+    const SWAMP: &str = "おたがいのプレイヤーは、それぞれ、手札からたねポケモンをベンチに出すたび、そのポケモンにダメカンを2個のせる。";
+    const FROM_HAND: &str = "自分の番に、自分の手札がこのカード1枚だけなら、1回使える。このカードをベンチに出す。その後、自分の山札を3枚引く。";
+    const FROM_DISCARD: &str = "自分の番に、このカードがトラッシュにあり、自分の手札が1枚もないなら、1回使える。このカードをベンチに出す。その後、自分の山札を3枚引く。";
+    for (text, you) in [
+        (FROM_HAND, plain().hand([HOLDER])),
+        (FROM_DISCARD, plain().discard([HOLDER])),
+    ] {
+        let mut holder = with_ability(text);
+        holder.stage = Stage::Stage2;
+        holder.evolves_from = Some("いちしんか".to_owned());
+        let you = you.stadium(CARD).deck([FIRE; 4]);
+        let mut game = with([]).game(holder, stadium_card(SWAMP), you, plain());
+        activate(&mut game);
+        main_phase(&mut game);
+        assert_eq!(bench_ids(&game, YOU), [HOLDER]);
+        assert_eq!(on_bench(&game, YOU), [0]);
+    }
+}
+
 #[effect_test(
     "このポケモンがいるかぎり、相手のやけどのポケモンは、ポケモンチェックのときに投げるコインがオモテでも、やけどは回復しない。"
 )]

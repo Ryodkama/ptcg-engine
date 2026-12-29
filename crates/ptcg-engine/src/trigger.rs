@@ -26,15 +26,15 @@ use crate::effect::{
     CardFilter, Cond, Effect, Target, field_pokemon, holds_now, matches_filter, same_name,
 };
 use crate::ids::{CardIdx, PlayerId, PokemonId};
-use crate::knockout::AttackKnockOut;
+use crate::knockout::{AttackKnockOut, any_knocked_out};
 use crate::stack::Frame;
 use crate::state::GameState;
 use crate::turn::{TurnFrame, TurnInfo};
 use crate::zones::Zone;
 
 pub(crate) use declared::{
-    Opportunity, clear_opportunities, declared_choices, open_attached_opportunities,
-    open_move_opportunities, open_opportunities, use_declared,
+    Opportunity, clear_opportunities, declared_choices, declared_in_public,
+    open_attached_opportunities, open_move_opportunities, open_opportunities, use_declared,
 };
 pub(crate) use frame::TriggerFrame;
 
@@ -446,13 +446,44 @@ pub(crate) fn queue_moves(state: &mut GameState) {
     queue(state, TriggerTiming::OnAttachEnergy);
     let mut events = state.triggers().events.iter();
     let evolved = events.any(|event| matches!(event, TriggerEvent::EvolvedFromHand { .. }));
+    let mut events = state.triggers().events.iter();
+    let put = events.any(|event| matches!(event, TriggerEvent::BasicPutOnBench { .. }));
     if let Some(frame) = take_matches(state, TriggerTiming::OnBenched) {
-        state.push_frame(Frame::Trigger(frame));
         // 選べる特性が無ければ、判断を出さずに進む。
-        if evolved {
+        let ask = evolved || put && order_matters(state, &frame);
+        state.push_frame(Frame::Trigger(frame));
+        if ask {
             state.push_frame(Frame::Turn(TurnFrame::DeclaredBeforeTriggers));
         }
     }
+}
+
+/// ベンチに出したときに使える特性と、`frame` の効果のどちらを先にするかで、結果が変わりうるか。
+///
+/// `frame` の効果を先に行うと、特性が使えなくなるか（公式 Q&A の大口の沼とネオラントV）、ポケモンがきぜつする
+/// とき。特性がスタジアムを動かすときも変わる。聞くかどうかで手札が相手に分からないように、両者に見えている
+/// ことだけで決める。
+fn order_matters(state: &GameState, frame: &TriggerFrame) -> bool {
+    let Some(turn) = state.turn() else {
+        return false;
+    };
+    let usable = |state: &GameState| declared_in_public(state, turn.player());
+    let before = usable(state);
+    if before.is_empty() {
+        return false;
+    }
+    if before
+        .iter()
+        .any(|&choice| declared::takes_stadium(state, choice))
+    {
+        return true;
+    }
+    // 複製の上で、先に行ってみる。
+    let mut after = state.clone();
+    if !matches!(frame.clone().finish(&mut after), Ok(true)) {
+        return true;
+    }
+    usable(&after) != before || !matches!(any_knocked_out(&after), Ok(false))
 }
 
 /// `player` が、手札の `card` で場のポケモンを進化させたあとに呼ぶ。

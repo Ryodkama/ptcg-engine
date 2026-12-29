@@ -2,9 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::{CardKind, TrainerKind};
 use crate::decision::{Choice, DecisionKind, InternalError, PendingDecision, Picks};
-use crate::effect::{Effect, EffectFrame};
-use crate::ids::CardIdx;
+use crate::effect::{Advance, Effect, EffectFrame};
+use crate::ids::{CardIdx, PlayerId};
 use crate::stack::{Frame, Progress};
 use crate::state::GameState;
 
@@ -41,7 +42,8 @@ impl TriggerFrame {
     /// エネルギーをつけたあとなら、それで使える特性も並べる（公式 Q&A のポポッコ「ソーラーしんか」とジェットエネルギー）。
     /// 効果をすべて行ったあとの特性は、番の中の行動として選ぶ。
     pub(crate) fn decision(&self, state: &GameState) -> Option<PendingDecision> {
-        let sources = self.sources();
+        let mut sources = self.sources();
+        sources.retain(|&card| !has_left_as_stadium(state, card));
         let orderer = super::orderer(state, self.timing)?;
         let abilities = if self.timing == TriggerTiming::OnAttachEnergy && !sources.is_empty() {
             attached_choices(state, orderer)
@@ -80,12 +82,32 @@ impl TriggerFrame {
 
     /// 出どころが `card` の最初の効果を始める。残りがあれば、その効果のあとにもどってくる。
     fn start(self, state: &mut GameState, card: CardIdx) -> Result<(), InternalError> {
+        let gone = has_left_as_stadium(state, card);
         let (effect, rest) = self.take(state, card)?;
         if let Some(rest) = rest {
             state.push_frame(Frame::Trigger(rest));
         }
-        state.push_frame(Frame::Effect(effect));
+        if !gone {
+            state.push_frame(Frame::Effect(effect));
+        }
         Ok(())
+    }
+
+    /// 残りの効果を、並びの順にすべて行う。スタックには積まない。選択やコインで止まれば `false`。
+    pub(super) fn finish(self, state: &mut GameState) -> Result<bool, InternalError> {
+        let mut remaining = Some(self);
+        while let Some(frame) = remaining {
+            let Some(card) = frame.sources().first().copied() else {
+                break;
+            };
+            let (mut effect, rest) = frame.take(state, card)?;
+            if effect.decision(state).is_some() || !matches!(effect.advance(state)?, Advance::Done)
+            {
+                return Ok(false);
+            }
+            remaining = rest;
+        }
+        Ok(true)
     }
 
     /// 出どころが `card` の最初の効果を取り出し、それを行うフレームと、残りがあれば残りを返す。
@@ -140,4 +162,17 @@ impl TriggerFrame {
                 .iter()
                 .all(|pending| state.card(pending.origin.card()).is_some())
     }
+}
+
+/// 出来事に合わせて働くスタジアム `card` が、もう場に無いか。無ければ、働くことになっていた効果も行わない
+/// （公式の記述なし。C++ 版と同じ）。
+fn has_left_as_stadium(state: &GameState, card: CardIdx) -> bool {
+    let catalog = state.catalog();
+    state.card(card).is_some_and(|instance| {
+        let kind = catalog.kind(instance.id()).and_then(CardKind::trainer);
+        let mut players = PlayerId::ALL.into_iter();
+        kind == Some(TrainerKind::Stadium)
+            && !catalog.trainer_triggers(instance.id()).is_empty()
+            && !players.any(|player| state.zones(player).stadium() == Some(card))
+    })
 }
