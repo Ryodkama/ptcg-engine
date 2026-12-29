@@ -166,8 +166,19 @@ pub fn benched_from_hand(condition: Cond) -> Ability {
 /// 「このカードが手札にあるなら、自分の番に1回使えて、〜」特性。
 #[must_use]
 pub fn activated_in_hand(usage: UseEffect) -> Ability {
+    in_hand(AbilityLimit::Unlimited, usage)
+}
+
+/// 「このカードが手札にあるなら、自分の番に1回使える。〜この番、すでに別の「●●」を使っていたなら、この特性は
+/// 使えない」特性。
+#[must_use]
+pub fn activated_in_hand_once(usage: UseEffect) -> Ability {
+    in_hand(AbilityLimit::OncePerTurnByName, usage)
+}
+
+fn in_hand(limit: AbilityLimit, usage: UseEffect) -> Ability {
     Ability {
-        activated_in_hand: Some(usage),
+        activated_in_hand: Some(Activated { limit, usage }),
         ..Ability::default()
     }
 }

@@ -14,7 +14,7 @@ use crate::derived::PokemonDerived;
 use crate::ids::{AttackRef, CardId, CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
 use crate::trigger::EventFacts;
-use crate::zones::{FieldPokemon, Zone};
+use crate::zones::{FieldPokemon, Location, Zone};
 
 use super::eval::{Scope, UsedAttacks, Vars, matches_filter};
 use super::tree::{
@@ -45,6 +45,7 @@ pub(crate) fn may_change(
         source: playing.map(Origin::Trainer),
         knocked_out: &[],
         damage_dealt: 0,
+        out_of_reach: &[],
         attacks: UsedAttacks::default(),
         event: EventFacts::default(),
     };
@@ -73,6 +74,7 @@ pub(crate) fn declared_may_be_used(
             source: None,
             knocked_out: &[],
             damage_dealt: 0,
+            out_of_reach: &[],
             attacks: UsedAttacks::default(),
             event: EventFacts::default(),
         };
@@ -117,6 +119,7 @@ pub(crate) fn cabt_attack_may_change(
         source: None,
         knocked_out: &[],
         damage_dealt: 0,
+        out_of_reach: &[],
         attacks: UsedAttacks {
             used: attacks,
             before_change: 0,
@@ -220,6 +223,7 @@ pub(crate) fn holds_when_playing(
         source: None,
         knocked_out: &[],
         damage_dealt: 0,
+        out_of_reach: &[],
         attacks: UsedAttacks::default(),
         event: EventFacts::default(),
     };
@@ -687,6 +691,14 @@ impl<'a> Walker<'a> {
                 self.fill(*store, usize::try_from(count).ok(), &one);
                 false
             }
+            Effect::ChoosePrizes { up_to, store } => {
+                let prizes = self.scope.state.zones(self.scope.owner).prizes().len();
+                self.known.chosen.remove(*store);
+                self.known.owners.insert(*store, self.scope.owner);
+                let selection = Selection::UpTo(Expr::Const((*up_to).into()));
+                self.fill(*store, Some(prizes), &selection);
+                false
+            }
             // 見れば、知識が変わる。見る前には、どのカードがあるか分からない。
             Effect::LookAtPrizes { player, store } => {
                 let any = self.scope.eval(&Expr::FaceDownPrizes(*player)) > 0;
@@ -701,7 +713,9 @@ impl<'a> Walker<'a> {
             // 切るだけでは、変えたことにならない。
             Effect::ShufflePrizes { .. } => false,
             // 見れば、知識が変わる。
-            Effect::ShowPrize { prize, .. } => self.known.filled.contains(*prize),
+            Effect::ShowPrize { prize: cards, .. } | Effect::PutInPrizes { cards } => {
+                self.known.filled.contains(*cards)
+            }
             Effect::SwapPrizeWithDeckTop { prize } => {
                 let owner = self.known.owners.get(*prize).copied();
                 self.known.filled.contains(*prize)
@@ -1089,17 +1103,25 @@ impl<'a> Walker<'a> {
             return None;
         }
         let (payable, count, paid_to) = match self.cost.filter(|_| player == PlayerSpec::You) {
-            Some(UseCost::DiscardFromHand { filter, count }) => (filter, count, CardZone::Discard),
-            Some(UseCost::LoseFromHand { count }) => (&CardFilter::Any, count, CardZone::LostZone),
+            Some(UseCost::DiscardFromHand { filter, count }) => (filter, count, Zone::Discard),
+            Some(UseCost::LoseFromHand { count }) => (&CardFilter::Any, count, Zone::LostZone),
             Some(UseCost::KnockOutThis | UseCost::DiscardThis | UseCost::BenchThis) | None => {
                 return Some(now);
             }
         };
         let count = u32::from(*count);
         let payable = cards_in(CardZone::Hand, payable);
+        let to = Location::new(self.scope.player(player), paid_to);
+        // 払ったカードで、数える領域の枚数が変わるか。トラッシュに行けないカードは、ロストゾーンに増える。
+        let changes = |card| match zone {
+            CardZone::Hand => true,
+            CardZone::Deck => false,
+            CardZone::Discard => self.scope.state.resting_place(card, to).zone == Zone::Discard,
+            CardZone::LostZone => self.scope.state.resting_place(card, to).zone == Zone::LostZone,
+        };
         let counted = payable
             .iter()
-            .filter(|&&card| matches_filter(self.scope.state, card, filter))
+            .filter(|&&card| changes(card) && matches_filter(self.scope.state, card, filter))
             .count();
         // 払うカードのうち、`filter` のものの枚数の幅。
         let most = count.min(len(counted));
@@ -1107,10 +1129,9 @@ impl<'a> Walker<'a> {
         match zone {
             CardZone::Deck => Some(now),
             CardZone::Hand => (most == least).then(|| now.saturating_sub(most)),
-            CardZone::Discard | CardZone::LostZone if zone == paid_to => {
+            CardZone::Discard | CardZone::LostZone => {
                 (most == least).then(|| now.saturating_add(most))
             }
-            CardZone::Discard | CardZone::LostZone => Some(now),
         }
     }
 
@@ -1182,6 +1203,7 @@ impl<'a> Walker<'a> {
             | Cond::PlayedThisTurn(..)
             | Cond::AttackedLastTurn { .. }
             | Cond::EnergiesOverCost(_)
+            | Cond::EnergiesOverCostOfEach(_)
             | Cond::UsedAbilityNamed(..)
             | Cond::VstarPowerUsed(_) => Some(self.scope.holds(cond)),
             // 与えるダメージは、使う前には求めない。
@@ -1201,6 +1223,9 @@ impl<'a> Walker<'a> {
             | Cond::HasPreEvolution(target)
             | Cond::ToolAttachedFromHand(target)
             | Cond::MovedFromBench(target)
+            | Cond::MovedFromBenchLastTurn(target)
+            | Cond::RetreatedLastTurn(target)
+            | Cond::AttackCoinTails(target)
             | Cond::Healed(target)
             | Cond::InCondition(target, _)
             | Cond::Resists(target, _)

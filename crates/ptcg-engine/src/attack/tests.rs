@@ -3,6 +3,7 @@
 
 mod borrowed;
 mod energy;
+mod extra_cost;
 mod from_bench;
 mod granted;
 mod gx;

@@ -123,6 +123,8 @@ const RETURN_UP_TO_ITEM: CardId = CardId(49);
 const ENERGY_COST_ITEM: CardId = CardId(50);
 /// [`ENERGY_COST_ITEM`] と同じコストで、手札が 3 枚になるように、山札を引くグッズ。
 const ENERGY_COST_REFILL_ITEM: CardId = CardId(51);
+/// 1 枚なら 1 枚引き、2 枚同時に使ったら 3 枚引くグッズ。
+const ONE_OR_TWO_ITEM: CardId = CardId(69);
 const V0: Var = Var(0);
 
 fn draw(count: u16) -> Effect {
@@ -598,6 +600,10 @@ fn catalog() -> Arc<dyn CardCatalog> {
         .add_stadium(OTHER_STADIUM, [])
         .add_paired_stadium([LEFT, RIGHT], [])
         .add_item(PAIR_ITEM, UseEffect::new(draw(1)).played_together(2))
+        .add_item(
+            ONE_OR_TWO_ITEM,
+            UseEffect::new(draw(1)).or_together(UseEffect::new(draw(3)).played_together(2)),
+        )
         .add_tool(TOOL, [])
         .build()
 }
@@ -819,6 +825,28 @@ fn copies_played_together_are_the_ones_the_opponent_knows() {
     game.decision();
     let used = game.state().zones(YOU).discard();
     assert_eq!(used, known);
+}
+
+/// 1 枚でも何枚か同時にも使えるカードは、どちらの使い方でも、相手が知っているカードから使う。
+#[test]
+fn one_copy_or_several_are_played() {
+    let hand = [ONE_OR_TWO_ITEM; 3];
+    for (together, drawn) in [(false, 1), (true, 3)] {
+        let mut game = game(Side::new().active(MON).hand(hand));
+        let known = [1, 2].map(|nth| shown(&mut game, ONE_OR_TWO_ITEM, nth));
+        let card = known[0];
+        let choices = [Choice::Play { card }, Choice::PlayTogether { card }];
+        assert!(choices.into_iter().all(|choice| game.offers(choice)));
+        game.apply(choices[usize::from(together)]);
+        game.decision();
+        let used = game.state().zones(YOU).discard();
+        assert_eq!(used, &known[..=usize::from(together)]);
+        assert_eq!(hand_len(&game), 3 - used.len() + drawn);
+    }
+    let mut last = game(Side::new().active(MON).hand([ONE_OR_TWO_ITEM]));
+    let card = last.in_hand(YOU, ONE_OR_TWO_ITEM);
+    assert!(last.offers(Choice::Play { card }));
+    assert!(!last.offers(Choice::PlayTogether { card }));
 }
 
 #[test]

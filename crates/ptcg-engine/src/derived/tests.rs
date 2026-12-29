@@ -10,7 +10,9 @@ use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind};
 use crate::effect::{Effect, Expr, PlayerSpec, Purpose, Target, Var};
 use crate::ids::OwnerId;
-use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
+use crate::testing::{
+    Game, OPPONENT, PokemonSpec, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon,
+};
 use crate::zones::{Location, Zone};
 
 mod hindrances;
@@ -548,6 +550,54 @@ fn negator() -> TestPokemon {
 fn both_active(game: &Game) -> [bool; 2] {
     let d = derived(game);
     [YOU, OPPONENT].map(|player| of(&d, game.active(player).card()).abilities_active())
+}
+
+/// 特性で変わったタイプに当たると、特性はなくなり、もとのタイプにもどる（公式 Q&A のカクレオンとブースター）。
+/// 「●ポケモンをのぞく」には、先に変わっていたタイプで当たる（公式 Q&A のソーナンスとフーパV）。
+#[test]
+fn a_negation_by_type_reads_the_changed_type() {
+    let any = || FieldFilter::new(Whose::Opponent, Position::Any);
+    let (water, fire) = (any().of_type(WATER), any().of_type(FIRE));
+    let own = ContinuousEffect::TypesOfOwnBasicEnergy;
+    for (effect, filter, turn, works, types) in [
+        (own, water, 3, false, vec![COLORLESS]),
+        (own, fire, 3, true, vec![WATER]),
+        (own, any().except_type(WATER), 3, true, vec![WATER]),
+        (own, any().except_type(WATER), 2, false, vec![COLORLESS]),
+        // もとのタイプでなくなるので、先に働き始めていれば当たらない。
+        (own, any().of_type(COLORLESS), 3, true, vec![WATER]),
+        (own, any().of_type(COLORLESS), 2, false, vec![COLORLESS]),
+        (
+            ContinuousEffect::AddType(WATER),
+            water,
+            3,
+            false,
+            vec![COLORLESS],
+        ),
+    ] {
+        let catalog = catalog_with(|c| {
+            let changer = TestPokemon::basic(COLORLESS, 60).attack(&[], 10);
+            let negates =
+                Passive::new(Recipients::Field(filter), ContinuousEffect::NegateAbilities);
+            c.add_pokemon(ABILITY_A, changer.ability([this(effect)]))
+                .add_pokemon(ABILITY_B, with_ability([negates]))
+        });
+        let side = |pokemon: PokemonSpec| {
+            let side = Side::new().active(pokemon);
+            side.deck([PLAIN; 3]).prizes([PLAIN; 6])
+        };
+        let mut game = Scenario::new(catalog)
+            .turn(turn)
+            .you(side(pokemon(ABILITY_A).energies([WATER_ENERGY])))
+            .opponent(side(ABILITY_B.into()))
+            .from_turn_start()
+            .build();
+        game.waiting();
+        let d = derived(&game);
+        let found = of(&d, game.active(YOU).card());
+        assert_eq!(found.abilities_active(), works, "{filter:?} {turn}");
+        assert_eq!(found.types(), types, "{filter:?} {turn}");
+    }
 }
 
 /// 同時に働き始めたら、先攻プレイヤーの特性が残る（公式 Q&A のエンペルトV とクレッフィ）。

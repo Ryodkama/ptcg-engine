@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use ptcg_engine::{
-    Ability, AbilityIndex, Attack, AttackDef, AttackIndex, CardId, EffectSlot, Passive, RareTraits,
-    SpecialEnergyDef, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect,
-    UseFrom, Whose,
+    Ability, AbilityIndex, AbilityLimit, Attack, AttackDef, AttackIndex, CardId, CardTags,
+    EffectSlot, Passive, RareTraits, SpecialEnergyDef, TrainerKind, Trigger, TriggerPokemon,
+    TriggerWhen, UseCost, UseEffect, UseFrom, Whose,
 };
 
 use super::CardDbError;
@@ -42,8 +42,8 @@ pub(crate) struct CardEffects {
 }
 
 impl CardEffects {
-    /// 対戦の中で繰り返し聞かれる性質を求めておく。
-    fn with_traits(self) -> Self {
+    /// 対戦の中で繰り返し聞かれる性質を求めておく。`tags` はカードのタグ。
+    fn with_traits(self, tags: CardTags) -> Self {
         let abilities = || {
             let abilities = self.abilities.iter();
             abilities.flat_map(|ability| &ability.passives)
@@ -57,7 +57,8 @@ impl CardEffects {
         let rare_traits = RareTraits::of(attacks, abilities(), others())
             .with_uses(&self.abilities, |from| {
                 self.trainer_effect_from(from).is_some()
-            });
+            })
+            .with_tags(tags);
         Self {
             reads_counts,
             rare_traits,
@@ -223,7 +224,8 @@ pub enum EffectError {
     Attack(AttackTextError),
     /// トレーナーズの種類と、登録の定義の形（使う効果か、場にあるかぎり働く効果か）が合わない。
     TrainerKind(TrainerKind),
-    /// 手札にあるときに使う特性（[`Ability::activated_in_hand`]）のコストで、そのカードが手札を離れない。
+    /// 手札にあるときに使う特性（[`Ability::activated_in_hand`]）が、コストでそのカードが手札を離れるものでも、名前で
+    /// 1 回に限られるものでもない。
     HandAbilityCost,
     /// サイドからとったときに使う効果に、コストがある。
     PrizeCost,
@@ -284,7 +286,7 @@ pub(crate) fn resolve(
             CardData::SpecialEnergy(e) => special_energy(e, registry, &names)?,
             CardData::Trainer(t) => trainer(card, t, registry, &names)?,
         };
-        resolved.push(effects.with_traits());
+        resolved.push(effects.with_traits(card.tags()));
     }
     Ok(resolved)
 }
@@ -390,12 +392,16 @@ fn attacks_and_abilities(
             effects.missing.push(slot);
             (Ability::default(), EffectSource::Missing)
         });
-        // 手札を離れないと、何度でも使えてしまう。
+        // トラッシュしないなら、回数を数えないと、何度でも使えてしまう。
         let in_hand = built.activated_in_hand.as_ref();
         let leaves = |usage: &UseEffect| {
             matches!(usage.cost, Some(UseCost::DiscardThis | UseCost::BenchThis))
         };
-        if in_hand.is_some_and(|usage| !leaves(usage)) {
+        if in_hand.is_some_and(|activated| match activated.limit {
+            AbilityLimit::Unlimited => !leaves(&activated.usage),
+            AbilityLimit::OncePerTurnByName => false,
+            AbilityLimit::OncePerTurn | AbilityLimit::VstarPower => true,
+        }) {
             return Err(fail(EffectError::HandAbilityCost));
         }
         let as_prize = built.activated_as_prize.as_ref();

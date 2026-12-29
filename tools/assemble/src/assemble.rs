@@ -420,6 +420,7 @@ impl Assembler {
                 whole::sword_shield::ATTACKS,
                 whole::sword_shield::small::ATTACKS,
                 whole::sword_shield_large::ATTACKS,
+                whole::sword_shield_records::ATTACKS,
                 whole::black_white::ATTACKS,
             ])
             .map_err(table_error)?,
@@ -437,6 +438,7 @@ impl Assembler {
                 whole::sword_shield::ABILITIES,
                 whole::sword_shield::small::ABILITIES,
                 whole::sword_shield_large::ABILITIES,
+                whole::sword_shield_records::ABILITIES,
                 whole::black_white::ABILITIES,
             ])
             .map_err(table_error)?,
@@ -455,6 +457,7 @@ impl Assembler {
                 whole::sword_shield::TRAINERS,
                 whole::sword_shield::small::TRAINERS,
                 whole::sword_shield_large::TRAINERS,
+                whole::sword_shield_records::TRAINERS,
                 whole::black_white::TRAINERS,
             ])
             .map_err(table_error)?,
@@ -2034,9 +2037,13 @@ fn settled_before_attack(cond: &Cond) -> bool {
         | Cond::SameNameMayRemain(_)
         | Cond::ToolAttachedFromHand(_)
         | Cond::MovedFromBench(_)
+        | Cond::MovedFromBenchLastTurn(_)
+        | Cond::RetreatedLastTurn(_)
+        | Cond::AttackCoinTails(_)
         | Cond::Healed(_)
         | Cond::InCondition(..)
         | Cond::EnergiesOverCost(_)
+        | Cond::EnergiesOverCostOfEach(_)
         | Cond::Resists(..)
         | Cond::WeakToTypeOf(..)
         | Cond::HandsShareName
@@ -2178,6 +2185,8 @@ pub(crate) fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -
         | Effect::ChangePrizes { .. }
         | Effect::ReplacePrizes { .. }
         | Effect::ChooseFaceDownPrize { .. }
+        | Effect::ChoosePrizes { .. }
+        | Effect::PutInPrizes { .. }
         | Effect::LookAtPrizes { .. }
         | Effect::ShufflePrizes { .. }
         | Effect::ShowPrize { .. }

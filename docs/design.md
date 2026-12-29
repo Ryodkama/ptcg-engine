@@ -94,7 +94,7 @@ enum Frame {
     TurnStart,
     MainSelect,
     ResolveAttack { attacker: CardRef, attack: AttackId, ctx: ResolutionCtx },
-    ResolveEffect { source: SourceRef, program: EffectProgramRef, pc: u16, ctx: ResolutionCtx },
+    ResolveEffect { source: SourceRef, tasks: Vec<Task>, ctx: ResolutionCtx },  // これから行うこと（効果の木）
     CoinSequence { remaining: u16, ctx: ResolutionCtx },
     KnockOutCheck(KoStage),
     // ...
@@ -103,6 +103,7 @@ enum Frame {
 
 - `match` で振り分けるので、登録漏れはコンパイルエラーになり、serde でそのまま保存できます。
 - 解決中の効果ごとに、フレームの上に専用の `ResolutionCtx`（対象、選んだもの、コインの結果、ダメージの修正）を持たせます。C++ 版の単一の `EffectState`（分析 2）と違い、効果の入れ子を扱えます。
+- 解決中のフレームは、効果の木を値で持ちます。「どのプログラムの、何番目か」で持つ案は、速さの差が小さいので行いません（design-runtime.md 4.2。#182）。
 
 ### 公開する操作
 

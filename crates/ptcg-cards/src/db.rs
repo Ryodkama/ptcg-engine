@@ -1112,6 +1112,27 @@ mod tests {
         assert_eq!(tags(99), []);
     }
 
+    /// エンジンは、対戦に◇のカードが無ければ、トラッシュの行き先を調べない。どの種類のカードでも伝える。
+    #[test]
+    fn engine_learns_which_cards_never_go_to_the_discard() {
+        let mut f = file();
+        pokemon(&mut f, 10)["tags"] = json!(["prism_star"]);
+        f["cards"].as_array_mut().unwrap().extend([
+            json!({
+                "kind": "trainer", "id": 40, "name": "本◇", "expansion": "SM5", "regulations": [],
+                "trainer": "item", "tags": ["prism_star"], "text": "",
+            }),
+            json!({
+                "kind": "special_energy", "id": 41, "name": "エネルギー◇", "expansion": "SM5",
+                "regulations": [], "tags": ["prism_star"], "text": "",
+            }),
+        ]);
+        let db = load(&f).unwrap();
+        let lost = |id| db.rare_traits(CardId(id)).never_discarded;
+        assert!(lost(10) && lost(40) && lost(41));
+        assert!(!lost(20) && !lost(30));
+    }
+
     #[test]
     fn tags_that_do_not_fit_the_kind_are_errors() {
         let mut f = file();

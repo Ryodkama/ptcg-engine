@@ -21,6 +21,9 @@ pub struct UseEffect {
     /// 効果は、まとめて 1 回だけはたらく。
     #[serde(default = "one")]
     pub copies: u8,
+    /// 同じ名前のカードを何枚か同時に使うこともできるなら（「1枚または4枚同時に使え」）、そのときの定義。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub or_together: Option<Box<UseEffect>>,
 }
 
 fn one() -> u8 {
@@ -58,6 +61,7 @@ impl UseEffect {
             effect,
             first_turn: FirstTurn::Forbidden,
             copies: one(),
+            or_together: None,
         }
     }
 
@@ -80,6 +84,15 @@ impl UseEffect {
     #[must_use]
     pub fn played_together(self, copies: u8) -> Self {
         Self { copies, ..self }
+    }
+
+    /// 同じ名前のカードを何枚か同時に使うなら、`usage` になるようにする。
+    #[must_use]
+    pub fn or_together(self, usage: UseEffect) -> Self {
+        Self {
+            or_together: Some(Box::new(usage)),
+            ..self
+        }
     }
 
     /// 使うためのコストを `cost` にする。

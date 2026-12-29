@@ -23,7 +23,7 @@ use std::sync::Arc;
 use crate::applied::{AppliedEffects, Origin, PlayerEffects, PlayerListeners};
 use crate::cached::Cached;
 use crate::card::CardInstance;
-use crate::catalog::{CardCatalog, CardKind, Catalog, Hp, TrainerKind};
+use crate::catalog::{CardCatalog, CardKind, CardTag, Catalog, Hp, TrainerKind};
 use crate::condition::SpecialCondition;
 use crate::config::GameConfig;
 use crate::damage::DamageCounters;
@@ -922,6 +922,23 @@ impl GameState {
         }
     }
 
+    /// `card` を `to` に置くとき、実際に置く場所。
+    ///
+    /// ◇（プリズムスター）のカードは、トラッシュに行くとき、代わりにロストゾーンに置く。場、手札、山札、サイドの
+    /// どこから、どんな理由で行くときも同じなので、カードを置く処理はすべてここを通す。
+    pub(crate) fn resting_place(&self, card: CardIdx, to: Location) -> Location {
+        // このルールの無い対戦で、カードを動かすたびにタグを調べない。
+        if to.zone != Zone::Discard || !self.catalog.traits_in_game().never_discarded {
+            return to;
+        }
+        let id = self.card(card).map(CardInstance::id);
+        if id.is_some_and(|id| self.catalog.tags(id).contains(CardTag::PrismStar)) {
+            Location::new(to.player, Zone::LostZone)
+        } else {
+            to
+        }
+    }
+
     fn move_card_facing(
         &mut self,
         card: CardIdx,
@@ -934,7 +951,7 @@ impl GameState {
         if self.card(card).is_none() {
             return Err(ZoneError::UnknownCard(card));
         }
-        if from == to {
+        if from == self.resting_place(card, to) {
             return Err(ZoneError::SameLocation(from));
         }
         let zones = self.zones(from.player);
@@ -951,9 +968,17 @@ impl GameState {
         if is_field(to.zone) && !is_field(from.zone) {
             self.unissued_pokemon_id()?;
         }
-        let with_viewers = |moved| (moved, self.blind_viewers(moved, from, to, facing, sight));
+        // ポケモンと一緒に動くカードでも、行き先はカードごとに決まる。
+        let with_viewers = |moved| {
+            let to = self.resting_place(moved, to);
+            (
+                moved,
+                to,
+                self.blind_viewers(moved, from, to, facing, sight),
+            )
+        };
         // ほとんどは 1 枚だけ動く。
-        let moving: SmallVec<[(CardIdx, ArrayVec<PlayerId, 2>); 1]> = match from.zone {
+        let moving: SmallVec<[(CardIdx, Location, ArrayVec<PlayerId, 2>); 1]> = match from.zone {
             Zone::Active | Zone::Bench => match zones.find_pokemon(card) {
                 Some((_, pokemon)) => pokemon.cards().map(with_viewers).collect(),
                 None => smallvec![with_viewers(card)],
@@ -973,7 +998,7 @@ impl GameState {
         // from と to は違う場所なので、取り除いても to の空きは変わらない。
         let turn_number = self.turn_number();
         if from.zone == Zone::Deck
-            && let Some((_, blind)) = moving.first()
+            && let Some((_, _, blind)) = moving.first()
         {
             self.leave_deck(card, from.player, sight, blind);
         }
@@ -990,6 +1015,7 @@ impl GameState {
                 let returns_to_bench = from.zone == Zone::Active && to.zone == Zone::Bench;
                 if from.zone == Zone::Active && to.zone != Zone::Active {
                     self.core.board.player_effects.left_active(pokemon.id());
+                    self.core.board.effects.left_active(pokemon.id());
                 }
                 if returns_to_bench {
                     // 領域から取り除いたあとなので、特殊状態はここで回復させる。
@@ -1011,7 +1037,7 @@ impl GameState {
                 if is_field(to.zone) {
                     to_zones.insert_pokemon(to.zone, pokemon);
                 } else {
-                    for &(moved, _) in &moving {
+                    for &(moved, to, _) in &moving {
                         to_zones.insert_at(to.zone, moved, end);
                     }
                 }
@@ -1022,18 +1048,18 @@ impl GameState {
                     self.zones_mut(to.player).insert_pokemon(to.zone, pokemon);
                 } else {
                     let to_zones = self.zones_mut(to.player);
-                    for &(moved, _) in &moving {
+                    for &(moved, to, _) in &moving {
                         to_zones.insert_at(to.zone, moved, end);
                     }
                 }
             }
         }
-        for (moved, blind) in &moving {
-            self.update_knowledge(*moved, from, to, facing, sight.watchers, blind);
+        for (moved, to, blind) in &moving {
+            self.update_knowledge(*moved, from, *to, facing, sight.watchers, blind);
         }
         // 場の中の移動では、付いているカードはポケモンと一緒に動くので、いちばん上のカードだけを出す。
         let field_to_field = is_field(from.zone) && is_field(to.zone);
-        for (moved, blind) in moving {
+        for (moved, to, blind) in moving {
             if !field_to_field || moved == card {
                 self.emit_move(moved, from, to, blind);
             }
@@ -1395,24 +1421,19 @@ impl GameState {
             return Err(ZoneError::NotAttached(energy));
         };
         let (zone, end) = pile.place();
-        let to = Location::new(owner, zone);
+        let to = self.resting_place(energy, Location::new(owner, zone));
         let blind = self.blind_viewers(energy, from, to, Facing::Up, Sight::default());
         if let Some(pokemon) = self.zones_mut(from.player).pokemon_mut(holder) {
             pokemon.detach_energy(energy);
         }
-        self.zones_mut(owner).insert_at(zone, energy, end);
+        self.zones_mut(owner).insert_at(to.zone, energy, end);
         self.update_knowledge(energy, from, to, Facing::Up, Watchers::NOBODY, &blind);
-        match pile {
-            Pile::Discard => {
-                if let (Some(energy), Some(pokemon)) =
-                    (self.card_view(energy), self.pokemon_ref(holder))
-                {
-                    self.emit(Event::EnergyDiscarded { energy, pokemon });
-                }
-            }
-            Pile::Hand | Pile::LostZone | Pile::Deck(_) => {
-                self.emit_move(energy, from, to, blind);
-            }
+        if to.zone != Zone::Discard {
+            self.emit_move(energy, from, to, blind);
+        } else if let (Some(energy), Some(pokemon)) =
+            (self.card_view(energy), self.pokemon_ref(holder))
+        {
+            self.emit(Event::EnergyDiscarded { energy, pokemon });
         }
         Ok(())
     }
@@ -1447,7 +1468,7 @@ impl GameState {
             .ok_or(ZoneError::NotInPlay(pokemon))?;
         let owner = self.card(tool).ok_or(ZoneError::UnknownCard(tool))?.owner();
         let (zone, end) = pile.place();
-        let to = Location::new(owner, zone);
+        let to = self.resting_place(tool, Location::new(owner, zone));
         let blind = self.blind_viewers(tool, from, to, Facing::Up, Sight::default());
         let detached = self
             .zones_mut(from.player)
@@ -1456,7 +1477,7 @@ impl GameState {
         if !detached {
             return Err(ZoneError::NotAttached(tool));
         }
-        self.zones_mut(owner).insert_at(zone, tool, end);
+        self.zones_mut(owner).insert_at(to.zone, tool, end);
         self.update_knowledge(tool, from, to, Facing::Up, Watchers::NOBODY, &blind);
         self.emit_move(tool, from, to, blind);
         Ok(())
@@ -1566,6 +1587,7 @@ impl GameState {
         if let Some(benched) = benched {
             self.clear_attack_effects(active, benched);
             self.core.board.player_effects.left_active(active);
+            self.core.board.effects.left_active(active);
         }
         if let Some(promoted) = promoted {
             let turn = self.core.board.turn;
@@ -1598,8 +1620,9 @@ impl GameState {
     }
 
     /// 場のポケモン `pokemon`（いちばん上のカード）のいちばん上のカードを、持ち主の手札か山札かトラッシュの `card` と
-    /// 入れ替え、もとのカードを `card` があった領域（山札なら上）に置く。ほかはすべてそのまま引きつぐ。`card` が
-    /// どこにも無いか、ポケモンでなければ、何もせず `false`。
+    /// 入れ替え、もとのカードを `card` があった領域（山札なら上）に置く。もとのカードがトラッシュに行けなければ、
+    /// ロストゾーンに置く（公式 Q&A のクチナシ）。ほかはすべてそのまま引きつぐ。`card` がどこにも無いか、
+    /// ポケモンでなければ、何もせず `false`。
     ///
     /// # Errors
     ///
@@ -1638,16 +1661,20 @@ impl GameState {
         }
         let used = self.used_abilities().inherited(self, card);
         *self.used_abilities_mut() = used;
+        let left = self.resting_place(pokemon, from);
         self.zones_mut(at.player)
-            .insert_at(zone, pokemon, DeckEnd::Top);
+            .insert_at(left.zone, pokemon, DeckEnd::Top);
         self.update_knowledge(card, from, at, Facing::Up, Watchers::NOBODY, &blind);
-        self.update_knowledge(pokemon, at, from, Facing::Up, Watchers::EVERYONE, &[]);
+        self.update_knowledge(pokemon, at, left, Facing::Up, Watchers::EVERYONE, &[]);
         if let (Some(new), Some(old)) = (self.pokemon_ref(card), self.card_view(pokemon)) {
             self.emit(Event::CardReplaced {
                 pokemon: new,
                 old,
                 with: from,
             });
+        }
+        if left != from {
+            self.emit_move(pokemon, from, left, ArrayVec::new());
         }
         Ok(true)
     }
@@ -1675,8 +1702,8 @@ impl GameState {
             return Ok(false);
         };
         let (zone, end) = to.place();
-        let to = Location::new(at.player, zone);
-        self.zones_mut(at.player).insert_at(zone, removed, end);
+        let to = self.resting_place(removed, Location::new(at.player, zone));
+        self.zones_mut(at.player).insert_at(to.zone, removed, end);
         self.update_knowledge(removed, at, to, Facing::Up, Watchers::EVERYONE, &[]);
         let base = self.zones(at.player).field().find(|p| p.id() == id);
         if let Some(base) = base.map(FieldPokemon::card) {
@@ -1984,6 +2011,7 @@ impl GameState {
         if self.card(top).is_none() {
             return Err(ZoneError::UnknownCard(top));
         }
+        let to = self.resting_place(top, to);
         if from == to {
             return Err(ZoneError::SameLocation(from));
         }
@@ -2382,6 +2410,14 @@ impl GameState {
         Ok(())
     }
 
+    /// `viewer` が、もう見た `card` の、今の領域での位置も知る。
+    pub(crate) fn learn_place(&mut self, card: CardIdx, viewer: PlayerId) {
+        let instance = self.core.board.cards.get_mut(card.as_usize());
+        if let Some(instance) = instance.filter(|card| card.is_known_by(viewer)) {
+            instance.set_placed(viewer, true);
+        }
+    }
+
     /// `player` のサイドのうち、`card` がオモテになっているか。
     pub(crate) fn is_face_up_prize(&self, card: CardIdx) -> bool {
         self.card(card).is_some_and(CardInstance::is_face_up)
@@ -2441,6 +2477,23 @@ impl GameState {
         let blind = if face_up { ArrayVec::new() } else { blind };
         self.emit_move(card, held, prizes, blind);
         true
+    }
+
+    /// 手札の `card` を、ウラにして持ち主のサイドの後ろに置く。`watchers` は、どのカードが動くかを知っている。
+    /// 手札に無ければ、何もせず `false`。
+    pub(crate) fn put_in_prizes(
+        &mut self,
+        card: CardIdx,
+        watchers: Watchers,
+    ) -> Result<bool, ZoneError> {
+        let owner = self.card(card).ok_or(ZoneError::UnknownCard(card))?.owner();
+        let hand = Location::new(owner, Zone::Hand);
+        if !self.zones(owner).contains(Zone::Hand, card) {
+            return Ok(false);
+        }
+        let prizes = Location::new(owner, Zone::Prizes);
+        self.move_card_watched(card, hand, prizes, DeckEnd::Top, watchers)?;
+        Ok(true)
     }
 
     /// ウラのサイド `prize` を、持ち主の山札のいちばん上のカードと、ウラのまま入れ替える。何枚目のサイドと、
@@ -2628,6 +2681,9 @@ impl GameState {
                         .is_some_and(|instance| instance.owner() != player)
                     {
                         violations.push(InvariantViolation::WrongOwner { card, location });
+                    }
+                    if self.resting_place(card, location) != location {
+                        violations.push(InvariantViolation::InDiscard(card));
                     }
                     for viewer in PlayerId::ALL {
                         let wrong = self.card(card).is_some_and(|instance| {
@@ -2936,7 +2992,8 @@ impl GameState {
             }
         }
         let actives = PlayerId::ALL.map(|player| self.zones(player).active().map(FieldPokemon::id));
-        for pokemon in self.core.board.player_effects.needed_active() {
+        let needed = self.core.board.player_effects.needed_active();
+        for pokemon in needed.chain(self.core.board.effects.needed_active()) {
             if !actives.contains(&Some(pokemon)) {
                 violations.push(InvariantViolation::EffectNotInPlay(pokemon));
             }
@@ -3196,6 +3253,8 @@ pub enum InvariantViolation {
         /// その添字がある場所。
         location: Location,
     },
+    /// トラッシュに行けないカードが、トラッシュにある。
+    InDiscard(CardIdx),
     /// ベンチの枠の数が [`MAX_BENCH`] を超える。
     InvalidBenchCapacity {
         /// ベンチの持ち主。

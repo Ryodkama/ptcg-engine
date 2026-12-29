@@ -13,10 +13,11 @@ use crate::decision::{Choice, InternalError, NewActiveReason, Picks};
 use crate::derived::{Derived, PokemonDerived, Source, most_more_cards};
 use crate::effect::{Purpose, attached_unit, enters_only_by_replacing};
 use crate::event::Event;
+use crate::history::Happening;
 use crate::ids::CardIdx;
 use crate::ids::PlayerId;
 use crate::knockout::KnockOutFrame;
-use crate::play;
+use crate::play::{self, PlayFrame};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
@@ -75,7 +76,12 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
                 }),
         );
         // 同じエネルギーはまとめるが、つける先のポケモンはまとめない（docs/design-decisions.md 5 章）。
-        if kind.is_energy() && can_attach && derived.may_play_card(state, player, card) {
+        if kind.is_energy()
+            && can_attach
+            && derived.may_play_card(state, player, card)
+            && (kind != CardKind::SpecialEnergy
+                || attachment::can_pay_hand_cost(state, player, card))
+        {
             choices.extend(
                 zones
                     .field()
@@ -239,6 +245,17 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
     perform(state, player, choice)
 }
 
+/// 番の中の行動で、手札のエネルギーをつける。
+pub(crate) fn attach_from_hand(
+    state: &mut GameState,
+    player: PlayerId,
+    energy: CardIdx,
+    to: CardIdx,
+) -> Result<(), InternalError> {
+    state.attach_energy(energy, Location::new(player, Zone::Hand), to)?;
+    state.mark_used(OncePerTurn::AttachEnergy)
+}
+
 /// 選んだ行動をする。トレーナーズを使うときのコインは、もう投げてある。
 fn perform(state: &mut GameState, player: PlayerId, choice: Choice) -> Result<(), InternalError> {
     let unexpected = InternalError::UnexpectedChoice(choice);
@@ -248,16 +265,22 @@ fn perform(state: &mut GameState, player: PlayerId, choice: Choice) -> Result<()
             state.move_card(card, hand, Location::new(player, Zone::Bench))?;
             trigger::open_opportunities(state, card, DeclaredWhen::PlayedToBench);
         }
-        Choice::Play { card } => return play::play(state, player, card),
+        Choice::Play { card } => return play::play(state, player, card, false),
+        Choice::PlayTogether { card } => return play::play(state, player, card, true),
         Choice::AttachTool { tool, to } => play::attach_tool(state, player, tool, to)?,
         Choice::Evolve { card, target } => {
             state.evolve(card, hand, target)?;
             trigger::evolved_from_hand(state, card, player);
         }
-        Choice::Attach { energy, to } => {
-            state.attach_energy(energy, hand, to)?;
-            state.mark_used(OncePerTurn::AttachEnergy)?;
+        Choice::Attach { energy, to } if attachment::hand_cost(state, energy) > 0 => {
+            state.reveal(energy, player.opponent())?;
+            state.push_frame(Frame::Turn(TurnFrame::Main));
+            state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
+            state.push_frame(Frame::Play(PlayFrame::AttachEnergy { energy, to }));
+            state.push_frame(play::attachment_cost(state, player, energy));
+            return Ok(());
         }
+        Choice::Attach { energy, to } => attach_from_hand(state, player, energy, to)?,
         // 起動の特性と宣言して使う特性は、カードの定義で分ける。
         Choice::UseAbility { pokemon, ability } if !play::is_declared(state, pokemon, ability) => {
             return play::use_ability(state, player, pokemon, ability);
@@ -390,6 +413,7 @@ pub(super) fn answer_second_attack(
         | Choice::Attach { .. }
         | Choice::AttachTool { .. }
         | Choice::Play { .. }
+        | Choice::PlayTogether { .. }
         | Choice::Retreat
         | Choice::BenchAttack { .. }
         | Choice::UseAbility { .. }
@@ -493,6 +517,7 @@ fn push_retreat(state: &mut GameState, cost: u8) {
 /// `choice` が、手札のトレーナーズ（化石も）を使う行動なら、そのカード。
 pub(super) fn trainer_to_play(state: &GameState, choice: Choice) -> Option<CardIdx> {
     let (Choice::Play { card }
+    | Choice::PlayTogether { card }
     | Choice::PlayBasic { card }
     | Choice::AttachTool { tool: card, .. }) = choice
     else {
@@ -522,7 +547,9 @@ pub(super) fn flip_to_play(
         CoinFace::Tails => {
             let hand = Location::new(player, Zone::Hand);
             // 同時に使うカードは、どれもトラッシュする。
-            for card in play::played_together(state, player, card).unwrap_or_default() {
+            let together = matches!(choice, Choice::PlayTogether { .. });
+            let cards = play::played_together(state, player, card, together);
+            for card in cards.unwrap_or_default() {
                 state.move_card(card, hand, Location::new(player, Zone::Discard))?;
             }
             // トラッシュの枚数で変わる継続効果で、残り HP がなくなることがある。
@@ -630,7 +657,14 @@ pub(super) fn answer_new_active(
         return Err(InternalError::UnexpectedChoice(choice));
     };
     match reason {
-        NewActiveReason::Retreat => state.switch_active(player, card)?,
+        NewActiveReason::Retreat => {
+            if let Some(active) = state.zones(player).active().map(FieldPokemon::id) {
+                let turn = state.turn();
+                let history = state.history_mut();
+                history.record(turn, active, Happening::Retreated);
+            }
+            state.switch_active(player, card)?;
+        }
         NewActiveReason::KnockedOut => state.move_card(
             card,
             Location::new(player, Zone::Bench),

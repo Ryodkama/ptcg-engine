@@ -1,7 +1,7 @@
 //! 自分のサイドを見る、切る、使用中のカードと入れ替える効果のテスト。根拠は公式 Q&A の「ヒスイのヘビーボール」。
 
 use super::*;
-use crate::catalog::UseEffect;
+use crate::catalog::{ContinuousEffect, Passive, Recipients, UseEffect, Whose};
 use crate::rng::GameRng;
 use crate::state::GameState;
 use crate::testing::{Checked, OPPONENT, check_information_set};
@@ -74,7 +74,7 @@ fn placed(game: &Game, viewer: PlayerId) -> usize {
     seen.player(YOU).prizes().positions().len()
 }
 
-fn assert_hides(game: &mut Game, viewer: PlayerId) {
+pub(super) fn assert_hides(game: &mut Game, viewer: PlayerId) {
     let (state, catalog) = (game.state(), game.catalog());
     assert_eq!(state.check_invariants(), Ok(()));
     let saved = serde_json::to_value(state).unwrap();
@@ -145,4 +145,37 @@ fn a_declined_swap_discards_the_card() {
     assert_eq!(game.ids(YOU, Zone::Discard), [BALL]);
     assert!(game.ids(YOU, Zone::Hand).is_empty());
     assert_eq!(placed(&game, YOU), 0);
+}
+
+/// 相手のサポートの効果を受けないプレイヤーは、続けておたがいがとる効果でも、サイドをとらない。
+#[test]
+fn a_shielded_player_does_not_take_a_prize_after_the_user() {
+    const SHIELD: CardId = CardId(41);
+    const SPLIT: CardId = CardId(42);
+    let take = |player| Effect::TakePrizes { player, count: 1 };
+    let shield = Passive::new(
+        Recipients::Players(Whose::Own),
+        ContinuousEffect::NoSupporterEffectsOnPlayer,
+    );
+    let both = Effect::seq([take(PlayerSpec::You), take(PlayerSpec::Opponent)]);
+    let cards = catalog()
+        .add_pokemon(
+            SHIELD,
+            TestPokemon::basic(EnergyType::Water, 60).ability([shield]),
+        )
+        .add_supporter(SPLIT, UseEffect::new(both))
+        .build();
+    for (active, left) in [(MON, 1), (SHIELD, 2)] {
+        let you = Side::new().active(MON).hand([SPLIT]).prizes([FILLER; 2]);
+        let opponent = Side::new().active(active).prizes([FILLER; 2]);
+        let scenario = Scenario::new(cards.clone()).you(you).opponent(opponent);
+        let mut game = scenario.build();
+        game.play(SPLIT);
+        while let (_, DecisionKind::TakePrize { .. }) = game.waiting() {
+            game.take_prize(0);
+        }
+        assert_resolved(&mut game);
+        assert_eq!(game.ids(YOU, Zone::Prizes).len(), 1);
+        assert_eq!(game.ids(OPPONENT, Zone::Prizes).len(), left);
+    }
 }

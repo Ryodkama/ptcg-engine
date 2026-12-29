@@ -19,9 +19,9 @@ use super::{
     owned_by, sub,
 };
 use crate::registry::{
-    Entry, activated_as_prize, activated_in_discard, activated_in_hand, activated_when,
-    activated_when_drawn, active_in_setup, benched_from_hand, benched_only_by, declared,
-    declared_and_triggered, only_by_replacing, passives, triggered, triggered_once,
+    Entry, activated_as_prize, activated_in_discard, activated_in_hand, activated_in_hand_once,
+    activated_when, activated_when_drawn, active_in_setup, benched_from_hand, benched_only_by,
+    declared, declared_and_triggered, only_by_replacing, passives, triggered, triggered_once,
 };
 
 pub(super) const ABILITIES: &[Entry<Ability>] = &[
@@ -110,6 +110,32 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 })
                 .cost(UseCost::DiscardThis),
             ))
+        },
+    },
+    // 全体 このカードが手札にあるなら、自分の番に1回使える。このカードを山札の下にもどす。その後、自分の山札を{n}枚引く。この番、すでに別の「{card_name}」を使っていたなら、この特性は使えない。（値 1）
+    Entry {
+        key: "このカードが手札にあるなら、自分の番に1回使える。\
+              このカードを山札の下にもどす。その後、自分の山札を1枚引く。\
+              この番、すでに別の「{card_name}」を使っていたなら、\
+              この特性は使えない。",
+        build: |_| {
+            Ok(activated_in_hand_once(UseEffect::new(
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::ThisCard,
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::DeckBottom,
+                    },
+                ])
+                .and_then(Effect::Draw {
+                    player: PlayerSpec::You,
+                    count: n(1),
+                }),
+            )))
         },
     },
     // 全体 このカードは、「{card_name}」の特性「{card_name}」の効果によってしか場に出せない。
@@ -1092,6 +1118,17 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     FieldFilter::new(Whose::Both, Position::Any).of_type(EnergyType::Colorless),
                 ),
                 ContinuousEffect::NoWeakness,
+            )]))
+        },
+    },
+    // 全体 このポケモンがいるかぎり、このカードの持ち主とその手札は、相手が手札からサポートを出して使ったとき、その効果を受けない。
+    Entry {
+        key: "このポケモンがいるかぎり、このカードの持ち主とその手札は、\
+              相手が手札からサポートを出して使ったとき、その効果を受けない。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Players(Whose::Own),
+                ContinuousEffect::NoSupporterEffectsOnPlayer,
             )]))
         },
     },

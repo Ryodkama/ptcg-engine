@@ -171,6 +171,8 @@ struct Replacements {
     /// 対戦中に 1 回だけ働くもの。効果を持つカードと、増減する枚数、働く条件。
     prizes_once: Vec<(CardIdx, i8, KnockOutCondition)>,
     no_prizes: Vec<KnockOutCondition>,
+    /// 相手がとるサイドを、手札に加えず、トラッシュする。
+    prizes_discarded: Vec<KnockOutCondition>,
     retreat_energy_to_hand: bool,
     /// [`ContinuousEffect::BasicRetreatEnergyToHand`]
     basic_retreat_energy_to_hand: bool,
@@ -728,6 +730,19 @@ impl PokemonDerived {
         })
     }
 
+    /// `owner` のこのポケモンがきぜつしたことで相手がとるサイドを、手札に加えず、トラッシュするか。
+    pub(crate) fn discards_prizes(
+        &self,
+        catalog: &Catalog,
+        attack: Option<AttackKnockOut>,
+        owner: PlayerId,
+    ) -> bool {
+        self.receives(|received| {
+            let mut conditions = received.replacements.prizes_discarded.iter();
+            conditions.any(|when| when.holds(catalog, attack, owner))
+        })
+    }
+
     /// 対戦中に 1 回だけ働く、とられるサイドの枚数を変える効果のうち、このきぜつに働くもの。効果を持つカードと、
     /// 増減する枚数。
     pub(crate) fn prizes_taken_once(
@@ -835,6 +850,11 @@ impl Derived {
     /// `player` の手札にあるサポートの効果が「自分の山札を●枚引く。」になっているなら、その枚数。
     pub(crate) fn supporters_only_draw(&self, player: PlayerId) -> Option<u8> {
         self.rules(player).supporters_only_draw
+    }
+
+    /// `player` とその手札が、相手が手札から使ったサポートの効果を受けないか。
+    pub(crate) fn no_supporter_effects(&self, player: PlayerId) -> bool {
+        self.rules(player).no_supporter_effects
     }
 
     /// `player` が投げるコインが、すべてウラになるか。
@@ -1087,6 +1107,7 @@ struct PlayerRules {
     cannot_take_from_discard: bool,
     keeps_trainers_in_discard: bool,
     supporters_only_draw: Option<u8>,
+    no_supporter_effects: bool,
     coins_are_tails: bool,
     loses_prizes: bool,
     /// 使っても、自分の番が終わらないカード。
@@ -1104,6 +1125,8 @@ impl PlayerRules {
             self.keeps_trainers_in_discard = true;
         } else if let ContinuousEffect::SupportersOnlyDraw(count) = effect {
             self.supporters_only_draw = self.supporters_only_draw.max(Some(count));
+        } else if effect == ContinuousEffect::NoSupporterEffectsOnPlayer {
+            self.no_supporter_effects = true;
         } else if effect == ContinuousEffect::CoinsAreTails {
             self.coins_are_tails = true;
         } else if effect == ContinuousEffect::PrizesToLostZone {
@@ -2170,7 +2193,7 @@ fn matches(
     };
     let is_of_type = |wanted: EnergyType| match known {
         Some(known) => find(known.types, pokemon.card).is_some_and(|types| types.contains(&wanted)),
-        // 層 1 はタイプを足す効果より前なので、カードのタイプで比べる。
+        // 層 1 はタイプを変える効果より前なので、カードのタイプで比べる（特性をなくす効果は [`negated_by`]）。
         None => pokemon.pokemon_type() == Some(wanted),
     };
     whose
@@ -2300,27 +2323,50 @@ fn negated_in_order(
     negated
 }
 
-/// `target` が、`entry` より先に働き始めた自身の特性でタイプを足していて、`entry` の「●ポケモンはのぞく」に当たるか
-/// （公式 Q&A のソーナンス「がまんのかべ」とフーパV「ダブルフェイス」）。
-fn escapes_by_type(
+/// 自身のタイプを変える効果か。
+fn changes_types(effect: ContinuousEffect) -> bool {
+    matches!(
+        effect,
+        ContinuousEffect::AddType(_)
+            | ContinuousEffect::AddTypesOfOwnBench
+            | ContinuousEffect::TypesOfOwnBasicEnergy
+    )
+}
+
+/// 特性をなくす効果のうち、対象をタイプで選ぶものか。
+fn negates_by_type(entry: &Entry) -> bool {
+    let by_type = |filter: FieldFilter| {
+        filter.pokemon_type.is_some() || filter.or_type.is_some() || filter.except_type.is_some()
+    };
+    negates_abilities(entry) && matches!(entry.recipients, Recipients::Field(f) if by_type(f))
+}
+
+/// 特性をなくす効果 `entry` を受けるポケモン。`changed` は、特性がなくなっていないとしたときのタイプで、タイプを変える
+/// 特性が無ければ `None`。
+///
+/// 変わったタイプで当たれば、なくなってもとのタイプにもどっても、なくなったまま（公式 Q&A のカクレオンとブースター）。
+/// 変わったタイプでは当たらなくても、`entry` が先に働き始めていれば、もとのタイプで当たる（公式 Q&A のソーナンスと
+/// フーパV）。どちらも今のタイプによらないので、結果が行き来しない。
+fn negated_by(
     board: Board<'_>,
     field: &[OnField<'_>],
-    entries: &[Entry],
     entry: &Entry,
-    target: CardIdx,
-) -> bool {
-    let Recipients::Field(filter) = entry.recipients else {
-        return false;
+    ability_active: impl Fn(CardIdx) -> bool,
+    changed: Option<&Types>,
+) -> SmallVec<[CardIdx; 8]> {
+    let printed = recipients(board, entry, field, &ability_active, None);
+    let Some(types) = changed.filter(|_| negates_by_type(entry)) else {
+        return printed;
     };
-    let Some(except) = filter.except_type else {
-        return false;
-    };
-    started(board, field, target) < started(board, field, entry.source.card())
-        && entries.iter().any(|added| {
-            added.effect == ContinuousEffect::AddType(except)
-                && added.source == Source::Ability { pokemon: target }
-                && recipients(board, added, field, |_| true, None).contains(&target)
-        })
+    let known = LayerTwo { types, max_hp: &[] };
+    let mut cards = recipients(board, entry, field, &ability_active, Some(known));
+    let from = started(board, field, entry.source.card());
+    for card in printed {
+        if !cards.contains(&card) && from < started(board, field, card) {
+            cards.push(card);
+        }
+    }
+    cards
 }
 
 /// 順番で結果が変わる効果の出どころのうち、働いているもの。働き始めた順。
@@ -2337,10 +2383,8 @@ fn ability_order(
     let matters = |entry: &&Entry| match entry.source {
         Source::Ability { .. } => {
             negates_abilities(entry)
-                || matches!(
-                    entry.effect,
-                    ContinuousEffect::NoStadiumEffects | ContinuousEffect::AddType(_)
-                )
+                || entry.effect == ContinuousEffect::NoStadiumEffects
+                || changes_types(entry.effect)
         }
         Source::Stadium { .. } => negates_abilities(entry),
         Source::Fossil { .. }
@@ -2403,6 +2447,17 @@ impl Negation {
                 ..Self::default()
             };
         }
+        Self::in_steps(board, field, entries, has_ability)
+    }
+
+    /// なくす効果があるときの [`Self::resolve`]。
+    #[cold]
+    fn in_steps(
+        board: Board<'_>,
+        field: &[OnField<'_>],
+        entries: &[Entry],
+        has_ability: Vec<CardIdx>,
+    ) -> Self {
         let printed = |card: CardIdx| has_ability.contains(&card);
         // 特性をなくす効果 `entry` が、`card` の特性をなくすか。
         let loses = |entry: &Entry, card: CardIdx| {
@@ -2434,7 +2489,45 @@ impl Negation {
             Source::Stadium { .. } | Source::Applied(_) => true,
             Source::Ability { .. } | Source::Fossil { .. } | Source::Energy { .. } => false,
         };
-        let first = targets(&negates_abilities, &tool_active, &printed);
+        let changing = entries.iter().any(negates_by_type)
+            && entries.iter().any(|entry| {
+                matches!(entry.source, Source::Ability { .. }) && changes_types(entry.effect)
+            });
+        // `lost` の特性がなくなり、ほかは働いているときのタイプ。
+        let types_without = |lost: &BTreeSet<CardIdx>| {
+            changing.then(|| {
+                let negation = Self {
+                    abilities: lost.clone(),
+                    tools: tools.clone(),
+                    single_tools: BTreeSet::new(),
+                    has_ability: has_ability.clone(),
+                };
+                layer_two_types(board, field, entries, &negation)
+            })
+        };
+        // ベンチのタイプを足す特性は、ベンチの特性が決まってから、タイプで選ぶ効果に当たるかを決める。
+        let waits = |entry: &Entry, card: CardIdx| {
+            changing
+                && negates_by_type(entry)
+                && entries.iter().any(|adder| {
+                    adder.effect == ContinuousEffect::AddTypesOfOwnBench
+                        && adder.source == Source::Ability { pokemon: card }
+                })
+        };
+        let by_effect = |entry: &&Entry| negates_abilities(entry) && tool_active(entry);
+        let types = types_without(&BTreeSet::new());
+        let mut first = BTreeSet::new();
+        for entry in entries.iter().filter(by_effect) {
+            let cards = negated_by(board, field, entry, printed, types.as_ref());
+            let cards = cards.into_iter().filter(|&card| loses(entry, card));
+            first.extend(cards.filter(|&card| !waits(entry, card)));
+        }
+        if let Some(types) = types_without(&first) {
+            for entry in entries.iter().filter(by_effect) {
+                let cards = negated_by(board, field, entry, printed, Some(&types));
+                first.extend(cards.into_iter().filter(|&card| waits(entry, card)));
+            }
+        }
         // 3.
         let survived = |card: CardIdx| printed(card) && !first.contains(&card);
         let by_ability = |entry: &Entry| match entry.source {
@@ -2446,21 +2539,30 @@ impl Negation {
             | Source::Applied(_) => false,
         };
         // 3. の無効化を、なくす側となくされる側の組で持つ。
+        let types = types_without(&first);
         let negates: Vec<(CardIdx, CardIdx)> = entries
             .iter()
             .filter(|entry| negates_abilities(entry) && by_ability(entry))
             .flat_map(|entry| {
                 let from = entry.source.card();
-                recipients(board, entry, field, survived, None)
+                negated_by(board, field, entry, survived, types.as_ref())
                     .into_iter()
-                    .filter(|&to| loses(entry, to))
-                    .filter(|&to| !escapes_by_type(board, field, entries, entry, to))
+                    .filter(|&to| loses(entry, to) && !waits(entry, to))
                     .map(move |to| (from, to))
                     .collect::<Vec<_>>()
             })
             .collect();
         let second = negated_in_order(board, field, &negates);
-        let abilities: BTreeSet<CardIdx> = first.union(&second).copied().collect();
+        let mut abilities: BTreeSet<CardIdx> = first.union(&second).copied().collect();
+        if let Some(types) = types_without(&abilities) {
+            let works =
+                |entry: &&Entry| by_ability(entry) && !second.contains(&entry.source.card());
+            for entry in entries.iter().filter(works) {
+                let cards = negated_by(board, field, entry, survived, Some(&types));
+                let others = cards.iter().filter(|&&card| card != entry.source.card());
+                abilities.extend(others.filter(|&&card| waits(entry, card)));
+            }
+        }
         // 4.
         let active = |card: CardIdx| printed(card) && !abilities.contains(&card);
         let from_cards = |entry: &Entry| match entry.source {
@@ -2898,12 +3000,16 @@ impl Received {
                 }
             }
             ContinuousEffect::NoPrizesTaken(when) => self.replacements.no_prizes.push(when),
+            ContinuousEffect::PrizesTakenDiscarded(when) => {
+                self.replacements.prizes_discarded.push(when);
+            }
             // プレイヤーが受ける。
             ContinuousEffect::BenchCapacity(_)
             | ContinuousEffect::KeepsDeck
             | ContinuousEffect::CannotTakeFromDiscard
             | ContinuousEffect::KeepsTrainersInDiscard
             | ContinuousEffect::SupportersOnlyDraw(_)
+            | ContinuousEffect::NoSupporterEffectsOnPlayer
             | ContinuousEffect::CoinsAreTails
             | ContinuousEffect::PrizesToLostZone
             | ContinuousEffect::NegateAbilitiesOutOfPlay(_) => {}
