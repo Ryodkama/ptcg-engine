@@ -14606,6 +14606,37 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )))
         },
     },
+    // 全体 自分の番に、このカードを手札から出して進化させたとき、必ず1回使う。コインを1回投げオモテなら、相手の山札を上から{n}枚トラッシュする。ウラなら、自分の山札を上から{n}枚トラッシュする。（値 5、5）
+    Entry {
+        key: "自分の番に、このカードを手札から出して進化させたとき、必ず1回使う。\
+              コインを1回投げオモテなら、相手の山札を上から5枚トラッシュする。\
+              ウラなら、自分の山札を上から5枚トラッシュする。",
+        build: |_| {
+            Ok(triggered(Trigger {
+                when: TriggerWhen::EvolvedFromHand(TriggerPokemon::This),
+                effect: Effect::seq([
+                    Effect::FlipCoins {
+                        player: PlayerSpec::You,
+                        flips: Flips::Times(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::If {
+                        cond: Cond::heads(Var(0)),
+                        then: Box::new(Effect::DiscardDeckTop {
+                            player: PlayerSpec::Opponent,
+                            count: n(5),
+                            store: Var(1),
+                        }),
+                        otherwise: Some(Box::new(Effect::DiscardDeckTop {
+                            player: PlayerSpec::You,
+                            count: n(5),
+                            store: Var(2),
+                        })),
+                    },
+                ]),
+            }))
+        },
+    },
     // 全体 自分の番に、このカードを手札から出して進化させたとき、必ず1回使う。自分の山札を上から{n}枚トラッシュする。（値 5）
     Entry {
         key: "自分の番に、このカードを手札から出して進化させたとき、必ず1回使う。\
