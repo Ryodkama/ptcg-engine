@@ -193,7 +193,7 @@ pub trait CardCatalog: Send + Sync {
             Some(AttachTo::OfType(wanted)) => has_type(wanted),
             Some(AttachTo::Evolved) => matches!(
                 self.kind(pokemon),
-                Some(CardKind::Pokemon { stage, .. }) if stage != Stage::Basic
+                Some(CardKind::Pokemon { stage, .. }) if stage.is_evolved()
             ),
         }
     }
@@ -454,11 +454,23 @@ pub enum Stage {
     /// ポケモン VSTAR の V 進化。進化ポケモンとしての扱いは VMAX と同じ。
     #[serde(rename = "vstar")]
     VStar,
+    /// 復元。カードの効果でだけ場に出せる。たねポケモンでも進化ポケモンでもない（公式 Q&A のしんかのきせき、
+    /// 化石発掘員）。
+    Restored,
 }
 
 impl Stage {
     /// 進化ポケモンの進化段階。
     pub const EVOLVED: [Stage; 4] = [Stage::Stage1, Stage::Stage2, Stage::VMax, Stage::VStar];
+
+    /// 進化ポケモンか。
+    #[must_use]
+    pub const fn is_evolved(self) -> bool {
+        match self {
+            Stage::Stage1 | Stage::Stage2 | Stage::VMax | Stage::VStar => true,
+            Stage::Basic | Stage::Restored => false,
+        }
+    }
 }
 
 /// ポケモンとエネルギーのタイプ。

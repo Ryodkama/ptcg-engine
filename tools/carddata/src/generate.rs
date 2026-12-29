@@ -1,6 +1,6 @@
 //! 公式データから基本データを作る。
 //!
-//! 対象はサン&ムーン期より後のカードのうち、使える進化段階（たね、1 進化、2 進化など）の
+//! 対象は BW 期と、サン&ムーン期より後のカードのうち、使える進化段階（たね、1 進化、2 進化など）の
 //! ポケモン、エネルギー、トレーナーズ。対象外のカードは理由ごとに数え、対象のカードで項目が
 //! 足りないか矛盾するものはエラーにする。
 
@@ -27,12 +27,20 @@ use ptcg_cards::{
 /// 読める `evolutions.json` の版。
 const EVOLUTIONS_VERSION: u32 = 1;
 
-/// `M` で始まるが、メガ期より古いエキスパンション。
-/// ptcg-ai-toolkit が進化の系統を取る対象（`fetch_card_texts.py` の `EVO_OLD_SETS`）とそろえる。
-const OLD_M_SETS: [&str; 5] = ["MPS08", "MDB", "MG_pcgbw", "MMB-P", "MMB-S"];
+/// BW 期のエキスパンション。
+const BLACK_WHITE_SETS: [&str; 47] = [
+    "HSt", "HSp", "HSm", "BW1-Bb", "BW1-Bw", "BWP", "BKv", "BKt", "BKc", "BTV", "BW2-B", "BW3-Bp",
+    "BW3-Bh", "BKR", "BKZ", "BGSt", "BGSv", "HSPt", "HSPp", "HSPm", "BW4-B", "DS", "BW5-Brz",
+    "BW5-Brn", "SZD", "GBR", "KLD", "HSZt", "HSZp", "HSZm", "BW6-Bf", "BW6-Bc", "BW7-B", "PPD",
+    "MDB", "BKB", "BKW", "PBG", "WAK", "BW8-Brf", "BW8-Brn", "SC", "KK", "BW9-B", "MG_pcgbw",
+    "BW10-B", "BW",
+];
 
-/// `S` で始まるが、サン&ムーン期より古いエキスパンション。
-const OLD_S_SETS: [&str; 4] = ["SC", "SZD", "SNPr", "SNPo"];
+/// `M` で始まるが、メガ期でも BW 期でもないエキスパンション。
+const OLD_M_SETS: [&str; 3] = ["MPS08", "MMB-P", "MMB-S"];
+
+/// `S` で始まるが、サン&ムーン期より後でも BW 期でもないエキスパンション。
+const OLD_S_SETS: [&str; 2] = ["SNPr", "SNPo"];
 
 /// 25 周年の、前の期のカードの再録。元の期のカードと同じく扱う。
 const REPRINT_SET: &str = "S8a-P";
@@ -41,7 +49,7 @@ const REPRINT_SET: &str = "S8a-P";
 const BASIC_ENERGY_SET: &str = "ENE";
 
 /// まだ扱わない進化段階。対象外として数える。
-const UNSUPPORTED_STAGES: [&str; 5] = ["M進化", "レベルアップ", "復元", "V-UNION", "BREAK進化"];
+const UNSUPPORTED_STAGES: [&str; 4] = ["M進化", "レベルアップ", "V-UNION", "BREAK進化"];
 
 /// 公式のページが、枝分かれする系統の進化元をどちらも書くポケモンと、カードに書かれている進化元。
 /// ドクケイルとヌメルゴンは公式 Q&A（ドクケイル「ハザードしんか」、ヌメルゴン「スリップトリップ」）。
@@ -106,8 +114,8 @@ pub(crate) struct Report {
 /// 対象外として生成しなかった理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum SkipReason {
-    /// サン&ムーン期より前のカード
-    OlderEra,
+    /// XY 期か、BW 期より前のカード
+    OtherEra,
     /// V-UNION、レベルアップなど、まだ扱わない進化段階
     UnsupportedStage,
 }
@@ -115,7 +123,7 @@ pub(crate) enum SkipReason {
 impl fmt::Display for SkipReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = match self {
-            SkipReason::OlderEra => "サン&ムーン期より前",
+            SkipReason::OtherEra => "XY 期か、BW 期より前",
             SkipReason::UnsupportedStage => "まだ扱わない進化段階（V-UNION など）",
         };
         f.write_str(text)
@@ -755,7 +763,7 @@ impl Sources<'_> {
     fn convert(&self, card: &IndexCard) -> Result<Outcome, CardErrorKind> {
         let IndexCard(raw_id, raw_name, set, file) = card;
         if !is_in_scope(set) {
-            return Ok(Outcome::Skipped(SkipReason::OlderEra));
+            return Ok(Outcome::Skipped(SkipReason::OtherEra));
         }
         let id = CardId(*raw_id);
         let key = raw_id.to_string();
@@ -894,8 +902,11 @@ impl Sources<'_> {
             // ワザの注記が、効果文と並んで入っている印刷がある
             own_rules.push(GX_NOTE);
         }
+        if corrections::has_split_text(id.0) {
+            join_effects(&own_rules, &mut text);
+        }
         let (text, printed) = effect_text(&own_rules, &text)?;
-        let text = corrections::text(id.0, &text);
+        let text = corrections::renewed(&name, corrections::text(id.0, &text));
         check_owners(
             std::iter::once(&text)
                 .chain(attacks.iter().map(|a| &a.text))
@@ -940,9 +951,12 @@ impl Sources<'_> {
         printing: Printing,
         searched: &Searched,
     ) -> Result<Outcome, CardErrorKind> {
-        let text: CardText = record(self.texts, key)
+        let mut text: CardText = record(self.texts, key)
             .ok_or(CardErrorKind::MissingText)?
             .map_err(|e| CardErrorKind::InvalidText(e.to_string()))?;
+        // BW 期の一部の刷りは、効果文が特別なルールの欄に入っている
+        let is_effect = |rule: &mut String| rule.contains(ENERGY_AMOUNT);
+        text.texts.extend(text.rules.extract_if(.., is_effect));
         if !text.attacks.is_empty() || !text.abilities.is_empty() {
             return Err(CardErrorKind::EnergyWithAttacksOrAbilities);
         }
@@ -965,8 +979,7 @@ impl Sources<'_> {
             return Err(CardErrorKind::AceSpecMismatch);
         }
         check_owners([&text])?;
-        // 「はたらき、」と続く文もある
-        if !text.contains("エネルギー") || !text.contains("個ぶんとしてはたら") {
+        if !text.contains("エネルギー") || !text.contains(ENERGY_AMOUNT) {
             return Err(CardErrorKind::NoEnergyInText(text));
         }
         Ok(Outcome::Card(Box::new(CardData::SpecialEnergy(
@@ -997,7 +1010,7 @@ impl Sources<'_> {
         }
         // line はたねから順なので、進化元は進化段階の 1 つ下の段にある
         let below = match stage {
-            Stage::Basic => {
+            Stage::Basic | Stage::Restored => {
                 return match evolution {
                     Some(e) if !e.from.is_empty() => Err(CardErrorKind::BasicWithEvolvesFrom),
                     Some(_) | None => Ok(None),
@@ -1050,12 +1063,12 @@ fn check_owners<'a>(texts: impl IntoIterator<Item = &'a String>) -> Result<(), C
     Ok(())
 }
 
-/// サン&ムーン期より後のエキスパンションか。
+/// BW 期か、サン&ムーン期より後のエキスパンションか。
 fn is_in_scope(set: &str) -> bool {
     // `SM`（サン&ムーン期）、`S`、`SV`
     let since_sun_moon = set.starts_with('S') && !OLD_S_SETS.contains(&set) && set != REPRINT_SET;
     let mega = set.starts_with('M') && !OLD_M_SETS.contains(&set);
-    since_sun_moon || mega || set == BASIC_ENERGY_SET
+    BLACK_WHITE_SETS.contains(&set) || since_sun_moon || mega || set == BASIC_ENERGY_SET
 }
 
 /// 剣盾期までの「ポケモンのどうぐ」のルールの文。どうぐはグッズの一種だったので、グッズのルールの文も付く。
@@ -1086,6 +1099,19 @@ fn paired_rule(name: &str) -> String {
     )
 }
 
+/// 特殊エネルギーの効果文が、働くエネルギーの個数を決める言葉。「はたらき、」と続く文もある。
+const ENERGY_AMOUNT: &str = "個ぶんとしてはたら";
+
+/// 昔の同じ名前のカードを、このカードの代わりに使えないという注意書き（マスターボール）。対戦中の効果ではない。
+const REPRINT_NOTE: &str = "※このカードは、過去の同名のカードで代用できませんのでご注意ください。";
+
+/// 種類のルールの文でない `texts` の文を、改行でつないで 1 つにする。
+fn join_effects(own_rules: &[&str], text: &mut CardText) {
+    let is_effect = |sentence: &mut String| !own_rules.contains(&sentence.trim());
+    let effects: Vec<String> = text.texts.extract_if(.., is_effect).collect();
+    text.texts.push(effects.join("\n"));
+}
+
 /// トレーナーズか特殊エネルギーの効果文と、特別なルールの文が表す区分。`own_rules` は、その種類のルールの文。
 ///
 /// 公式データでは、種類のルールの文が `texts` の後か前にあるもの、2 回あるもの、`rules` に
@@ -1109,7 +1135,7 @@ fn effect_text(
             Some(_) | None => sentence,
         };
         let trimmed = sentence.trim();
-        if trimmed.is_empty() || own_rules.contains(&trimmed) {
+        if trimmed.is_empty() || trimmed == REPRINT_NOTE || own_rules.contains(&trimmed) {
             continue;
         }
         if let Some(groups) = rule_groups(trimmed) {
@@ -1202,6 +1228,7 @@ fn parse_stage(stage: &str, name: &str) -> Result<Option<Stage>, CardErrorKind> 
         "たね" => Ok(Some(Stage::Basic)),
         "1進化" => Ok(Some(Stage::Stage1)),
         "2進化" => Ok(Some(Stage::Stage2)),
+        "復元" => Ok(Some(Stage::Restored)),
         "V進化" if name.ends_with("VMAX") => Ok(Some(Stage::VMax)),
         "V進化" if name.ends_with("VSTAR") => Ok(Some(Stage::VStar)),
         _ if UNSUPPORTED_STAGES.contains(&stage) => Ok(None),
@@ -1324,11 +1351,16 @@ fn parse_attack(id: CardId, attack: &TextAttack) -> Result<PokemonAttack, CardEr
     }
     // 見出しが、名前に付いているカードがある
     let name = attack.name.strip_prefix(VSTAR_SECTION).map(str::trim_start);
+    let listed = (
+        name.unwrap_or(&attack.name),
+        corrections::damage(id.0, &attack.name, &attack.damage),
+    );
+    let (name, damage) = corrections::attack_name(id.0, &attack.name).unwrap_or(listed);
     Ok(PokemonAttack {
-        name: name.unwrap_or(&attack.name).to_owned(),
+        name: name.to_owned(),
         cost,
         extra_cost,
-        damage: parse_damage(corrections::damage(id.0, &attack.name, &attack.damage))?,
+        damage: parse_damage(damage)?,
         text,
     })
 }
@@ -1870,7 +1902,7 @@ mod tests {
     fn skips_cards_outside_m1_with_reason() {
         let mut f = Fixture::new();
         f.add_card(10, "ヒトカゲ", "XY1", "000010_P_E.jpg");
-        f.add_card(11, "ヒトカゲ", "MDB", "000011_P_F.jpg");
+        f.add_card(11, "ヒトカゲ", "MPS08", "000011_P_F.jpg");
         f.add_card(14, "リザードンV-UNION", "SVJL", "000014_P_I.jpg");
         f.index["det"]["14"] = json!(["fire", "V-UNION", 280, 6, "", [], []]);
         let report = f.report();
@@ -1878,7 +1910,7 @@ mod tests {
         assert_eq!(report.cards.len(), 2);
         assert_eq!(
             report.skipped,
-            BTreeMap::from([(SkipReason::OlderEra, 2), (SkipReason::UnsupportedStage, 1),])
+            BTreeMap::from([(SkipReason::OtherEra, 2), (SkipReason::UnsupportedStage, 1),])
         );
     }
 
@@ -2150,6 +2182,20 @@ mod tests {
         );
     }
 
+    /// 復元ポケモンに進化元は無く、1 進化ポケモンの進化元になる（プロトーガ）。
+    #[test]
+    fn restored_pokemon_have_no_pre_evolution() {
+        let mut f = Fixture::new();
+        f.index["det"]["1"][1] = json!("復元");
+        let report = f.report();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let restored = pokemon(&report, 1);
+        assert_eq!(restored.stage, Stage::Restored);
+        assert_eq!(restored.evolves_from, None);
+        let evolved = pokemon(&report, 2);
+        assert_eq!(evolved.evolves_from.as_deref(), Some("ヒトカゲ"));
+    }
+
     #[test]
     fn basic_with_evolves_from_is_error() {
         let mut f = Fixture::new();
@@ -2264,14 +2310,14 @@ mod tests {
     }
 
     #[test]
-    fn the_scope_starts_at_sun_and_moon() {
+    fn the_scope_is_black_white_and_since_sun_moon() {
         for set in [
             "SM1S", "SMP", "SM-XY", "SA", "S-P", "S1W", "S12a", "SI", "S8a-G", "SV1S", "SV-P",
-            "M1L", "ENE",
+            "M1L", "ENE", "HSt", "BW1-Bb", "SC", "SZD", "MDB", "MG_pcgbw", "BW",
         ] {
             assert!(is_in_scope(set), "{set}");
         }
-        for set in ["SC", "SZD", "S8a-P", "XY1", "MDB", ""] {
+        for set in ["S8a-P", "XY1", "SNPr", "MPS08", "MMB-P", "LL", ""] {
             assert!(!is_in_scope(set), "{set}");
         }
     }
@@ -2429,7 +2475,7 @@ mod tests {
         f.texts["cards"]["8"] = json!(42);
         let report = f.report();
         assert!(report.errors.is_empty());
-        assert_eq!(report.skipped, BTreeMap::from([(SkipReason::OlderEra, 1)]));
+        assert_eq!(report.skipped, BTreeMap::from([(SkipReason::OtherEra, 1)]));
     }
 
     #[test]
@@ -2438,7 +2484,7 @@ mod tests {
         f.add_card(9, "<b>ボール</b>", "XY1", "000009_E_N.jpg");
         let report = f.report();
         assert!(report.errors.is_empty());
-        assert_eq!(report.skipped, BTreeMap::from([(SkipReason::OlderEra, 1)]));
+        assert_eq!(report.skipped, BTreeMap::from([(SkipReason::OtherEra, 1)]));
     }
 
     #[test]
@@ -3425,6 +3471,42 @@ mod tests {
         );
         let db = ptcg_cards::CardDb::from_json(&value.to_string()).unwrap();
         assert_eq!(db.cards(), file.cards.as_slice());
+    }
+
+    /// ダブル無色エネルギー。効果文が特別なルールの欄に入っている刷りがある。
+    #[test]
+    fn an_effect_among_the_rules_of_an_energy_is_its_text() {
+        let mut f = Fixture::new();
+        let text = "このカードは、無色エネルギー2個ぶんとしてはたらく。";
+        f.add_special_energy(40, &["esp"], json!({"rules": [text]}));
+        let report = f.report();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(special_energy(&report, 40).text, text);
+    }
+
+    /// ファーストチケットとマスターボールの形。
+    #[test]
+    fn a_split_text_is_joined_and_the_reprint_note_is_dropped() {
+        let mut f = Fixture::new();
+        let split = json!({"texts": ["1枚だけ使える。", "先攻になる。", ITEM_RULE]});
+        f.add_trainer(27854, "チケット", &["tr"], split.clone());
+        f.add_trainer(
+            40,
+            "ボール",
+            &["tr"],
+            json!({"texts": ["効果文。", REPRINT_NOTE]}),
+        );
+        let report = f.report();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(
+            trainer(&report, 27854).text,
+            "1枚だけ使える。\n先攻になる。"
+        );
+        assert_eq!(trainer(&report, 40).text, "効果文。");
+
+        let mut f = Fixture::new();
+        f.add_trainer(40, "チケット", &["tr"], split);
+        assert_eq!(only_error(&f, 40), CardErrorKind::MultipleTrainerTexts);
     }
 
     #[test]

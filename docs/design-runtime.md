@@ -263,6 +263,7 @@ M3 の 4 デッキ（ドラパルトex、メガルカリオex、メガフシギ�
 - 版 27 で、判断 `DrawnCard`、聞く内容 `RockPaperScissors`、行動 `UseInDiscard`、`HandSign`、継続効果 `KeepsEnergies`、`SupportersOnlyDraw` を足しました（#294）。
 - 版 28 で、継続効果の語彙 `NegateToolsExcept`、`TypesOfOwnBasicEnergy`、`AttackAsleepOrParalyzed`、`EnergyFromHandNeedsHeads`、`TurnContinuesAfter`、`KeepsConditionOnHeads`、`DamageToOpponents`、`BasicRetreatEnergyToHand`、`SupporterLimit` と、待ち受けの語彙 `BasicPlayedToBench`、`OwnActiveBenched`、`EnergyOfAttachedFromHand`、`DiscardedFromHandByOpponent`、これらの引数と条件の語彙を足しました（#293）。
 - 版 29 で、判断 `TakenPrizes` を足しました（#313）。
+- 版 30 で、進化段階の語彙 `restored` を足しました（#328）。
 - 場のカードのために手札から出せないもの（観測の `hand_limits`、#266）は、選べる行動の一覧から分かるので、配列には入れていません。
 - 列の名前、意味、語彙は `encoding_schema` で読めます。並びか意味を変えたら `ENCODING_VERSION` を上げます。並びだけを変えて上げ忘れると、テストが失敗します。
 - カードは、ID の昇順の番号（0 は「無し」か「見えない」）で表し、性質の表を `CardDb.features` で渡します。

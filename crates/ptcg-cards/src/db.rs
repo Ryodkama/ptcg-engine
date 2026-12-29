@@ -577,8 +577,10 @@ fn check_pokemon(cards: &[CardData]) -> Result<(), CardDbError> {
             return Err(CardDbError::ZeroPrizes(p.id));
         }
         match (p.stage, &p.evolves_from) {
-            (Stage::Basic, None) => {}
-            (Stage::Basic, Some(_)) => return Err(CardDbError::BasicWithEvolvesFrom(p.id)),
+            (Stage::Basic | Stage::Restored, None) => {}
+            (Stage::Basic | Stage::Restored, Some(_)) => {
+                return Err(CardDbError::BasicWithEvolvesFrom(p.id));
+            }
             (Stage::Stage1 | Stage::Stage2 | Stage::VMax | Stage::VStar, None) => {
                 return Err(CardDbError::MissingEvolvesFrom(p.id));
             }

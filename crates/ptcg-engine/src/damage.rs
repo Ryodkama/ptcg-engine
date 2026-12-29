@@ -270,7 +270,7 @@ pub(crate) fn attack_damage(
     let receiver_evolved = state
         .card(target)
         .and_then(|card| state.catalog().stage(card.id()))
-        .is_some_and(|stage| stage != Stage::Basic);
+        .is_some_and(Stage::is_evolved);
     let receives = |receiver: DamageReceiver| match receiver {
         DamageReceiver::WithTag(tag) => receiver_tags.contains(tag),
         DamageReceiver::OfType(wanted) => defender_values.types().contains(&wanted),
