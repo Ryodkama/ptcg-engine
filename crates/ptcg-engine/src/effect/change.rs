@@ -1152,6 +1152,33 @@ fn in_order(effect: &Effect) -> Vec<&Effect> {
     }
 }
 
+/// `effect` の中に、場のスタジアムを選ぶか集める効果があるか。
+pub(crate) fn picks_stadium(effect: &Effect) -> bool {
+    if let Effect::ChooseCards { from, .. } | Effect::CollectCards { from, .. } = effect {
+        matches!(from, CardSource::Stadium | CardSource::StadiumOf(_))
+    } else if let Effect::Seq(effects)
+    | Effect::ChooseOne {
+        options: effects, ..
+    } = effect
+    {
+        effects.iter().any(picks_stadium)
+    } else if let Effect::If {
+        then, otherwise, ..
+    } = effect
+    {
+        picks_stadium(then) || otherwise.as_deref().is_some_and(picks_stadium)
+    } else if let Effect::AndThen { first, then } = effect {
+        picks_stadium(first) || picks_stadium(then)
+    } else if let Effect::Optional { effect: body, .. }
+    | Effect::Repeat { body, .. }
+    | Effect::ForEachPokemon { body, .. } = effect
+    {
+        picks_stadium(body)
+    } else {
+        false
+    }
+}
+
 /// `filter` が、選んだポケモンかカードで決まるか。
 fn depends_on_chosen(filter: &CardFilter) -> bool {
     match filter {

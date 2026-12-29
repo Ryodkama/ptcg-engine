@@ -1,6 +1,7 @@
 //! ポケモンがベンチに出たか、もどったときと、手札からエネルギーをつけたときのトリガーのテスト。
 
 use super::*;
+use crate::catalog::FieldState;
 use crate::zones::Location;
 
 /// たねポケモンをベンチに出すたび、ダメカンを 2 個のせるスタジアム。悪ポケモンはのぞく。
@@ -21,6 +22,12 @@ const SMALL: CardId = CardId(37);
 const ACTIVE_TOLL: CardId = CardId(38);
 /// バトル場にいるかぎり、[`WHIRL`] と同じ。
 const ACTIVE_WHIRL: CardId = CardId(39);
+/// [`GREETS`] と同じ特性。HP 20。
+const FRAIL: CardId = CardId(40);
+/// 手札からベンチに出したとき、1 回使える：場のスタジアムをトラッシュする。
+const BREAKS: CardId = CardId(41);
+/// 相手の、ダメカンがのっているポケモンの特性をなくす。
+const LOCK: CardId = CardId(42);
 
 fn on_event(count: u16) -> Effect {
     Effect::PlaceDamageCounters {
@@ -71,6 +78,37 @@ fn cards() -> Arc<dyn CardCatalog> {
         .add_pokemon(
             GREETS,
             basic(100).declared(DeclaredWhen::PlayedToBench, counters_on_opponent(1)),
+        )
+        .add_pokemon(
+            FRAIL,
+            basic(20).declared(DeclaredWhen::PlayedToBench, counters_on_opponent(1)),
+        )
+        .add_pokemon(
+            BREAKS,
+            basic(100).declared(
+                DeclaredWhen::PlayedToBench,
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Stadium,
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]),
+            ),
+        )
+        .add_pokemon(
+            LOCK,
+            basic(100).ability([Passive::new(
+                Recipients::Field(
+                    FieldFilter::new(Whose::Opponent, Position::Any)
+                        .in_state(FieldState::CountersAtLeast(1)),
+                ),
+                ContinuousEffect::NegateAbilities,
+            )]),
         )
         .add_energy(ENERGY, EnergyType::Fire)
         .add_stadium_trigger(RUINS, ruins, on_event(2))
@@ -139,6 +177,88 @@ fn a_pokemon_can_be_knocked_out_by_entering() {
     game.apply(Choice::PlayBasic { card });
     let take = DecisionKind::TakePrize { count: 1 };
     assert_eq!(game.waiting(), (OPPONENT, take));
+}
+
+/// [`RUINS`] がある場に、手札から `card` を出す。
+fn benched_into_ruins(card: CardId, against: CardId) -> Game {
+    let you = Side::new().active(PLAIN).stadium(RUINS).hand([card]);
+    let mut game = game(you, Side::new().active(against));
+    let card = game.in_hand(YOU, card);
+    game.apply(Choice::PlayBasic { card });
+    game
+}
+
+fn usable(game: &mut Game) -> Option<Choice> {
+    let choices = game.decision().choices().to_vec();
+    let is_ability = |choice: &Choice| matches!(choice, Choice::UseAbility { .. });
+    choices.into_iter().find(is_ability)
+}
+
+/// ダメカンがのると特性がなくなるなら、どちらを先にするかを持ち主が選ぶ。先にのせれば、特性は使えない
+/// （公式 Q&A の大口の沼、ネオラントV「ルミナスサイン」、ディンルーex「じゅばくのだいち」）。
+#[test]
+fn the_owner_orders_an_ability_that_the_stadium_would_take_away() {
+    for uses in [true, false] {
+        let mut game = benched_into_ruins(GREETS, LOCK);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::DeclaredAbility));
+        // 保存して読み直しても、同じ判断になる。
+        let choices = game.decision().choices().to_vec();
+        let saved = serde_json::to_value(game.state()).unwrap();
+        let mut restored = GameState::restore(saved, game.catalog()).unwrap();
+        let StepResult::Decision(again) = restored.step() else {
+            panic!("判断待ちではない");
+        };
+        assert_eq!(again.choices(), choices);
+        let choice = usable(&mut game).unwrap();
+        game.apply(if uses { choice } else { Choice::Done });
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        assert_eq!(usable(&mut game), None);
+        assert_eq!(bench_counters(&game, YOU), [2]);
+        assert_eq!(game.damage_counters(OPPONENT).0, u16::from(uses));
+    }
+}
+
+/// ダメカンがのるときぜつするなら、先に特性を使える。使っても、そのあとできぜつする。
+#[test]
+fn an_ability_can_be_used_before_being_knocked_out_by_entering() {
+    for uses in [true, false] {
+        let mut game = benched_into_ruins(FRAIL, PLAIN);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::DeclaredAbility));
+        let choice = usable(&mut game).unwrap();
+        game.apply(if uses { choice } else { Choice::Done });
+        let take = DecisionKind::TakePrize { count: 1 };
+        assert_eq!(game.waiting(), (OPPONENT, take));
+        assert_eq!(game.damage_counters(OPPONENT).0, u16::from(uses));
+    }
+}
+
+/// 特性でスタジアムをトラッシュすれば、もう無いスタジアムの効果は働かない（公式の記述なし。C++ 版と同じ）。
+#[test]
+fn a_stadium_discarded_first_does_not_work() {
+    for uses in [true, false] {
+        let mut game = benched_into_ruins(BREAKS, PLAIN);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::DeclaredAbility));
+        let choice = usable(&mut game).unwrap();
+        game.apply(if uses { choice } else { Choice::Done });
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+        // 先に使わなかった特性は、のせたあとに使える。
+        assert_eq!(usable(&mut game).is_some(), !uses);
+        assert_eq!(bench_counters(&game, YOU), [if uses { 0 } else { 2 }]);
+    }
+}
+
+/// 順番で結果が変わらないときと、特性かスタジアムの効果のどちらかが無いときは、聞かない。
+#[test]
+fn the_order_is_not_asked_when_it_changes_nothing() {
+    for (card, against) in [(GREETS, PLAIN), (PLAIN, LOCK), (DARK, LOCK)] {
+        let mut game = benched_into_ruins(card, against);
+        assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
+    }
+    let you = Side::new().active(PLAIN).hand([GREETS]);
+    let mut game = game(you, Side::new().active(LOCK));
+    let card = game.in_hand(YOU, GREETS);
+    game.apply(Choice::PlayBasic { card });
+    assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
 }
 
 /// うずまくことだま：にげても入れ替えても働く。自分の番の入れ替えと、自分のポケモンには働かない。

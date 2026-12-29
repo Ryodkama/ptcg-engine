@@ -11,7 +11,9 @@ use crate::card::CardInstance;
 use crate::catalog::{Ability, DeclaredWhen, EffectSlot, MovedPokemon};
 use crate::decision::{Choice, InternalError};
 use crate::derived::{Derived, PokemonDerived};
-use crate::effect::{EffectFrame, cabt_condition_holds, holds_now, may_change, same_name};
+use crate::effect::{
+    EffectFrame, cabt_condition_holds, holds_now, may_change, picks_stadium, same_name,
+};
 use crate::event::Event;
 use crate::ids::{AbilityIndex, CardIdx, PlayerId, PokemonId};
 use crate::stack::Frame;
@@ -232,6 +234,23 @@ pub(crate) fn declared_choices(
             })
         })
         .collect()
+}
+
+/// `choice` で使う、宣言して使う特性が、場のスタジアムを動かすか。
+pub(super) fn takes_stadium(state: &GameState, choice: Choice) -> bool {
+    let Choice::UseAbility { pokemon, ability } = choice else {
+        return false;
+    };
+    let Some(card) = state.card(pokemon) else {
+        return false;
+    };
+    let ability = state
+        .catalog()
+        .abilities(card.id())
+        .get(usize::from(ability.0));
+    ability
+        .and_then(|ability| ability.declared.as_ref())
+        .is_some_and(|declared| picks_stadium(&declared.effect))
 }
 
 /// [`declared_choices`] のうち、手札からエネルギーをつけたので使えるもの。
