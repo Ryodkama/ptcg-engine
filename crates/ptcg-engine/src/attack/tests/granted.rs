@@ -6,7 +6,7 @@ use crate::catalog::{
     ContinuousEffect, FieldFilter, FieldState, Passive, PassiveCondition, Position, Recipients,
     Whose,
 };
-use crate::effect::{Effect, Target};
+use crate::effect::{Destination, Effect, Target};
 use crate::observe::PokemonEffect;
 use crate::rng::GameRng;
 use crate::state::GameState;
@@ -15,6 +15,7 @@ use crate::testing::{Checked, check_information_set};
 /// ワザは、0：相手の場のポケモン全員の弱点が超タイプになる特性を持つ、1：相手のダメカンがのっているポケモンの
 /// 特性がなくなる特性を持つ。
 const GIFTED: CardId = CardId(1);
+/// [`GIFTED`] から進化し、[`GIFTED`] の 0 と同じワザを持つ。
 const EVOLVED: CardId = CardId(2);
 /// 炎が弱点。
 const WEAK: CardId = CardId(3);
@@ -56,7 +57,13 @@ fn cards() -> Arc<dyn CardCatalog> {
                 .attack_without_damage(&[])
                 .effect(grant(negation())),
         )
-        .add_pokemon(EVOLVED, basic().evolves_from(Stage::Stage1, GIFTED))
+        .add_pokemon(
+            EVOLVED,
+            basic()
+                .evolves_from(Stage::Stage1, GIFTED)
+                .attack_without_damage(&[])
+                .effect(grant(weakness())),
+        )
         .add_pokemon(WEAK, basic().weak_to(EnergyType::Fire, 2))
         .add_pokemon(
             NEGATER,
@@ -141,6 +148,26 @@ fn a_granted_ability_is_lost_by_evolving() {
     game.apply(Choice::Evolve { card, target });
     game.decision();
     assert!(!has_ability(&game, card));
+    assert_eq!(weak_to(&game), PRINTED);
+}
+
+/// 退化しても、受けていた効果と同じく消える。公式の記述なし。
+#[test]
+fn a_granted_ability_is_lost_by_devolving() {
+    let mut game = game(WEAK);
+    let (card, target) = (game.in_hand(YOU, EVOLVED), game.active(YOU).card());
+    game.apply(Choice::Evolve { card, target });
+    grant(&mut game, 0);
+    assert!(has_ability(&game, card));
+    assert_eq!(weak_to(&game), PSYCHIC);
+    game.resolve(Effect::Devolve {
+        target: Target::This,
+        to: Destination::Hand,
+    });
+    game.decision();
+    let devolved = game.active(YOU).card();
+    assert_eq!(devolved, target);
+    assert!(!has_ability(&game, devolved));
     assert_eq!(weak_to(&game), PRINTED);
 }
 

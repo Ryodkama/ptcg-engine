@@ -1179,3 +1179,57 @@ fn an_attack_gives_an_ability_that_changes_weaknesses() {
         assert_eq!(counters(&game, OPPONENT), damage);
     }
 }
+
+/// 相手のワザを写して使っても、特性を持つのは使ったポケモン（公式 Q&A のアンノーンVSTAR とプテラVSTAR の、
+/// 「ダイヘンシン」との組み合わせ）。
+#[test]
+fn a_copied_attack_gives_the_ability_to_its_user() {
+    let mut copier = with_text(
+        None,
+        "相手のバトルポケモンが持っているワザを1つ選び、このワザとして使う。",
+    );
+    copier.pokemon_type = EnergyType::Psychic;
+    copier.attacks.push(attack(Some((30, None)), ""));
+    let CardData::Pokemon(mut lender) = granting(CIPHER) else {
+        unreachable!()
+    };
+    lender.weakness = Some(Weakness {
+        energy_type: EnergyType::Fire,
+        modifier: WeaknessModifier::Times(2),
+    });
+    let more = vec![CardData::Pokemon(v(FIRST)), CardData::Pokemon(lender)];
+    let you = Side::new().active(HOLDER).deck([FIRE; 6]);
+    let opponent = Side::new().active(THIRD);
+    let mut game = place(more, copier, no_card(), you, opponent).build();
+    game.use_attack(0);
+    let copied = game.decision().choices()[0];
+    game.apply(copied);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    game.end_turn();
+    game.use_attack(1);
+    game.decision();
+    assert_eq!(counters(&game, OPPONENT), 6);
+}
+
+/// 効果で特性を持ったポケモンは「特性を持つポケモン」（公式 Q&A のアップリュー「きょうさんねんえき」と
+/// プテラVSTAR）。
+#[test]
+fn a_pokemon_given_an_ability_counts_as_having_one() {
+    for (grants, damage) in [(true, 5), (false, 0)] {
+        let counter = with_text(
+            Some((50, TIMES)),
+            "相手の場の特性を持つポケモンの数×50ダメージ。",
+        );
+        let more = vec![CardData::Pokemon(v(FIRST)), granting(CIPHER)];
+        let you = Side::new().active(THIRD).deck([FIRE; 6]);
+        let opponent = Side::new().active(HOLDER);
+        let mut game = place(more, counter, no_card(), you, opponent).build();
+        if grants {
+            hit(&mut game);
+        } else {
+            game.end_turn();
+        }
+        hit(&mut game);
+        assert_eq!(counters(&game, YOU), damage);
+    }
+}
