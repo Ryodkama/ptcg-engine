@@ -982,13 +982,14 @@ impl<'a> Walker<'a> {
     /// 効果を行うときの、`player` の `zone` にある `filter` のカードの枚数。コストは手札から
     /// トラッシュかロストゾーンへ移る。どのカードで払うかで枚数が変わるときと、使うプレイヤーの知らないカードが
     /// `filter` を満たすかもしれないときは `None`。知らないカードの中身で、使えるかを変えない。
+    /// トラッシュから動かせないカードしか無くても、使える（公式 Q&A のダークライVSTAR「スターアビス」）。
     fn zone_count(&self, player: PlayerSpec, zone: CardZone, filter: &CardFilter) -> Option<u32> {
         if *filter != CardFilter::Any && self.has_unknown_cards(player, zone) {
             return None;
         }
         let cards_in = |zone, filter: &CardFilter| {
             let from = CardSource::Zone { player, zone };
-            self.scope.source_cards(from, filter)
+            self.scope.source_cards(from.counted(), filter)
         };
         let len = |cards: usize| u32::try_from(cards).unwrap_or(u32::MAX);
         let now = len(cards_in(zone, filter).len());

@@ -9,6 +9,46 @@ fn evolve(game: &mut Game, id: CardId) {
     game.apply(Choice::Evolve { card, target });
 }
 
+const VITAL: &str = "自分のポケモン1匹のHPを「150」回復する。このカードは、トラッシュにあるかぎり、手札に加えられず、山札にもどせない。";
+
+/// 手札にも山札にももどせないカードも、トラッシュにあるので数える（公式の記述なし）。
+#[test]
+fn cards_that_stay_in_the_discard_are_counted() {
+    const TEXT: &str = "相手のトラッシュにあるグッズの枚数×30ダメージ。";
+    let holder = with_text(Some((30, Some(DamageMark::Times))), TEXT);
+    let card = trainer(CARD.0, TrainerKind::Item, VITAL);
+    let opponent = plain().discard([CARD, ITEM, FIRE]);
+    let mut game = place(
+        Vec::new(),
+        holder,
+        card,
+        Side::new().active(HOLDER),
+        opponent,
+    )
+    .build();
+    hit(&mut game);
+    assert_eq!(counters(&game, OPPONENT), 6);
+}
+
+/// トラッシュにポケバイタルA しか無くても使え、手札には加えられない（公式 Q&A のダークライVSTAR「スターアビス」）。
+#[test]
+fn an_ability_can_be_used_with_only_cards_that_stay_in_the_discard() {
+    const TEXT: &str = "自分の番に使える。自分のトラッシュからグッズを2枚まで選び、相手に見せて、手札に加える。［対戦中、自分はVSTARパワーを1回しか使えない。］";
+    for (in_discard, usable) in [(CARD, true), (FIRE, false)] {
+        let card = trainer(CARD.0, TrainerKind::Item, VITAL);
+        let you = Side::new().active(HOLDER).discard([in_discard]);
+        let mut game = place(Vec::new(), with_ability(TEXT), card, you, plain()).build();
+        assert_eq!(ability_offered(&mut game).is_some(), usable);
+        if usable {
+            activate(&mut game);
+            main_phase(&mut game);
+            assert!(game.ids(YOU, Zone::Hand).is_empty());
+            assert_eq!(game.ids(YOU, Zone::Discard), [CARD]);
+            assert!(ability_offered(&mut game).is_none());
+        }
+    }
+}
+
 /// `damage` のワザを、`text` のどうぐをつけた `defender` に使ったあとの、のったダメカンの数とトラッシュした
 /// 枚数。
 fn against_a_berry(damage: u16, defender: Pokemon, coins: &[CoinFace]) -> (u16, usize) {

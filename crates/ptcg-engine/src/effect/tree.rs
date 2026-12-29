@@ -1970,6 +1970,26 @@ impl CardSource {
         }
     }
 
+    /// カードを数えるときの、数える元。トラッシュから動かせないカードも、トラッシュにあるので数える。
+    pub(crate) fn counted(self) -> Self {
+        match self {
+            CardSource::Zone {
+                player,
+                zone: CardZone::Discard,
+            } => CardSource::WholeDiscard(player),
+            CardSource::Zone { .. }
+            | CardSource::WholeDiscard(_)
+            | CardSource::Looked(_)
+            | CardSource::Attached(_)
+            | CardSource::Tools(_)
+            | CardSource::ThisCard
+            | CardSource::Playing
+            | CardSource::Stadium
+            | CardSource::StadiumOf(_)
+            | CardSource::Chosen(_) => self,
+        }
+    }
+
     /// どのカードがあるかも、どれを選んだかも、両者に見えるか。
     pub(crate) fn is_public(self) -> bool {
         match self {

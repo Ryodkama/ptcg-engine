@@ -756,7 +756,10 @@ impl<'a> Scope<'a> {
                     CardZone::LostZone => zones.lost_zone().iter().copied().filter(keep).collect(),
                 };
             }
-            CardSource::WholeDiscard(player) => state.zones(self.player(player)).discard().to_vec(),
+            CardSource::WholeDiscard(player) => {
+                let discard = state.zones(self.player(player)).discard();
+                return discard.iter().copied().filter(keep).collect();
+            }
             CardSource::Looked(var) => self
                 .vars
                 .cards(var)
@@ -843,7 +846,9 @@ impl<'a> Scope<'a> {
                     CardZone::LostZone => zones.lost_zone().len(),
                 })
             }
-            Expr::CardsMatching { from, filter } => len(self.source_cards(*from, filter).len()),
+            Expr::CardsMatching { from, filter } => {
+                len(self.source_cards(from.counted(), filter).len())
+            }
             &Expr::PokemonCount(target) => len(self.targets(target).len()),
             &Expr::PokemonMatching { from, filter } => len(self.pokemon_group(from, filter).len()),
             &Expr::BenchRoom(player) => {
