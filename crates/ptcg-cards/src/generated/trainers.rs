@@ -14912,24 +14912,6 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
-    // 句 自分の山札から{cards}を{n}枚まで選び、ベンチに出す。（値 3、、それぞれちがうタイプのポケモン）
-    // 規則 そして山札を切る。
-    Entry {
-        key: "自分の山札にある、それぞれちがうタイプのポケモンを3枚まで、\
-              ベンチに出す。そして山札を切る。",
-        build: |_| {
-            Ok(UseEffect::new(Effect::search_deck(
-                CardFilter::AllOf(vec![
-                    CardFilter::Pokemon,
-                    CardFilter::DifferentTypeFromPicked,
-                ]),
-                Selection::UpTo(n(3)),
-                Destination::Bench,
-                Var(0),
-            ))
-            .into())
-        },
-    },
     // 句 自分の山札から{cards}を{n}枚まで選び、相手に見せて、手札に加える。（値 2、、名前に「ボール」とつくグッズ）
     // 規則 そして山札を切る。
     Entry {
