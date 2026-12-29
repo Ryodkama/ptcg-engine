@@ -440,3 +440,33 @@ fn abilities_that_bench_the_card_need_a_card_that_can_enter_play() {
         assert_eq!(asked, usable);
     }
 }
+
+/// サイドからとったこのカードを使って、山札のポケモンをベンチに出す。使ったら、トラッシュする。
+#[effect_test(
+    "このカードは、ウラになっている自分のサイドからこのカードをとったとき、手札に加える前に使う。自分の山札からポケモンを1枚選び、ベンチに出す。そして山札を切る。"
+)]
+fn a_ball_taken_as_a_prize_finds_a_pokemon() {
+    const TEXT: &str = "このカードは、ウラになっている自分のサイドからこのカードをとったとき、手札に加える前に使う。\n自分の山札からポケモンを1枚選び、ベンチに出す。そして山札を切る。";
+    // 手札からは使えない。
+    let you = plain().hand([CARD]).deck([STAGE1, FIRE]);
+    let ball = || trainer(CARD.0, TrainerKind::Item, TEXT);
+    let mut game = place(Vec::new(), with_ability(NOT_TESTED), ball(), you, plain()).build();
+    let card = game.in_hand(YOU, CARD);
+    assert!(!game.offers(Choice::Play { card }));
+
+    let you = Side::new().active(FIRST).prizes([CARD, FIRE]);
+    let you = you.deck([STAGE1, FIRE]);
+    let opponent = Side::new().active(LEAF).bench(PLAIN);
+    let cards = vec![named_card(FIRST, "つよいポケモン")];
+    let mut game = place(cards, with_ability(NOT_TESTED), ball(), you, opponent).build();
+    game.use_attack(0);
+    game.take_prize(0);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::TakenPrizes));
+    let card = game.in_hand(YOU, CARD);
+    game.apply(Choice::Play { card });
+    // 進化ポケモンも、そのまま出せる。
+    pick(&mut game, STAGE1);
+    finish_knock_outs(&mut game);
+    assert_eq!(game.id_of(game.bench(YOU, 0).card()), STAGE1);
+    assert_eq!(game.ids(YOU, Zone::Discard), [CARD]);
+}

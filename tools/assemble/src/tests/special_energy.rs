@@ -71,6 +71,7 @@ const EXAMPLES: &[&str] = &[
     "このカードは「いちげき」のポケモンにしかつけられず、「いちげき」のポケモン以外についているなら、トラッシュする。このカードは、ポケモンについているかぎり、闘悪の2つのタイプのエネルギー1個ぶんとしてはたらき、このカードをつけているポケモンが使うワザの、相手のバトルポケモンへのダメージは「+20」される。",
     "このカードは「れんげき」のポケモンにしかつけられず、「れんげき」のポケモン以外についているなら、トラッシュする。このカードは、ポケモンについているかぎり、水闘の2つのタイプのエネルギー2個ぶんとしてはたらく。",
     "このカードは、ポケモンについているかぎり、無色エネルギー2個ぶんとしてはたらく。「ポケモンV・GX」についているなら、無色エネルギー1個ぶんとしてはたらく。",
+    "このカードは、ポケモンについているかぎり、無色エネルギー1個ぶんとしてはたらく。自分の番に、ウラになっている自分のサイドからこのカードをとったとき、手札に加える前に、このカードを自分のポケモンにつけてよい。",
 ];
 
 #[test]
@@ -114,8 +115,9 @@ fn provisions_keep_the_order_of_the_text() {
         ProvidesWhen::OnPokemonWithout(CardTag::RuleBox),
     ];
     assert_eq!(provisions(behind), [colorless(1), any(3).only_when(when)]);
+    let less_on_v = "このカードは、ポケモンについているかぎり、無色エネルギー2個ぶんとしてはたらく。「ポケモンV・GX」についているなら、無色エネルギー1個ぶんとしてはたらく。";
     assert_eq!(
-        energy(EXAMPLES[EXAMPLES.len() - 1]).provisions,
+        energy(less_on_v).provisions,
         [
             colorless(2),
             colorless(1).only_when([ProvidesWhen::OnPokemonWith(CardTag::VOrGx)])

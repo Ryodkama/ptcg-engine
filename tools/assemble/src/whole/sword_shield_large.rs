@@ -15,7 +15,7 @@ use super::decks::{draw, small};
 use super::pool_attacks::{attach, choose, move_to};
 use crate::phrase::field::own_discard;
 use crate::phrase::passive::at;
-use crate::phrase::{at_least_one, continuous, hand, up_to};
+use crate::phrase::{at_least_one, continuous, exactly, hand, up_to};
 
 const YOU: PlayerSpec = PlayerSpec::You;
 
@@ -217,6 +217,16 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
         build: |p, _| {
             let usage = UseEffect::new(draw(p.n(0)?));
             Ok(TrainerText::WhenDrawn(Box::new(usage)))
+        },
+    },
+    Whole {
+        key: "このカードは、ウラになっている自分のサイドからこのカードをとったとき、手札に加える前に使う。\
+              自分の山札からポケモンを{n}枚選び、ベンチに出す。そして山札を切る。",
+        build: |p, v| {
+            let (count, bench) = (exactly(p.n(0)?), Destination::Bench);
+            let search = Effect::search_deck(CardFilter::Pokemon, count, bench, v.fresh()?);
+            let usage = UseEffect::new(search);
+            Ok(TrainerText::WhenTakenAsPrize(Box::new(usage)))
         },
     },
     // 山札が 2 枚でも、ジャンケンをする（公式 Q&A のダンペイ）。
