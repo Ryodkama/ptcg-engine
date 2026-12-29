@@ -4,13 +4,13 @@
 use std::sync::Arc;
 
 use crate::catalog::{
-    CardCatalog, ContinuousEffect, EnergyType, FieldFilter, Passive, Position, Provides,
-    Recipients, SpecialEnergyDef, TriggerPokemon, TriggerWhen, UseEffect, UseFrom, Whose,
+    CardCatalog, ContinuousEffect, EnergyType, FieldFilter, KnockOutCondition, Passive, Position,
+    Provides, Recipients, SpecialEnergyDef, TriggerPokemon, TriggerWhen, UseEffect, UseFrom, Whose,
 };
 use crate::decision::{Choice, DecisionKind, Outcome};
 use crate::effect::{
-    CardFilter, CardSource, Cmp, Cond, Destination, Effect, Expr, Flips, PlayerSpec, Selection,
-    Target, Var,
+    CardFilter, CardSource, Cmp, Cond, Destination, Effect, Expr, Flips, PlayerSpec, PokemonFilter,
+    PokemonGroup, Selection, Target, Var,
 };
 use crate::event::Event;
 use crate::ids::{AbilityIndex, CardId, CardIdx, PlayerId};
@@ -62,6 +62,11 @@ const SWAP_ITEM: CardId = CardId(17);
 const SWAP_TOP_ITEM: CardId = CardId(18);
 /// おたがいのバトルポケモンをきぜつさせるグッズ。
 const KNOCK_BOTH_ITEM: CardId = CardId(19);
+
+/// きぜつしてとられるサイドを、トラッシュする。
+const SMOKER: CardId = CardId(20);
+/// 相手の場のポケモンを 2 匹選び、きぜつさせるグッズ。
+const KNOCK_TWO_ITEM: CardId = CardId(21);
 
 const V0: Var = Var(0);
 const V1: Var = Var(1);
@@ -167,7 +172,25 @@ fn cards() -> Arc<dyn CardCatalog> {
     let faint = Effect::KnockOut {
         target: Target::This,
     };
+    let smoke = Passive::new(
+        Recipients::This,
+        ContinuousEffect::PrizesTakenDiscarded(KnockOutCondition::Any),
+    );
+    let knock_two = Effect::seq([
+        Effect::ChoosePokemon {
+            chooser: PlayerSpec::You,
+            from: PokemonGroup::Field(PlayerSpec::Opponent),
+            filter: PokemonFilter::Any,
+            selection: Selection::Exactly(Expr::Const(2)),
+            store: V0,
+        },
+        Effect::KnockOut {
+            target: Target::Chosen(V0),
+        },
+    ]);
     TestCatalog::new()
+        .add_pokemon(SMOKER, basic(100).ability([smoke]))
+        .add_item(KNOCK_TWO_ITEM, UseEffect::new(knock_two))
         .add_pokemon(ATTACKER, basic(200))
         .add_pokemon(PLAIN, basic(100).attack_without_damage(&[]).effect(faint))
         .add_pokemon(EX, basic(100).prizes(2))
@@ -850,4 +873,68 @@ fn an_ability_entering_from_a_prize_works_after_the_others() {
         .next()
         .map(|p| p.card());
     assert_eq!(game.state().ability_order(), theirs.as_slice());
+}
+
+/// トラッシュするサイドもとり終えてから使う。使ってさらにとるサイドは、きぜつでとるものではないので、手札に加える。
+#[test]
+fn a_prize_is_used_after_the_discarded_ones_are_taken() {
+    let you = Side::new().active(PLAIN).hand([KNOCK_TWO_ITEM]);
+    let you = you.prizes([LUCKY, EX, LUCKY, BALL, PLAIN]);
+    let opponent = Side::new().active(SMOKER).bench(PLAIN).bench(PLAIN);
+    let mut game = game(you, opponent, &[Heads]);
+    let card = lucky_prize(&game);
+    let targets = [game.active(OPPONENT).card(), game.bench(OPPONENT, 0).card()];
+    game.play(KNOCK_TWO_ITEM);
+    for target in targets {
+        game.choose(target);
+    }
+    for _ in 0..2 {
+        assert_eq!(next(&mut game), taking(2));
+        game.take_prize(0);
+    }
+    // トラッシュした EX と、手札に加える前のラッキー。
+    assert_eq!(next(&mut game), ASKED);
+    assert!(game.ids(YOU, Zone::Discard).contains(&EX));
+    game.apply(bonus(card));
+    assert_eq!(next(&mut game), taking(3));
+    game.take_prize(1);
+    assert_eq!(game.ids(YOU, Zone::Prizes), [LUCKY, PLAIN]);
+    assert_eq!(bench(&game), [LUCKY]);
+    // さらにとったカードも、使うかを聞かれる。
+    assert_eq!(next(&mut game), ASKED);
+    game.done();
+    assert_eq!(game.ids(YOU, Zone::Hand), [BALL]);
+}
+
+/// ロストゾーンに置く効果も働いていれば、使えるカードでも、置き場所を選ぶだけ。同じ位置は 2 度選べない。
+#[test]
+fn a_usable_prize_waits_for_its_place_without_moving_the_others() {
+    let you = Side::new().active(PLAIN).hand([KNOCK_TWO_ITEM]);
+    let you = you.prizes([EX, LUCKY, TREASURE, PLAIN]);
+    let opponent = Side::new().active(SMOKER).bench(SMOKER).bench(BLOCKER);
+    let mut game = game(you, opponent, &[]);
+    let prizes = game.state().zones(YOU).prizes().to_vec();
+    let targets = [game.active(OPPONENT).card(), game.bench(OPPONENT, 0).card()];
+    game.play(KNOCK_TWO_ITEM);
+    for target in targets {
+        game.choose(target);
+    }
+    assert_eq!(next(&mut game), taking(2));
+    game.take_prize(1);
+    assert_eq!(next(&mut game), taking(2));
+    let left = [0, 2, 3].map(Choice::PrizeSlot);
+    assert_eq!(game.decision().choices(), left);
+    assert_eq!(game.state().zones(YOU).prizes(), prizes);
+    game.take_prize(2);
+    for option in [1, 0] {
+        assert!(matches!(
+            next(&mut game).1,
+            DecisionKind::EffectChoice { .. }
+        ));
+        game.choose_option(option);
+    }
+    assert_eq!(next(&mut game).0, OPPONENT);
+    assert_eq!(game.ids(YOU, Zone::LostZone), [LUCKY]);
+    assert!(game.ids(YOU, Zone::Discard).contains(&TREASURE));
+    assert_eq!(game.ids(YOU, Zone::Prizes), [EX, PLAIN]);
 }

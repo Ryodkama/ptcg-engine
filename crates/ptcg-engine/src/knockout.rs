@@ -62,7 +62,8 @@ pub(crate) enum KnockOutFrame {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         usable: Vec<CardIdx>,
         /// 選んだサイドの位置のうち、選び終えてから、トラッシュとロストゾーンのどちらに置くかを選ぶもの。まだ
-        /// サイドにあり、選び終えるまでオモテを見ない。
+        /// サイドにあり、選び終えるまでオモテを見ない。トラッシュするぶんは続けて最後に選び、とったサイドを使うのは
+        /// 選び終えたあとなので、選んでいる途中にサイドは動かず、位置はずれない。
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         placing: Vec<u8>,
     },
@@ -624,7 +625,8 @@ pub(crate) fn take_prizes(
     }
 }
 
-/// `player` がサイドをとっている途中なら、とる枚数を、残りの枚数まで `more` 枚増やして `true`。
+/// `player` がサイドをとっている途中なら、とる枚数を、残りの枚数まで `more` 枚増やして `true`。増えたぶんは、
+/// きぜつでとるサイドではないので、トラッシュしない。
 fn take_more(state: &mut GameState, player: PlayerId, more: u8) -> bool {
     let remaining = u8::try_from(state.zones(player).prizes().len()).unwrap_or(u8::MAX);
     let mut taking = state.frames_mut().filter_map(|frame| {
@@ -632,14 +634,15 @@ fn take_more(state: &mut GameState, player: PlayerId, more: u8) -> bool {
             player: taker,
             count,
             taken,
-            placing,
+            discarded,
             ..
         }) = frame
             && *taker == player
         {
-            // 置き場所を選ぶ前のサイドは、とった枚数に入っていて、まだサイドにある。
-            let placing = u8::try_from(placing.len()).unwrap_or(u8::MAX);
-            Some((count, taken.saturating_sub(placing)))
+            if taken == count {
+                *discarded = 0;
+            }
+            Some((count, *taken))
         } else {
             None
         }

@@ -38,7 +38,7 @@ use super::change::may_change;
 use super::custom::{CustomCtx, CustomStage, CustomStep};
 use super::eval::{
     Scope, UsedAttacks, Value, Vars, attached_unit, can_enter_bench, can_skip_stage1,
-    enters_only_by_replacing, field_pokemon, may_leave_hand_to_evolve,
+    enters_only_by_replacing, field_pokemon, may_leave_hand_to_evolve, opponent_ignores,
 };
 use super::purpose::{ChoicePurpose, Purpose, Tracer};
 use super::size::{MAX_WORK, repeated, work};
@@ -2555,12 +2555,9 @@ impl EffectFrame {
         effect.with_attacks_of(resolving.card)
     }
 
-    /// 相手が手札から使ったサポートの効果で、受ける側のプレイヤーとその手札が効果を受けないか。
+    /// [`opponent_ignores`]。
     fn shields_opponent(&self, state: &GameState) -> bool {
-        state.catalog().traits_in_game().shields_player
-            && matches!(self.origin, Origin::Trainer(card)
-                if trainer_kind(state, card) == Some(TrainerKind::Supporter))
-            && (state.derived()).no_supporter_effects(self.owner.opponent())
+        opponent_ignores(state, self.origin, self.owner)
     }
 
     /// `player` が、この効果を受けないプレイヤーか。
@@ -4740,7 +4737,7 @@ fn locate(state: &GameState, card: CardIdx) -> Option<Place> {
 }
 
 /// `card` のトレーナーズの種類。トレーナーズでなければ `None`。
-fn trainer_kind(state: &GameState, card: CardIdx) -> Option<TrainerKind> {
+pub(super) fn trainer_kind(state: &GameState, card: CardIdx) -> Option<TrainerKind> {
     let id = state.card(card)?.id();
     state.catalog().kind(id)?.trainer()
 }

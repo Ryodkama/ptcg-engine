@@ -373,8 +373,10 @@ fn a_player_ignores_the_opponents_supporters() {
 fn the_shielded_hand_is_not_seen() {
     const NELKE: &str = "相手の手札を見て、その中にあるサポートの枚数×2枚ぶん、自分の山札を引く。";
     const ORTEGA: &str = "相手の手札を見て、その中から好きなカードを1枚選び、相手の山札の下にもどす。その後、相手はのぞむなら、山札を1枚引く。";
-    for text in [NELKE, ORTEGA] {
+    const SABRINA: &str = "相手の手札を見る。のぞむなら、その中からサポートを1枚選び、そのサポートの効果を、このカードの効果として使う。";
+    for text in [NELKE, ORTEGA, SABRINA] {
         let mut game = shielded(text, plain(), plain().hand([CARD]), &[]);
+        // サポートがあるかも分からないように、使うかも聞かない。
         main_phase(&mut game);
         assert_eq!(hand(&game, YOU), [GRASS]);
         assert_eq!(hand(&game, OPPONENT), [CARD]);
