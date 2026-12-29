@@ -129,13 +129,18 @@ pub(super) fn use_from(
         Some(_) => Origin::Ability(card),
         None => Origin::Trainer(card),
     };
-    // 引いたグッズは、手札から使うときと同じく、使っている間は使っているカードの場所に置く。
-    let played = from == UseFrom::Drawn && ability.is_none();
-    if played {
-        let hand = Location::new(player, Zone::Hand);
-        state.move_card(card, hand, Location::new(player, Zone::Playing))?;
-    }
-    let after = played.then_some(PlayFrame::Discard { card });
+    // 引いたカードは手札に加える前に使うので、手札ではなく、使っているカードの場所に置く。
+    let after = match from {
+        UseFrom::Discard => None,
+        UseFrom::Drawn => {
+            let hand = Location::new(player, Zone::Hand);
+            state.move_card(card, hand, Location::new(player, Zone::Playing))?;
+            Some(match ability {
+                Some(_) => PlayFrame::AddToHand { card },
+                None => PlayFrame::Discard { card },
+            })
+        }
+    };
     start(state, &usage, origin, player, after)
 }
 

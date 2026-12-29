@@ -60,6 +60,11 @@ pub(crate) enum PlayFrame {
         /// 使ったカード。
         card: CardIdx,
     },
+    /// 番のはじめに引いて特性を使ったポケモンが、場に出るなどして動いていなければ、手札に加える。
+    AddToHand {
+        /// 特性を使ったカード。
+        card: CardIdx,
+    },
 }
 
 impl PlayFrame {
@@ -67,7 +72,7 @@ impl PlayFrame {
     pub(crate) fn card(&self) -> CardIdx {
         match *self {
             PlayFrame::PayCost { source, .. } => source,
-            PlayFrame::Discard { card } => card,
+            PlayFrame::Discard { card } | PlayFrame::AddToHand { card } => card,
         }
     }
 
@@ -78,7 +83,7 @@ impl PlayFrame {
                 let hand = state.zones(player).hand();
                 hand.iter().any(|&card| !state.is_known(card, viewer))
             }
-            PlayFrame::Discard { .. } => false,
+            PlayFrame::Discard { .. } | PlayFrame::AddToHand { .. } => false,
         }
     }
 
@@ -108,7 +113,7 @@ impl PlayFrame {
                     picks,
                 )
             }
-            PlayFrame::Discard { .. } => None,
+            PlayFrame::Discard { .. } | PlayFrame::AddToHand { .. } => None,
         }
     }
 
@@ -120,7 +125,7 @@ impl PlayFrame {
             } else {
                 Purpose::Discard
             })),
-            PlayFrame::Discard { .. } => None,
+            PlayFrame::Discard { .. } | PlayFrame::AddToHand { .. } => None,
         }
     }
 
@@ -132,17 +137,8 @@ impl PlayFrame {
                     return Ok(Progress::Finished(Outcome::Aborted(AbortReason::NoChoices)));
                 }
             }
-            PlayFrame::Discard { card } => {
-                let owner = state
-                    .card(card)
-                    .ok_or(crate::state::ZoneError::UnknownCard(card))?
-                    .owner();
-                let playing = Location::new(owner, Zone::Playing);
-                // 効果でほかの領域へ動いていれば、そのままにする。
-                if state.zones(owner).contains(Zone::Playing, card) {
-                    state.move_card(card, playing, Location::new(owner, Zone::Discard))?;
-                }
-            }
+            PlayFrame::Discard { card } => finish_using(state, card, Zone::Discard)?,
+            PlayFrame::AddToHand { card } => finish_using(state, card, Zone::Hand)?,
         }
         Ok(Progress::Running)
     }
@@ -201,9 +197,24 @@ impl PlayFrame {
                     && state.turn().is_some_and(|turn| turn.player() == player)
                     && source_costs(state, player, source).contains(&cost)
             }
-            PlayFrame::Discard { card } => state.card(card).is_some(),
+            PlayFrame::Discard { card } | PlayFrame::AddToHand { card } => {
+                state.card(card).is_some()
+            }
         }
     }
+}
+
+/// 使い終えた `card` を `to` へ動かす。効果でほかの領域へ動いていれば、そのままにする。
+fn finish_using(state: &mut GameState, card: CardIdx, to: Zone) -> Result<(), InternalError> {
+    let owner = state
+        .card(card)
+        .ok_or(crate::state::ZoneError::UnknownCard(card))?
+        .owner();
+    if state.zones(owner).contains(Zone::Playing, card) {
+        let playing = Location::new(owner, Zone::Playing);
+        state.move_card(card, playing, Location::new(owner, to))?;
+    }
+    Ok(())
 }
 
 /// `player` が使っている出どころ `source` のコスト。使っているグッズ・サポートか場のスタジアムなら

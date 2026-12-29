@@ -357,3 +357,32 @@ fn pokemon_in_the_discard_without_their_abilities_are_not_counted() {
         assert_eq!(counters(&game, OPPONENT), if stadium { 7 } else { 21 });
     }
 }
+
+const RISE_WHEN_DRAWN: &str = "自分の番のはじめに、山札からこのカードを引いたとき、自分のベンチに空きがあるなら、手札に加える前に1回使える。このカードを自分のベンチに出す。その後、自分の山札を3枚引く。";
+
+/// 手札に加える前に出すので、手札から場に出せなくする特性では止まらない（公式 Q&A のクワガノンVと、同じ「手札に
+/// 加える前に」のきんのたま）。
+#[test]
+fn a_drawn_pokemon_enters_the_bench_though_it_cannot_be_played_from_the_hand() {
+    const KEEP_OUT: &str = "このポケモンがバトル場にいるかぎり、相手は手札から特性を持つポケモン（「ロケット団のポケモン」をのぞく）を場に出せない。";
+    let mut guard = named(FIRST, "ロケット団のへび", 200);
+    guard.abilities.push(ability(KEEP_OUT));
+    let you = plain().deck([HOLDER, FIRE, GRASS, LEAF, WATER]);
+    let opponent = Side::new().active(FIRST).deck([FIRE]);
+    let cards = vec![CardData::Pokemon(guard)];
+    let holder = with_ability(RISE_WHEN_DRAWN);
+    let mut game = place(cards, holder, no_card(), you, opponent)
+        .from_turn_start()
+        .build();
+    let DecisionKind::DrawnCard { card } = game.decision().kind() else {
+        panic!("引いたカードを使えない");
+    };
+    let ability = AbilityIndex(0);
+    game.apply(Choice::UseAbility {
+        pokemon: card,
+        ability,
+    });
+    main_phase(&mut game);
+    assert_eq!(game.id_of(game.bench(YOU, 0).card()), HOLDER);
+    assert_eq!(hand(&game, YOU).len(), 3);
+}

@@ -23,6 +23,8 @@ const PHOENIX: CardId = CardId(5);
 const SILENCER: CardId = CardId(6);
 /// 相手は、特性とトレーナーズの効果で、トラッシュのカードを手札に加えられない。
 const COLONY: CardId = CardId(7);
+/// 番のはじめに引いたら、山札を 1 枚引ける。
+const HERALD: CardId = CardId(8);
 const FIRE: CardId = CardId(11);
 /// 山札を 1 枚引くサポート。トラッシュにあるなら、このカード以外の手札を 2 枚トラッシュして、手札に加えられる。
 const MANTLE: CardId = CardId(21);
@@ -94,6 +96,10 @@ fn cards() -> Arc<dyn CardCatalog> {
         .add_pokemon(
             RISER,
             basic().activated_from("出る", UseFrom::Drawn, to_bench()),
+        )
+        .add_pokemon(
+            HERALD,
+            basic().activated_from("しらせる", UseFrom::Drawn, UseEffect::new(draw(1))),
         )
         .add_pokemon(
             PHOENIX,
@@ -387,4 +393,20 @@ fn the_opponent_cannot_tell_that_a_usable_card_was_drawn() {
     asked.decision();
     assert_eq!(seen(&mut asked), expected);
     assert_eq!(events(&mut asked), []);
+}
+
+/// 特性を使っても場に出ないポケモンは、効果のあとで手札に加える。公式 Q&A に答えはない。
+#[test]
+fn a_drawn_pokemon_that_stays_out_of_play_is_added_to_the_hand() {
+    let mut game = drawing(HERALD).build();
+    let card = drawn(&mut game);
+    game.apply(Choice::UseAbility {
+        pokemon: card,
+        ability: AbilityIndex(0),
+    });
+    game.decision();
+    let zones = game.state().zones(YOU);
+    assert_eq!(zones.hand().last(), Some(&card));
+    assert_eq!(zones.hand().len(), 2);
+    assert!(zones.playing().is_empty());
 }
