@@ -11,6 +11,7 @@ mod trainer;
 use serde::{Deserialize, Serialize};
 
 use crate::applied::Origin;
+use crate::attachment;
 use crate::catalog::{EffectSlot, UseCost, UseEffect, UseFrom};
 use crate::config::RuleSet;
 use crate::decision::{
@@ -24,6 +25,7 @@ use crate::ids::{AbilityIndex, CardId, CardIdx, PlayerId, PokemonId};
 use crate::knockout::KnockOutFrame;
 use crate::stack::{Frame, Progress};
 use crate::state::GameState;
+use crate::trigger;
 use crate::zones::{Location, Zone};
 
 pub(crate) use ability::{
@@ -57,6 +59,13 @@ pub(crate) enum PlayFrame {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         lose: bool,
     },
+    /// 手札からトラッシュするコストを払ったエネルギーを、番の中の行動でポケモンにつける。
+    AttachEnergy {
+        /// つけるエネルギー。
+        energy: CardIdx,
+        /// つけるポケモンのいちばん上のカード。
+        to: CardIdx,
+    },
     /// 効果を解決し終えたグッズかサポート `card` を、持ち主のトラッシュへ移す。
     Discard {
         /// 使ったカード。
@@ -74,6 +83,7 @@ impl PlayFrame {
     pub(crate) fn card(&self) -> CardIdx {
         match *self {
             PlayFrame::PayCost { source, .. } => source,
+            PlayFrame::AttachEnergy { energy, .. } => energy,
             PlayFrame::Discard { card } | PlayFrame::AddToHand { card } => card,
         }
     }
@@ -85,7 +95,9 @@ impl PlayFrame {
                 let hand = state.zones(player).hand();
                 hand.iter().any(|&card| !state.is_known(card, viewer))
             }
-            PlayFrame::Discard { .. } | PlayFrame::AddToHand { .. } => false,
+            PlayFrame::AttachEnergy { .. }
+            | PlayFrame::Discard { .. }
+            | PlayFrame::AddToHand { .. } => false,
         }
     }
 
@@ -100,7 +112,7 @@ impl PlayFrame {
                 ..
             } => {
                 let picks = Picks::exactly(count).with_picked(paid)?;
-                let cards = cost_cards(state, player, filter, None);
+                let cards = cost_cards(state, player, filter, Some(source));
                 let choices = picks.choices(
                     state
                         .distinct_cards(&cards, |_| true)
@@ -115,7 +127,9 @@ impl PlayFrame {
                     picks,
                 )
             }
-            PlayFrame::Discard { .. } | PlayFrame::AddToHand { .. } => None,
+            PlayFrame::AttachEnergy { .. }
+            | PlayFrame::Discard { .. }
+            | PlayFrame::AddToHand { .. } => None,
         }
     }
 
@@ -127,7 +141,9 @@ impl PlayFrame {
             } else {
                 Purpose::Discard
             })),
-            PlayFrame::Discard { .. } | PlayFrame::AddToHand { .. } => None,
+            PlayFrame::AttachEnergy { .. }
+            | PlayFrame::Discard { .. }
+            | PlayFrame::AddToHand { .. } => None,
         }
     }
 
@@ -138,6 +154,11 @@ impl PlayFrame {
                 if paid != count {
                     return Ok(Progress::Finished(Outcome::Aborted(AbortReason::NoChoices)));
                 }
+            }
+            PlayFrame::AttachEnergy { energy, to } => {
+                let turn = state.turn().ok_or(InternalError::NotInTurn)?;
+                crate::turn::attach_from_hand(state, turn.player(), energy, to)?;
+                trigger::queue_moves(state);
             }
             PlayFrame::Discard { card } => finish_using(state, card, Zone::Discard)?,
             PlayFrame::AddToHand { card } => finish_using(state, card, Zone::Hand)?,
@@ -195,15 +216,36 @@ impl PlayFrame {
                     let filter = filter.clone();
                     UseCost::DiscardFromHand { filter, count }
                 };
+                // 手札からエネルギーをつけるコスト。効果でつけることもある。
+                let attaching = state.zones(player).hand().contains(&source)
+                    && !lose
+                    && attachment::hand_cost(state, source) == count;
                 paid <= count
-                    && state.turn().is_some_and(|turn| turn.player() == player)
-                    && source_costs(state, player, source).contains(&cost)
+                    && (attaching
+                        || state.turn().is_some_and(|turn| turn.player() == player)
+                            && source_costs(state, player, source).contains(&cost))
             }
+            PlayFrame::AttachEnergy { energy, to } => state.turn().is_some_and(|turn| {
+                let zones = state.zones(turn.player());
+                zones.hand().contains(&energy) && zones.field().any(|pokemon| pokemon.card() == to)
+            }),
             PlayFrame::Discard { card } | PlayFrame::AddToHand { card } => {
                 state.card(card).is_some()
             }
         }
     }
+}
+
+/// `player` の手札のエネルギー `energy` をつけるために、手札からトラッシュするフレーム。
+pub(crate) fn attachment_cost(state: &GameState, player: PlayerId, energy: CardIdx) -> Frame {
+    Frame::Play(PlayFrame::PayCost {
+        source: energy,
+        player,
+        filter: CardFilter::Any,
+        count: attachment::hand_cost(state, energy),
+        paid: 0,
+        lose: false,
+    })
 }
 
 /// 使い終えた `card` を `to` へ動かす。効果でほかの領域へ動いていれば、そのままにする。
@@ -404,7 +446,8 @@ pub(crate) struct UsedAbilities(Vec<AbilityUse>);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct AbilityUse {
     player: PlayerId,
-    pokemon: PokemonId,
+    /// 使ったポケモン。手札で使ったなら `None`。
+    pokemon: Option<PokemonId>,
     /// 特性を持っていたカード。進化したポケモンの特性は、別の特性として数える。
     card: CardIdx,
     ability: AbilityIndex,
@@ -423,7 +466,7 @@ impl UsedAbilities {
     pub(crate) fn by_player(
         &self,
         player: PlayerId,
-    ) -> impl Iterator<Item = (PokemonId, CardIdx, AbilityIndex)> + '_ {
+    ) -> impl Iterator<Item = (Option<PokemonId>, CardIdx, AbilityIndex)> + '_ {
         self.0
             .iter()
             .filter(move |used| used.player == player)
@@ -435,12 +478,12 @@ impl UsedAbilities {
         self.0.iter().map(|used| used.card)
     }
 
-    /// `player` が、場のポケモン `pokemon`（いちばん上のカードが `card`）の `ability` 番目の特性を
+    /// `player` が、場のポケモン `pokemon`（いちばん上のカードが `card`）か、手札の `card` の `ability` 番目の特性を
     /// 使ったと記録する。
     pub(crate) fn record(
         &mut self,
         player: PlayerId,
-        pokemon: PokemonId,
+        pokemon: Option<PokemonId>,
         card: CardIdx,
         ability: AbilityIndex,
     ) {

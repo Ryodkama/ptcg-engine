@@ -840,7 +840,36 @@ impl TestPokemon {
         let cost = usage.cost.clone().unwrap_or(UseCost::DiscardThis);
         self.abilities.push(Ability {
             name: name.to_owned(),
-            activated_in_hand: Some(usage.cost(cost)),
+            activated_in_hand: Some(Activated {
+                limit: AbilityLimit::Unlimited,
+                usage: usage.cost(cost),
+            }),
+            ..Ability::default()
+        });
+        self
+    }
+
+    /// 名前が `name` で、手札にあるときに `usage` を番に 1 回、同じ名前のカード全体で使える特性を、特性の並びの
+    /// 最後に足す。
+    #[must_use]
+    pub fn activated_in_hand_once(mut self, name: &str, usage: UseEffect) -> Self {
+        self.abilities.push(Ability {
+            name: name.to_owned(),
+            activated_in_hand: Some(Activated {
+                limit: AbilityLimit::OncePerTurnByName,
+                usage,
+            }),
+            ..Ability::default()
+        });
+        self
+    }
+
+    /// 名前が `name` で、サイドをとったときに、手札に加える前に `usage` を使える特性を、特性の並びの最後に足す。
+    #[must_use]
+    pub fn activated_as_prize(mut self, name: &str, usage: UseEffect) -> Self {
+        self.abilities.push(Ability {
+            name: name.to_owned(),
+            activated_as_prize: Some(usage),
             ..Ability::default()
         });
         self

@@ -18,6 +18,7 @@ mod rulings;
 mod scarlet;
 mod sword_shield;
 mod sword_shield_large;
+mod sword_shield_records;
 mod trainers;
 mod using;
 mod violet;

@@ -1015,6 +1015,7 @@ impl GameState {
                 let returns_to_bench = from.zone == Zone::Active && to.zone == Zone::Bench;
                 if from.zone == Zone::Active && to.zone != Zone::Active {
                     self.core.board.player_effects.left_active(pokemon.id());
+                    self.core.board.effects.left_active(pokemon.id());
                 }
                 if returns_to_bench {
                     // 領域から取り除いたあとなので、特殊状態はここで回復させる。
@@ -1586,6 +1587,7 @@ impl GameState {
         if let Some(benched) = benched {
             self.clear_attack_effects(active, benched);
             self.core.board.player_effects.left_active(active);
+            self.core.board.effects.left_active(active);
         }
         if let Some(promoted) = promoted {
             let turn = self.core.board.turn;
@@ -2408,6 +2410,14 @@ impl GameState {
         Ok(())
     }
 
+    /// `viewer` が、もう見た `card` の、今の領域での位置も知る。
+    pub(crate) fn learn_place(&mut self, card: CardIdx, viewer: PlayerId) {
+        let instance = self.core.board.cards.get_mut(card.as_usize());
+        if let Some(instance) = instance.filter(|card| card.is_known_by(viewer)) {
+            instance.set_placed(viewer, true);
+        }
+    }
+
     /// `player` のサイドのうち、`card` がオモテになっているか。
     pub(crate) fn is_face_up_prize(&self, card: CardIdx) -> bool {
         self.card(card).is_some_and(CardInstance::is_face_up)
@@ -2467,6 +2477,23 @@ impl GameState {
         let blind = if face_up { ArrayVec::new() } else { blind };
         self.emit_move(card, held, prizes, blind);
         true
+    }
+
+    /// 手札の `card` を、ウラにして持ち主のサイドの後ろに置く。`watchers` は、どのカードが動くかを知っている。
+    /// 手札に無ければ、何もせず `false`。
+    pub(crate) fn put_in_prizes(
+        &mut self,
+        card: CardIdx,
+        watchers: Watchers,
+    ) -> Result<bool, ZoneError> {
+        let owner = self.card(card).ok_or(ZoneError::UnknownCard(card))?.owner();
+        let hand = Location::new(owner, Zone::Hand);
+        if !self.zones(owner).contains(Zone::Hand, card) {
+            return Ok(false);
+        }
+        let prizes = Location::new(owner, Zone::Prizes);
+        self.move_card_watched(card, hand, prizes, DeckEnd::Top, watchers)?;
+        Ok(true)
     }
 
     /// ウラのサイド `prize` を、持ち主の山札のいちばん上のカードと、ウラのまま入れ替える。何枚目のサイドと、
@@ -2965,7 +2992,8 @@ impl GameState {
             }
         }
         let actives = PlayerId::ALL.map(|player| self.zones(player).active().map(FieldPokemon::id));
-        for pokemon in self.core.board.player_effects.needed_active() {
+        let needed = self.core.board.player_effects.needed_active();
+        for pokemon in needed.chain(self.core.board.effects.needed_active()) {
             if !actives.contains(&Some(pokemon)) {
                 violations.push(InvariantViolation::EffectNotInPlay(pokemon));
             }

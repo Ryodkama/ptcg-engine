@@ -8,7 +8,7 @@ use crate::applied::Origin;
 use crate::attachment::can_attach;
 use crate::attack::{AttackDef, attack_def, cabt_allows, limited_use_left};
 use crate::card::CardInstance;
-use crate::catalog::{CardKind, CardTag, EnergyFilter, EnergyType, Hp, Stage};
+use crate::catalog::{CardKind, CardTag, EnergyFilter, EnergyType, Hp, Stage, TrainerKind};
 use crate::config::RuleSet;
 use crate::damage::DamageCounters;
 use crate::derived::{EnergyUnit, PokemonDerived};
@@ -20,6 +20,7 @@ use crate::trigger::EventFacts;
 use crate::turn::{TurnInfo, evolution_timing_allows};
 use crate::zones::{FieldPokemon, Zone};
 
+use super::frame::trainer_kind;
 use super::tree::{
     AttackSource, CardFilter, CardSource, CardZone, Cmp, Cond, EvolveTiming, Expr, LastAttacker,
     PlayerSpec, PokemonFilter, PokemonGroup, PokemonTraits, Target, Var,
@@ -224,6 +225,14 @@ fn total(removed: &[(PokemonId, DamageCounters)]) -> u32 {
     removed.iter().fold(0, |sum, &(_, counters)| {
         sum.saturating_add(counters.0.into())
     })
+}
+
+/// `owner` が手札から使ったサポートの効果 `origin` を、相手プレイヤーとその手札が受けないか。
+pub(super) fn opponent_ignores(state: &GameState, origin: Origin, owner: PlayerId) -> bool {
+    state.catalog().traits_in_game().shields_player
+        && matches!(origin, Origin::Trainer(card)
+            if trainer_kind(state, card) == Some(TrainerKind::Supporter))
+        && state.derived().no_supporter_effects(owner.opponent())
 }
 
 /// 式と条件を求めるときの文脈。効果を使ったプレイヤーと出どころのポケモン、変数。
@@ -893,6 +902,19 @@ impl<'a> Scope<'a> {
             Expr::CardsMatching { from, filter } => {
                 len(self.source_cards(from.counted(), filter).len())
             }
+            // 効果を受けない手札は見えないので、選べるカードも無い。
+            Expr::SelectableCards {
+                from:
+                    CardSource::Zone {
+                        player: PlayerSpec::Opponent,
+                        zone: CardZone::Hand,
+                    },
+                ..
+            } if (self.source)
+                .is_some_and(|source| opponent_ignores(self.state, source, self.owner)) =>
+            {
+                0
+            }
             Expr::SelectableCards { from, filter } => {
                 len(self.selectable_cards(*from, filter, &[]).len())
             }
@@ -1013,6 +1035,11 @@ impl<'a> Scope<'a> {
                 .iter()
                 .any(|pokemon| history.happened(turn, pokemon.id(), happening))
         };
+        let any_happened_last_turn = |target: Target, happening| {
+            self.targets(target)
+                .iter()
+                .any(|pokemon| history.happened_last_turn(turn, pokemon.id(), happening))
+        };
         match cond {
             Cond::And(conds) => conds.iter().all(|cond| self.holds(cond)),
             Cond::Or(conds) => conds.iter().any(|cond| self.holds(cond)),
@@ -1083,6 +1110,13 @@ impl<'a> Scope<'a> {
                     && turn.is_some_and(|turn| pokemon.entered_turn() == Some(turn.number()))
             }),
             &Cond::MovedFromBench(target) => any_happened(target, Happening::MovedFromBench),
+            &Cond::MovedFromBenchLastTurn(target) => {
+                any_happened_last_turn(target, Happening::MovedFromBench)
+            }
+            &Cond::RetreatedLastTurn(target) => {
+                any_happened_last_turn(target, Happening::Retreated)
+            }
+            &Cond::AttackCoinTails(target) => any_happened(target, Happening::AttackCoinTails),
             &Cond::Healed(target) => any_happened(target, Happening::Healed),
             &Cond::InCondition(target, condition) => {
                 self.targets(target).iter().any(|pokemon| match condition {

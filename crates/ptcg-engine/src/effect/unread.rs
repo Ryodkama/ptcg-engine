@@ -208,9 +208,10 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
             };
             Use::storing(reads, *store, var)
         }
-        Effect::ChooseFaceDownPrize { store, .. } | Effect::LookAtPrizes { store, .. } => {
-            Use::storing(false, *store, var)
-        }
+        Effect::ChooseFaceDownPrize { store, .. }
+        | Effect::ChoosePrizes { store, .. }
+        | Effect::LookAtPrizes { store, .. } => Use::storing(false, *store, var),
+        Effect::PutInPrizes { cards } => Use::reading(*cards == var),
         Effect::ShowPrize { prize, .. } | Effect::SwapPrizeWithDeckTop { prize } => {
             Use::reading(*prize == var)
         }
@@ -419,6 +420,9 @@ pub(super) fn in_cond(cond: &Cond, var: Var) -> bool {
         | Cond::HasPreEvolution(target)
         | Cond::ToolAttachedFromHand(target)
         | Cond::MovedFromBench(target)
+        | Cond::MovedFromBenchLastTurn(target)
+        | Cond::RetreatedLastTurn(target)
+        | Cond::AttackCoinTails(target)
         | Cond::Healed(target)
         | Cond::InCondition(target, _)
         | Cond::Resists(target, _)

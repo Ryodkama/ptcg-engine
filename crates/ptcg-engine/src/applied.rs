@@ -31,6 +31,9 @@ pub enum Duration {
     /// 次の相手の番の間で、効果を使ったポケモンがバトル場をはなれるまで（「このポケモンがバトル場をはなれたら、
     /// この効果はなくなる」）。プレイヤーが受ける効果にだけ使える。
     OpponentsNextTurnWhileUserActive,
+    /// 効果を使ったポケモンがバトル場をはなれるまで（「この「●●」がバトル場をはなれるまで続き、重ならない」）。
+    /// 同じポケモンからの同じ効果は重ならない。ポケモンが受ける効果にだけ使える。
+    WhileUserActive,
     /// 場にいるかぎり。
     WhileInPlay,
 }
@@ -54,7 +57,7 @@ impl Duration {
             Duration::OwnNextTurn => Span::During(next_turn_of(user)?),
             Duration::UntilEndOfOpponentsNextTurn => through(next_turn_of(user.opponent())),
             Duration::UntilEndOfOwnNextTurn => through(next_turn_of(user)),
-            Duration::WhileInPlay => Span::WhileInPlay,
+            Duration::WhileUserActive | Duration::WhileInPlay => Span::WhileInPlay,
         })
     }
 }
@@ -108,6 +111,8 @@ pub(crate) struct Recorded<'a> {
     pub(crate) period: EffectPeriod,
     pub(crate) origin: Origin,
     pub(crate) user: Option<PlayerId>,
+    /// バトル場をはなれたら、この効果が消えるポケモン。
+    pub(crate) while_active: Option<PokemonId>,
 }
 
 /// 観測に出す、プレイヤーが受けている効果の記録。
@@ -217,6 +222,9 @@ pub(crate) struct AppliedEffect {
     /// 効果を使ったプレイヤー。前の版の保存データには無く、そのときは `origin` のカードの持ち主とする。
     #[serde(default)]
     user: Option<PlayerId>,
+    /// バトル場をはなれたら、この効果が消えるポケモン。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    while_active: Option<PokemonId>,
 }
 
 /// 両者の場のポケモンが受けている効果。並びは受けた順。
@@ -236,6 +244,7 @@ impl AppliedEffects {
             span,
             origin: recorded.origin,
             user: recorded.user,
+            while_active: recorded.while_active,
         });
         true
     }
@@ -283,6 +292,16 @@ impl AppliedEffects {
                 || matches!(effect.kind, AppliedKind::Ability(_))
         });
         self.0.len() != before
+    }
+
+    /// バトル場をはなれた `pokemon` が、バトル場にいるかぎり働く効果を消す。
+    pub(crate) fn left_active(&mut self, pokemon: PokemonId) {
+        self.0.retain(|effect| effect.while_active != Some(pokemon));
+    }
+
+    /// 消えていない効果の、バトル場にいるはずのポケモン。
+    pub(crate) fn needed_active(&self) -> impl Iterator<Item = PokemonId> + '_ {
+        self.0.iter().filter_map(|effect| effect.while_active)
     }
 
     /// 効果で特性を持ったポケモンがいるか。
@@ -650,16 +669,31 @@ impl GameState {
         // 働く番が来ない効果は、記録しても働かないので記録しない。使ったポケモンがバトル場にいるかぎり働く
         // 期間は、プレイヤーが受ける効果にだけある。
         let span = duration.span(now, user);
-        if let Some(span) = span.filter(|_| duration != Duration::OpponentsNextTurnWhileUserActive)
-        {
-            self.effects_mut().0.push(AppliedEffect {
-                pokemon: id,
-                kind,
-                span,
-                origin,
-                user: Some(user),
+        let Some(span) = span.filter(|_| duration != Duration::OpponentsNextTurnWhileUserActive)
+        else {
+            return Ok(());
+        };
+        let while_active = if duration == Duration::WhileUserActive {
+            let active = self.active_user(origin);
+            let mut effects = self.effects().0.iter();
+            let doubled = effects.any(|effect| {
+                effect.pokemon == id && effect.kind == kind && effect.while_active == active
             });
-        }
+            if active.is_none() || doubled {
+                return Ok(());
+            }
+            active
+        } else {
+            None
+        };
+        self.effects_mut().0.push(AppliedEffect {
+            pokemon: id,
+            kind,
+            span,
+            origin,
+            user: Some(user),
+            while_active,
+        });
         Ok(())
     }
 
@@ -713,6 +747,7 @@ impl GameState {
                 period: effect.span.into(),
                 origin: effect.origin,
                 user: self.user_of(effect),
+                while_active: effect.while_active,
             })
     }
 

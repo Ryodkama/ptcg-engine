@@ -691,9 +691,9 @@ impl AttackFrame {
                             return Ok(Progress::Running);
                         }
                         Advance::Flipping => return Ok(self.wait_for_coin(state)),
-                        taking @ Advance::TakingPrizes { .. } => {
+                        first @ (Advance::TakingPrizes { .. } | Advance::PayingToAttach { .. }) => {
                             state.push_frame(Frame::Attack(self));
-                            taking.push_prizes(state);
+                            first.push_frames(state);
                             return Ok(Progress::Running);
                         }
                         Advance::Won(player) => {

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, Duration, Origin};
-use crate::attachment::can_attach;
+use crate::attachment::{can_attach, can_pay_hand_cost, hand_cost};
 use crate::card::CardInstance;
 use crate::catalog::{
     AttackerTraits, CardKind, ContinuousEffect, EnergyType, FieldState, Hp, Passive, Position,
@@ -27,7 +27,7 @@ use crate::event::Event;
 use crate::history::Happening;
 use crate::ids::{AttackRef, CardIdx, CardName, PlayerId, PokemonId};
 use crate::knockout::{self, AttackKnockOut, Survivor};
-use crate::play::{has_room_for_tool, trainer_effect_usable, trainer_usage};
+use crate::play::{self, has_room_for_tool, trainer_effect_usable, trainer_usage};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, Sight, Watchers, ZoneError};
@@ -38,7 +38,7 @@ use super::change::may_change;
 use super::custom::{CustomCtx, CustomStage, CustomStep};
 use super::eval::{
     Scope, UsedAttacks, Value, Vars, attached_unit, can_enter_bench, can_skip_stage1,
-    enters_only_by_replacing, field_pokemon, may_leave_hand_to_evolve,
+    enters_only_by_replacing, field_pokemon, may_leave_hand_to_evolve, opponent_ignores,
 };
 use super::purpose::{ChoicePurpose, Purpose, Tracer};
 use super::size::{MAX_WORK, repeated, work};
@@ -148,6 +148,8 @@ pub(crate) enum Advance {
         first: (PlayerId, u8),
         then: Option<(PlayerId, u8)>,
     },
+    /// `player` が、手札のエネルギー `energy` をつけるために手札からトラッシュしてから、続きを行う。
+    PayingToAttach { player: PlayerId, energy: CardIdx },
     /// 効果で、このプレイヤーが勝った。
     Won(PlayerId),
     /// 解決し終えた。
@@ -155,10 +157,14 @@ pub(crate) enum Advance {
 }
 
 impl Advance {
-    /// 続きのフレームの上に、[`Advance::TakingPrizes`] のサイドをとるフレームを積む。
-    pub(crate) fn push_prizes(self, state: &mut GameState) {
-        if let Advance::TakingPrizes { first, then } = self {
-            knockout::take_prizes(state, first, then);
+    /// 続きのフレームの上に、サイドをとるか、つけるエネルギーのコストを払うフレームを積む。
+    pub(crate) fn push_frames(self, state: &mut GameState) {
+        match self {
+            Advance::TakingPrizes { first, then } => knockout::take_prizes(state, first, then),
+            Advance::PayingToAttach { player, energy } => {
+                state.push_frame(play::attachment_cost(state, player, energy));
+            }
+            Advance::Waiting | Advance::Flipping | Advance::Won(_) | Advance::Done => {}
         }
     }
 }
@@ -203,6 +209,14 @@ enum Task {
     },
     /// `player` がサイドを `count` 枚とる。
     TakePrizes { player: PlayerId, count: u8 },
+    /// 手札からトラッシュするコストのあるエネルギー `card` を、手札から `pokemon` につける。`refused` は、
+    /// `pokemon` がこの効果を受けないこと。
+    AttachAtCost {
+        card: CardIdx,
+        pokemon: CardIdx,
+        refused: bool,
+        paid: bool,
+    },
     /// `player` が対戦に勝つ。
     Win { player: PlayerId },
     /// `waiting` のポケモン 1 匹ずつにコインを投げ、オモテのポケモンを `store` に入れる。
@@ -245,7 +259,11 @@ fn trace_tasks(tracer: &mut Tracer<'_>, tasks: &[Task]) {
             }
             // 選択を待つのは、いつも末尾の 1 つだけ。
             // 与えるダメージととるサイドは、もう決まっている。
-            Task::Ask(_) | Task::Damage { .. } | Task::TakePrizes { .. } | Task::Win { .. } => {}
+            Task::Ask(_)
+            | Task::Damage { .. }
+            | Task::TakePrizes { .. }
+            | Task::AttachAtCost { .. }
+            | Task::Win { .. } => {}
         }
     }
 }
@@ -333,6 +351,12 @@ enum AskKind {
     },
     /// `player` の、ウラになっているサイドを 1 枚選ぶ。
     Prize { player: PlayerId, store: Var },
+    /// 効果を使ったプレイヤーのサイドを、位置で選ぶ。選び終えるまで動かないので、`picked` は位置のまま持つ。
+    Prizes {
+        picks: Picks,
+        picked: Vec<u8>,
+        store: Var,
+    },
     /// 「のぞむなら」の部分を行うか。
     YesNo { effect: Effect },
     /// `source` の効果で、`flip` のコインを投げなおすか。`coins` はオモテとウラの数。
@@ -475,7 +499,9 @@ impl Task {
                     };
                     unread::of_effect(&choose, var)
                 }
-                AskKind::Prize { store, .. } => Use::storing(false, *store, var),
+                AskKind::Prize { store, .. } | AskKind::Prizes { store, .. } => {
+                    Use::storing(false, *store, var)
+                }
                 AskKind::YesNo { effect } => unread::of_effect(effect, var).maybe(),
                 AskKind::Reflip { flip, .. } => unread::of_effect(&flip.effect(), var).maybe(),
                 AskKind::Option { options } => {
@@ -489,7 +515,7 @@ impl Task {
             Task::Reflip { flip, .. } => unread::of_effect(&flip.effect(), var).maybe(),
             Task::Custom { .. } => Use::Reads,
             Task::Damage { spec, .. } => unread::of_effect(&Effect::Damage(spec.clone()), var),
-            Task::TakePrizes { .. } | Task::Win { .. } => Use::Leaves,
+            Task::TakePrizes { .. } | Task::AttachAtCost { .. } | Task::Win { .. } => Use::Leaves,
             Task::Flip { store, .. } | Task::FlipForEach { store, .. } => {
                 Use::storing(false, *store, var)
             }
@@ -524,12 +550,16 @@ impl EffectFrame {
                     | AskKind::Pokemon { .. }
                     | AskKind::Attack { .. }
                     | AskKind::Prize { .. }
+                    | AskKind::Prizes { .. }
                     | AskKind::Hp { .. }
                     | AskKind::HandSign { .. } => 1,
                 },
                 Task::Damage { spec, .. } => work(&Effect::Damage(spec.clone()))?,
                 Task::TakePrizes { count, .. } => u64::from(*count),
-                Task::Custom { .. } | Task::FlipForEach { .. } | Task::Win { .. } => 1,
+                Task::Custom { .. }
+                | Task::FlipForEach { .. }
+                | Task::AttachAtCost { .. }
+                | Task::Win { .. } => 1,
             };
             Some(sum.saturating_add(added)).filter(|&sum| sum <= MAX_WORK)
         })
@@ -692,6 +722,7 @@ impl EffectFrame {
             }
             AskKind::Attack { .. }
             | AskKind::Prize { .. }
+            | AskKind::Prizes { .. }
             | AskKind::YesNo { .. }
             | AskKind::Reflip { .. }
             | AskKind::Option { .. }
@@ -730,7 +761,9 @@ impl EffectFrame {
                 };
                 (*store, attached)
             }
-            AskKind::Pokemon { store, .. } | AskKind::Attack { store, .. } => (*store, false),
+            AskKind::Pokemon { store, .. }
+            | AskKind::Attack { store, .. }
+            | AskKind::Prizes { store, .. } => (*store, false),
             // どのサイドも、選ぶときには見分けがつかない。
             AskKind::Prize { .. }
             | AskKind::YesNo { .. }
@@ -768,6 +801,7 @@ impl EffectFrame {
                     | Task::Reflip { .. }
                     | Task::Damage { .. }
                     | Task::TakePrizes { .. }
+                    | Task::AttachAtCost { .. }
                     | Task::Win { .. } => None,
                 });
                 let max = u32::from(picks.max());
@@ -777,6 +811,7 @@ impl EffectFrame {
             }),
             AskKind::Attack { .. }
             | AskKind::Prize { .. }
+            | AskKind::Prizes { .. }
             | AskKind::YesNo { .. }
             | AskKind::Reflip { .. }
             | AskKind::Option { .. }
@@ -854,6 +889,7 @@ impl EffectFrame {
             | Task::Custom { .. }
             | Task::Damage { .. }
             | Task::TakePrizes { .. }
+            | Task::AttachAtCost { .. }
             | Task::Win { .. }
             | Task::Flip { .. }
             | Task::FlipForEach { .. }
@@ -870,9 +906,9 @@ impl EffectFrame {
                 state.push_frame(Frame::Effect(self));
                 return Ok(Progress::Flipping);
             }
-            taking @ Advance::TakingPrizes { .. } => {
+            first @ (Advance::TakingPrizes { .. } | Advance::PayingToAttach { .. }) => {
                 state.push_frame(Frame::Effect(self));
-                taking.push_prizes(state);
+                first.push_frames(state);
             }
             Advance::Won(player) => return Ok(Progress::Finished(Outcome::Win(player))),
             // 効果でつけたエネルギーのぶんの「エネルギーをつけるたび」は、効果のあとに行う（上級ガイド p.54）。
@@ -888,7 +924,7 @@ impl EffectFrame {
     /// 選択肢は、呼ぶ側が続けて `decision` を呼ぶときに 1 回だけ作る。
     pub(crate) fn advance(&mut self, state: &mut GameState) -> Result<Advance, InternalError> {
         if let Some(Task::Ask(ask)) = self.tasks.pop_if(|task| matches!(task, Task::Ask(_))) {
-            self.finish(ask);
+            self.finish(state, ask);
         }
         loop {
             // 前の段までに働き始めた特性は、この段で働き始めるものより先とする（公式 Q&A のグズマとソーナンス）。
@@ -954,7 +990,7 @@ impl EffectFrame {
                         Some(&Task::Run(Effect::TakePrizes {
                             player: next,
                             count,
-                        })) if self.player(next) != player => {
+                        })) if self.player(next) != player && !self.shields(state, next) => {
                             self.tasks.pop();
                             prizes_to_take(state, self.player(next), count)
                         }
@@ -965,6 +1001,31 @@ impl EffectFrame {
                         let then = takers.next();
                         self.mark_performed();
                         return Ok(Advance::TakingPrizes { first, then });
+                    }
+                }
+                Task::AttachAtCost {
+                    card,
+                    pokemon,
+                    refused,
+                    paid,
+                } => {
+                    if paid {
+                        let shielded = refused.then_some(pokemon);
+                        if self.attach_energy(state, card, pokemon, shielded.as_slice())? {
+                            self.mark_performed();
+                        }
+                    } else if let Some(player) = pays_to_attach(state, card) {
+                        self.tasks.push(Task::AttachAtCost {
+                            card,
+                            pokemon,
+                            refused,
+                            paid: true,
+                        });
+                        state.reveal(card, player.opponent())?;
+                        return Ok(Advance::PayingToAttach {
+                            player,
+                            energy: card,
+                        });
                     }
                 }
                 Task::Win { player } => return Ok(Advance::Won(player)),
@@ -1038,30 +1099,28 @@ impl EffectFrame {
                 *picks = picks.after_pick();
                 self.tasks.push(Task::Ask(ask));
             }
-            (AskKind::Cards { .. } | AskKind::Pokemon { .. }, Choice::Done) => self.finish(ask),
+            (AskKind::Cards { .. } | AskKind::Pokemon { .. }, Choice::Done) => {
+                self.finish(state, ask)
+            }
             (AskKind::Attack { store, .. }, Choice::AttackOf { card, attack }) => {
                 let card = state.card(card).ok_or(ZoneError::UnknownCard(card))?.id();
                 let attack = AttackRef { card, attack };
                 self.vars.set(*store, Value::Attack(attack));
             }
-            (AskKind::Attack { .. }, Choice::Done) => self.finish(ask),
+            (AskKind::Attack { .. }, Choice::Done) => self.finish(state, ask),
+            (AskKind::Prizes { picks, picked, .. }, Choice::PrizeSlot(slot)) => {
+                picked.push(slot);
+                *picks = picks.after_pick();
+                self.tasks.push(Task::Ask(ask));
+            }
+            (AskKind::Prizes { .. }, Choice::Done) => self.finish(state, ask),
             (AskKind::Prize { player, store }, Choice::PrizeSlot(slot)) => {
                 let prizes = state.zones(*player).prizes();
                 let prize = *prizes
                     .get(usize::from(slot))
                     .ok_or(InternalError::UnexpectedChoice(choice))?;
                 let store = *store;
-                let known = |viewer| {
-                    let card = state.card(prize);
-                    card.is_some_and(|card| card.is_placed_by(viewer))
-                };
-                let mut watchers = Watchers::NOBODY;
-                for viewer in PlayerId::ALL {
-                    if known(viewer) {
-                        watchers = watchers.with(viewer);
-                    }
-                }
-                self.set_cards(store, vec![prize], watchers);
+                self.set_cards(store, vec![prize], watchers_of_prizes(state, &[prize]));
             }
             (AskKind::YesNo { effect }, Choice::Yes) => {
                 let effect = effect.clone();
@@ -1074,7 +1133,11 @@ impl EffectFrame {
                     agreed: true,
                 });
             }
-            (AskKind::YesNo { .. } | AskKind::Reflip { .. }, Choice::No) => {}
+            (AskKind::YesNo { .. }, Choice::No) => {}
+            (AskKind::Reflip { coins, .. }, Choice::No) => {
+                let [_, tails] = *coins;
+                self.keep_coins(state, tails);
+            }
             (AskKind::Option { options }, Choice::Option(index)) => {
                 let effect = options
                     .get(usize::from(index))
@@ -1105,6 +1168,7 @@ impl EffectFrame {
                 | AskKind::Pokemon { .. }
                 | AskKind::Attack { .. }
                 | AskKind::Prize { .. }
+                | AskKind::Prizes { .. }
                 | AskKind::YesNo { .. }
                 | AskKind::Reflip { .. }
                 | AskKind::Option { .. }
@@ -1199,6 +1263,7 @@ impl EffectFrame {
             | Task::Custom { .. }
             | Task::Damage { .. }
             | Task::TakePrizes { .. }
+            | Task::AttachAtCost { .. }
             | Task::Win { .. }
             | Task::Flip { .. }
             | Task::FlipForEach { .. }
@@ -1296,6 +1361,7 @@ impl EffectFrame {
                 | Task::Custom { .. }
                 | Task::Damage { .. }
                 | Task::TakePrizes { .. }
+                | Task::AttachAtCost { .. }
                 | Task::Win { .. }
                 | Task::Flip { .. }
                 | Task::FlipForEach { .. }
@@ -1325,6 +1391,7 @@ impl EffectFrame {
             AskKind::Pokemon { .. }
             | AskKind::Attack { .. }
             | AskKind::Prize { .. }
+            | AskKind::Prizes { .. }
             | AskKind::YesNo { .. }
             | AskKind::Reflip { .. }
             | AskKind::Option { .. }
@@ -1446,6 +1513,17 @@ impl EffectFrame {
                     Picks::ONE,
                 )
             }
+            AskKind::Prizes { picks, picked, .. } => {
+                let slots = (0..).zip(state.zones(ask.chooser).prizes());
+                let left = slots.filter(|(slot, _)| !picked.contains(slot));
+                let choices = left.map(|(slot, _)| Choice::PrizeSlot(slot)).collect();
+                let player = ask.chooser;
+                (
+                    EffectPrompt::Prize { player },
+                    picks.choices(choices)?,
+                    *picks,
+                )
+            }
             AskKind::YesNo { .. } => (
                 EffectPrompt::YesNo,
                 vec![Choice::Yes, Choice::No],
@@ -1487,7 +1565,7 @@ impl EffectFrame {
 
     /// 選び終えた選択の結果を変数に入れる。答えを要しない選択（はい・いいえ、1 つを選ぶ）は、
     /// 判断を出せないときだけここに来て、何もしない。
-    fn finish(&mut self, ask: Ask) {
+    fn finish(&mut self, state: &GameState, ask: Ask) {
         match ask.kind {
             AskKind::Cards {
                 picked,
@@ -1505,6 +1583,15 @@ impl EffectFrame {
             AskKind::Pokemon { picked, store, .. } => self.vars.set(store, Value::Pokemon(picked)),
             AskKind::Attack { store, .. } => self.vars.clear(store),
             AskKind::Prize { store, .. } => self.set_cards(store, Vec::new(), Watchers::EVERYONE),
+            AskKind::Prizes { picked, store, .. } => {
+                let prizes = state.zones(ask.chooser).prizes();
+                let cards = picked
+                    .iter()
+                    .filter_map(|&slot| prizes.get(usize::from(slot)));
+                let cards: Vec<CardIdx> = cards.copied().collect();
+                let watchers = watchers_of_prizes(state, &cards);
+                self.set_cards(store, cards, watchers);
+            }
             AskKind::Hp { store, .. } | AskKind::HandSign { store, .. } => self.vars.clear(store),
             AskKind::YesNo { .. } | AskKind::Reflip { .. } | AskKind::Option { .. } => {}
         }
@@ -1564,6 +1651,9 @@ impl EffectFrame {
 
     /// 効果の木を 1 段行う。中の効果は、これから行うことに積む。
     fn execute(&mut self, state: &mut GameState, effect: Effect) -> Result<(), InternalError> {
+        if self.shields_opponent(state) && self.kept_from_opponent(state, &effect) {
+            return Ok(());
+        }
         let shielded = self.shielded(state, &effect);
         match effect {
             Effect::Seq(effects) => {
@@ -2269,6 +2359,31 @@ impl EffectFrame {
                 let player = self.player(player);
                 self.ask(PlayerSpec::You, AskKind::Prize { player, store });
             }
+            Effect::ChoosePrizes { up_to, store } => {
+                let count = len_u8(state.zones(self.owner).prizes().len()).min(up_to);
+                match Picks::new(count.min(1), count).filter(|_| count > 0) {
+                    Some(picks) => {
+                        let picked = Vec::new();
+                        self.ask(
+                            PlayerSpec::You,
+                            AskKind::Prizes {
+                                picks,
+                                picked,
+                                store,
+                            },
+                        );
+                    }
+                    None => self.set_cards(store, Vec::new(), Watchers::EVERYONE),
+                }
+            }
+            Effect::PutInPrizes { cards } => {
+                let watchers = self.watchers_of(cards);
+                for card in self.vars.cards(cards).to_vec() {
+                    if state.put_in_prizes(card, watchers)? {
+                        self.mark_performed();
+                    }
+                }
+            }
             Effect::LookAtPrizes { player, store } => {
                 let mut prizes = state.zones(self.player(player)).prizes().to_vec();
                 prizes.retain(|&card| !state.is_face_up_prize(card));
@@ -2462,6 +2577,189 @@ impl EffectFrame {
             return effect;
         };
         effect.with_attacks_of(resolving.card)
+    }
+
+    /// [`opponent_ignores`]。
+    fn shields_opponent(&self, state: &GameState) -> bool {
+        opponent_ignores(state, self.origin, self.owner)
+    }
+
+    /// `player` が、この効果を受けないプレイヤーか。
+    fn shields(&self, state: &GameState, player: PlayerSpec) -> bool {
+        self.player(player) == self.owner.opponent() && self.shields_opponent(state)
+    }
+
+    /// `effect` が、相手プレイヤーかその手札が受けるものなら、行わずに、入れる変数を空にして `true`。相手プレイヤーが
+    /// 答えるものも、答えられないので行わない（公式 Q&A のミロカロス「しずくのまもり」とダンペイ、カツラの
+    /// クイズショー）。
+    fn kept_from_opponent(&mut self, state: &mut GameState, effect: &Effect) -> bool {
+        let opponents_hand = CardSource::Zone {
+            player: PlayerSpec::Opponent,
+            zone: CardZone::Hand,
+        };
+        match effect {
+            Effect::ChooseCards { from, store, .. } | Effect::CollectCards { from, store, .. }
+                if *from == opponents_hand =>
+            {
+                self.set_cards(*store, Vec::new(), Watchers::EVERYONE);
+                true
+            }
+            Effect::PickUnseen {
+                player: PlayerSpec::Opponent,
+                store,
+                ..
+            }
+            | Effect::DiscardDeckTop {
+                player: PlayerSpec::Opponent,
+                store,
+                ..
+            }
+            | Effect::LoseDeckTop {
+                player: PlayerSpec::Opponent,
+                store,
+                ..
+            } => {
+                self.set_cards(*store, Vec::new(), Watchers::EVERYONE);
+                true
+            }
+            Effect::PlayRockPaperScissors { store }
+            | Effect::FlipCoins {
+                player: PlayerSpec::Opponent,
+                store,
+                ..
+            } => {
+                self.vars.clear(*store);
+                true
+            }
+            // 選ぶカードが決まらないので、残りの文も行わない。山札から見せたカードは、見せた順のまま山札の上に残る。
+            Effect::ChooseCards {
+                chooser: PlayerSpec::Opponent,
+                from,
+                ..
+            } => {
+                if let CardSource::Looked(looked) = from {
+                    for &card in self.vars.cards(*looked) {
+                        state.learn_place(card, self.owner.opponent());
+                    }
+                }
+                self.tasks.clear();
+                true
+            }
+            // 正解も不正解も決まらないので、残りの文も行わない。
+            Effect::AnswerHp {
+                chooser: PlayerSpec::Opponent,
+                ..
+            } => {
+                self.tasks.clear();
+                true
+            }
+            Effect::Optional {
+                chooser: PlayerSpec::Opponent,
+                ..
+            }
+            | Effect::ChooseOne {
+                chooser: PlayerSpec::Opponent,
+                ..
+            } => true,
+            // トラッシュしないポケモンは、選ばせない。
+            Effect::ChoosePokemon {
+                chooser: PlayerSpec::Opponent,
+                store,
+                ..
+            } => {
+                let discards = matches!(self.tasks.last(), Some(Task::Run(Effect::DiscardPokemon {
+                    player: PlayerSpec::Opponent,
+                    pokemon,
+                })) if pokemon == store);
+                if discards {
+                    self.vars.set(*store, Value::Pokemon(Vec::new()));
+                }
+                discards
+            }
+            // ポケモンの効果で山札にもどしたカードも切る。
+            Effect::ShuffleDeck { .. } => false,
+            Effect::Seq(_)
+            | Effect::If { .. }
+            | Effect::ChooseOne { .. }
+            | Effect::Optional { .. }
+            | Effect::AndThen { .. }
+            | Effect::Repeat { .. }
+            | Effect::ForEachPokemon { .. }
+            | Effect::FlipCoins { .. }
+            | Effect::FlipCoinForEach { .. }
+            | Effect::LookAtDeckTop { .. }
+            | Effect::LookAtDeckBottom { .. }
+            | Effect::ChooseCards { .. }
+            | Effect::CollectCards { .. }
+            | Effect::OrderForCoins { .. }
+            | Effect::ChoosePokemon { .. }
+            | Effect::MoveCards { .. }
+            | Effect::MoveCardsRevealed { .. }
+            | Effect::Reveal { .. }
+            | Effect::TellName { .. }
+            | Effect::AnswerHp { .. }
+            | Effect::Draw { .. }
+            | Effect::DrawFromBottom { .. }
+            | Effect::DiscardDeckTop { .. }
+            | Effect::LoseDeckTop { .. }
+            | Effect::ShuffleHandIntoDeck { .. }
+            | Effect::ShuffleToDeckBottom { .. }
+            | Effect::ChooseAttack { .. }
+            | Effect::UseAttack(_)
+            | Effect::ReplaceCard { .. }
+            | Effect::Devolve { .. }
+            | Effect::ReturnToHand { .. }
+            | Effect::LosePokemon { .. }
+            | Effect::PutInActive { .. }
+            | Effect::DiscardPokemon { .. }
+            | Effect::Clear(_)
+            | Effect::ChooseReceiver { .. }
+            | Effect::Exclude { .. }
+            | Effect::PickUnseen { .. }
+            | Effect::CollectPokemon { .. }
+            | Effect::CollectPokemonMatching { .. }
+            | Effect::PlaceDamageCounters { .. }
+            | Effect::RemoveDamageCounters { .. }
+            | Effect::KnockOut { .. }
+            | Effect::ChangePrizes { .. }
+            | Effect::TakePrizes { .. }
+            | Effect::Heal { .. }
+            | Effect::Switch { .. }
+            | Effect::Damage(_)
+            | Effect::FailAttack
+            | Effect::AttachEnergy { .. }
+            | Effect::AttachEnergyToEach { .. }
+            | Effect::Listen { .. }
+            | Effect::ListenForYou { .. }
+            | Effect::UseTrainerEffect(_)
+            | Effect::ApplyContinuous { .. }
+            | Effect::GrantAbility { .. }
+            | Effect::ApplyContinuousToPlayer { .. }
+            | Effect::ApplyCondition { .. }
+            | Effect::RecoverConditions { .. }
+            | Effect::RecoverCondition { .. }
+            | Effect::AttachTool { .. }
+            | Effect::SetNumber { .. }
+            | Effect::WinGame { .. }
+            | Effect::Evolve { .. }
+            | Effect::EndTurn
+            | Effect::ExtraTurn
+            | Effect::ReplacePrizes { .. }
+            | Effect::ChooseFaceDownPrize { .. }
+            | Effect::ChoosePrizes { .. }
+            | Effect::PutInPrizes { .. }
+            | Effect::LookAtPrizes { .. }
+            | Effect::ShufflePrizes { .. }
+            | Effect::ShowPrize { .. }
+            | Effect::SwapPrize { .. }
+            | Effect::SwapPrizeWithDeckTop { .. }
+            | Effect::PutInPlaceOf { .. }
+            | Effect::ForbidAttack { .. }
+            | Effect::Custom(_) => {
+                effect.recipient() == Recipient::Player(PlayerSpec::Opponent)
+                    && !reaches_field(effect)
+            }
+        }
     }
 
     /// `effect` を受けるポケモンのうち、ワザか特性の効果、相手が手札から出したトレーナーズの効果、スタジアムの効果を
@@ -3106,7 +3404,29 @@ impl EffectFrame {
             };
         }
         self.vars.set(store, Value::Coins { heads, tails });
+        if player == PlayerSpec::You {
+            self.landed(state, tails);
+        }
         true
+    }
+
+    /// 投げ終えた自分のコイン `tails` 枚がウラだった。投げなおすかを、まだ聞いていなければ、あとで決まる。
+    fn landed(&self, state: &mut GameState, tails: u32) {
+        if !matches!(self.tasks.last(), Some(Task::Reflip { .. })) {
+            self.keep_coins(state, tails);
+        }
+    }
+
+    /// ワザで投げた自分のコインの結果が決まり、`tails` 枚がウラだった。
+    fn keep_coins(&self, state: &mut GameState, tails: u32) {
+        if tails == 0 || self.using.is_none() {
+            return;
+        }
+        if let Some(pokemon) = self.pokemon {
+            let turn = state.turn();
+            let happening = Happening::AttackCoinTails;
+            state.history_mut().record(turn, pokemon, happening);
+        }
     }
 
     /// [`Task::FlipForEach`] を行う。結果を待つなら、続きを積んで `false` を返す。
@@ -3123,7 +3443,7 @@ impl EffectFrame {
             }
             match self.flip_coin(state, PlayerSpec::You) {
                 Some(CoinFace::Heads) => landed.push(id),
-                Some(CoinFace::Tails) => {}
+                Some(CoinFace::Tails) => self.landed(state, 1),
                 None => {
                     waiting.push(id);
                     self.tasks.push(Task::FlipForEach {
@@ -3154,6 +3474,28 @@ impl EffectFrame {
         if let Some(looked) = &mut self.looked {
             looked.cards.retain(|&other| other != card);
         }
+    }
+
+    /// 選んだエネルギー `card` を、`pokemon` につける。つけたら `true`。手札からトラッシュするコストがあれば、
+    /// あとで払ってからつける。
+    fn attach_or_pay(
+        &mut self,
+        state: &mut GameState,
+        card: CardIdx,
+        pokemon: CardIdx,
+        shielded: &[CardIdx],
+    ) -> Result<bool, ZoneError> {
+        let costs = hand_cost(state, card) > 0;
+        if !(costs && in_hand(state, card)) {
+            return self.attach_energy(state, card, pokemon, shielded);
+        }
+        self.tasks.push(Task::AttachAtCost {
+            card,
+            pokemon,
+            refused: shielded.contains(&pokemon),
+            paid: false,
+        });
+        Ok(false)
     }
 
     /// エネルギーをつける `effect` のカードとつける先の組。つける先がなければ、その組は無い。
@@ -3227,7 +3569,7 @@ impl EffectFrame {
         let attachments = self.attachments(state, effect);
         let mut attached_all = !attachments.is_empty();
         for (card, pokemon) in attachments {
-            if !failed.contains(&card) && self.attach_energy(state, card, pokemon, shielded)? {
+            if !failed.contains(&card) && self.attach_or_pay(state, card, pokemon, shielded)? {
                 self.mark_performed();
             } else {
                 attached_all = false;
@@ -3676,6 +4018,7 @@ impl EffectFrame {
                 | Task::ForEach { .. }
                 | Task::Damage { .. }
                 | Task::TakePrizes { .. }
+                | Task::AttachAtCost { .. }
                 | Task::Win { .. }
                 | Task::Flip { .. }
                 | Task::FlipForEach { .. }
@@ -4380,6 +4723,31 @@ fn attach_energy(
     Ok(true)
 }
 
+/// サイドの `prizes` のどれもが何かを、位置ごとに知っているプレイヤー。
+fn watchers_of_prizes(state: &GameState, prizes: &[CardIdx]) -> Watchers {
+    let knows = |viewer: &PlayerId| {
+        let placed = |&card: &CardIdx| state.card(card).is_some_and(|c| c.is_placed_by(*viewer));
+        prizes.iter().all(placed)
+    };
+    let knowing = PlayerId::ALL.into_iter().filter(knows);
+    knowing.fold(Watchers::NOBODY, Watchers::with)
+}
+
+/// 手札の `card` をつけるコストを払うプレイヤー。払えないか、手札から出せないなら `None`。
+fn pays_to_attach(state: &GameState, card: CardIdx) -> Option<PlayerId> {
+    let owner = state.card(card)?.owner();
+    let allowed = in_hand(state, card)
+        && can_pay_hand_cost(state, owner, card)
+        && state.derived().may_play_card(state, owner, card);
+    allowed.then_some(owner)
+}
+
+/// `card` が、持ち主の手札にあるか。
+fn in_hand(state: &GameState, card: CardIdx) -> bool {
+    let owner = state.card(card).map(|card| card.owner());
+    owner.is_some_and(|owner| state.zones(owner).hand().contains(&card))
+}
+
 /// カードのある場所。
 enum Place {
     /// 山札、手札、トラッシュ、ロストゾーン、サイド、場のスタジアム、使っているトレーナーズ。
@@ -4421,7 +4789,7 @@ fn locate(state: &GameState, card: CardIdx) -> Option<Place> {
 }
 
 /// `card` のトレーナーズの種類。トレーナーズでなければ `None`。
-fn trainer_kind(state: &GameState, card: CardIdx) -> Option<TrainerKind> {
+pub(super) fn trainer_kind(state: &GameState, card: CardIdx) -> Option<TrainerKind> {
     let id = state.card(card)?.id();
     state.catalog().kind(id)?.trainer()
 }
