@@ -180,6 +180,11 @@ impl Encoding {
         let (rows, _) = self.actions.as_chunks();
         rows.iter().map(ActionRow::read).map(move |action| {
             let mut hash = Fnv1a::new();
+            let purpose = if action.purpose == 0 {
+                purpose
+            } else {
+                action.purpose
+            };
             for value in [action.action, action.number, purpose] {
                 hash.add(&value.to_le_bytes());
             }
@@ -713,6 +718,10 @@ impl Encoding {
             let found = placed.find(|place| place.from_top() == u32::from(slot));
             found.map(|place| place.card().idx())
         };
+        let mut purposes = observation
+            .purpose()
+            .map_or(&[][..], ChoicePurpose::by_choice)
+            .iter();
         for &choice in decision.choices() {
             let (source, target, number) = match choice {
                 Choice::GoFirst
@@ -779,6 +788,9 @@ impl Encoding {
                 source_card: source.card,
                 target_card: target.card,
                 number: number.map_or(-1, i32::from),
+                purpose: purposes
+                    .next()
+                    .map_or(0, |&purpose| v::purpose_code(purpose)),
             };
             row.write(&mut self.actions);
         }

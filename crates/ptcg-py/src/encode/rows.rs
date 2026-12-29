@@ -41,7 +41,7 @@ row! {
         opponent_mulligans: Number, "相手が手札を引き直した回数";
         decision: Category(v::DECISION), "何を決める判断か。答える判断が無ければ 0";
         decision_prompt: Category(v::PROMPT), "EffectChoice で、何を選ぶか";
-        decision_purpose: Category(v::PURPOSE), "EffectChoice でカードかポケモンかワザを選ぶとき、選んだものの使いみち。効果から分からなければ Unknown";
+        decision_purpose: Category(v::PURPOSE), "選んだものの使いみち。EffectChoice でカードかポケモンかワザを選ぶときと、UseCost、RetreatEnergy、TakePrize、きぜつしたポケモンの行き先を選ぶ TriggerOrder で出し、ほかは 0。効果から分からなければ Unknown";
         decision_purpose_amount: Number, "使いみちの、1 匹ごとの量（ダメージの素点、ダメカンの数、回復する HP）。決まっていないか、量が無ければ -1";
         decision_purpose_second: Category(v::PURPOSE), "2 つ目の使いみち。無ければ 0";
         decision_purpose_third: Category(v::PURPOSE), "3 つ目の使いみち。無ければ 0";
@@ -214,6 +214,7 @@ row! {
         source_card: Card, "source のカード";
         target_card: Card, "target のカード";
         number: Number, "数か並び順（枚数、サイドの位置、ワザ、特性、効果、答える HP）。無ければ -1";
+        purpose: Category(v::PURPOSE), "行動ごとに使いみちが違う判断での、この行動の使いみち。きぜつしたポケモンの行き先を選ぶ TriggerOrder で出し、ほかは 0";
     }
 }
 

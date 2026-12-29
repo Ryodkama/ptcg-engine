@@ -6,8 +6,8 @@ use ptcg_engine::{
     BaseDamageChange, CardCatalog, CardId, CardName, CardTag, CardTags, ConditionImmunity,
     ContinuousEffect, CounterChange, CounterCondition, DamageCondition, DamageMark, DamageSize,
     EnergyType, GameConfig, HandSign, KnockOutCondition, NewActiveReason, Picks, PokemonAction,
-    Position, PrizeSource, SkillNameId, SpecialCondition, Stage, TrainerKind, TriggerPokemon,
-    TriggerTiming, TriggerWhen, Whose,
+    Position, PrizeSource, Purpose, SkillNameId, SpecialCondition, Stage, TrainerKind,
+    TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -574,7 +574,8 @@ fn every_decision_and_action_is_encoded() {
             | Choice::No
             | Choice::OtherNumber => [NO_ROW, NO_ROW, 0, 0, -1],
         };
-        assert_eq!(row[1..], expected, "{choice:?}");
+        assert_eq!(row[1..6], expected, "{choice:?}");
+        assert_eq!(row[6..], [0], "{choice:?}");
     }
 }
 
@@ -603,7 +604,7 @@ fn an_unseen_card_is_never_named() {
     assert_eq!(source("decision_source"), [NO_ROW]);
     assert_eq!(source("decision_source_card"), [0]);
     let row = encoding.values(Table::Actions);
-    assert_eq!(row[1..], [NO_ROW, NO_ROW, 0, 0, -1]);
+    assert_eq!(row[1..], [NO_ROW, NO_ROW, 0, 0, -1, 0]);
 }
 
 /// 保存した状態を `change` で書き換えて読む。
@@ -789,6 +790,30 @@ fn an_effect_waiting_for_the_end_of_the_turn_is_a_row() {
         let kind = v::trigger(TriggerWhen::EndOfTurn(Whose::Own));
         assert_eq!(of("effect"), [kind]);
     }
+}
+
+/// きぜつしたポケモンの行き先を選ぶ判断は、行動ごとに行き先を出す。選ぶカードが同じでも、行動の値は行き先で違う。
+#[test]
+fn each_action_tells_where_the_knocked_out_pokemon_goes() {
+    let game = edited(&testing::cards(), &game_in_progress(), |state| {
+        let active = &state["players"][0]["active"];
+        let place = json!({"pokemon": active["id"], "lost_by": active["card"]});
+        state["stack"]["progress"]["Waiting"] = json!({"KnockOut": {"HandOrLostZone": place}});
+    });
+    let [hand, lost] = [Purpose::ToHand, Purpose::ToLostZone].map(v::purpose_code);
+    let mut encoding = Encoding::default();
+    game.encode(PlayerId::P0, &mut encoding).unwrap();
+    assert_eq!(column(&encoding, Table::Actions, "purpose"), [hand, lost]);
+    let of = |name| column(&encoding, Table::Globals, name);
+    assert_eq!(of("decision_purpose"), [hand]);
+    assert_eq!(of("decision_purpose_second"), [lost]);
+    let keys: Vec<_> = encoding.action_keys().collect();
+    assert_ne!(keys[0], keys[1]);
+
+    // 相手には、行動も行き先も出さない。
+    game.encode(PlayerId::P1, &mut encoding).unwrap();
+    assert!(encoding.values(Table::Actions).is_empty());
+    assert_eq!(column(&encoding, Table::Globals, "decision_purpose"), [0]);
 }
 
 /// 使い回しても、前の中身が残らない。

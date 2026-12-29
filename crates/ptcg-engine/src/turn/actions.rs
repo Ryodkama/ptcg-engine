@@ -441,15 +441,14 @@ pub(super) fn retreat_energy_choices(
     Some((choices, picks))
 }
 
-/// にげるためのエネルギーを置く領域。置き換える効果を受けていれば手札（docs/design-effects.md 5 章）。
-fn retreat_energy_pile(state: &GameState, player: PlayerId) -> Pile {
-    let to_hand = state.zones(player).active().is_some_and(|active| {
+/// にげるためのエネルギーを、トラッシュせず手札にもどすか（docs/design-effects.md 5 章）。
+pub(super) fn retreat_energy_returns(state: &GameState, player: PlayerId) -> bool {
+    state.zones(player).active().is_some_and(|active| {
         state
             .derived()
             .pokemon(active.card())
             .is_some_and(PokemonDerived::retreat_energy_to_hand)
-    });
-    if to_hand { Pile::Hand } else { Pile::Discard }
+    })
 }
 
 /// 上級ガイド p.7〜8：エネルギーをトラッシュしてから、ベンチのポケモンと入れ替える。
@@ -549,7 +548,12 @@ pub(super) fn answer_retreat_energy(
     // 外すと働く個数が分からなくなるので、先に数える。
     let units = attached_unit(state, energy).map_or(1, |unit| unit.count);
     let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
-    state.detach_energy(energy, retreat_energy_pile(state, player))?;
+    let pile = if retreat_energy_returns(state, player) {
+        Pile::Hand
+    } else {
+        Pile::Discard
+    };
+    state.detach_energy(energy, pile)?;
     state.push_frame(Frame::Turn(TurnFrame::RetreatEnergy {
         cost,
         discarded: discarded.saturating_add(units),

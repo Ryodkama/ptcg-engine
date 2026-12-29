@@ -20,6 +20,7 @@ use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, NewActiveReason, Outcome, PendingDecision,
     Picks,
 };
+use crate::effect::{ChoicePurpose, Purpose};
 use crate::event::Event;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::knockout;
@@ -435,6 +436,34 @@ impl TurnFrame {
             }
         }
         Ok(Progress::Running)
+    }
+
+    /// 選んだカードの行き先。
+    pub(crate) fn choice_purpose(&self, state: &GameState) -> Option<ChoicePurpose> {
+        match *self {
+            TurnFrame::RetreatEnergy { .. } => {
+                let player = state.turn()?.player();
+                Some(ChoicePurpose::only(
+                    if actions::retreat_energy_returns(state, player) {
+                        Purpose::ToHand
+                    } else {
+                        Purpose::Discard
+                    },
+                ))
+            }
+            TurnFrame::Draw
+            | TurnFrame::Drawn { .. }
+            | TurnFrame::Main
+            | TurnFrame::RetreatCoin { .. }
+            | TurnFrame::TrainerCoin { .. }
+            | TurnFrame::RetreatSwitch
+            | TurnFrame::KnockedOutNewActive { .. }
+            | TurnFrame::DeclaredAbilities
+            | TurnFrame::DeclaredBeforeTriggers
+            | TurnFrame::SecondAttack { .. }
+            | TurnFrame::End
+            | TurnFrame::Ended => None,
+        }
     }
 
     pub(crate) fn answer(self, state: &mut GameState, choice: Choice) -> Result<(), InternalError> {
