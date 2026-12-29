@@ -269,6 +269,7 @@ pub trait CardCatalog: Send + Sync {
         .with_uses(self.abilities(id), |from| {
             self.trainer_effect_from(id, from).is_some()
         })
+        .with_tags(self.tags(id))
     }
 }
 
@@ -292,6 +293,8 @@ pub struct RareTraits {
     pub used_from_discard: bool,
     /// 番のはじめに引いたとき、手札に加える前に使える（[`UseFrom::Drawn`]）。
     pub used_when_drawn: bool,
+    /// トラッシュに行く代わりに、ロストゾーンに行く（[`CardTag::PrismStar`]）。
+    pub never_discarded: bool,
 }
 
 impl RareTraits {
@@ -338,6 +341,15 @@ impl RareTraits {
         }
     }
 
+    /// カードのタグ `tags` で決まる性質を足す。
+    #[must_use]
+    pub fn with_tags(self, tags: CardTags) -> Self {
+        Self {
+            never_discarded: tags.contains(CardTag::PrismStar),
+            ..self
+        }
+    }
+
     /// どちらかが持つ性質。
     #[must_use]
     fn or(self, other: Self) -> Self {
@@ -349,6 +361,7 @@ impl RareTraits {
             shields_player: self.shields_player || other.shields_player,
             used_from_discard: self.used_from_discard || other.used_from_discard,
             used_when_drawn: self.used_when_drawn || other.used_when_drawn,
+            never_discarded: self.never_discarded || other.never_discarded,
         }
     }
 }

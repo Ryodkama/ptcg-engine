@@ -8,6 +8,7 @@ mod flow;
 mod hand_signs;
 mod instructions;
 mod lost_zone;
+mod prism_star;
 mod prizes;
 mod records;
 mod sources;

@@ -1615,6 +1615,13 @@ impl<'a> Writer<'a> {
                 )
             }
             Cond::EnergiesOverCost(more) => format!("Cond::EnergiesOverCost({more})"),
+            Cond::EnergiesOverCostOfEach(types) => {
+                let types: Vec<String> = types
+                    .iter()
+                    .map(|energy_type| self.name("EnergyType", energy_type))
+                    .collect();
+                format!("Cond::EnergiesOverCostOfEach(vec![{}])", types.join(", "))
+            }
             Cond::AttackedLastTurn {
                 player,
                 user,

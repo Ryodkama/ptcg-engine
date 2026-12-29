@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use ptcg_engine::{
-    Ability, AbilityIndex, AbilityLimit, Attack, AttackDef, AttackIndex, CardId, EffectSlot,
-    Passive, RareTraits, SpecialEnergyDef, TrainerKind, Trigger, TriggerPokemon, TriggerWhen,
-    UseCost, UseEffect, UseFrom, Whose,
+    Ability, AbilityIndex, AbilityLimit, Attack, AttackDef, AttackIndex, CardId, CardTags,
+    EffectSlot, Passive, RareTraits, SpecialEnergyDef, TrainerKind, Trigger, TriggerPokemon,
+    TriggerWhen, UseCost, UseEffect, UseFrom, Whose,
 };
 
 use super::CardDbError;
@@ -42,8 +42,8 @@ pub(crate) struct CardEffects {
 }
 
 impl CardEffects {
-    /// 対戦の中で繰り返し聞かれる性質を求めておく。
-    fn with_traits(self) -> Self {
+    /// 対戦の中で繰り返し聞かれる性質を求めておく。`tags` はカードのタグ。
+    fn with_traits(self, tags: CardTags) -> Self {
         let abilities = || {
             let abilities = self.abilities.iter();
             abilities.flat_map(|ability| &ability.passives)
@@ -57,7 +57,8 @@ impl CardEffects {
         let rare_traits = RareTraits::of(attacks, abilities(), others())
             .with_uses(&self.abilities, |from| {
                 self.trainer_effect_from(from).is_some()
-            });
+            })
+            .with_tags(tags);
         Self {
             reads_counts,
             rare_traits,
@@ -278,13 +279,15 @@ pub(crate) fn resolve(
     let names = Names::new(cards);
     cards
         .iter()
-        .map(|card| match card {
-            CardData::Pokemon(_) => attacks_and_abilities(card, registry, &names),
-            CardData::BasicEnergy(_) => Ok(CardEffects::default()),
-            CardData::SpecialEnergy(e) => special_energy(e, registry, &names),
-            CardData::Trainer(t) => trainer(card, t, registry, &names),
+        .map(|card| {
+            let effects = match card {
+                CardData::Pokemon(_) => attacks_and_abilities(card, registry, &names),
+                CardData::BasicEnergy(_) => Ok(CardEffects::default()),
+                CardData::SpecialEnergy(e) => special_energy(e, registry, &names),
+                CardData::Trainer(t) => trainer(card, t, registry, &names),
+            }?;
+            Ok(effects.with_traits(card.tags()))
         })
-        .map(|effects| effects.map(CardEffects::with_traits))
         .collect()
 }
 

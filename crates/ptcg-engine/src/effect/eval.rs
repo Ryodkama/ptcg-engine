@@ -250,6 +250,8 @@ pub(crate) struct Scope<'a> {
     pub(crate) knocked_out: &'a [(PokemonId, AttackKnockOut)],
     /// 解決しているワザが、相手のバトルポケモンに与えたダメージの合計。
     pub(crate) damage_dealt: u32,
+    /// 変数に入っていても、もう動かせないカード（`EffectFrame::pass_damage`）。
+    pub(crate) out_of_reach: &'a [CardIdx],
     /// 解決しているワザまでに使ったワザ。
     pub(crate) attacks: UsedAttacks<'a>,
     /// 効果が働いた出来事。
@@ -838,6 +840,18 @@ impl<'a> Scope<'a> {
         cards.into_iter().filter(keep).collect()
     }
 
+    /// [`Scope::source_cards_after`] のうち、選べるもの。もう動かせないカードは、数えても選べない。
+    pub(crate) fn selectable_cards(
+        &self,
+        from: CardSource,
+        filter: &CardFilter,
+        picked: &[CardIdx],
+    ) -> Vec<CardIdx> {
+        let mut cards = self.source_cards_after(from, filter, picked);
+        cards.retain(|card| !self.out_of_reach.contains(card));
+        cards
+    }
+
     /// 変数に入れた、動かすカード。ポケモンを入れていれば、場にいるもののいちばん上のカード。
     pub(crate) fn cards_to_move(&self, var: Var) -> Vec<CardIdx> {
         let cards = self.vars.cards(var);
@@ -901,7 +915,9 @@ impl<'a> Scope<'a> {
             {
                 0
             }
-            Expr::SelectableCards { from, filter } => len(self.source_cards(*from, filter).len()),
+            Expr::SelectableCards { from, filter } => {
+                len(self.selectable_cards(*from, filter, &[]).len())
+            }
             &Expr::PokemonCount(target) => len(self.targets(target).len()),
             &Expr::PokemonMatching { from, filter } => len(self.pokemon_group(from, filter).len()),
             &Expr::BenchRoom(player) => {
@@ -1149,6 +1165,13 @@ impl<'a> Scope<'a> {
                 let attached = self.eval(&Expr::Energies(Target::This));
                 cost.is_some_and(|cost| attached >= cost.saturating_add(more.into()))
             }
+            Cond::EnergiesOverCostOfEach(types) => {
+                let declared = self.attacks.used.first();
+                let holds = declared.and_then(|&attack| {
+                    crate::attack::has_spare_of_each(self.state, self.pokemon?, attack, types)
+                });
+                holds.unwrap_or(false)
+            }
             Cond::UsedAbilityNamed(player, part) => {
                 self.state
                     .used_abilities()
@@ -1386,6 +1409,7 @@ pub(crate) fn matches_filter(state: &GameState, card: CardIdx, filter: &CardFilt
         source: None,
         knocked_out: &[],
         damage_dealt: 0,
+        out_of_reach: &[],
         attacks: UsedAttacks::default(),
         event: EventFacts::default(),
     };

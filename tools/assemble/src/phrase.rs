@@ -3617,6 +3617,7 @@ pub(crate) fn indicator(cond: &Cond) -> Expr {
         | Cond::Healed(_)
         | Cond::InCondition(..)
         | Cond::EnergiesOverCost(_)
+        | Cond::EnergiesOverCostOfEach(_)
         | Cond::IsActive(_)
         | Cond::Resists(..)
         | Cond::WeakToTypeOf(..)

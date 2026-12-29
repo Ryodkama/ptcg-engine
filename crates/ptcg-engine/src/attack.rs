@@ -173,6 +173,20 @@ pub(crate) fn spare_energies(
     Some(attached.spare_of(energy_type, &cost))
 }
 
+/// 場のポケモン `pokemon` に、ワザ `attack` を使うのに要るエネルギーのほかに、`types` のエネルギーが 1 個ずつ
+/// ついているか。
+pub(crate) fn has_spare_of_each(
+    state: &GameState,
+    pokemon: PokemonId,
+    attack: AttackRef,
+    types: &[EnergyType],
+) -> Option<bool> {
+    let cost = cost_of(state, pokemon, attack)?;
+    let card = field_pokemon(state, pokemon)?.card();
+    let attached = state.derived().pokemon(card)?.energy();
+    Some(attached.pays_besides(&cost, types))
+}
+
 /// 場のポケモン `pokemon` が、ワザ `attack` を使うのに要るエネルギー。増減する効果を反映する。
 fn cost_of(state: &GameState, pokemon: PokemonId, attack: AttackRef) -> Option<Cost> {
     let card = field_pokemon(state, pokemon)?.card();
@@ -898,9 +912,19 @@ impl AttackFrame {
                     AttackPart::BeforeDamage => {}
                     AttackPart::Damage => {
                         self.change_base(state, &mut effect);
-                        self.ctx.resolver.remember_energy(self.energy(state));
+                        // 効果のあとのダメージなら、もう場にいないことがある。
+                        if let Some(energy) = self.energy(state) {
+                            self.ctx.resolver.remember_energy(Some(energy));
+                        }
                     }
                     AttackPart::Effects => {
+                        let mut passed = def.parts().iter().take(usize::from(self.ctx.next_part));
+                        if state.catalog().traits_in_game().never_discarded
+                            && passed.any(|&part| part == AttackPart::Damage)
+                            && def.effect(AttackPart::Damage).is_some()
+                        {
+                            self.ctx.resolver.pass_damage(state);
+                        }
                         if !self.ctx.resolver.remembers_energy() {
                             self.ctx.resolver.remember_energy(self.energy(state));
                         }
