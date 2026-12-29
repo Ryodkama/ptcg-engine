@@ -1,6 +1,6 @@
 //! 手札のトレーナーズを使う：グッズ、サポート、スタジアム、ポケモンのどうぐ（上級ガイド p.10〜11）。
 
-use std::borrow::Cow;
+use std::ops::Deref;
 
 use crate::applied::Origin;
 use crate::attachment::can_attach;
@@ -135,8 +135,29 @@ pub(crate) fn trainer_effect_usable(
     usable(state, &usage, user)
 }
 
+/// トレーナーズを使うときの定義。
+///
+/// 選択肢を作るたびに作るので、変わった定義は `Box` に入れて小さくする。`Cow` では、変えない対戦が 1% 遅くなる。
+pub(crate) enum TrainerUsage<'a> {
+    /// カードに書かれているとおり。
+    Printed(&'a UseEffect),
+    /// ほかのカードの効果で変わっている。
+    Changed(Box<UseEffect>),
+}
+
+impl Deref for TrainerUsage<'_> {
+    type Target = UseEffect;
+
+    fn deref(&self) -> &UseEffect {
+        match self {
+            TrainerUsage::Printed(usage) => usage,
+            TrainerUsage::Changed(usage) => usage,
+        }
+    }
+}
+
 /// グッズかサポートかスタジアム `card` を使うときの定義。手札のサポートは、効果が変わっていることがある。
-pub(crate) fn trainer_usage(state: &GameState, card: CardIdx) -> Option<Cow<'_, UseEffect>> {
+pub(crate) fn trainer_usage(state: &GameState, card: CardIdx) -> Option<TrainerUsage<'_>> {
     let instance = state.card(card)?;
     let (id, owner) = (instance.id(), instance.owner());
     let usage = state.catalog().trainer_effect(id)?;
@@ -145,12 +166,18 @@ pub(crate) fn trainer_usage(state: &GameState, card: CardIdx) -> Option<Cow<'_, 
         && state.catalog().kind(id) == Some(CardKind::Trainer(TrainerKind::Supporter))
         && state.zones(owner).hand().contains(&card)
     {
-        return Some(Cow::Owned(UseEffect::new(Effect::Draw {
-            player: PlayerSpec::You,
-            count: Expr::Const(count.into()),
-        })));
+        return Some(TrainerUsage::Changed(draw_only(count)));
     }
-    Some(Cow::Borrowed(usage))
+    Some(TrainerUsage::Printed(usage))
+}
+
+/// 「自分の山札を `count` 枚引く。」だけの効果。
+#[cold]
+fn draw_only(count: u8) -> Box<UseEffect> {
+    Box::new(UseEffect::new(Effect::Draw {
+        player: PlayerSpec::You,
+        count: Expr::Const(count.into()),
+    }))
 }
 
 /// `card` に「先攻プレイヤーの最初の番でも使える」と書かれているか。
@@ -278,7 +305,7 @@ pub(crate) fn play(
         }
         Some(kind @ (TrainerKind::Item | TrainerKind::Supporter)) => {
             let usage = trainer_usage(state, card)
-                .map(Cow::into_owned)
+                .map(|usage| (*usage).clone())
                 .ok_or(InternalError::NoTrainerEffect(id))?;
             let cards = played_together(state, player, card)
                 .ok_or(InternalError::UnexpectedChoice(Choice::Play { card }))?;
