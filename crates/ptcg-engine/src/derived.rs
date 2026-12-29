@@ -1232,10 +1232,35 @@ fn mark_stadium_free(board: Board<'_>, field: &mut [OnField<'_>], entries: &[Ent
     }
 }
 
+/// 相手の特性の効果を受けなくする、自分の場への効果か（ラブトロスV「あいのしゅごしん」）。
+fn guards_field(entry: &Entry) -> bool {
+    blocks_opponents_abilities(entry.effect) && matches!(entry.recipients, Recipients::Field(_))
+}
+
+/// 相手の特性の効果を受けないポケモンに印を付ける。守る特性そのものがなくなるなら、守らない（公式 Q&A の
+/// ガラル マタドガスとラブトロスV）。
+#[cold]
+fn mark_guarded(board: Board<'_>, field: &mut [OnField<'_>], entries: &[Entry]) {
+    for pokemon in &mut *field {
+        pokemon.guarded = false;
+    }
+    let negation = Negation::resolve(board, field, entries);
+    let mut guarded = BTreeSet::new();
+    for entry in entries.iter().filter(|entry| guards_field(entry)) {
+        if negation.is_active(entry) {
+            let active = |card| negation.ability_active(card);
+            guarded.extend(recipients(board, entry, field, active, None));
+        }
+    }
+    for pokemon in &mut *field {
+        pokemon.guarded = guarded.contains(&pokemon.card);
+    }
+}
+
 /// 層 1：特性、どうぐ、特殊エネルギーの効果をなくす（docs/design-effects.md 8.3）。
 ///
 /// スタジアムの効果を受けないポケモンに印を付けてから、特殊エネルギーの効果を、まずスタジアム、次に有効な特性が
-/// なくす。特性の効果を受けなくする特殊エネルギーが
+/// なくす。相手の特性の効果を受けないポケモンには、その間に印を付ける。特性の効果を受けなくする特殊エネルギーが
 /// なくなると、その持ち主に届く無効化が増えるので、有効な特性を求め直す。
 ///
 /// ガイドに記述なし：求め直して、特殊エネルギーの効果をなくした特性がなくなっても、特殊エネルギーの効果は
@@ -1246,7 +1271,9 @@ fn negate_first(board: Board<'_>, field: &mut [OnField<'_>], entries: &mut Vec<E
     }
     let mut by_stadium = false;
     let mut by_ability = false;
+    let mut guards = false;
     for entry in &*entries {
+        guards |= guards_field(entry);
         if special_energy_units(entry).is_some() {
             let ability = matches!(entry.source, Source::Ability { .. });
             by_ability |= ability;
@@ -1257,6 +1284,9 @@ fn negate_first(board: Board<'_>, field: &mut [OnField<'_>], entries: &mut Vec<E
         let is_stadium = |entry: &Entry| !matches!(entry.source, Source::Ability { .. });
         negate_special_energy(board, field, entries, is_stadium, |_| true);
     }
+    if guards {
+        mark_guarded(board, field, entries);
+    }
     let negation = Negation::resolve(board, field, entries);
     if !by_ability {
         return negation;
@@ -1265,6 +1295,9 @@ fn negate_first(board: Board<'_>, field: &mut [OnField<'_>], entries: &mut Vec<E
         |entry: &Entry| matches!(entry.source, Source::Ability { .. }) && negation.is_active(entry);
     let active = |card| negation.ability_active(card);
     if negate_special_energy(board, field, entries, is_active, active) {
+        if guards {
+            mark_guarded(board, field, entries);
+        }
         Negation::resolve(board, field, entries)
     } else {
         negation
@@ -1590,6 +1623,8 @@ struct OnField<'a> {
     special_energy_as: Option<u8>,
     /// スタジアムの効果を受けないか。
     stadium_free: bool,
+    /// 味方の特性によって、相手の特性の効果を受けないか。
+    guarded: bool,
     /// 1 枚が 2 個ぶん以上として働く基本エネルギーのタイプと、その個数。
     basic_energy_units: SmallVec<[(EnergyType, u8); 1]>,
 }
@@ -1655,6 +1690,7 @@ fn field_pokemon(board: Board<'_>) -> Vec<OnField<'_>> {
             condition: condition.as_ref(),
             special_energy_as: None,
             stadium_free: false,
+            guarded: false,
             basic_energy_units: SmallVec::new(),
         }
     };
@@ -1914,6 +1950,14 @@ fn excepted(board: Board<'_>, entry: &Entry, pokemon: CardIdx) -> bool {
     on_player.is_some_and(|on_player| on_player.except.contains(&pokemon))
 }
 
+/// 相手の特性の効果を受けなくする効果か。
+fn blocks_opponents_abilities(effect: ContinuousEffect) -> bool {
+    matches!(
+        effect,
+        ContinuousEffect::NoOpponentsEffects | ContinuousEffect::NoOpponentsAbilityEffects
+    )
+}
+
 /// `pokemon` が、相手の特性かスタジアムの効果を受けない特性か特殊エネルギーを持っていて、`entry` を受けないか
 /// （公式 Q&A の「フュージョンエネルギー」と、アンノーンVSTAR、プテラVSTAR、ヨノワール）。
 fn blocks_entry(
@@ -1937,12 +1981,9 @@ fn blocks_entry(
     if !from_opponents_ability {
         return false;
     }
-    let blocks = |passive: &Passive| {
-        matches!(
-            passive.effect,
-            ContinuousEffect::NoOpponentsEffects | ContinuousEffect::NoOpponentsAbilityEffects
-        )
-    };
+    if pokemon.guarded {
+        return true;
+    }
     // 「「ラブトロスV」をのぞく」のように、持っているポケモン自身には働かない効果もある。
     let from_itself = Entry {
         owner: pokemon.player,
@@ -1956,7 +1997,8 @@ fn blocks_entry(
         }
         Recipients::Players(_) | Recipients::PlayersWith(..) => false,
     };
-    let protects = |passive: &Passive| blocks(passive) && covers_itself(passive);
+    let protects =
+        |passive: &Passive| blocks_opponents_abilities(passive.effect) && covers_itself(passive);
     let printed = pokemon.abilities.iter().flat_map(|a| &a.passives);
     let mut passives = printed.chain(pokemon.granted());
     let by_energy = |energy: &Placed| {
