@@ -639,6 +639,23 @@ pub(crate) const PHRASES: &[Phrase] = &[
         },
         follow: Follow::Shuffle,
     },
+    // 1 匹に 2 枚はつけられず、1 匹だけにつけてもよい（公式 Q&A のボルケニオン）。
+    Phrase {
+        key: "自分のベンチポケモンを{n}匹まで選び、トラッシュから{cards}を1枚ずつつける。",
+        build: |p, v| {
+            let (bench, any) = (PokemonGroup::Bench(YOU), PokemonFilter::Any);
+            let (energy, most) = (energy_filter(p, 0)?, p.n(0)?);
+            effect(attach_one_to_up_to(
+                own_discard(),
+                energy,
+                bench,
+                any,
+                most,
+                v,
+            )?)
+        },
+        follow: Follow::Nothing,
+    },
     Phrase {
         key: "自分のベンチの{type}ポケモンを{n}匹まで選び、トラッシュから基本エネルギーを1枚ずつつける。",
         build: |p, v| {

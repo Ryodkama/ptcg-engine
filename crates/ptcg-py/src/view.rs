@@ -54,7 +54,7 @@ pub enum ActionField {
     /// カード。
     Card(CardRef),
     /// 数か、並びの番号。
-    Number(u8),
+    Number(u16),
 }
 
 /// 行動が指すカード。
@@ -211,7 +211,7 @@ impl<'a> Visible<'a> {
     fn action(&self, index: usize, choice: Choice) -> ActionView {
         let card = |idx| ActionField::Card(self.card(idx));
         let label = |idx| self.card(idx).label();
-        let number = ActionField::Number;
+        let number = |value: u8| ActionField::Number(value.into());
         let (kind, fields, text) = match choice {
             Choice::GoFirst => ("GoFirst", vec![], "先攻を選ぶ".to_owned()),
             Choice::GoSecond => ("GoSecond", vec![], "後攻を選ぶ".to_owned()),
@@ -270,6 +270,17 @@ impl<'a> Visible<'a> {
                     self.attack_name_of(Some(idx), attack.0)
                 ),
             ),
+            Choice::BenchAttack {
+                pokemon,
+                of,
+                attack,
+            } => {
+                let mut fields = vec![("attack", number(attack.0)), ("pokemon", card(pokemon))];
+                fields.extend(of.map(|of| ("of", card(of))));
+                let name = self.attack_name_of(Some(of.unwrap_or(pokemon)), attack.0);
+                let text = format!("ベンチの {} がワザ「{name}」を使う", label(pokemon));
+                ("BenchAttack", fields, text)
+            }
             Choice::UseAbility { pokemon, ability } => (
                 "UseAbility",
                 vec![("ability", number(ability.0)), ("pokemon", card(pokemon))],
@@ -293,6 +304,16 @@ impl<'a> Visible<'a> {
                 "Option",
                 vec![("option", number(option))],
                 format!("{option} 番目の効果を選ぶ"),
+            ),
+            Choice::Number(value) => (
+                "Number",
+                vec![("number", ActionField::Number(value))],
+                format!("{value} と答える"),
+            ),
+            Choice::OtherNumber => (
+                "OtherNumber",
+                vec![],
+                "ほかの数を答える（不正解）".to_owned(),
             ),
         };
         ActionView {

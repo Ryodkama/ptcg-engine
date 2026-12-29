@@ -136,7 +136,12 @@ def decode(cards, encoded, index=0):
             "entered": (e["entered_turn"], e["entered_this_turn"]),
             "poisoned": (e["poisoned"], e["poison_counters"]),
             "burned": (e["burned"], e["burn_counters"]),
-            "exclusive": (*exclusive, e["paralyzed_turn"], e["confusion_counters"]),
+            "exclusive": (
+                *exclusive,
+                e["paralyzed_turn"],
+                e["confusion_counters"],
+                e["sleep_coins"],
+            ),
             "knocked_out": e["knocked_out"],
             "energy_counts": {
                 name: e[f"energy_{name}"]
@@ -198,6 +203,7 @@ def decode(cards, encoded, index=0):
                     "cards": [path(a["source"]), path(a["target"])],
                     "ids": [ids[a["source_card"]], ids[a["target_card"]]],
                     "number": a["number"],
+                    "purpose": a["purpose"],
                 }
                 for a in found["actions"]
             ],
@@ -355,6 +361,7 @@ def expected(cards, observation):
                 *([exclusive.removesuffix("With").lower()] if exclusive else []),
                 detail.get("since", 0),
                 detail.get("counters", -1),
+                detail.get("coins", -1),
             ),
             "knocked_out": view["knocked_out"],
             "energy_counts": counts,
@@ -443,16 +450,26 @@ def expected(cards, observation):
             ]
             + [
                 {
-                    "record": record,
+                    "record": "vstar_power_used",
                     "card": 0,
                     "turn": 0,
                     "by_attack_damage": False,
                     "types": set(),
                     "used": (None, -1, 0),
                 }
-                for record in ("vstar_power_used", "gx_attack_used")
-                if view.get(record)
-            ],
+            ]
+            * view["vstar_power_used"]
+            + [
+                {
+                    "record": "gx_attack_used",
+                    "card": 0,
+                    "turn": 0,
+                    "by_attack_damage": False,
+                    "types": set(),
+                    "used": (None, -1, 0),
+                }
+            ]
+            * view["gx_attack_used"],
         }
 
     first, second = observation["players"]
@@ -501,7 +518,12 @@ def expected(cards, observation):
         active = next((p for p in paths.values() if p[:2] == ("own", "active")), None)
         stadium = next((p for p in paths.values() if p[1] == "stadium"), None)
         result["decision"] = decision(observation["decision"], paths, active, stadium)
-        result["decision"]["purpose"] = purpose(observation["purpose"])
+        view = observation["purpose"]
+        result["decision"]["purpose"] = purpose(view)
+        actions = result["decision"]["actions"]
+        each = (view and view["by_choice"]) or [None] * len(actions)
+        for one, use in zip(actions, each, strict=True):
+            one["purpose"] = use
     return result
 
 
@@ -524,8 +546,8 @@ def decision(view, paths, active, stadium):
 
     def action(choice):
         name, fields = split(choice)
-        order = ("card", "energy", "tool", "pokemon", "target", "to")
-        cards = [paths[fields[key]] for key in order if key in fields]
+        order = ("card", "energy", "tool", "pokemon", "of", "target", "to")
+        cards = [paths[fields[key]] for key in order if fields.get(key) is not None]
         value = next((fields[key] for key in ("attack", "ability", "value") if key in fields), -1)
         if name == "Card":
             cards, value = [paths[value]], -1

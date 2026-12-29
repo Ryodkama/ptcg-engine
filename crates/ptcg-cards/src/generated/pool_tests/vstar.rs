@@ -451,6 +451,20 @@ fn an_attack_of_a_dragon_pokemon_in_the_discard_pile_is_used() {
     assert_eq!(counters(&game, OPPONENT), 10);
 }
 
+/// 盤面が変わらないので、トラッシュにある同じワザを選ぶと、同じ選択をくり返すだけになる（公式の記述なし）。
+#[test]
+fn the_same_attack_in_the_discard_pile_is_not_repeated() {
+    const TEXT: &str =
+        "自分のトラッシュにあるドラゴンポケモンが持っているワザを1つ選び、このワザとして使う。";
+    let mut holder = with_text(None, TEXT);
+    holder.pokemon_type = EnergyType::Dragon;
+    let you = holding([]).discard([HOLDER]);
+    let mut game = place(Vec::new(), holder, no_card(), you, plain()).build();
+    game.use_attack(0);
+    assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+    assert_eq!(counters(&game, OPPONENT), 0);
+}
+
 #[effect_test(
     "このワザを使うためのエネルギーより、多くついている悪エネルギーの数×50ダメージ追加。追加できるダメージは悪エネルギー2個ぶんまで。"
 )]
@@ -1246,5 +1260,55 @@ fn a_pokemon_given_an_ability_counts_as_having_one() {
         }
         hit(&mut game);
         assert_eq!(counters(&game, YOU), damage);
+    }
+}
+
+const ANCIENT: &str = "このポケモンは、場をはなれるまで「相手の場の『ポケモンV』（『プテラVSTAR』をのぞく）の特性は、すべてなくなる。」という効果の特性を持つ。［対戦中、自分はVSTARパワーを1回しか使えない。］";
+
+/// 特性がなくなるのは「ポケモンV」だけで、「プテラVSTAR」はのぞく。「フュージョンエネルギー」のついたポケモンには
+/// 届かない（公式 Q&A のゲノセクトV）。ラブトロスV「あいのしゅごしん」は、自身を守らない。
+#[effect_test(
+    "このポケモンは、場をはなれるまで「相手の場の『ポケモンV』（『プテラVSTAR』をのぞく）の特性は、すべてなくなる。」という効果の特性を持つ。［対戦中、自分はVSTARパワーを1回しか使えない。］"
+)]
+fn an_attack_gives_an_ability_that_negates_the_abilities_of_v() {
+    for (name, is_v, energy, damage) in [
+        ("ねらわれるポケモン", true, None, 3),
+        ("ねらわれるポケモン", false, None, 1),
+        ("プテラVSTAR", true, None, 1),
+        ("ねらわれるポケモン", true, Some(FOURTH), 1),
+        ("ラブトロスV", true, None, 3),
+    ] {
+        let mut target = named(SECOND, name, 300);
+        if name == "ラブトロスV" {
+            target.abilities.push(ability(super::rulings::GUARDIAN));
+        }
+        target.abilities.push(ability(
+            "このポケモンが受けるワザのダメージは「-20」される。",
+        ));
+        let mut tags = vec![CardTag::FusionStrike];
+        if is_v {
+            tags.extend([CardTag::V, CardTag::RuleBox]);
+        }
+        let mut user = granting(ANCIENT);
+        if let CardData::Pokemon(user) = &mut user {
+            user.name = "プテラVSTAR".to_owned();
+        }
+        let cards = vec![
+            CardData::Pokemon(v(FIRST)),
+            user,
+            CardData::Pokemon(tagged(target, tags)),
+            super::attaching::special(FOURTH, "フュージョンエネルギー", FUSION_ENERGY),
+        ];
+        let opponent = Side::new().active(pokemon(SECOND).energies(energy));
+        let you = Side::new().active(THIRD).deck([FIRE; 6]);
+        let mut game = place(cards, holder(), no_card(), you, opponent).build();
+        grant(&mut game);
+        game.use_attack(1);
+        game.decision();
+        assert_eq!(
+            counters(&game, OPPONENT),
+            damage,
+            "{name} {is_v} {energy:?}"
+        );
     }
 }

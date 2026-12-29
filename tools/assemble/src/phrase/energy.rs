@@ -83,10 +83,6 @@ fn on_holder(p: &Bound) -> Result<ProvidesWhen, BuildError> {
 /// 働くタイプと個数、つけられるポケモン、番の終わりのトラッシュを決める文。
 pub(crate) const ENERGIES: &[EnergyPhrase] = &[
     EnergyPhrase {
-        key: "このカードはポケモンについているかぎり{type}エネルギー{n}個ぶんとしてはたらく。",
-        build: |p| Ok(typed(p)?.into()),
-    },
-    EnergyPhrase {
         key: "このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。",
         build: |p| Ok(typed(p)?.into()),
     },

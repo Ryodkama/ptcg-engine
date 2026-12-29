@@ -162,6 +162,8 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::NegateTools
         | E::CannotAttachSpecialEnergy
         | E::NegateSelfKnockOutAbilities
+        // どのポケモンの特性かは `signature` で見分ける。
+        | E::NegateAbilitiesOutOfPlay(_)
         | E::EvolveAnyTurn
         | E::AttackOnFirstTurn
         | E::NoWeakness
@@ -182,6 +184,13 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::SurviveAttackOnHeads
         | E::SurviveAttackThenDiscard
         | E::NoCountersFromOpponents
+        | E::NoStadiumEffects
+        | E::KeepsDeck
+        | E::CannotTakeFromDiscard
+        | E::KeepsTrainersInDiscard
+        | E::CoinsAreTails
+        | E::CannotEvolveByHand
+        | E::OnlyInSetup
         | E::NoOpponentsEffects
         | E::NoOpponentsAbilityEffects
         | E::CountersCannotMove
@@ -212,6 +221,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         E::BenchCapacity(count)
         | E::ToolCapacity(count)
         | E::SupporterLimit(count)
+        | E::SleepCoins(count)
         | E::AttackCostLess(count)
         | E::AttackCostBecomes {
             attack: _,
@@ -320,6 +330,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
             when: damage_condition(condition),
             ..amount(damage)
         },
+        E::NoCountersFromOpponentsAttacks(attacker) => argument(attacker_kind(attacker)),
         E::KeepsCondition(condition) | E::KeepsConditionOnHeads(condition) => argument(Argument::Condition(condition)),
         // どの名前かは `signature` で見分ける。
         E::EvolvesFromHandAs { name: _, into } => argument(Argument::Tag(into)),
@@ -452,7 +463,8 @@ fn attacker_kind(attacker: AttackerKind) -> Argument {
         | AttackerKind::BasicWithTag(tag)
         | AttackerKind::WithTagExcept(tag, _) => Argument::Tag(tag),
         AttackerKind::InCondition(condition) => Argument::Condition(condition),
-        AttackerKind::WithAbility => Argument::WithAbility,
+        // 除く名前は `signature` で見分ける。
+        AttackerKind::WithAbility | AttackerKind::WithAbilityExcept(_) => Argument::WithAbility,
         AttackerKind::WithSpecialEnergy => Argument::WithSpecialEnergy,
         // 個数は `signature` で見分ける。
         AttackerKind::EnergiesAtMost(_) => Argument::EnergiesAtMost,

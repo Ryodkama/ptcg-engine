@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::attachment::can_attach;
-use crate::attack::{AttackDef, attack_def, cabt_allows, once_per_game_left};
+use crate::attack::{AttackDef, attack_def, cabt_allows, limited_use_left};
 use crate::card::CardInstance;
 use crate::catalog::{CardKind, CardTag, EnergyFilter, EnergyType, Hp, Stage};
 use crate::config::RuleSet;
@@ -290,7 +290,7 @@ impl<'a> Scope<'a> {
 
     /// `from` のカードに書かれているワザ。カードの並びの順で、同じカードはまとめる。
     ///
-    /// 場のポケモンから選んで使う（`to_use`）ときは、すでに使ったワザと同じ定義のワザを除く。盤面が変わらないので、同じ選択を
+    /// 選んで使う（`to_use`）ときは、すでに使ったワザと同じ定義のワザを除く。盤面が変わらないので、同じ選択を
     /// くり返すだけになる（ピクシー「ゆびをふる」どうしなど。ガイドと Q&A に記述なし）。C++ 版も、宣言した
     /// ワザから選ぶときのほかは除く。
     pub(crate) fn attack_options(
@@ -316,25 +316,21 @@ impl<'a> Scope<'a> {
                     .collect()
             }
         };
-        let repeated = |attack: AttackRef| match from {
-            AttackSource::Pokemon(..) if to_use => {
-                if state.config().rules == RuleSet::CabtCompatible
-                    && self.attacks.declaring().is_some()
-                {
-                    return false;
-                }
-                let def = attack_def(state, attack);
-                let mut used = self.attacks.repeating().iter();
-                used.any(|&used| attack_def(state, used) == def)
+        let declaring =
+            state.config().rules == RuleSet::CabtCompatible && self.attacks.declaring().is_some();
+        let repeated = |attack: AttackRef| {
+            if !to_use || declaring {
+                return false;
             }
-            AttackSource::Pokemon(..) | AttackSource::Cards(..) | AttackSource::EvolvedFrom(_) => {
-                false
-            }
+            let def = attack_def(state, attack);
+            let mut used = self.attacks.repeating().iter();
+            used.any(|&used| attack_def(state, used) == def)
         };
-        // すでに VSTAR パワーか GX ワザを使っていれば、そのワザは選べない（公式 Q&A のレジドラゴVSTAR「りゅうむそう」）。
+        // すでに VSTAR パワーを使っていれば、そのワザは選べない（公式 Q&A のレジドラゴVSTAR「りゅうむそう」）。
+        // GX ワザも同じ（公式 Q&A のミュウツー&ミュウGX「パーフェクション」）。
         let spent = |attack: AttackRef| {
             let def = attack_def(state, attack);
-            to_use && def.is_some_and(|def| !once_per_game_left(state, self.owner, &def))
+            to_use && def.is_some_and(|def| !limited_use_left(state, self.owner, &def))
         };
         let mut seen: Vec<CardId> = Vec::new();
         let mut options = Vec::new();
@@ -773,7 +769,7 @@ impl<'a> Scope<'a> {
                     // 山札は上から順にする。
                     CardZone::Deck => zones.deck().iter().rev().copied().filter(keep).collect(),
                     CardZone::Hand => self.hand(player).filter(keep).collect(),
-                    // 動かせないカードは、選べない。
+                    // 手札にも山札にももどせないカードは、選べない。
                     CardZone::Discard => {
                         let id = |card| state.card(card).map(CardInstance::id);
                         let stays = |&card: &CardIdx| {
@@ -784,6 +780,10 @@ impl<'a> Scope<'a> {
                     }
                     CardZone::LostZone => zones.lost_zone().iter().copied().filter(keep).collect(),
                 };
+            }
+            CardSource::WholeDiscard(player) => {
+                let discard = state.zones(self.player(player)).discard();
+                return discard.iter().copied().filter(keep).collect();
             }
             CardSource::Looked(var) => self
                 .vars
@@ -871,7 +871,10 @@ impl<'a> Scope<'a> {
                     CardZone::LostZone => zones.lost_zone().len(),
                 })
             }
-            Expr::CardsMatching { from, filter } => len(self.source_cards(*from, filter).len()),
+            Expr::CardsMatching { from, filter } => {
+                len(self.source_cards(from.counted(), filter).len())
+            }
+            Expr::SelectableCards { from, filter } => len(self.source_cards(*from, filter).len()),
             &Expr::PokemonCount(target) => len(self.targets(target).len()),
             &Expr::PokemonMatching { from, filter } => len(self.pokemon_group(from, filter).len()),
             &Expr::BenchRoom(player) => {
@@ -928,6 +931,18 @@ impl<'a> Scope<'a> {
                     crate::attack::spare_energies(self.state, self.pokemon?, attack, energy_type)
                 });
                 spare.unwrap_or(0)
+            }
+            &Expr::TypesOn(target) => {
+                let mut found = Vec::new();
+                for pokemon in self.targets(target) {
+                    let values = self.state.derived().pokemon(pokemon.card());
+                    for &energy_type in values.map_or(&[][..], PokemonDerived::types) {
+                        if !found.contains(&energy_type) {
+                            found.push(energy_type);
+                        }
+                    }
+                }
+                len(found.len())
             }
             &Expr::RetreatCost(target) => {
                 let derived = self.state.derived();
@@ -1241,11 +1256,11 @@ fn has_tag(state: &GameState, pokemon: CardIdx, tag: CardTag) -> bool {
 pub(crate) fn may_skip_stage1(state: &GameState, card: CardIdx, pokemon: &FieldPokemon) -> bool {
     timing_allows(state, pokemon)
         && can_skip_stage1(state, card, pokemon.card())
-        && may_leave_hand_to_evolve(state, card)
+        && may_leave_hand_to_evolve(state, card, pokemon.card())
 }
 
-/// `card` を場に出せて、手札にあるなら、出して進化させられるか。
-pub(crate) fn may_leave_hand_to_evolve(state: &GameState, card: CardIdx) -> bool {
+/// `card` を場に出せて、手札にあるなら、出して場の `pokemon` を進化させられるか。
+pub(crate) fn may_leave_hand_to_evolve(state: &GameState, card: CardIdx, pokemon: CardIdx) -> bool {
     let Some(instance) = state.card(card) else {
         return false;
     };
@@ -1254,7 +1269,11 @@ pub(crate) fn may_leave_hand_to_evolve(state: &GameState, card: CardIdx) -> bool
     let derived = state.derived();
     derived.may_put_in_play(state.catalog(), owner, instance.id())
         && (!in_hand
-            || (derived.may_evolve_from_hand(owner) && derived.may_play_card(state, owner, card)))
+            || (derived.may_evolve_from_hand(owner)
+                && derived.may_play_card(state, owner, card)
+                && !derived
+                    .pokemon(pokemon)
+                    .is_some_and(PokemonDerived::cannot_evolve_by_hand)))
 }
 
 /// 2 進化 `card` を、場のたねポケモンのいちばん上のカード `base` へ、1 進化をとばして進化できるか。
@@ -1274,6 +1293,7 @@ pub(crate) fn can_skip_stage1(state: &GameState, card: CardIdx, base: CardIdx) -
                 )
             }) && catalog.stage(base) == Some(Stage::Basic)
                 && catalog.can_evolve_skipping_stage1(evolution, base)
+                && !enters_only_by_replacing(state, card)
         }
         (None, _) | (_, None) => false,
     }
@@ -1302,7 +1322,8 @@ fn evolves_into(
         && id(card)
             .zip(id(pokemon.card()))
             .is_some_and(|(evolution, base)| state.catalog().can_evolve_from(evolution, base))
-        && may_leave_hand_to_evolve(state, card)
+        && !enters_only_by_replacing(state, card)
+        && may_leave_hand_to_evolve(state, card, pokemon.card())
 }
 
 /// `card` が持ち主の山札にあるか。
@@ -1386,6 +1407,7 @@ impl Scope<'_> {
             }),
             CardFilter::CanBeBenched => {
                 catalog.can_be_benched(id)
+                    && !enters_only_by_replacing(state, card)
                     && state.card(card).is_some_and(|instance| {
                         let owner = instance.owner();
                         if !state.derived().may_put_in_play(catalog, owner, id) {
@@ -1439,9 +1461,17 @@ impl Scope<'_> {
                 .any(|filter| self.matches(card, filter, picked)),
             CardFilter::Not(filter) => !self.matches(card, filter, picked),
             CardFilter::PokemonWithAbility => {
-                kind.is_pokemon() && !catalog.abilities(id).is_empty()
+                kind.is_pokemon()
+                    && !catalog.abilities(id).is_empty()
+                    && !ability_negated_out_of_play(state, card)
             }
-            CardFilter::WithSkill(skill) => catalog.has_skill(id, *skill),
+            CardFilter::WithSkill(skill) => {
+                catalog.has_skill(id, *skill)
+                    && match skill {
+                        Skill::Attack(_) => true,
+                        Skill::Ability(_) => !ability_negated_out_of_play(state, card),
+                    }
+            }
             CardFilter::SameNameAsField(player) => {
                 let mut field = state.zones(self.player(*player)).field();
                 kind.is_pokemon() && field.any(|pokemon| same_name(state, pokemon.card(), id))
@@ -1478,6 +1508,25 @@ impl Scope<'_> {
             }),
         }
     }
+}
+
+/// 手札かトラッシュにある `card` の特性が、なくなっているか。場、山札、サイドのカードなら `false`。
+fn ability_negated_out_of_play(state: &GameState, card: CardIdx) -> bool {
+    state.card(card).is_some_and(|instance| {
+        let owner = instance.owner();
+        let zones = state.zones(owner);
+        let derived = state.derived();
+        derived.negates_out_of_play(state.catalog(), owner, instance.id())
+            && (zones.hand().contains(&card) || zones.discard().contains(&card))
+    })
+}
+
+/// `card` を、入れ替える効果でしか場に出せないか。その特性がなくなっていれば、ふつうに出せる（公式 Q&A の
+/// イルカマンexとダストオキシン）。
+pub(crate) fn enters_only_by_replacing(state: &GameState, card: CardIdx) -> bool {
+    let id = state.card(card).map(CardInstance::id);
+    id.is_some_and(|id| state.catalog().enters_only_by_replacing(id))
+        && !ability_negated_out_of_play(state, card)
 }
 
 /// カードのタイプ。ポケモンのタイプか、基本エネルギーのタイプ。ほかのカードには無い。

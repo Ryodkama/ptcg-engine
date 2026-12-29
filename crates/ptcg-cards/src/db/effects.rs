@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use ptcg_engine::{
-    Ability, AbilityIndex, Attack, AttackDef, AttackIndex, CardId, Passive, SpecialEnergyDef,
-    TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
+    Ability, AbilityIndex, Attack, AttackDef, AttackIndex, CardId, EffectSlot, Passive, RareTraits,
+    SpecialEnergyDef, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Whose,
 };
 
 use super::CardDbError;
@@ -36,18 +36,25 @@ pub(crate) struct CardEffects {
     pub(crate) sources: Vec<(EffectSlot, EffectSource)>,
     /// 場にあるかぎり働く効果に、[`Passive::reads_counts`] のものがあるか。
     pub(crate) reads_counts: bool,
+    /// 対戦に無ければ処理を省ける性質。
+    pub(crate) rare_traits: RareTraits,
 }
 
 impl CardEffects {
-    fn with_reads_counts(self) -> Self {
-        let abilities = self.abilities.iter();
-        let reads_counts = abilities
-            .flat_map(|ability| &ability.passives)
-            .chain(self.trainer_passives())
-            .chain(self.energy.iter().flat_map(|def| &def.passives))
-            .any(Passive::reads_counts);
+    /// 対戦の中で繰り返し聞かれる性質を求めておく。
+    fn with_traits(self) -> Self {
+        let passives = || {
+            let abilities = self.abilities.iter();
+            abilities
+                .flat_map(|ability| &ability.passives)
+                .chain(self.trainer_passives())
+                .chain(self.energy.iter().flat_map(|def| &def.passives))
+        };
+        let reads_counts = passives().any(Passive::reads_counts);
+        let rare_traits = RareTraits::of(self.attack_defs.iter().flatten(), passives());
         Self {
             reads_counts,
+            rare_traits,
             ..self
         }
     }
@@ -112,30 +119,6 @@ impl CardEffects {
                 ..
             })
         )
-    }
-}
-
-/// カードの中の効果の位置。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum EffectSlot {
-    /// この並び順のワザ。
-    Attack(AttackIndex),
-    /// この並び順の特性。
-    Ability(AbilityIndex),
-    /// トレーナーズの効果。
-    Trainer,
-    /// 特殊エネルギーの効果。
-    SpecialEnergy,
-}
-
-impl fmt::Display for EffectSlot {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            EffectSlot::Attack(i) => write!(f, "{} 番目のワザ", i.0),
-            EffectSlot::Ability(i) => write!(f, "{} 番目の特性", i.0),
-            EffectSlot::Trainer => f.write_str("トレーナーズの効果"),
-            EffectSlot::SpecialEnergy => f.write_str("特殊エネルギーの効果"),
-        }
     }
 }
 
@@ -251,7 +234,7 @@ pub(crate) fn resolve(
             CardData::SpecialEnergy(e) => special_energy(e, registry, &names),
             CardData::Trainer(t) => trainer(card, t, registry, &names),
         })
-        .map(|effects| effects.map(CardEffects::with_reads_counts))
+        .map(|effects| effects.map(CardEffects::with_traits))
         .collect()
 }
 
@@ -437,17 +420,19 @@ fn trainer(
                 let mut triggers = triggers.iter();
                 (on_field || t.trainer_kind == TrainerKind::Tool)
                     && triggers.all(|trigger| {
-                        matches!(
+                        let both = TriggerPokemon::Field(Whose::Both);
+                        let from_field = matches!(
                             trigger.when,
                             TriggerWhen::BasicPutOnBench { .. }
-                                | TriggerWhen::EvolvedFromHand(TriggerPokemon::Field(Whose::Both))
+                                | TriggerWhen::BasicPlayedToBench
+                                | TriggerWhen::OwnActiveBenched
                                 | TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::ExceptType(
                                     Whose::Both,
                                     _
                                 ))
-                                | TriggerWhen::BasicPlayedToBench
-                                | TriggerWhen::OwnActiveBenched
-                        ) == on_field
+                        ) || trigger.when == TriggerWhen::EvolvedFromHand(both)
+                            || trigger.when == TriggerWhen::EnergyAttachedFromHand(both);
+                        from_field == on_field
                     })
             }
             TrainerText::Machine { .. } => {

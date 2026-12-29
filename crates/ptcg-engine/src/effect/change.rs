@@ -8,9 +8,10 @@
 //! 変数を使う式、使う前に中身が変わる領域の枚数）は、変わるかもしれないとして扱い、使えるほうに倒す。
 
 use crate::applied::Duration;
-use crate::catalog::{UseCost, UseEffect};
+use crate::catalog::{ContinuousEffect, EffectSlot, UseCost, UseEffect};
+use crate::config::RuleSet;
 use crate::derived::PokemonDerived;
-use crate::ids::{AttackRef, CardIdx, PlayerId, PokemonId};
+use crate::ids::{AttackRef, CardId, CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
 use crate::trigger::EventFacts;
 use crate::zones::{FieldPokemon, Zone};
@@ -41,7 +42,7 @@ pub(crate) fn may_change(
         pokemon,
         vars: &vars,
         playing,
-        source: None,
+        source: playing,
         knocked_out: &[],
         damage_dealt: 0,
         attacks: UsedAttacks::default(),
@@ -181,6 +182,22 @@ pub(crate) fn holds_when_playing(
         .unwrap_or(true)
 }
 
+/// カードの定義に C++ 版の条件（[`CardCatalog::cabt_condition`](crate::catalog::CardCatalog::cabt_condition)）が
+/// あれば、互換モードで、`slot` の効果をその条件で使えるか。公式ルールか、条件が無ければ `None`。
+pub(crate) fn cabt_condition_holds(
+    state: &GameState,
+    (id, slot): (CardId, EffectSlot),
+    owner: PlayerId,
+    pokemon: Option<PokemonId>,
+    playing: Option<CardIdx>,
+) -> Option<bool> {
+    let cond = match state.config().rules {
+        RuleSet::Official => None,
+        RuleSet::CabtCompatible => state.catalog().cabt_condition(id, slot),
+    }?;
+    Some(holds_when_playing(state, cond, owner, pokemon, playing))
+}
+
 /// 何を「変わる」とみなすか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reading {
@@ -285,15 +302,13 @@ impl<'a> Walker<'a> {
         {
             return self.holds(cond) == Some(false) || self.lacks_source(then);
         }
-        let Some(Effect::ChooseCards {
-            from: from @ CardSource::Zone { player, zone },
-            filter,
-            ..
-        }) = effects.first()
-        else {
+        let Some(Effect::ChooseCards { from, filter, .. }) = effects.first() else {
             return false;
         };
-        let zones = self.scope.state.zones(self.scope.player(*player));
+        let Some((player, zone)) = from.zone() else {
+            return false;
+        };
+        let zones = self.scope.state.zones(self.scope.player(player));
         match zone {
             CardZone::Deck => zones.deck().is_empty(),
             CardZone::Hand => zones.hand().is_empty(),
@@ -363,7 +378,7 @@ impl<'a> Walker<'a> {
                 self.known.emptied = VarSet::default();
                 changes
             }
-            Effect::FlipCoins { flips, store } => {
+            Effect::FlipCoins { flips, store, .. } => {
                 // コインを投げるだけでは何も変わらない。
                 self.known.chosen.remove(*store);
                 self.known.owners.remove(*store);
@@ -497,7 +512,9 @@ impl<'a> Walker<'a> {
             }
             Effect::ShuffleToDeckBottom { cards } => self.known.filled.contains(*cards),
             // 見せれば、知識が変わる。
-            Effect::Reveal { cards } => self.known.filled.contains(*cards),
+            Effect::Reveal { cards } | Effect::TellName { card: cards } => {
+                self.known.filled.contains(*cards)
+            }
             Effect::Draw { player, count } | Effect::DrawFromBottom { player, count } => {
                 !self.deck(*player).is_empty() && self.count(count) != Some(0)
             }
@@ -617,6 +634,19 @@ impl<'a> Walker<'a> {
                 self.fill(*store, usize::try_from(count).ok(), &one);
                 false
             }
+            // 見れば、知識が変わる。見る前には、どのカードがあるか分からない。
+            Effect::LookAtPrizes { player, store } => {
+                let any = self.scope.eval(&Expr::FaceDownPrizes(*player)) > 0;
+                self.known.chosen.remove(*store);
+                if any {
+                    self.known.filled.insert(*store);
+                } else {
+                    self.known.filled.remove(*store);
+                }
+                any
+            }
+            // 切るだけでは、変えたことにならない。
+            Effect::ShufflePrizes { .. } => false,
             // 見れば、知識が変わる。
             Effect::ShowPrize { prize, .. } => self.known.filled.contains(*prize),
             Effect::SwapPrizeWithDeckTop { prize } => {
@@ -635,7 +665,9 @@ impl<'a> Walker<'a> {
             Effect::ReturnToHand { target } | Effect::LosePokemon { target } => {
                 self.any_target(*target, |_| true)
             }
-            Effect::PutInActive { card } => self.known.filled.contains(*card),
+            Effect::PutInActive { card: cards } | Effect::DiscardPokemon { pokemon: cards, .. } => {
+                self.known.filled.contains(*cards)
+            }
             Effect::RemoveDamageCounters {
                 target,
                 count,
@@ -683,6 +715,17 @@ impl<'a> Walker<'a> {
             Effect::Listen { target, .. }
             | Effect::ApplyContinuous { target, .. }
             | Effect::GrantAbility { target, .. } => self.any_target(*target, |_| true),
+            // 特性をなくす効果は重ねても変わらない（公式 Q&A のキャンセルコロン：同じ番に 2 枚は使えない）。
+            Effect::ApplyContinuousToPlayer {
+                player,
+                recipients,
+                effect: ContinuousEffect::NegateAbilities,
+                duration: Duration::ThisTurn,
+                per: None,
+            } => {
+                let player = self.scope.player(*player);
+                !(self.scope.state).negates_abilities_this_turn(player, recipients)
+            }
             // プレイヤーには、場にいるかぎり働く期間ではかけない。
             Effect::ApplyContinuousToPlayer { duration, .. }
             | Effect::ListenForYou { duration, .. } => *duration != Duration::WhileInPlay,
@@ -715,7 +758,7 @@ impl<'a> Walker<'a> {
                 self.known.filled.contains(*cards) && self.any_target(*to, |_| true)
             }
             // 数えるだけでは何も変わらない。数は、行うまで分からないとする。
-            Effect::SetNumber { store, .. } => {
+            Effect::SetNumber { store, .. } | Effect::AnswerHp { store, .. } => {
                 self.known.chosen.remove(*store);
                 self.known.owners.remove(*store);
                 self.known.emptied.remove(*store);
@@ -792,7 +835,7 @@ impl<'a> Walker<'a> {
     ) -> bool {
         self.known.chosen.remove(store);
         self.known.owners.remove(store);
-        if let CardSource::Zone { player, .. } = from {
+        if let Some((player, _)) = from.zone() {
             self.known.owners.insert(store, self.scope.player(player));
         }
         let chooser = self.scope.player(chooser);
@@ -809,6 +852,7 @@ impl<'a> Walker<'a> {
             CardSource::Looked(_)
             | CardSource::Attached(_)
             | CardSource::Tools(_)
+            | CardSource::WholeDiscard(_)
             | CardSource::ThisCard
             | CardSource::Playing
             | CardSource::Stadium
@@ -834,7 +878,7 @@ impl<'a> Walker<'a> {
     fn collect_cards(&mut self, from: CardSource, filter: &CardFilter, store: Var) {
         self.known.chosen.remove(store);
         self.known.owners.remove(store);
-        if let CardSource::Zone { player, .. } = from {
+        if let Some((player, _)) = from.zone() {
             self.known.owners.insert(store, self.scope.player(player));
         }
         // 見えない領域なら、合うカードがあるかを使う前に知ることはできない。空かどうかだけで決める。
@@ -853,6 +897,7 @@ impl<'a> Walker<'a> {
             | CardSource::Looked(_)
             | CardSource::Attached(_)
             | CardSource::Tools(_)
+            | CardSource::WholeDiscard(_)
             | CardSource::ThisCard
             | CardSource::Playing
             | CardSource::Stadium
@@ -889,6 +934,7 @@ impl<'a> Walker<'a> {
             CardSource::Looked(_)
             | CardSource::Attached(_)
             | CardSource::Tools(_)
+            | CardSource::WholeDiscard(_)
             | CardSource::ThisCard
             | CardSource::Playing
             | CardSource::Stadium
@@ -967,13 +1013,15 @@ impl<'a> Walker<'a> {
     /// 効果を行うときの、`player` の `zone` にある `filter` のカードの枚数。コストは手札から
     /// トラッシュかロストゾーンへ移る。どのカードで払うかで枚数が変わるときと、使うプレイヤーの知らないカードが
     /// `filter` を満たすかもしれないときは `None`。知らないカードの中身で、使えるかを変えない。
+    /// トラッシュから動かせないカードしか無くても、使える（公式 Q&A のダークライVSTAR「スターアビス」、
+    /// サンドとともだちてちょう）。
     fn zone_count(&self, player: PlayerSpec, zone: CardZone, filter: &CardFilter) -> Option<u32> {
         if *filter != CardFilter::Any && self.has_unknown_cards(player, zone) {
             return None;
         }
         let cards_in = |zone, filter: &CardFilter| {
             let from = CardSource::Zone { player, zone };
-            self.scope.source_cards(from, filter)
+            self.scope.source_cards(from.counted(), filter)
         };
         let len = |cards: usize| u32::try_from(cards).unwrap_or(u32::MAX);
         let now = len(cards_in(zone, filter).len());
@@ -1029,6 +1077,7 @@ impl<'a> Walker<'a> {
             // 与えるダメージは、使う前には求めない。
             Expr::DamageDealt => None,
             Expr::CardsMatching { .. }
+            | Expr::SelectableCards { .. }
             | Expr::Const(_)
             | Expr::CountersReceived
             | Expr::AttackDamageTaken(_)
@@ -1050,6 +1099,7 @@ impl<'a> Walker<'a> {
             | Expr::EnergiesOfEither(..)
             | Expr::EnergiesOverCostOf(_)
             | Expr::RetreatCost(_)
+            | Expr::TypesOn(_)
             | Expr::RemainingCounters(_) => {
                 (!uses_vars(expr, self.known.emptied)).then(|| self.scope.eval(expr))
             }
@@ -1206,13 +1256,15 @@ fn uses_vars(expr: &Expr, emptied: VarSet) -> bool {
         | Expr::EnergiesOf(target, _)
         | Expr::EnergiesOfEither(target, ..)
         | Expr::RetreatCost(target)
+        | Expr::TypesOn(target)
         | Expr::RemainingCounters(target) => matches!(target, Target::Chosen(_)),
-        Expr::CardsMatching { from, .. } => match from {
+        Expr::CardsMatching { from, .. } | Expr::SelectableCards { from, .. } => match from {
             CardSource::Looked(_) | CardSource::Chosen(_) => true,
             CardSource::Attached(target) | CardSource::Tools(target) => {
                 matches!(target, Target::Chosen(_))
             }
             CardSource::Zone { .. }
+            | CardSource::WholeDiscard(_)
             | CardSource::ThisCard
             | CardSource::Playing
             | CardSource::Stadium

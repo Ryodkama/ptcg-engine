@@ -88,6 +88,13 @@ pub struct ChosenUse {
 }
 
 impl ChosenUse {
+    fn without_amount(purpose: Purpose) -> Self {
+        Self {
+            purpose,
+            amount: None,
+        }
+    }
+
     /// 使いみち。
     #[must_use]
     pub fn purpose(self) -> Purpose {
@@ -102,24 +109,57 @@ impl ChosenUse {
     }
 }
 
-/// 効果の中の選択の目的。
+/// 選択の目的。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChoicePurpose {
     uses: Vec<ChosenUse>,
     remaining: Option<u32>,
+    by_choice: Vec<Purpose>,
 }
 
 impl ChoicePurpose {
+    /// 選んだものがどれも `purpose` になる判断。
+    pub(crate) fn only(purpose: Purpose) -> Self {
+        Self {
+            uses: vec![ChosenUse::without_amount(purpose)],
+            remaining: None,
+            by_choice: Vec::new(),
+        }
+    }
+
+    /// 選択肢ごとに使いみちが違う判断。`by_choice` は選択肢と同じ並びで、選び終える選択肢は [`Purpose::Unknown`]。
+    pub(crate) fn by_choice_of(by_choice: Vec<Purpose>) -> Self {
+        let mut uses: Vec<ChosenUse> = Vec::new();
+        for &purpose in &by_choice {
+            if purpose != Purpose::Unknown && uses.iter().all(|used| used.purpose != purpose) {
+                uses.push(ChosenUse::without_amount(purpose));
+            }
+        }
+        Self {
+            uses,
+            remaining: None,
+            by_choice,
+        }
+    }
+
+    /// 使いみちが 1 つだけなら、選択肢ごとには分けない。
+    pub(crate) fn unless_the_same(mut self) -> Self {
+        if self.uses.len() == 1 {
+            self.by_choice.clear();
+        }
+        self
+    }
+
     /// `uses` が空なら、効果からは分からない。
     pub(super) fn new(mut uses: Vec<ChosenUse>, remaining: Option<u32>) -> Self {
         if uses.is_empty() {
-            let purpose = Purpose::Unknown;
-            uses.push(ChosenUse {
-                purpose,
-                amount: None,
-            });
+            uses.push(ChosenUse::without_amount(Purpose::Unknown));
         }
-        Self { uses, remaining }
+        Self {
+            uses,
+            remaining,
+            by_choice: Vec::new(),
+        }
     }
 
     /// 選んだものの使いみち。行う順で、同じものは 1 つにまとめる。1 つ以上ある。
@@ -135,6 +175,16 @@ impl ChoicePurpose {
     #[must_use]
     pub fn remaining(&self) -> Option<u32> {
         self.remaining
+    }
+
+    /// 選択肢ごとに使いみちが違うときの、選択肢と同じ並びの使いみち。ほかの選択では空。
+    ///
+    /// きぜつしたポケモンを手札にもどすか、ロストゾーンに置くかを選ぶ判断（動くのは、選んだカードではなく、
+    /// きぜつしたポケモン）と、手札にもどるものとトラッシュするものがある、にげるためのエネルギーを選ぶ判断で使う。
+    /// 選び終える選択肢は [`Purpose::Unknown`]。
+    #[must_use]
+    pub fn by_choice(&self) -> &[Purpose] {
+        &self.by_choice
     }
 }
 
@@ -219,6 +269,7 @@ impl<'a> Tracer<'a> {
             | Expr::TypesOf(_)
             | Expr::CardsIn { .. }
             | Expr::CardsMatching { .. }
+            | Expr::SelectableCards { .. }
             | Expr::PokemonCount(_)
             | Expr::PokemonMatching { .. }
             | Expr::BenchRoom(_)
@@ -231,6 +282,7 @@ impl<'a> Tracer<'a> {
             | Expr::EnergiesOfEither(..)
             | Expr::EnergiesOverCostOf(_)
             | Expr::RetreatCost(_)
+            | Expr::TypesOn(_)
             | Expr::RemainingCounters(_)
             | Expr::DamageDealt
             | Expr::Holds(_)
@@ -262,6 +314,7 @@ impl<'a> Tracer<'a> {
                 false
             }
             CardSource::Zone { .. }
+            | CardSource::WholeDiscard(_)
             | CardSource::ThisCard
             | CardSource::Playing
             | CardSource::Stadium
@@ -334,7 +387,7 @@ impl<'a> Tracer<'a> {
                 each,
                 body,
             } => self.each(self.holds(*pokemon), *each, body),
-            Effect::FlipCoins { flips, store } => {
+            Effect::FlipCoins { flips, store, .. } => {
                 if let Flips::Times(times) = flips {
                     self.measure(times);
                 }
@@ -385,6 +438,9 @@ impl<'a> Tracer<'a> {
                 self.add_if(self.holds(*cards), moved_to(*to));
             }
             Effect::Reveal { cards } => self.add_if(self.holds(*cards), Purpose::Reveal),
+            // 使いみちは、続けて行う命令が決める。
+            Effect::TellName { .. } => {}
+            Effect::AnswerHp { store, .. } => self.store(*store, false),
             Effect::ShuffleToDeckBottom { cards } => {
                 self.add_if(self.holds(*cards), Purpose::ToDeckBottom);
             }
@@ -464,16 +520,20 @@ impl<'a> Tracer<'a> {
             Effect::LosePokemon { target } => {
                 self.add_if(self.aims_at(*target), Purpose::ToLostZone);
             }
+            Effect::DiscardPokemon { pokemon, .. } => {
+                self.add_if(self.holds(*pokemon), Purpose::Discard);
+            }
             Effect::PutInActive { card } => self.add_if(self.holds(*card), Purpose::ToActive),
             Effect::ForbidAttack { target, attack, .. } => {
                 self.add_if(self.holds(*attack), Purpose::ForbidAttack);
                 self.add_if(self.aims_at(*target), Purpose::ReceiveEffect);
             }
-            Effect::ChooseFaceDownPrize { store, .. } => self.store(*store, false),
-            // どちらも、カードを選ぶ判断では選ばない。
-            Effect::ShowPrize { .. }
-            | Effect::SwapPrize { .. }
-            | Effect::SwapPrizeWithDeckTop { .. } => {}
+            Effect::ChooseFaceDownPrize { store, .. } | Effect::LookAtPrizes { store, .. } => {
+                self.store(*store, false);
+            }
+            // カードを選ぶ判断では選ばない。
+            Effect::ShowPrize { .. } | Effect::SwapPrizeWithDeckTop { .. } => {}
+            Effect::SwapPrize { prize, .. } => self.add_if(self.holds(*prize), Purpose::ToHand),
             // 残りは、後の文が使う。
             Effect::Exclude { .. } => {}
             Effect::FailAttack => self.ended = true,
@@ -492,6 +552,7 @@ impl<'a> Tracer<'a> {
             | Effect::WinGame { .. }
             | Effect::ChangePrizes { .. }
             | Effect::TakePrizes { .. }
+            | Effect::ShufflePrizes { .. }
             | Effect::ReplacePrizes { .. } => {}
             Effect::Custom(_) => self.unknown(),
         }
@@ -725,6 +786,7 @@ mod tests {
         assert_eq!(uses(counters(V0, doubled.clone())), placed(Some(6)));
         // まだ投げていないコイン、盤面を数える式、2 通りの量。
         let flip = Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(2)),
             store: V1,
         };

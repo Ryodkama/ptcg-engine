@@ -33,8 +33,8 @@ use crate::turn::{TurnFrame, TurnInfo};
 use crate::zones::Zone;
 
 pub(crate) use declared::{
-    Opportunity, clear_opportunities, declared_choices, open_move_opportunities,
-    open_opportunities, use_declared,
+    Opportunity, clear_opportunities, declared_choices, open_attached_opportunities,
+    open_move_opportunities, open_opportunities, use_declared,
 };
 pub(crate) use frame::TriggerFrame;
 
@@ -120,6 +120,9 @@ pub(crate) enum TriggerEvent {
         /// 受けたダメージぶんのダメカン。残り HP より多いこともある。
         #[serde(default)]
         counters: DamageCounters,
+        /// この効果だけが聞く。無ければ、照合するときに働いている効果のすべてが聞く。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        heard_by: Option<Origin>,
     },
     /// `owner` のたねポケモン `pokemon` が、場の外からベンチに出た。
     BasicPutOnBench {
@@ -183,6 +186,28 @@ pub(crate) struct EventFacts {
 }
 
 impl TriggerEvent {
+    /// ワザのダメージの出来事なら、`origin` の効果だけが聞くものにする。
+    fn heard_by(mut self, origin: Origin) -> Self {
+        if let TriggerEvent::Damaged { heard_by, .. } = &mut self {
+            *heard_by = Some(origin);
+        }
+        self
+    }
+
+    /// `earlier` と同じダメージを、別の効果が聞くために分けた出来事か（[`push_damage`]）。1 つのダメージで同じ効果の
+    /// 出来事は 1 つなので、同じ効果がもう一度聞くなら、別のダメージ。
+    fn is_same_damage(self, earlier: &[TriggerEvent]) -> bool {
+        let TriggerEvent::Damaged {
+            heard_by: Some(origin),
+            ..
+        } = self
+        else {
+            return false;
+        };
+        !earlier.contains(&self)
+            && (earlier.first()).is_some_and(|first| first.heard_by(origin) == self)
+    }
+
     fn facts(self) -> EventFacts {
         let (pokemon, counters) = match self {
             TriggerEvent::DiscardedFromDeck { .. } | TriggerEvent::DiscardedFromHand { .. } => {
@@ -256,6 +281,50 @@ impl GameState {
     pub(crate) fn push_trigger_event(&mut self, event: TriggerEvent) {
         self.triggers_mut().events.push(event);
     }
+
+    /// 場のポケモン `pokemon` のいちばん上のカードがはがれたので、それまでに受けたワザのダメージの出来事を捨てる。
+    /// ダメージを受けたのは、退化する前のポケモン（公式 Q&A のディアルガ「ときをけずる」とラッキーエネルギー）。
+    pub(crate) fn forget_damage(&mut self, pokemon: PokemonId) {
+        self.triggers_mut().events.retain(
+            |event| !matches!(event, TriggerEvent::Damaged { pokemon: damaged, .. } if *damaged == pokemon),
+        );
+    }
+}
+
+/// ワザのダメージの出来事 `events` を出す。ダメカンをのせる前に呼ぶ。
+///
+/// 「ダメージを受けたとき」の効果は、ダメージを受ける前に働いていて、照合するときにも働いているものだけが働く
+/// （公式 Q&A のラッキーエネルギー、ヨノワール「ゴーストブリーチ」、ディンルーex「じゅばくのだいち」）。それで、
+/// 今聞いている効果ごとに出来事を分ける。互換モードの動きは前のままで、照合するときの状態だけで決める（ダメージを
+/// 与えた時点で決める C++ 版とは違う）。
+pub(crate) fn push_damage(state: &mut GameState, events: Vec<TriggerEvent>) {
+    let heard = match state.config().rules {
+        RuleSet::Official => heard_damage(state, &events),
+        RuleSet::CabtCompatible => events,
+    };
+    state.triggers_mut().events.extend(heard);
+}
+
+fn heard_damage(state: &GameState, events: &[TriggerEvent]) -> Vec<TriggerEvent> {
+    let received =
+        |event: &TriggerEvent| matches!(event, TriggerEvent::Damaged { received: true, .. });
+    let Some(turn) = state.turn().filter(|_| events.iter().any(received)) else {
+        return Vec::new();
+    };
+    let listeners = listeners(state, turn);
+    let mut heard = Vec::new();
+    for &event in events {
+        let mut origins: Vec<Origin> = Vec::new();
+        for listener in &listeners {
+            if !origins.contains(&listener.origin)
+                && listener.hears(state, Occasion::Event(event), turn)
+            {
+                origins.push(listener.origin);
+            }
+        }
+        heard.extend(origins.into_iter().map(|origin| event.heard_by(origin)));
+    }
+    heard
 }
 
 /// 照合して働くことになった効果 1 つ。
@@ -360,7 +429,12 @@ pub(crate) fn discarded_by_effect(
         Origin::Tool(_) | Origin::Energy(_) => false,
     };
     let opponents_turn = state.turn().is_some_and(|turn| turn.player() == player);
-    if counts && opponents_turn && instance.owner() != player {
+    let owner = instance.owner();
+    let negated = || {
+        let derived = state.derived();
+        derived.negates_out_of_play(state.catalog(), owner, instance.id())
+    };
+    if counts && opponents_turn && owner != player && !negated() {
         state.push_trigger_event(event);
     }
 }
@@ -439,15 +513,28 @@ fn collect(state: &GameState, occasions: &[Occasion]) -> Vec<Pending> {
         return Vec::new();
     };
     let listeners = listeners(state, turn);
+    // 重ならない特性は、持ち主ごとに 1 匹ぶんだけ働く。同じ特性かは、名前で決める。
+    let mut worked: Vec<(PlayerId, &str)> = Vec::new();
+    let mut same_damage: Vec<TriggerEvent> = Vec::new();
     occasions
         .iter()
         .flat_map(|&occasion| {
-            // 重ならない特性は、持ち主ごとに 1 匹ぶんだけ働く。同じ特性かは、名前で決める。
-            let mut worked: Vec<(PlayerId, &str)> = Vec::new();
+            let event = match occasion {
+                Occasion::Event(event) => Some(event),
+                Occasion::EndOfTurn | Occasion::Checkup => None,
+            };
+            if !event.is_some_and(|event| event.is_same_damage(&same_damage)) {
+                worked.clear();
+                same_damage.clear();
+            }
+            same_damage.extend(event);
             let heard: Vec<Pending> = listeners
                 .iter()
                 .filter(|listener| listener.hears(state, occasion, turn))
-                .filter(|listener| listener.holder_qualifies(state))
+                .filter(|listener| {
+                    let (user, holder) = (listener.user, listener.holder);
+                    this_qualifies(state, &listener.trigger.effect, user, holder)
+                })
                 .filter(|listener| {
                     let Some(name) = listener.once else {
                         return true;
@@ -502,8 +589,8 @@ fn of_discarded_energy(state: &GameState, occasion: Occasion) -> Vec<Pending> {
         .collect()
 }
 
-/// 山札か手札からトラッシュされたポケモンの、それで働く特性。場にいないので「このポケモン」は無く、特性をなくす効果も
-/// 受けない。
+/// 山札か手札からトラッシュされたポケモンの、それで働く特性。場にいないので「このポケモン」は無い。特性がなくなって
+/// いるかは、出来事を出すとき（[`discarded_by_effect`]）に見る。
 fn of_discarded_pokemon(state: &GameState, occasion: Occasion) -> Vec<Pending> {
     let (card, when) = match occasion {
         Occasion::Event(TriggerEvent::DiscardedFromDeck { card }) => {
@@ -532,39 +619,41 @@ fn of_discarded_pokemon(state: &GameState, occasion: Occasion) -> Vec<Pending> {
         .collect()
 }
 
-/// 場のスタジアムの、出来事に合わせて働く効果。効果を使うのは番のプレイヤーで、「このポケモン」は出来事の
-/// ポケモン。
+/// 場のスタジアムの、出来事に合わせて働く効果。効果を使うのは出来事のポケモンの持ち主で、「このポケモン」は
+/// 出来事のポケモン。
 fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pending> {
-    let Occasion::Event(
-        event @ (TriggerEvent::BasicPutOnBench { pokemon, owner, .. }
-        | TriggerEvent::Benched { pokemon, owner, .. }
-        | TriggerEvent::EnergyAttached {
-            pokemon,
-            owner,
-            from_hand: Some(_),
-        }
-        | TriggerEvent::EvolvedFromHand { pokemon, owner }),
-    ) = occasion
+    let Occasion::Event(event) = occasion else {
+        return Vec::new();
+    };
+    let (TriggerEvent::BasicPutOnBench { pokemon, owner, .. }
+    | TriggerEvent::Benched { pokemon, owner, .. }
+    | TriggerEvent::EvolvedFromHand { pokemon, owner }
+    | TriggerEvent::EnergyAttached {
+        pokemon,
+        owner,
+        from_hand: Some(_),
+    }) = event
     else {
         return Vec::new();
     };
     let user = turn.player();
-    let hears = |trigger: &&Trigger| {
-        let heard = match (event, trigger.when) {
-            (TriggerEvent::BasicPutOnBench { .. }, TriggerWhen::BasicPutOnBench { except }) => {
-                except.is_none_or(|except| !is_of_type(state, pokemon, except))
-            }
-            (TriggerEvent::BasicPutOnBench { from_hand, .. }, TriggerWhen::BasicPlayedToBench) => {
-                from_hand
-            }
-            (TriggerEvent::Benched { .. }, TriggerWhen::OwnActiveBenched) => true,
-            (TriggerEvent::EnergyAttached { .. }, TriggerWhen::EnergyAttachedFromHand(of))
-            | (TriggerEvent::EvolvedFromHand { .. }, TriggerWhen::EvolvedFromHand(of)) => {
-                is_about(state, None, user, of, pokemon, owner)
-            }
-            _ => false,
-        };
-        owner == user && heard
+    let own_turn = owner == user;
+    let hears = |trigger: &&Trigger| match (event, trigger.when) {
+        (TriggerEvent::BasicPutOnBench { .. }, TriggerWhen::BasicPutOnBench { except }) => {
+            own_turn && except.is_none_or(|except| !is_of_type(state, pokemon, except))
+        }
+        (TriggerEvent::BasicPutOnBench { from_hand, .. }, TriggerWhen::BasicPlayedToBench) => {
+            own_turn && from_hand
+        }
+        (TriggerEvent::Benched { .. }, TriggerWhen::OwnActiveBenched) => own_turn,
+        (TriggerEvent::EnergyAttached { .. }, TriggerWhen::EnergyAttachedFromHand(of)) => {
+            is_about(state, None, user, of, pokemon, owner)
+                && this_qualifies(state, &trigger.effect, owner, Some(pokemon))
+        }
+        (TriggerEvent::EvolvedFromHand { .. }, TriggerWhen::EvolvedFromHand(of)) => {
+            own_turn && is_about(state, None, user, of, pokemon, owner)
+        }
+        _ => false,
     };
     PlayerId::ALL
         .into_iter()
@@ -576,9 +665,9 @@ fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pend
                 origin: Origin::Trainer(stadium),
                 holder: Some(pokemon),
                 effect: trigger.effect.clone(),
-                user: Some(user),
+                user: Some(owner),
                 event: occasion.facts(),
-                attached_to: None,
+                attached_to: occasion.attached_to(state),
             })
         })
         .collect()
@@ -701,35 +790,48 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
     listeners
 }
 
-impl Listener<'_> {
-    /// 効果の全体にかかる条件のうち、「このポケモン」だけで決まるもの（「このポケモンがバトル場にいるかぎり」など）を
-    /// 満たすか。満たさなければ働かないので、順番を選ぶものにも数えない。
-    fn holder_qualifies(&self, state: &GameState) -> bool {
-        let Effect::If {
-            cond,
-            otherwise: None,
-            ..
-        } = &self.trigger.effect
-        else {
-            return true;
-        };
-        let conds = if let Cond::And(conds) = cond {
-            conds.as_slice()
-        } else {
-            std::slice::from_ref(cond)
-        };
-        conds
-            .iter()
-            .filter(|cond| {
-                matches!(
-                    cond,
-                    Cond::IsActive(Target::This) | Cond::Matches(Target::This, _)
-                )
-            })
-            .all(|cond| holds_now(state, cond, self.user, self.holder))
-    }
+/// 効果の全体にかかる条件のうち、「このポケモン」だけで決まるもの（「このポケモンがバトル場にいるかぎり」など）を
+/// 満たすか。満たさなければ働かないので、順番を選ぶものにも数えない。
+fn this_qualifies(
+    state: &GameState,
+    effect: &Effect,
+    user: PlayerId,
+    holder: Option<PokemonId>,
+) -> bool {
+    let Effect::If {
+        cond,
+        otherwise: None,
+        ..
+    } = effect
+    else {
+        return true;
+    };
+    let conds = if let Cond::And(conds) = cond {
+        conds.as_slice()
+    } else {
+        std::slice::from_ref(cond)
+    };
+    conds
+        .iter()
+        .filter(|cond| {
+            matches!(
+                cond,
+                Cond::IsActive(Target::This) | Cond::Matches(Target::This, _)
+            )
+        })
+        .all(|cond| holds_now(state, cond, user, holder))
+}
 
+impl Listener<'_> {
     fn hears(&self, state: &GameState, occasion: Occasion, turn: TurnInfo) -> bool {
+        if let Occasion::Event(TriggerEvent::Damaged {
+            heard_by: Some(origin),
+            ..
+        }) = occasion
+            && origin != self.origin
+        {
+            return false;
+        }
         match self.trigger.when {
             TriggerWhen::Damaged => matches!(
                 occasion,

@@ -41,7 +41,7 @@ row! {
         opponent_mulligans: Number, "相手が手札を引き直した回数";
         decision: Category(v::DECISION), "何を決める判断か。答える判断が無ければ 0";
         decision_prompt: Category(v::PROMPT), "EffectChoice で、何を選ぶか";
-        decision_purpose: Category(v::PURPOSE), "EffectChoice でカードかポケモンかワザを選ぶとき、選んだものの使いみち。効果から分からなければ Unknown";
+        decision_purpose: Category(v::PURPOSE), "選んだものの使いみち。EffectChoice でカードかポケモンかワザを選ぶときと、UseCost、RetreatEnergy、TakePrize、きぜつしたポケモンの行き先を選ぶ TriggerOrder で出し、ほかは 0。効果から分からなければ Unknown";
         decision_purpose_amount: Number, "使いみちの、1 匹ごとの量（ダメージの素点、ダメカンの数、回復する HP）。決まっていないか、量が無ければ -1";
         decision_purpose_second: Category(v::PURPOSE), "2 つ目の使いみち。無ければ 0";
         decision_purpose_third: Category(v::PURPOSE), "3 つ目の使いみち。無ければ 0";
@@ -52,6 +52,7 @@ row! {
         decision_coins: Number, "ワザのコインを投げなおすかの判断で、投げた数。ほかでは 0";
         decision_source: Entity, "UseCost と EffectChoice で、効果の出どころ";
         decision_source_card: Card, "decision_source のカード";
+        decision_name: Card, "Hp で、伝えられた名前。その名前のポケモンのうち、ID がいちばん小さいカードで表し、どのカードかは分からない。ほかでは 0";
         picked: Number, "1 つずつ選ぶ判断で、もう選んだ数";
         min_picks: Number, "1 つずつ選ぶ判断で、選ぶ数の最小";
         max_picks: Number, "1 つずつ選ぶ判断で、選ぶ数の最大";
@@ -83,6 +84,7 @@ row! {
         poison_counters: Number, "どくにした効果が決めた、のせるダメカンの数。決めていなければ -1";
         burn_counters: Number, "やけどにした効果が決めた、のせるダメカンの数。決めていなければ -1";
         confusion_counters: Number, "こんらんにした効果が決めた、コインがウラのときにのせるダメカンの数。決めていなければ -1";
+        sleep_coins: Number, "ねむりにした効果が決めた、回復を確かめるコインの数。決めていなければ -1";
         knocked_out: Flag, "効果できぜつさせられ、その効果の解決を待っているか";
         paralyzed_turn: Number, "マヒを受けた番。マヒでなければ 0";
         energy_grass: Number, "付いている草エネルギーの数";
@@ -207,11 +209,12 @@ row! {
     /// 選べる行動 1 つ。行の番号を `step` に渡す。
     ActionRow {
         action: Category(v::ACTION), "行動の種類";
-        source: Entity, "選ぶ、使う、動かすカード。ワザとにげるは自分のバトルポケモン、AttackOf はワザが書かれているカード、スタジアムの効果は場のスタジアム、サイドを選ぶ行動は、見えていればそのサイド";
-        target: Entity, "つける先か、進化させるポケモン";
+        source: Entity, "選ぶ、使う、動かすカード。ワザとにげるは自分のバトルポケモン、AttackOf はワザが書かれているカード、BenchAttack はワザを使うベンチポケモン、スタジアムの効果は場のスタジアム、サイドを選ぶ行動は、見えていればそのサイド";
+        target: Entity, "つける先か、進化させるポケモン。BenchAttack は、ほかのカードに書かれているワザなら、そのカード";
         source_card: Card, "source のカード";
         target_card: Card, "target のカード";
-        number: Number, "数か並び順（枚数、サイドの位置、ワザ、特性、効果）。無ければ -1";
+        number: Number, "数か並び順（枚数、サイドの位置、ワザ、特性、効果、答える HP）。無ければ -1";
+        purpose: Category(v::PURPOSE), "行動ごとに使いみちが違う判断での、この行動の使いみち。きぜつしたポケモンの行き先を選ぶ TriggerOrder と、行き先の違うエネルギーがある RetreatEnergy で出し、ほかは 0";
     }
 }
 

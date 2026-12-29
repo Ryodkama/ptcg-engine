@@ -6,7 +6,6 @@ use ptcg_engine::{
     Duration, Effect, Expr, Passive, PlayerSpec, Recipients, Selection, Target, TrainerKind, Whose,
 };
 
-use super::field::own_discard;
 use super::passive::PassivePhrase;
 use super::usage::own_field;
 use super::{
@@ -81,7 +80,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
             let lose = Effect::seq([
                 Effect::ChooseCards {
                     chooser: YOU,
-                    from: own_discard(),
+                    from: CardSource::WholeDiscard(YOU),
                     filter: TOOL,
                     selection: Selection::AnyNumber,
                     store,
@@ -193,10 +192,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
     Phrase {
         key: "相手のトラッシュにある好きなカードを{n}枚、ロストゾーンに置く。",
         build: |p, v| {
-            let discard = CardSource::Zone {
-                player: OPPONENT,
-                zone: CardZone::Discard,
-            };
+            let discard = CardSource::WholeDiscard(OPPONENT);
             let selection = exactly(p.n(0)?);
             let to = Destination::LostZone;
             effect(move_chosen(discard, CardFilter::Any, selection, to, v)?)

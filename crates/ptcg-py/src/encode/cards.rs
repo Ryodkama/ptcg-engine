@@ -87,6 +87,13 @@ fn describe(
         || pokemon.is_some_and(|p| {
             !p.abilities.is_empty() || p.attacks.iter().any(|attack| !attack.text.is_empty())
         });
+    let gx_attack = card.is_some_and(|(db, data)| {
+        let mut attacks = (0..).zip(data.attacks());
+        attacks.any(|(i, _)| {
+            let def = db.attack_def(data.id(), AttackIndex(i));
+            def.is_some_and(|def| def.gx_attack)
+        })
+    });
     let vstar_power = card.is_some_and(|(db, data)| {
         let id = data.id();
         let mut attacks = (0..).zip(data.attacks());
@@ -97,13 +104,6 @@ fn describe(
         }) || abilities.any(|ability| {
             let limit = ability.activated.as_ref().map(|activated| activated.limit);
             limit == Some(AbilityLimit::VstarPower)
-        })
-    });
-    let gx_attack = card.is_some_and(|(db, data)| {
-        let mut attacks = (0..).zip(data.attacks());
-        attacks.any(|(i, _)| {
-            let def = db.attack_def(data.id(), AttackIndex(i));
-            def.is_some_and(|def| def.gx_attack)
         })
     });
     let supported = card.is_some_and(|(db, data)| db.is_supported(data.id()));

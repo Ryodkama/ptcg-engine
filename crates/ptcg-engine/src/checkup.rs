@@ -13,6 +13,7 @@ use crate::attachment;
 use crate::catalog::CounterCondition;
 use crate::condition::SpecialCondition;
 use crate::decision::{Choice, DecisionKind, InternalError, PendingDecision, Picks};
+use crate::derived::PokemonDerived;
 use crate::event::Event;
 use crate::ids::{CardIdx, PlayerId};
 use crate::knockout::{self, KnockOutFrame};
@@ -32,6 +33,9 @@ pub(crate) struct CheckupFrame {
     /// 済んでいる。
     #[serde(default)]
     flipping: Option<PlayerId>,
+    /// `flipping` のプレイヤーのねむりで、もう投げたコイン。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    landed: Vec<CoinFace>,
 }
 
 /// 番の終わりとポケモンチェックの段階。
@@ -81,6 +85,7 @@ impl CheckupFrame {
             stage: CheckupStage::EndOfTurnEffects,
             remaining: None,
             flipping: None,
+            landed: Vec::new(),
         }
     }
 
@@ -146,7 +151,8 @@ impl CheckupFrame {
                     self.stage = CheckupStage::Conditions(ConditionStep::Poison);
                 }
                 CheckupStage::Conditions(step) => {
-                    self.flipping = check_conditions(state, turn, step, self.flipping)?;
+                    self.flipping =
+                        check_conditions(state, turn, step, self.flipping, &mut self.landed)?;
                     if self.flipping.is_some() {
                         state.push_frame(Frame::Checkup(self));
                         return Ok(Progress::Flipping);
@@ -207,13 +213,16 @@ impl CheckupFrame {
             | Choice::Retreat
             | Choice::Attack { .. }
             | Choice::AttackOf { .. }
+            | Choice::BenchAttack { .. }
             | Choice::UseAbility { .. }
             | Choice::UseStadium
             | Choice::DiscardFossil { .. }
             | Choice::EndTurn
             | Choice::Yes
             | Choice::No
-            | Choice::Option(_) => return Err(unexpected),
+            | Choice::Option(_)
+            | Choice::Number(_)
+            | Choice::OtherNumber => return Err(unexpected),
         }
         Ok(())
     }
@@ -227,6 +236,7 @@ impl CheckupFrame {
     /// 盤面と食い違っていないか。残りの効果があれば、その出どころがアリーナにある。
     pub(crate) fn is_consistent(&self, state: &GameState) -> bool {
         state.turn().is_some()
+            && (self.landed.is_empty() || self.flipping.is_some())
             && self
                 .remaining
                 .as_ref()
@@ -237,12 +247,14 @@ impl CheckupFrame {
 /// 両者のバトルポケモンの特殊状態のうち `step` のものを確かめる。コインは番を行ったプレイヤーの
 /// ポケモンから投げる（ガイドに記述なし、docs/design-effects.md 7.1）。
 ///
-/// コインの結果を待つなら、そのプレイヤーを返す。続きは、それを `resumed` に渡して呼ぶ。
+/// コインの結果を待つなら、そのプレイヤーを返す。続きは、それを `resumed` に渡して呼ぶ。`landed` は、ねむりで
+/// もう投げたコイン。
 fn check_conditions(
     state: &mut GameState,
     turn: TurnInfo,
     step: ConditionStep,
     resumed: Option<PlayerId>,
+    landed: &mut Vec<CoinFace>,
 ) -> Result<Option<PlayerId>, InternalError> {
     let first = turn.player();
     for player in [first, first.opponent()] {
@@ -272,10 +284,13 @@ fn check_conditions(
                 }
             }
             ConditionStep::Sleep => {
-                if conditions.has(SpecialCondition::Asleep)
-                    && !flip_to_recover(state, card, SpecialCondition::Asleep)
-                {
-                    return Ok(Some(player));
+                if conditions.has(SpecialCondition::Asleep) {
+                    let values = state.derived().pokemon(card);
+                    let by_effect = values.and_then(PokemonDerived::sleep_coins);
+                    let coins = by_effect.or(conditions.sleep_coins()).unwrap_or(1);
+                    if !flip_to_wake(state, card, coins, landed) {
+                        return Ok(Some(player));
+                    }
                 }
             }
             // マヒとして持ち主の番を 1 回すごしたら回復する。持ち主の番にマヒになったなら、
@@ -318,9 +333,49 @@ fn place_counters(
 
 /// 持ち主がコインを投げ、オモテなら `condition` から回復する。コインの結果を待つなら `false`。
 fn flip_to_recover(state: &mut GameState, card: CardIdx, condition: SpecialCondition) -> bool {
-    let Some(face) = state.flip_coin() else {
+    let Some(face) = flip(state, card, condition) else {
         return false;
     };
+    if face == CoinFace::Heads {
+        recover_by_coin(state, card, condition);
+    }
+    true
+}
+
+/// 持ち主がコインを `coins` 回投げ、すべてオモテならねむりから回復する。途中でウラが出ても、残りを投げる。
+/// 投げたコインは `landed` に足す。コインの結果を待つなら `false`。
+fn flip_to_wake(
+    state: &mut GameState,
+    card: CardIdx,
+    coins: u8,
+    landed: &mut Vec<CoinFace>,
+) -> bool {
+    while landed.len() < usize::from(coins) {
+        let Some(face) = flip(state, card, SpecialCondition::Asleep) else {
+            return false;
+        };
+        landed.push(face);
+    }
+    if landed.drain(..).all(|face| face == CoinFace::Heads) {
+        recover_by_coin(state, card, SpecialCondition::Asleep);
+    } else if let Some(pokemon) = state.pokemon_id(card) {
+        state.push_trigger_event(TriggerEvent::StayedAsleep { pokemon });
+    }
+    true
+}
+
+/// コインのオモテで `condition` から回復する。オモテでも回復しない効果を受けていれば、そのまま。
+fn recover_by_coin(state: &mut GameState, card: CardIdx, condition: SpecialCondition) {
+    let keeps = (state.derived().pokemon(card))
+        .is_some_and(|values| values.keeps_condition_on_heads(condition));
+    if !keeps {
+        state.recover_condition(card, condition);
+    }
+}
+
+/// `condition` の回復を確かめるコインを 1 回投げる。結果を待つなら `None`。
+fn flip(state: &mut GameState, card: CardIdx, condition: SpecialCondition) -> Option<CoinFace> {
+    let face = state.flip_coin_of(card)?;
     if let Some(pokemon) = state.pokemon_ref(card) {
         state.emit(Event::ConditionCoinFlipped {
             pokemon,
@@ -328,23 +383,7 @@ fn flip_to_recover(state: &mut GameState, card: CardIdx, condition: SpecialCondi
             face,
         });
     }
-    match face {
-        CoinFace::Heads => {
-            let keeps = (state.derived().pokemon(card))
-                .is_some_and(|values| values.keeps_condition_on_heads(condition));
-            if !keeps {
-                state.recover_condition(card, condition);
-            }
-        }
-        CoinFace::Tails => {
-            if condition == SpecialCondition::Asleep
-                && let Some(pokemon) = state.pokemon_id(card)
-            {
-                state.push_trigger_event(TriggerEvent::StayedAsleep { pokemon });
-            }
-        }
-    }
-    true
+    Some(face)
 }
 
 #[cfg(test)]

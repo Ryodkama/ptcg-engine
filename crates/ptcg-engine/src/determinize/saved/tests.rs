@@ -80,7 +80,7 @@ fn load(saved: Value) -> Result<InformationSet, serde_json::Error> {
 fn a_loaded_set_makes_the_same_states_as_the_original() {
     let mut compared = 0;
     let (mut trims, mut mulligans) = (0, 0);
-    random_scenes(80..104, |state, rng| {
+    random_scenes(148..178, |state, rng| {
         let kind = state.offered().map(PendingDecision::kind);
         let is_trim = matches!(kind, Some(DecisionKind::TrimBench { .. }));
         let is_mulligan = kind == Some(DecisionKind::Mulligan);

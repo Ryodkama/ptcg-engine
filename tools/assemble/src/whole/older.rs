@@ -1,25 +1,22 @@
 //! 剣盾期のカードの、効果文の全体の型（[`super`]、#194）。
 
 use ptcg_cards::parts::{
-    AttackText, TrainerText, before_damage, bonus_damage, effects, passives, stadium_use,
-    times_damage,
+    AttackText, TrainerText, before_damage, bonus_damage, effects, stadium_use, times_damage,
 };
 use ptcg_engine::{
     Ability, CardFilter, CardSource, CardTag, CardZone, Cond, ConditionImmunity, ContinuousEffect,
-    Destination, Effect, Expr, Flips, Passive, PlayerSpec, PokemonAction, PokemonFilter,
-    PokemonGroup, Position, Recipients, Selection, SwitchReceiver, Target, TrainerKind, UseEffect,
-    Whose,
+    Destination, Effect, Expr, Passive, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup,
+    Recipients, Selection, SwitchReceiver, Target, TrainerKind, UseEffect, Whose,
 };
 
 use super::{Whole, attached_to_one};
 use crate::phrase::field::own_discard;
-use crate::phrase::passive::at;
 use crate::phrase::usage::draw;
 use crate::phrase::{
-    Bound, BuildError, Vars, at_least_one, attach_to_one_of, condition, exactly, hand_of,
-    indicator, look_at_hand, mul, return_and_shuffle, up_to,
+    BuildError, Vars, at_least_one, condition, exactly, hand_of, indicator, look_at_hand, mul,
+    return_and_shuffle, up_to,
 };
-use crate::slot::{any_energy, evolved};
+use crate::slot::any_energy;
 
 const YOU: PlayerSpec = PlayerSpec::You;
 const OPPONENT: PlayerSpec = PlayerSpec::Opponent;
@@ -39,30 +36,6 @@ fn small(n: u16) -> Result<u8, BuildError> {
     u8::try_from(n).map_err(|_| BuildError::Unsupported("数が大きすぎる"))
 }
 
-/// 自分の山札を上から見て、すべて手札に加えるか、すべてトラッシュして同じ枚数を引く。
-fn keep_or_replace(p: &Bound, v: &mut Vars) -> Result<Effect, BuildError> {
-    let count = p.n(0)?;
-    if p.n(1)? != count {
-        return Err(BuildError::Unsupported("引く枚数が、見た枚数と違う"));
-    }
-    let looked = v.fresh()?;
-    let put = |to| Effect::MoveCards { cards: looked, to };
-    Ok(Effect::seq([
-        Effect::LookAtDeckTop {
-            player: YOU,
-            count: Expr::Const(count),
-            store: looked,
-        },
-        Effect::ChooseOne {
-            chooser: YOU,
-            options: vec![
-                put(Destination::Hand),
-                Effect::seq([put(Destination::Discard), draw(YOU, Expr::Const(count))]),
-            ],
-        },
-    ]))
-}
-
 /// 後攻プレイヤーの最初の番だけ、行うことを変える。
 fn on_second_players_first_turn(then: Effect, otherwise: Effect) -> Effect {
     Effect::If {
@@ -70,22 +43,6 @@ fn on_second_players_first_turn(then: Effect, otherwise: Effect) -> Effect {
         then: Box::new(then),
         otherwise: Some(Box::new(otherwise)),
     }
-}
-
-/// コインを 1 回投げ、オモテとウラで別のことを行う。
-fn by_flip(heads: Effect, tails: Effect, v: &mut Vars) -> Result<Effect, BuildError> {
-    let coins = v.fresh()?;
-    Ok(Effect::seq([
-        Effect::FlipCoins {
-            flips: Flips::Times(Expr::Const(1)),
-            store: coins,
-        },
-        Effect::If {
-            cond: at_least_one(Expr::Heads(coins)),
-            then: Box::new(heads),
-            otherwise: Some(Box::new(tails)),
-        },
-    ]))
 }
 
 fn search(filter: CardFilter, selection: Selection, v: &mut Vars) -> Result<Effect, BuildError> {
@@ -240,46 +197,13 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             Ok(before_damage(discard).and(bonus_damage(mul(Expr::Count(count), p.n(0)?))))
         },
     },
-    Whole {
-        key: "自分の山札を上から{n}枚見て、そのカードを手札に加える。\
-              または、そのカードをトラッシュし、自分の山札を{n}枚引く。",
-        build: |p, v| Ok(effects(keep_or_replace(p, v)?)),
-    },
 ];
 
 /// 特性の効果文の全体の型。
-pub(crate) const ABILITIES: &[Whole<Ability>] = &[
-    Whole {
-        key: "このポケモンは、「ポケモンのどうぐ」を{n}枚までつけられる。\
-              （この特性がなくなったとき、自分は「ポケモンのどうぐ」を1枚になるようにトラッシュする。）",
-        build: |p, _| {
-            let capacity = ContinuousEffect::ToolCapacity(small(p.n(0)?)?);
-            Ok(passives(vec![this(capacity)]))
-        },
-    },
-    Whole {
-        key: "このポケモンがバトル場にいるかぎり、相手がベンチに出せるポケモンの数は{n}匹になる。\
-              相手のベンチに{n}匹以上いるなら、相手はベンチが{n}匹になるまでポケモンをトラッシュする。\
-              ［ベンチの数を変更する効果は、少ない数が優先される。］",
-        build: |p, _| {
-            let capacity = p.n(0)?;
-            if p.n(1)? != capacity.saturating_add(1) || p.n(2)? != capacity {
-                return Err(BuildError::Unsupported("ベンチの数が合わない"));
-            }
-            let limit = ContinuousEffect::BenchCapacity(small(capacity)?);
-            let limit = Passive::new(Recipients::Players(Whose::Opponent), limit);
-            Ok(passives(vec![limit.only_while(at(Position::Active))]))
-        },
-    },
-];
+pub(crate) const ABILITIES: &[Whole<Ability>] = &[];
 
 /// トレーナーズの効果文の全体の型。
 pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
-    Whole {
-        key: "自分の山札を上から{n}枚見て、そのカードを手札に加える。\
-              または、そのカードをトラッシュし、自分の山札を{n}枚引く。",
-        build: |p, v| Ok(UseEffect::new(keep_or_replace(p, v)?).into()),
-    },
     Whole {
         key: "おたがいのプレイヤーは、自分の番ごとに1回、自分の手札をすべて山札にもどして切ってよい。\
               その場合、自分の山札を{n}枚引く。この効果を使ったなら、自分の番は終わる。",
@@ -295,43 +219,6 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                 draw(YOU, Expr::Const(p.n(0)?)),
                 Effect::EndTurn,
             ]))))
-        },
-    },
-    // ベンチにポケモンがいないときと、山札が無いときは使えない。オモテにしたカードは相手に見せ、基本闘エネルギーなら
-    // 必ずつける。「ストーン闘エネルギー」は手札に加える（公式 Q&A のガッツのつるはし）。
-    Whole {
-        key: "自分の山札を上から{n}枚オモテにして、そのカードが{type}エネルギーなら、自分のベンチポケモンにつける。\
-              {type}エネルギーでないなら、相手に見せて、手札に加える。",
-        build: |p, v| {
-            let energy_type = p.params.energy_type(0)?;
-            if p.n(0)? != 1 || p.params.energy_type(1)? != energy_type {
-                return Err(BuildError::Unsupported(
-                    "1 枚でないか、エネルギーのタイプが違う",
-                ));
-            }
-            let (looked, bench) = (v.fresh()?, PokemonGroup::Bench(YOU));
-            let is_energy = at_least_one(Expr::CardsMatching {
-                from: CardSource::Chosen(looked),
-                filter: CardFilter::EnergyOf(energy_type),
-            });
-            let show = Effect::seq([
-                Effect::LookAtDeckTop {
-                    player: YOU,
-                    count: Expr::Const(1),
-                    store: looked,
-                },
-                Effect::Reveal { cards: looked },
-                Effect::If {
-                    cond: is_energy,
-                    then: Box::new(attach_to_one_of(looked, bench, PokemonFilter::Any, v)?),
-                    otherwise: Some(Box::new(Effect::MoveCards {
-                        cards: looked,
-                        to: Destination::Hand,
-                    })),
-                },
-            ]);
-            let benched = Cond::has_pokemon(bench, PokemonFilter::Any);
-            Ok(UseEffect::new(Effect::when(benched, show)).into())
         },
     },
     // 山札を上から見て、選んだグッズをトラッシュする。残りが無くても切る（公式 Q&A のマサキの転送）。
@@ -423,25 +310,6 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                 draw(YOU, Expr::Const(p.n(0)?)),
             ]);
             Ok(UseEffect::new(effect).when(at_least_one(hand)).into())
-        },
-    },
-    Whole {
-        key: "コインを1回投げる。オモテなら進化ポケモン、ウラならたねポケモンを自分の山札から{n}枚選び、\
-              相手に見せて、手札に加える。そして山札を切る。",
-        build: |p, v| {
-            let count = p.n(0)?;
-            let heads = search(evolved(), exactly(count), v)?;
-            let tails = search(CardFilter::BasicPokemon, exactly(count), v)?;
-            Ok(UseEffect::new(by_flip(heads, tails, v)?).into())
-        },
-    },
-    Whole {
-        key: "コインを1回投げる。オモテならポケモンを{n}枚まで、ウラならたねポケモンを{n}枚、\
-              自分の山札から選び、相手に見せて、手札に加える。そして山札を切る。",
-        build: |p, v| {
-            let heads = search(CardFilter::Pokemon, up_to(p.n(0)?), v)?;
-            let tails = search(CardFilter::BasicPokemon, exactly(p.n(1)?), v)?;
-            Ok(UseEffect::new(by_flip(heads, tails, v)?).into())
         },
     },
     Whole {

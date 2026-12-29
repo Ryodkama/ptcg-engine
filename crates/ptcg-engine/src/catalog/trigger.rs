@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{CardTag, EnergyType, KnockOutCondition, Position, Whose};
 use crate::effect::{Cond, Effect};
-use crate::ids::CardId;
+use crate::ids::{CardId, NamePartId};
 
 /// 出来事に合わせて働く効果 1 つ。特性が持つほか、期限付きのリスナーとして場のポケモンにかける。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,6 +161,9 @@ pub enum DeclaredWhen {
     PlayedToBench,
     /// 手札からこのポケモンにエネルギーをつけたとき。
     EnergyAttached,
+    /// 手札からこのポケモンに、名前に「●●」とつくエネルギーをつけたとき。ワザの効果でつけたときも使える
+    /// （公式 Q&A のゲノセクトEX「レッドシグナル」）。
+    EnergyAttachedNamed(NamePartId),
     /// 自分の番に、ポケモンがベンチからバトル場に出たとき。にげる、入れ替え、きぜつのあとに出したときの
     /// どれでも。番に 1 回だけ使える（公式 Q&A のテツノブジンex「タキオンビット」）。
     MovedToActive(MovedPokemon),

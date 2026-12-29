@@ -78,8 +78,10 @@ impl Observation {
         self.decision.as_ref()
     }
 
-    /// 自分が答える、効果の中でカードかポケモンかワザを選ぶ判断の、選んだものの使いみち。ほかのときは
-    /// `None`。
+    /// 自分が答える判断の、選んだものの使いみち。ほかのときは `None`。
+    ///
+    /// 効果の中でカードかポケモンかワザを選ぶ判断、コストの手札を選ぶ判断、にげるためのエネルギーを選ぶ判断、
+    /// サイドをとる判断、きぜつしたポケモンを手札にもどすかロストゾーンに置くかを選ぶ判断で出す。
     ///
     /// 相手が選んでいるときは出さない。伏せて選んだカードを何に使うかが、行う前に分かってしまうため。
     #[must_use]
@@ -130,7 +132,6 @@ pub struct PlayerView {
     played: Vec<CardId>,
     once_per_game: Vec<CardId>,
     vstar_power_used: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
     gx_attack_used: bool,
     last_attack: Option<LastAttackView>,
     used_abilities: Vec<UsedAbilityView>,
@@ -254,7 +255,7 @@ impl PlayerView {
         self.vstar_power_used
     }
 
-    /// この対戦で GX ワザを使ったか。対戦中に 1 回だけ使える。両者に公開する。
+    /// この対戦で GX ワザを使ったか。対戦中に 1 回だけ使える。VSTAR パワーとは別に数える。
     #[must_use]
     pub fn gx_attack_used(&self) -> bool {
         self.gx_attack_used

@@ -11,7 +11,7 @@ use crate::card::CardInstance;
 use crate::catalog::{CardKind, DeclaredWhen, PokemonAction};
 use crate::decision::{Choice, InternalError, NewActiveReason, Picks};
 use crate::derived::{Derived, PokemonDerived, Source, most_more_cards};
-use crate::effect::attached_unit;
+use crate::effect::{Purpose, attached_unit, enters_only_by_replacing};
 use crate::event::Event;
 use crate::ids::CardIdx;
 use crate::ids::PlayerId;
@@ -50,10 +50,14 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
             kind.trainer()
                 .is_some_and(|kind| derived.may_play(player, kind))
                 && catalog.is_fossil(id)
+                && !catalog.enters_only_in_setup(id)
                 && derived.may_play_card(state, player, card)
         };
-        let is_basic =
-            || catalog.is_basic_pokemon(id) && derived.may_play_card(state, player, card);
+        let is_basic = || {
+            kind.is_basic_pokemon()
+                && !enters_only_by_replacing(state, card)
+                && derived.may_play_card(state, player, card)
+        };
         let by_ability = || {
             play::benched_from_hand(state, player, id) && derived.may_play_card(state, player, card)
         };
@@ -140,8 +144,12 @@ fn can_evolve(
     };
     let player = turn.player();
     if !(catalog.can_evolve_from(evolution, base) || as_other())
+        || enters_only_by_replacing(state, card)
         || !derived.may_evolve_from_hand(player)
         || !derived.may_play_card(state, player, card)
+        || derived
+            .pokemon(pokemon.card())
+            .is_some_and(PokemonDerived::cannot_evolve_by_hand)
     {
         return false;
     }
@@ -280,6 +288,7 @@ fn perform(state: &mut GameState, player: PlayerId, choice: Choice) -> Result<()
         }
         Choice::Attack { attack: index } => {
             let declaration = attack::Declaration {
+                from_bench: None,
                 of: None,
                 attack: index,
                 second: false,
@@ -288,7 +297,21 @@ fn perform(state: &mut GameState, player: PlayerId, choice: Choice) -> Result<()
         }
         Choice::AttackOf { card, attack } => {
             let declaration = attack::Declaration {
+                from_bench: None,
                 of: Some(card),
+                attack,
+                second: false,
+            };
+            return attack::declare(state, declaration);
+        }
+        Choice::BenchAttack {
+            pokemon,
+            of,
+            attack,
+        } => {
+            let declaration = attack::Declaration {
+                from_bench: Some(pokemon),
+                of,
                 attack,
                 second: false,
             };
@@ -306,7 +329,9 @@ fn perform(state: &mut GameState, player: PlayerId, choice: Choice) -> Result<()
         | Choice::Done
         | Choice::Yes
         | Choice::No
-        | Choice::Option(_) => return Err(unexpected),
+        | Choice::Option(_)
+        | Choice::Number(_)
+        | Choice::OtherNumber => return Err(unexpected),
     }
     // 進化で最大 HP が下がったり、継続効果の出どころや受ける位置が変わったりして、残り HP が
     // なくなることがある。ワザやポケモンチェック以外で残り HP がなくなったときも、すぐにきぜつの
@@ -363,15 +388,19 @@ pub(super) fn answer_second_attack(
         | Choice::AttachTool { .. }
         | Choice::Play { .. }
         | Choice::Retreat
+        | Choice::BenchAttack { .. }
         | Choice::UseAbility { .. }
         | Choice::UseStadium
         | Choice::DiscardFossil { .. }
         | Choice::EndTurn
         | Choice::Yes
         | Choice::No
-        | Choice::Option(_) => return Err(InternalError::UnexpectedChoice(choice)),
+        | Choice::Option(_)
+        | Choice::Number(_)
+        | Choice::OtherNumber => return Err(InternalError::UnexpectedChoice(choice)),
     };
     let declaration = attack::Declaration {
+        from_bench: None,
         of,
         attack,
         second: true,
@@ -415,7 +444,7 @@ pub(super) fn retreat_energy_choices(
 }
 
 /// にげるためのエネルギーを置く領域。置き換える効果を受けていれば手札（docs/design-effects.md 5 章）。
-fn retreat_energy_pile(state: &GameState, player: PlayerId, energy: CardIdx) -> Pile {
+pub(super) fn retreat_energy_pile(state: &GameState, player: PlayerId, energy: CardIdx) -> Pile {
     let is_basic = || {
         let id = state.card(energy).map(CardInstance::id);
         let kind = id.and_then(|id| state.catalog().kind(id));
@@ -428,6 +457,19 @@ fn retreat_energy_pile(state: &GameState, player: PlayerId, energy: CardIdx) -> 
         })
     });
     if to_hand { Pile::Hand } else { Pile::Discard }
+}
+
+/// にげるために選んだ `energy` の行き先。
+pub(super) fn retreat_energy_purpose(
+    state: &GameState,
+    player: PlayerId,
+    energy: CardIdx,
+) -> Purpose {
+    if retreat_energy_pile(state, player, energy) == Pile::Hand {
+        Purpose::ToHand
+    } else {
+        Purpose::Discard
+    }
 }
 
 /// 上級ガイド p.7〜8：エネルギーをトラッシュしてから、ベンチのポケモンと入れ替える。
@@ -463,7 +505,7 @@ pub(super) fn flip_to_play(
     let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
     let card = trainer_to_play(state, choice).ok_or(InternalError::UnexpectedChoice(choice))?;
     let source = state.derived().trainer_coin(player);
-    let Some(face) = state.flip_coin() else {
+    let Some(face) = state.flip_coin_by(player) else {
         state.push_frame(Frame::Turn(TurnFrame::TrainerCoin { choice }));
         return Ok(Progress::Flipping);
     };
@@ -523,7 +565,7 @@ fn retreat_coin(state: &GameState, player: PlayerId) -> Option<Source> {
 pub(super) fn flip_to_retreat(state: &mut GameState, cost: u8) -> Result<Progress, InternalError> {
     let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
     let source = retreat_coin(state, player);
-    let Some(face) = state.flip_coin() else {
+    let Some(face) = state.flip_coin_by(player) else {
         state.push_frame(Frame::Turn(TurnFrame::RetreatCoin { cost }));
         return Ok(Progress::Flipping);
     };

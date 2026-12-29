@@ -592,6 +592,7 @@ fn flip(count: Flips, vars: &mut Vars) -> Result<(Effect, Var), BuildError> {
     vars.coins = Some(store);
     Ok((
         Effect::FlipCoins {
+            player: YOU,
             flips: count,
             store,
         },
@@ -859,6 +860,7 @@ pub(crate) fn attach_chosen_among(
     let store = vars.fresh()?;
     let filter = match from {
         CardSource::Zone { zone, .. } => attachable(zone, filter),
+        CardSource::WholeDiscard(_) => attachable(CardZone::Discard, filter),
         CardSource::Attached(_)
         | CardSource::Tools(_)
         | CardSource::Looked(_)

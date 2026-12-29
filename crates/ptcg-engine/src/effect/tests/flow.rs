@@ -22,6 +22,7 @@ fn discard_then_flip() -> Effect {
     ])
     .and_then(Effect::seq([
         Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(2)),
             store: V1,
         },

@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use crate::applied::Origin;
 use crate::card::CardInstance;
 use crate::catalog::{
-    Attack, AttackLender, BaseDamageChange, CardTag, Damage, DamageMark, EnergyType, FirstTurn,
-    PokemonAction, Stage,
+    Attack, AttackLender, BaseDamageChange, CardTag, Damage, DamageMark, EffectSlot, EnergyType,
+    FirstTurn, PokemonAction, Stage,
 };
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
@@ -21,7 +21,7 @@ use crate::decision::{Choice, InternalError, Outcome, PendingDecision};
 use crate::derived::{Cost, CostBasis, Derived, PokemonDerived, TwiceWith};
 use crate::effect::{
     Advance, ChoicePurpose, Cond, Effect, EffectFrame, Expr, PlayerSpec, Target,
-    cabt_attack_may_change, field_pokemon, holds_now,
+    cabt_attack_may_change, cabt_condition_holds, field_pokemon, holds_now,
 };
 use crate::event::Event;
 use crate::ids::{AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId};
@@ -53,8 +53,10 @@ pub struct AttackDef {
     pub alternate_cost: Option<(Cond, Vec<EnergyType>)>,
     /// VSTAR パワーのワザか。「対戦中、自分は VSTAR パワーを1回しか使えない」。
     pub vstar_power: bool,
-    /// GX ワザか。「対戦中、自分はGXワザを1回しか使えない」。
+    /// GX ワザか。「対戦中、自分は GX ワザを1回しか使えない」。
     pub gx_attack: bool,
+    /// 「このワザは、このポケモンがベンチにいても使える」か。
+    pub usable_from_bench: bool,
 }
 
 /// ワザの段階 3〜5 を行う順。
@@ -182,8 +184,8 @@ fn cost_of(state: &GameState, pokemon: PokemonId, attack: AttackRef) -> Option<C
     Some(derived.attack_cost(own, named, &printed.cost, CostBasis::Printed))
 }
 
-/// 手番のプレイヤーが宣言できるワザ。並びはバトルポケモンのワザの並びで、効果で使えるほかのカードのワザが
-/// 続く。
+/// 手番のプレイヤーが宣言できるワザ。並びはバトルポケモンのワザの並びで、効果で使えるほかのカードのワザ、
+/// ベンチポケモンがベンチから使えるワザが続く。
 ///
 /// 先攻の最初の番と、ねむり・マヒのときは、ワザを使えない（あそびかた、docs/design-decisions.md 2.8）。
 /// 「先攻プレイヤーの最初の番でも使える」は、先攻の最初の番の制限だけを外す。
@@ -205,7 +207,7 @@ pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo, derived: &Derive
     let declaring = Declaring {
         state,
         turn,
-        active,
+        user: active,
         derived,
         forbidden: derived.forbidden_attacks(own),
     };
@@ -225,20 +227,68 @@ pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo, derived: &Derive
             choices.extend(attacks.map(|attack| Choice::AttackOf { card, attack }));
         }
     }
+    if state.catalog().traits_in_game().attacks_from_bench {
+        let bench = state.zones(player).bench().iter();
+        choices.extend(bench.flat_map(|pokemon| bench_attacks(state, turn, pokemon)));
+    }
     choices
 }
 
-/// バトルポケモン `active` が、効果でワザを使えるほかのカード。進化前のカード（下から）、ベンチ、どうぐ、
-/// 場のたねポケモン、トラッシュのたねポケモンの順。
+/// ベンチの `pokemon` が、ベンチから宣言できるワザ。効果で使えるほかのカードのワザも、ベンチから使える（公式 Q&A の
+/// ミュウex「きおくのらせん」とフーディンex「ディメンションハンド」）。
+fn bench_attacks(state: &GameState, turn: TurnInfo, pokemon: &FieldPokemon) -> Vec<Choice> {
+    let user = pokemon.card();
+    let id = |card| state.card(card).map(CardInstance::id);
+    let (Some(own), Some(derived)) = (id(user), state.derived().pokemon(user)) else {
+        return Vec::new();
+    };
+    let lent = lenders(state, turn.player(), pokemon, derived).into_iter();
+    let cards = lent.filter_map(|card| Some((Some(card), id(card)?)));
+    let mut seen = Vec::new();
+    let mut choices = Vec::new();
+    for (of, card) in std::iter::once((None, own)).chain(cards) {
+        let attacks = (0..).zip(state.catalog().attacks(card));
+        let from_bench: Vec<AttackIndex> = attacks
+            .map(|(index, _)| AttackIndex(index))
+            .filter(|&attack| {
+                let def = state.catalog().attack_def(card, attack);
+                def.is_some_and(|def| def.usable_from_bench)
+            })
+            .collect();
+        // ほとんどのカードには無いので、使えるかを求める前に省く。
+        if from_bench.is_empty() || seen.contains(&card) {
+            continue;
+        }
+        seen.push(card);
+        let declaring = Declaring {
+            state,
+            turn,
+            user: pokemon,
+            derived,
+            forbidden: derived.forbidden_attacks(own),
+        };
+        let usable = from_bench.into_iter();
+        let usable = usable.filter(|&attack| declaring.may_use(AttackRef { card, attack }));
+        choices.extend(usable.map(|attack| Choice::BenchAttack {
+            pokemon: user,
+            of,
+            attack,
+        }));
+    }
+    choices
+}
+
+/// 場の `user` が、効果でワザを使えるほかのカード。進化前のカード（下から）、ベンチ、どうぐ、場のたねポケモン、
+/// トラッシュのたねポケモンの順。
 fn lenders(
     state: &GameState,
     player: PlayerId,
-    active: &FieldPokemon,
+    user: &FieldPokemon,
     derived: &PokemonDerived,
 ) -> Vec<CardIdx> {
     let mut cards = Vec::new();
     if derived.may_use_attacks_of(AttackLender::EvolvedFrom) {
-        cards.extend(active.evolved_from());
+        cards.extend(user.evolved_from());
     }
     if derived.may_use_attacks_of(AttackLender::OwnBench) {
         cards.extend(state.zones(player).bench().iter().map(FieldPokemon::card));
@@ -264,11 +314,11 @@ fn lenders(
     cards
 }
 
-/// ワザを宣言しようとしているバトルポケモン。
+/// ワザを宣言しようとしているポケモン。
 struct Declaring<'a> {
     state: &'a GameState,
     turn: TurnInfo,
-    active: &'a FieldPokemon,
+    user: &'a FieldPokemon,
     derived: &'a PokemonDerived,
     /// 「【ワザ名】が使えない」効果で使えないワザ。
     forbidden: Vec<AttackRef>,
@@ -288,7 +338,7 @@ impl Declaring<'_> {
             return false;
         };
         // 「このポケモンが「●●」を使うための」効果は、同じ名前のワザに働く。
-        let own = self.state.card(self.active.card()).map(CardInstance::id);
+        let own = self.state.card(self.user.card()).map(CardInstance::id);
         let own = own.and_then(|own| own_attack(self.state, own, attack));
         let named = (self.derived).named_cost_change(self.state.catalog(), attack);
         let cost = (self.derived).attack_cost(own, named, &printed.cost, CostBasis::Printed);
@@ -308,18 +358,18 @@ impl Declaring<'_> {
             return false;
         };
         let player = self.turn.player();
-        if !once_per_game_left(self.state, player, &def) {
+        if !limited_use_left(self.state, player, &def) {
             return false;
         }
         // ねむり・マヒのポケモンはワザを宣言できない（上級ガイド p.4）。
-        let by_rule = (!self.active.conditions().restricts(PokemonAction::Attack)
+        let by_rule = (!self.user.conditions().restricts(PokemonAction::Attack)
             || self.derived.may_attack_asleep_or_paralyzed())
             && (!self.turn.is_first_players_first_turn()
                 || def.first_turn == FirstTurn::Allowed
                 || self.derived.may_attack_on_first_turn());
         self.derived.may(PokemonAction::Attack, by_rule)
-            && condition_holds(self.state, &def, player, self.active.id())
-            && rule_allows(self.state, player, self.active.id(), attack, &def)
+            && condition_holds(self.state, &def, player, self.user.id())
+            && rule_allows(self.state, player, self.user.id(), attack, &def)
     }
 }
 
@@ -328,7 +378,7 @@ impl Declaring<'_> {
     fn alternate_cost(&self, attack: AttackRef) -> Option<Cost> {
         let def = attack_def(self.state, attack)?;
         let (cond, cost) = def.alternate_cost.as_ref()?;
-        let (player, pokemon) = (self.turn.player(), Some(self.active.id()));
+        let (player, pokemon) = (self.turn.player(), Some(self.user.id()));
         holds_now(self.state, cond, player, pokemon).then(|| {
             self.derived
                 .attack_cost(None, 0, cost, CostBasis::Conditional)
@@ -336,11 +386,11 @@ impl Declaring<'_> {
     }
 }
 
-/// ワザ `def` が VSTAR パワーか GX ワザなら、`player` がまだ使っていないか。
-pub(crate) fn once_per_game_left(state: &GameState, player: PlayerId, def: &AttackDef) -> bool {
-    let history = state.history();
-    !(def.vstar_power && history.vstar_power_used(player)
-        || def.gx_attack && history.gx_attack_used(player))
+/// ワザ `def` が対戦中に 1 回だけ使えるもの（VSTAR パワーか GX ワザ）なら、`player` がまだ使っていないか。
+/// 2 つは別に数える（公式 Q&A のアルセウスVSTAR）。
+pub(crate) fn limited_use_left(state: &GameState, player: PlayerId, def: &AttackDef) -> bool {
+    !(def.vstar_power && state.history().vstar_power_used(player)
+        || def.gx_attack && state.history().gx_attack_used(player))
 }
 
 /// ワザに書かれている、使える条件を満たすか。
@@ -372,7 +422,8 @@ fn rule_allows(
 ///
 /// C++ 版は、数字のダメージが書かれていないワザだけ、カードごとに手で書いた条件（山札がある、
 /// ベンチに空きがあるなど）を確かめる。効果の木にはその条件が無いので、[`cabt_attack_may_change`]
-/// で近似する。`attacks` は、宣言したワザと、その効果で選んだワザで、最後が `def` のワザ。
+/// で近似する。近似で合わないワザは、カードの定義が持つ条件を使う。`attacks` は、宣言したワザと、その効果で
+/// 選んだワザで、最後が `def` のワザ。
 pub(crate) fn cabt_allows(
     state: &GameState,
     player: PlayerId,
@@ -380,13 +431,20 @@ pub(crate) fn cabt_allows(
     attacks: &[AttackRef],
     def: &AttackDef,
 ) -> bool {
-    let printed = attacks
-        .last()
-        .and_then(|&attack| printed_attack(state, attack)?.damage);
+    let attack = attacks.last().copied();
+    let printed = attack.and_then(|attack| printed_attack(state, attack)?.damage);
+    if printed.is_some() {
+        return true;
+    }
+    let holds = attack.and_then(|AttackRef { card, attack }| {
+        let text = (card, EffectSlot::Attack(attack));
+        cabt_condition_holds(state, text, player, Some(pokemon), None)
+    });
+    if let Some(holds) = holds {
+        return holds;
+    }
     let parts: Vec<Effect> = def.parts().iter().filter_map(|&p| def.effect(p)).collect();
-    printed.is_some()
-        || parts.is_empty()
-        || cabt_attack_may_change(state, &parts, player, Some(pokemon), attacks)
+    parts.is_empty() || cabt_attack_may_change(state, &parts, player, Some(pokemon), attacks)
 }
 
 /// ワザを 2 回連続で使えるバトルポケモンが、2 回目に使えるワザ。`attacker` は 1 回目のワザを使ったポケモンで、
@@ -426,13 +484,18 @@ pub(crate) fn second_attack_choices(
         return Vec::new();
     }
     let mut choices = attack_choices(state, turn, derived);
-    choices.retain(|choice| !own_only || matches!(choice, Choice::Attack { .. }));
+    choices.retain(|choice| {
+        matches!(choice, Choice::Attack { .. })
+            || (!own_only && matches!(choice, Choice::AttackOf { .. }))
+    });
     choices
 }
 
 /// 宣言するワザ。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Declaration {
+    /// ベンチから使うなら、そのポケモン。
+    pub(crate) from_bench: Option<CardIdx>,
     /// ほかのカードに書かれているワザなら、そのカード。
     pub(crate) of: Option<CardIdx>,
     /// ワザの並び順。
@@ -451,13 +514,17 @@ pub(crate) fn declare(
     state: &mut GameState,
     declaration: Declaration,
 ) -> Result<(), InternalError> {
-    let Declaration { of, attack, second } = declaration;
+    let Declaration {
+        from_bench,
+        of,
+        attack,
+        second,
+    } = declaration;
     let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
-    let card = state
-        .zones(player)
-        .active()
-        .ok_or(InternalError::NoActive(player))?
-        .card();
+    let active = state.zones(player).active().map(FieldPokemon::card);
+    let card = from_bench
+        .or(active)
+        .ok_or(InternalError::NoActive(player))?;
     let attacker = state.pokemon_id(card).ok_or(ZoneError::NotInPlay(card))?;
     let of = match of {
         Some(of) => Some(state.card(of).ok_or(ZoneError::UnknownCard(of))?.id()),
@@ -598,7 +665,7 @@ impl AttackFrame {
                     Some(true) => self.stage = AttackStage::KnockOut,
                     Some(false) => {
                         self.ctx.used = true;
-                        self.spend_once_per_game(state)?;
+                        self.spend_limited_use(state)?;
                         self.enter_next_part(state)?;
                     }
                     None => return Ok(self.wait_for_coin(state)),
@@ -726,7 +793,7 @@ impl AttackFrame {
             .map(|values| values.attack_coins().to_vec())
             .unwrap_or_default();
         for source in sources.into_iter().skip(self.ctx.fail_coins.into()) {
-            let face = state.flip_coin()?;
+            let face = state.flip_coin_of(card)?;
             if let Some(source) = state.card_view(source.card()) {
                 state.emit(Event::EffectCoinFlipped { source, face });
             }
@@ -750,7 +817,7 @@ impl AttackFrame {
         let card = pokemon.card();
         let counters = pokemon.conditions().confusion_counters();
         let counters = DamageCounters(counters.unwrap_or(CONFUSION_COUNTERS).into());
-        let Some(face) = state.flip_coin() else {
+        let Some(face) = state.flip_coin_of(card) else {
             return Ok(None);
         };
         if let Some(pokemon) = state.pokemon_ref(card) {
@@ -790,7 +857,7 @@ impl AttackFrame {
         let usable = attack_def(state, attack)
             .is_some_and(|def| condition_holds(state, &def, player, self.attacker));
         if usable {
-            self.spend_once_per_game(state)?;
+            self.spend_limited_use(state)?;
             self.enter_next_part(state)
         } else {
             self.stage = AttackStage::AfterEffects;
@@ -800,19 +867,20 @@ impl AttackFrame {
 
     /// 今のワザが VSTAR パワーか GX ワザなら、使ったと記録する。コインやこんらんで失敗したワザは数えず、相手のポケモンの
     /// ワザを使ったときは、使ったプレイヤーのものに数える（公式 Q&A のオイルかけ、キュウコンV「きゅうびへんげ」）。
-    fn spend_once_per_game(&self, state: &mut GameState) -> Result<(), InternalError> {
+    fn spend_limited_use(&self, state: &mut GameState) -> Result<(), InternalError> {
         let attack = self.current(state);
         let def = attack.and_then(|attack| attack_def(state, attack));
-        let (vstar, gx) = def.map_or((false, false), |def| (def.vstar_power, def.gx_attack));
-        if !vstar && !gx {
-            return Ok(());
-        }
-        let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
-        if vstar {
-            state.history_mut().record_vstar_power(player);
-        }
-        if gx {
-            state.history_mut().record_gx_attack(player);
+        let (vstar_power, gx_attack) =
+            def.map_or((false, false), |def| (def.vstar_power, def.gx_attack));
+        if vstar_power || gx_attack {
+            let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
+            let history = state.history_mut();
+            if vstar_power {
+                history.record_vstar_power(player);
+            }
+            if gx_attack {
+                history.record_gx_attack(player);
+            }
         }
         Ok(())
     }
@@ -925,6 +993,10 @@ impl AttackFrame {
         &self.ctx.resolver
     }
 
+    pub(crate) fn resolver_mut(&mut self) -> &mut EffectFrame {
+        &mut self.ctx.resolver
+    }
+
     /// 今の部分のあとに行う部分の効果。
     fn later_parts(&self, state: &GameState) -> Vec<Effect> {
         let def = self
@@ -961,10 +1033,17 @@ impl AttackFrame {
         let player = turn.player();
         let on_field = field_pokemon(state, self.attacker);
         let attacker_matches = match self.stage {
-            AttackStage::FailCoin | AttackStage::Confusion => state
-                .zones(player)
-                .active()
-                .is_some_and(|active| active.id() == self.attacker && active.card() == self.card),
+            AttackStage::FailCoin | AttackStage::Confusion => {
+                let zones = state.zones(player);
+                let is_user = |pokemon: &FieldPokemon| {
+                    pokemon.id() == self.attacker && pokemon.card() == self.card
+                };
+                let attack = self.current(state);
+                let def = attack.and_then(|attack| attack_def(state, attack));
+                zones.active().is_some_and(is_user)
+                    || (def.is_some_and(|def| def.usable_from_bench)
+                        && zones.bench().iter().any(is_user))
+            }
             AttackStage::BeforeDamage
             | AttackStage::Damage
             | AttackStage::Effects

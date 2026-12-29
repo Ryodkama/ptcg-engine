@@ -150,6 +150,10 @@ class ChoicePurpose(TypedDict):
     """使いみち。行う順。条件によって行わないことがあるものも含む。効果から分からなければ `"Unknown"`。"""
     remaining: int | None
     """これから選ぶものも含めた、のせるダメカンか、個数で選ぶエネルギーの残りの数。"""
+    by_choice: list[str]
+    """選択肢ごとに使いみちが違うときの、`actions` と同じ並びの使いみち（きぜつしたポケモンを手札にもどすか、
+    ロストゾーンに置くかを選ぶ判断と、行き先の違うエネルギーがある `RetreatEnergy`）。選び終える行動は `"Unknown"`。
+    ほかの判断では空。"""
 
 @type_check_only
 class Event(TypedDict):
@@ -166,7 +170,8 @@ class Decision(TypedDict):
     """何を決めるか。`"MainAction"`、`"TakePrize"` など（engine の `DecisionKind` の名前）。"""
     detail: dict[str, Any]
     purpose: ChoicePurpose | None
-    """効果の中でカードかポケモンかワザを選ぶときの、選んだものの使いみち。ほかの判断では None。"""
+    """選んだものの使いみち。効果の中でカードかポケモンかワザを選ぶとき、コストの手札、にげるためのエネルギー、
+    サイドを選ぶときと、きぜつしたポケモンの行き先を選ぶとき。ほかの判断では None。"""
     picked: int
     """1 つずつ選ぶ判断で、もう選んだ数。"""
     min_picks: int

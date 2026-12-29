@@ -255,10 +255,12 @@ fn catalog() -> Arc<dyn CardCatalog> {
                         count: Expr::Count(Var(1)),
                     },
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(Expr::Count(V0)),
                         store: Var(1),
                     },
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(Expr::Const(1)),
                         store: V0,
                     },
@@ -293,6 +295,7 @@ fn catalog() -> Arc<dyn CardCatalog> {
                     chooser: PlayerSpec::You,
                     options: vec![
                         Effect::FlipCoins {
+                            player: PlayerSpec::You,
                             flips: Flips::Times(Expr::Const(1)),
                             store: V0,
                         },
@@ -1826,6 +1829,78 @@ fn a_stadium_effect_counts_turns_from_its_user() {
     assert!(!game.offers(Choice::Retreat));
 }
 
+/// 山札をトラッシュされない効果は、相手が使ったスタジアムの効果は防がない。
+#[test]
+fn a_kept_deck_is_still_discarded_by_a_stadium() {
+    const STADIUM: CardId = CardId(90);
+    const MILL_ITEM: CardId = CardId(91);
+    const KEEPER: CardId = CardId(92);
+    let mill = || {
+        UseEffect::new(Effect::DiscardDeckTop {
+            player: PlayerSpec::Opponent,
+            count: Expr::Const(1),
+            store: Var(0),
+        })
+    };
+    let keeps = Passive::new(Recipients::Players(Whose::Own), ContinuousEffect::KeepsDeck);
+    let keeper = TestPokemon::basic(EnergyType::Fire, 100).ability([keeps]);
+    let catalog = TestCatalog::new()
+        .add_pokemon(MON, TestPokemon::basic(EnergyType::Fire, 100))
+        .add_pokemon(KEEPER, keeper)
+        .add_energy(ENERGY, EnergyType::Fire)
+        .add_item(MILL_ITEM, mill())
+        .add_stadium_effect(STADIUM, mill())
+        .build();
+    let you = Side::new().active(MON).hand([MILL_ITEM]).stadium(STADIUM);
+    let opponent = Side::new().active(KEEPER).deck([ENERGY; 3]);
+    let mut game = Scenario::new(catalog).you(you).opponent(opponent).build();
+    let discarded = |game: &Game| game.ids(OPPONENT, Zone::Discard).len();
+    game.play(MILL_ITEM);
+    game.decision();
+    assert_eq!(discarded(&game), 0);
+    game.apply(Choice::UseStadium);
+    game.decision();
+    assert_eq!(discarded(&game), 1);
+}
+
+/// 山札をトラッシュされない効果は、相手が自分で選んだときだけ働かず、選んだあとの効果にはまた働く。
+#[test]
+fn a_kept_deck_is_discarded_when_its_owner_chooses_to() {
+    const MILL_ITEM: CardId = CardId(91);
+    const KEEPER: CardId = CardId(92);
+    let mill = || Effect::DiscardDeckTop {
+        player: PlayerSpec::Opponent,
+        count: Expr::Const(1),
+        store: Var(0),
+    };
+    let choose = |chooser| Effect::ChooseOne {
+        chooser,
+        options: vec![Effect::seq([mill(), mill()]), draw(1)],
+    };
+    for (chooser, player, kept) in [
+        (PlayerSpec::Opponent, OPPONENT, 2),
+        (PlayerSpec::You, YOU, 0),
+    ] {
+        let item = Effect::seq([choose(chooser), Effect::seq([mill(), mill()])]);
+        let keeps = Passive::new(Recipients::Players(Whose::Own), ContinuousEffect::KeepsDeck);
+        let keeper = TestPokemon::basic(EnergyType::Fire, 100).ability([keeps]);
+        let catalog = TestCatalog::new()
+            .add_pokemon(MON, TestPokemon::basic(EnergyType::Fire, 100))
+            .add_pokemon(KEEPER, keeper)
+            .add_energy(ENERGY, EnergyType::Fire)
+            .add_item(MILL_ITEM, UseEffect::new(item))
+            .build();
+        let you = Side::new().active(MON).hand([MILL_ITEM]);
+        let opponent = Side::new().active(KEEPER).deck([ENERGY; 6]);
+        let mut game = Scenario::new(catalog).you(you).opponent(opponent).build();
+        game.play(MILL_ITEM);
+        assert_eq!(game.decision().player(), player);
+        game.choose_option(0);
+        game.decision();
+        assert_eq!(game.ids(OPPONENT, Zone::Discard).len(), kept);
+    }
+}
+
 /// スタジアムの効果がかけたリスナーは、スタジアムが替わったあとや、相手の番に働いても、使った人が選ぶ。
 #[test]
 fn a_listener_from_a_stadium_asks_its_user() {
@@ -2262,6 +2337,7 @@ fn a_refilled_variable_is_not_known_to_be_empty() {
     };
     let refills = [
         vec![Effect::FlipCoins {
+            player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(1)),
             store: V0,
         }],

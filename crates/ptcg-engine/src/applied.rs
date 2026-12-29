@@ -8,7 +8,7 @@ use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::{ContinuousEffect, Passive, Trigger};
+use crate::catalog::{ContinuousEffect, Passive, Recipients, Trigger};
 use crate::effect::Effect;
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::state::{GameState, ZoneError};
@@ -372,6 +372,12 @@ impl PlayerEffects {
         self.0.retain(|effect| effect.while_active != Some(pokemon));
     }
 
+    /// コインをウラにする効果があるか。条件と期間は見ない。
+    pub(crate) fn make_coins_tails(&self) -> bool {
+        let mut effects = self.0.iter().map(|effect| effect.effect.effect);
+        effects.any(|effect| effect == ContinuousEffect::CoinsAreTails)
+    }
+
     /// 消えていない効果の、バトル場にいるはずのポケモン。
     pub(crate) fn needed_active(&self) -> impl Iterator<Item = PokemonId> + '_ {
         self.0.iter().filter_map(|effect| effect.while_active)
@@ -725,6 +731,26 @@ impl GameState {
                 except: &effect.except,
                 while_user_active: effect.while_active.is_some(),
             })
+    }
+
+    /// `player` の `recipients` の特性をなくす効果が、この番の終わりまで、もう働いているか。受けなかったポケモンが
+    /// いても、もう 1 回かけたところで受けない。
+    pub(crate) fn negates_abilities_this_turn(
+        &self,
+        player: PlayerId,
+        recipients: &Recipients,
+    ) -> bool {
+        let turn = self.turn().map(TurnInfo::number_nonzero);
+        self.player_effects().0.iter().any(|recorded| {
+            let passive = &recorded.effect;
+            recorded.player == player
+                && passive.effect == ContinuousEffect::NegateAbilities
+                && passive.recipients == *recipients
+                && match recorded.span {
+                    Span::During(until) | Span::Through(until) => Some(until) == turn,
+                    Span::WhileInPlay => true,
+                }
+        })
     }
 
     /// `effect` を使ったプレイヤー。記録に無ければ、出どころのカードの持ち主。

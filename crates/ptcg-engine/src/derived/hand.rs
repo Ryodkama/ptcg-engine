@@ -30,6 +30,8 @@ pub(super) enum HandEffect {
     Supporters(u8),
     /// 受けるポケモンに、エネルギーをつけられない。
     EnergyToPokemon,
+    /// 受けるポケモンを、出したポケモンに進化させられない。
+    EvolvingPokemon,
     /// 手札から出すことを変えない。
     Other,
 }
@@ -49,8 +51,10 @@ impl HandEffect {
             ContinuousEffect::EnergyFromHandNeedsHeads => Self::EnergyCoin,
             ContinuousEffect::NoEnergyFromHand => Self::EnergyToPokemon,
             ContinuousEffect::SupporterLimit(count) => Self::Supporters(count),
+            ContinuousEffect::CannotEvolveByHand => Self::EvolvingPokemon,
             ContinuousEffect::NegateAbilities
             | ContinuousEffect::NegateSelfKnockOutAbilities
+            | ContinuousEffect::NegateAbilitiesOutOfPlay(..)
             | ContinuousEffect::NegateTools
             | ContinuousEffect::NegateToolsExcept(..)
             | ContinuousEffect::TypesOfOwnBasicEnergy
@@ -111,6 +115,14 @@ impl HandEffect {
             | ContinuousEffect::NoCountersFromOpponents
             | ContinuousEffect::NoOpponentsEffects
             | ContinuousEffect::NoOpponentsAbilityEffects
+            | ContinuousEffect::NoStadiumEffects
+            | ContinuousEffect::NoCountersFromOpponentsAttacks(..)
+            | ContinuousEffect::KeepsDeck
+            | ContinuousEffect::CannotTakeFromDiscard
+            | ContinuousEffect::KeepsTrainersInDiscard
+            | ContinuousEffect::CoinsAreTails
+            | ContinuousEffect::SleepCoins(..)
+            | ContinuousEffect::OnlyInSetup
             | ContinuousEffect::CountersCannotMove
             | ContinuousEffect::BasicEnergyUnits { .. }
             | ContinuousEffect::StaysInDiscard
@@ -151,7 +163,7 @@ impl HandEffect {
             | Self::TrainerCoin
             | Self::EnergyCoin
             | Self::Supporters(_) => true,
-            Self::EnergyToPokemon | Self::Other => false,
+            Self::EnergyToPokemon | Self::EvolvingPokemon | Self::Other => false,
         }
     }
 }
@@ -169,7 +181,7 @@ pub(crate) struct HandLimit {
 pub(crate) enum LimitReceiver {
     /// このプレイヤーは、手札から出せない。
     Player(PlayerId),
-    /// この場のポケモン（いちばん上のカード）には、手札からつけられない。
+    /// この場のポケモン（いちばん上のカード）には、手札からつけられないか、手札から出して進化させられない。
     Pokemon(CardIdx),
 }
 
@@ -185,9 +197,12 @@ impl HandLimit {
         limits.then(|| Self::new(LimitReceiver::Player(player), entry))
     }
 
-    /// 場の `pokemon` が受ける `entry`。つけられなくする効果でなければ `None`。
+    /// 場の `pokemon` が受ける `entry`。つけることも進化もさまたげなければ `None`。
     pub(super) fn on_pokemon(pokemon: CardIdx, entry: &Entry) -> Option<Self> {
-        let limits = HandEffect::of(entry.effect) == HandEffect::EnergyToPokemon;
+        let limits = matches!(
+            HandEffect::of(entry.effect),
+            HandEffect::EnergyToPokemon | HandEffect::EvolvingPokemon
+        );
         limits.then(|| Self::new(LimitReceiver::Pokemon(pokemon), entry))
     }
 
@@ -237,7 +252,7 @@ impl HandLimits {
             HandEffect::TrainerCoin => self.trainer_coin = self.trainer_coin.or(Some(source)),
             HandEffect::EnergyCoin => self.energy_coin = self.energy_coin.or(Some(source)),
             HandEffect::Supporters(count) => self.supporters = self.supporters.max(Some(count)),
-            HandEffect::EnergyToPokemon | HandEffect::Other => {}
+            HandEffect::EnergyToPokemon | HandEffect::EvolvingPokemon | HandEffect::Other => {}
         }
     }
 
@@ -260,8 +275,14 @@ impl HandLimits {
             })
     }
 
-    /// カード `id` を、タグ、特殊エネルギー、特性、タイプによって出せないか。
-    pub(super) fn forbids(&self, catalog: &Catalog, id: CardId) -> bool {
+    /// カード `id` を、タグ、特殊エネルギー、特性、タイプによって出せないか。`negated` は、手札のポケモン `id` の特性が
+    /// なくなっているか。
+    pub(super) fn forbids(
+        &self,
+        catalog: &Catalog,
+        id: CardId,
+        negated: impl FnOnce() -> bool,
+    ) -> bool {
         if self.bars_type_of(catalog, id) {
             return true;
         }
@@ -275,7 +296,7 @@ impl HandLimits {
             Some(CardKind::Pokemon { .. }) => (false, true),
             Some(CardKind::BasicEnergy { .. } | CardKind::Trainer(_)) | None => (false, false),
         };
-        let has_ability = || is_pokemon && !catalog.abilities(id).is_empty();
+        let has_ability = || is_pokemon && !catalog.abilities(id).is_empty() && !negated();
         let mut excepts = self.pokemon_with_ability.iter();
         self.tags.iter().any(|&tag| tags.contains(tag))
             || (self.special_energy && is_special)

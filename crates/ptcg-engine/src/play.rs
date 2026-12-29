@@ -11,20 +11,24 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::Origin;
 use crate::card::CardInstance;
-use crate::catalog::{UseCost, UseEffect};
+use crate::catalog::{EffectSlot, UseCost, UseEffect};
 use crate::config::RuleSet;
 use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
 };
-use crate::effect::{CardFilter, EffectFrame, cabt_skips_check, holds_when_playing, may_change};
-use crate::ids::{AbilityIndex, CardIdx, PlayerId, PokemonId};
+use crate::effect::{
+    CardFilter, ChoicePurpose, EffectFrame, Purpose, cabt_condition_holds, cabt_skips_check,
+    holds_when_playing, may_change,
+};
+use crate::ids::{AbilityIndex, CardId, CardIdx, PlayerId, PokemonId};
 use crate::knockout::KnockOutFrame;
 use crate::stack::{Frame, Progress};
 use crate::state::GameState;
 use crate::zones::{Location, Zone};
 
 pub(crate) use ability::{
-    ability_choices, benched_from_hand, hand_ability_choices, is_declared, use_ability,
+    ability_choices, benched_from_hand, hand_ability_choices, is_declared, prize_ability_choices,
+    use_ability, use_prize_ability,
 };
 pub(crate) use trainer::{
     attach_tool, hand_choices, has_room_for_tool, play, played_together, stadium_choice,
@@ -103,6 +107,18 @@ impl PlayFrame {
                     picks,
                 )
             }
+            PlayFrame::Discard { .. } => None,
+        }
+    }
+
+    /// 選んだカードの行き先。
+    pub(crate) fn choice_purpose(&self) -> Option<ChoicePurpose> {
+        match *self {
+            PlayFrame::PayCost { lose, .. } => Some(ChoicePurpose::only(if lose {
+                Purpose::ToLostZone
+            } else {
+                Purpose::Discard
+            })),
             PlayFrame::Discard { .. } => None,
         }
     }
@@ -226,31 +242,32 @@ struct User {
     pokemon: Option<PokemonId>,
     /// 使っているトレーナーズか、手札にあるときに使う特性のカード。使うときには手札を離れている。場の特性なら `None`。
     playing: Option<CardIdx>,
+    /// 効果の書かれたカードと、その中の位置。
+    text: (CardId, EffectSlot),
 }
 
 /// `usage` を今使えるか。使える条件を満たし、コストを払え、使っても何も変わらないと
-/// 分かってはいない（上級ガイド p.7、9〜11）。
+/// 分かってはいない（上級ガイド p.7、9〜11）。互換モードでは、C++ 版の条件があれば、コストのほかはそれだけを確かめる。
 fn usable(state: &GameState, usage: &UseEffect, user: User) -> bool {
-    holds_when_playing(
-        state,
-        &usage.condition,
-        user.player,
-        user.pokemon,
-        user.playing,
-    ) && usage
-        .cost
-        .as_ref()
-        .is_none_or(|cost| can_pay(state, cost, user))
+    let User {
+        player,
+        pokemon,
+        playing,
+        text,
+    } = user;
+    let payable = || {
+        let cost = usage.cost.as_ref();
+        cost.is_none_or(|cost| can_pay(state, cost, user))
+    };
+    if let Some(holds) = cabt_condition_holds(state, text, player, pokemon, playing) {
+        return holds && payable();
+    }
+    let cost = usage.cost.as_ref();
+    holds_when_playing(state, &usage.condition, player, pokemon, playing)
+        && payable()
         && (usage.cost == Some(UseCost::BenchThis)
             || rule_skips_check(state, usage)
-            || may_change(
-                state,
-                &usage.effect,
-                user.player,
-                user.pokemon,
-                user.playing,
-                usage.cost.as_ref(),
-            ))
+            || may_change(state, &usage.effect, player, pokemon, playing, cost))
 }
 
 /// 設定のルールで、何も変わらないと分かっていても `usage` を使えるか

@@ -73,7 +73,7 @@ pub(crate) struct History {
     gx_attack: [bool; 2],
 }
 
-/// 使ったプレイヤーがいないか。前の版と同じ保存データにするため。
+/// VSTAR パワーか GX ワザを使ったプレイヤーがいないか。前の版と同じ保存データにするため。
 fn used_by_nobody(used: &[bool; 2]) -> bool {
     *used == [false; 2]
 }

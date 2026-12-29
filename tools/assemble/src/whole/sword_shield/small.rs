@@ -2,8 +2,7 @@
 
 use ptcg_cards::parts::{
     AttackText, TrainerText, activated_in_hand, activated_when, also_damage, also_damage_by,
-    before_damage, effects, only_by_replacing, passives, times_damage, triggered, unprinted,
-    usable_when,
+    before_damage, effects, only_by_replacing, passives, triggered, unprinted, usable_when,
 };
 use ptcg_engine::{
     Ability, AbilityLimit, AttackLender, AttackSource, AttackerKind, CardFilter, CardSource,
@@ -22,7 +21,6 @@ use super::{
     own_deck, own_discard, place, send_away, shuffled, small, take_from_deck, this, traits, two_on,
     units, up_to,
 };
-use crate::phrase::usage::heal_all;
 use crate::phrase::{Bound, BuildError, Vars};
 
 const BY_OPPONENTS: DamageCondition = DamageCondition::OpponentsPokemon;
@@ -102,20 +100,6 @@ fn borrows(lender: AttackLender) -> Ability {
 
 /// ワザの効果文の全体の型。
 pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
-    Whole {
-        key: "自分のサイドの枚数×{n}ダメージ。",
-        build: |p, _| Ok(times_damage(Expr::PrizesRemaining(YOU), p.n(0)?)),
-    },
-    Whole {
-        key: "自分のベンチポケモン2匹のHPを、すべて回復する。",
-        build: |_, v| {
-            let chosen = v.fresh()?;
-            Ok(effects(Effect::seq([
-                choose_pokemon(PokemonGroup::Bench(YOU), PokemonFilter::Any, 2, chosen),
-                heal_all(Target::Chosen(chosen)),
-            ])))
-        },
-    },
     Whole {
         key: "「{card_name}」から進化するカードを、自分の山札から{n}枚選び、相手に見せて、手札に加える。\
               そして山札を切る。",

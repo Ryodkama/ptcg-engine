@@ -3,9 +3,11 @@
 use super::*;
 use crate::catalog::{
     ContinuousEffect, FieldFilter, KnockOutCondition, Passive, PassiveCondition, Position,
-    Provides, Recipients, SpecialEnergyDef, Trigger, TriggerWhen, UseCost, UseEffect, Whose,
+    Provides, Recipients, SpecialEnergyDef, Trigger, TriggerPokemon, TriggerWhen, UseCost,
+    UseEffect, Whose,
 };
 use crate::damage::DamageCounters;
+use crate::decision::NewActiveReason;
 use crate::ids::AttackIndex;
 use crate::testing::{OPPONENT, pokemon};
 use crate::trigger::TriggerTiming;
@@ -20,6 +22,8 @@ const RETURNER: CardId = CardId(103);
 const BLOCKER: CardId = CardId(104);
 /// 自分のロストゾーンに 4 枚以上あれば、ワザのエネルギーがいらない。
 const FREE: CardId = CardId(105);
+/// きぜつしたら手札にもどすが、その前に自分で場を離れる。
+const LEAVER: CardId = CardId(106);
 const TOOL: CardId = CardId(110);
 /// このカードをつけているポケモンのワザでトラッシュされたら、つけなおす。
 const BOOMERANG: CardId = CardId(111);
@@ -27,6 +31,8 @@ const BOOMERANG: CardId = CardId(111);
 const LOSER: CardId = CardId(112);
 /// きぜつしたポケモンを、ロストゾーンに置く。
 const CITY: CardId = CardId(113);
+/// 手札を 1 枚トラッシュして使い、1 枚引く。
+const DISCARDER: CardId = CardId(114);
 
 const ATTACK: Choice = Choice::Attack {
     attack: AttackIndex(0),
@@ -62,6 +68,22 @@ fn lost_cards() -> Arc<dyn CardCatalog> {
             ))]),
         )
         .add_pokemon(
+            LEAVER,
+            basic(10)
+                .ability([this(ContinuousEffect::KnockedOutToHand(
+                    KnockOutCondition::Any,
+                ))])
+                .trigger(
+                    TriggerWhen::KnockedOut {
+                        pokemon: TriggerPokemon::This,
+                        when: KnockOutCondition::Any,
+                    },
+                    Effect::LosePokemon {
+                        target: Target::This,
+                    },
+                ),
+        )
+        .add_pokemon(
             BLOCKER,
             basic(10).ability([Passive::new(
                 Recipients::Players(Whose::Opponent),
@@ -84,6 +106,10 @@ fn lost_cards() -> Arc<dyn CardCatalog> {
                 count: lost(PlayerSpec::You),
             })
             .cost(UseCost::LoseFromHand { count: 1 }),
+        )
+        .add_item(
+            DISCARDER,
+            UseEffect::new(draw(1)).cost(UseCost::discard_from_hand(1)),
         )
         .add_stadium(
             CITY,
@@ -258,11 +284,27 @@ fn a_cost_can_be_paid_into_the_lost_zone() {
     paid.play(LOSER);
     let cost = DecisionKind::UseCost { source, count: 1 };
     assert_eq!(paid.waiting(), (YOU, cost));
+    assert_eq!(purposes(&mut paid), (vec![Purpose::ToLostZone], vec![]));
     paid.choose(tool);
     assert_resolved(&mut paid);
     assert_eq!(paid.ids(YOU, Zone::LostZone), [TOOL]);
     assert_eq!(paid.ids(YOU, Zone::Discard), [LOSER]);
     assert_eq!(paid.ids(YOU, Zone::Hand), [OTHER]);
+}
+
+/// 手札をトラッシュするコストでは、トラッシュすることが使いみちに出る。
+#[test]
+fn a_discarded_cost_says_so() {
+    let mut game = game(
+        Side::new().active(MON).hand([DISCARDER, TOOL]),
+        Side::new().active(MON),
+    );
+    let tool = game.in_hand(YOU, TOOL);
+    game.play(DISCARDER);
+    assert_eq!(purposes(&mut game), (vec![Purpose::Discard], vec![]));
+    game.choose(tool);
+    assert_resolved(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Discard), [TOOL, DISCARDER]);
 }
 
 /// 継続効果が、自分のロストゾーンの枚数で働いたりやんだりする（ウッウ「ロストプロバイド」）。相手のロストゾーンは
@@ -293,6 +335,18 @@ fn knock_out_opponent(game: &mut Game) {
     game.resolve(Effect::KnockOut {
         target: Target::Active(PlayerSpec::Opponent),
     });
+}
+
+/// 待っている判断の使いみちと、選択肢ごとの使いみち。相手には見えないことも確かめる。
+fn purposes(game: &mut Game) -> (Vec<Purpose>, Vec<Purpose>) {
+    let player = game.decision().player();
+    let seen = game.state().observe(player);
+    let purpose = seen.purpose().unwrap();
+    assert_eq!(purpose.remaining(), None);
+    assert!(purpose.uses().iter().all(|used| used.amount().is_none()));
+    assert_eq!(game.state().observe(player.opponent()).purpose(), None);
+    let uses = purpose.uses().iter().map(|used| used.purpose());
+    (uses.collect(), purpose.by_choice().to_vec())
 }
 
 fn take_one_prize(game: &mut Game) {
@@ -335,6 +389,8 @@ fn the_owner_chooses_between_the_hand_and_the_lost_zone() {
         assert_eq!(game.waiting(), (OPPONENT, order));
         let choices = [Choice::Card(knocked_out), Choice::Card(stadium)];
         assert_eq!(game.decision().choices(), choices);
+        let places = vec![Purpose::ToHand, Purpose::ToLostZone];
+        assert_eq!(purposes(&mut game), (places.clone(), places));
         game.choose(if lose { stadium } else { knocked_out });
         take_one_prize(&mut game);
         let (lost, back) = if lose {
@@ -348,6 +404,23 @@ fn the_owner_chooses_between_the_hand_and_the_lost_zone() {
     }
 }
 
+/// きぜつしたときの効果で先に場を離れていれば、どちらを先に行うかは選ばない（公式の記述なし）。
+#[test]
+fn a_pokemon_that_already_left_asks_no_order() {
+    let mut game = game(
+        Side::new().active(MON).stadium(CITY),
+        Side::new().active(LEAVER).bench(MON),
+    );
+    knock_out_opponent(&mut game);
+    let reason = NewActiveReason::KnockedOut;
+    assert_eq!(
+        game.waiting(),
+        (OPPONENT, DecisionKind::NewActive { reason })
+    );
+    assert_eq!(game.ids(OPPONENT, Zone::LostZone), [LEAVER]);
+    assert!(game.ids(OPPONENT, Zone::Hand).is_empty());
+}
+
 /// 相手がとるサイドを、オモテにしてロストゾーンに置く。持ち主がきぜつしていれば働かない（公式 Q&A の
 /// ガメノデス「ロストブロック」）。
 #[test]
@@ -357,6 +430,7 @@ fn prizes_can_go_to_the_lost_zone() {
         Side::new().active(OTHER).bench(BLOCKER),
     );
     knock_out_opponent(&mut blocked);
+    assert_eq!(purposes(&mut blocked), (vec![Purpose::ToLostZone], vec![]));
     take_one_prize(&mut blocked);
     assert_eq!(blocked.ids(YOU, Zone::LostZone), [FIRE_ENERGY]);
     assert!(blocked.ids(YOU, Zone::Hand).is_empty());
@@ -369,6 +443,7 @@ fn prizes_can_go_to_the_lost_zone() {
         Side::new().active(BLOCKER).bench(MON),
     );
     knock_out_opponent(&mut gone);
+    assert_eq!(purposes(&mut gone), (vec![Purpose::ToHand], vec![]));
     take_one_prize(&mut gone);
     assert!(gone.ids(YOU, Zone::LostZone).is_empty());
     assert_eq!(gone.ids(YOU, Zone::Hand), [FIRE_ENERGY]);

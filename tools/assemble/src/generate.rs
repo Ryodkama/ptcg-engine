@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 
-use ptcg_cards::parts::{Template, WITH_EX};
+use ptcg_cards::parts::{NAME_QUOTES, Template};
 use ptcg_engine::CardId;
 
 use crate::cards::{AttackCases, UsageCases, UsageDef, UsageHolder};
@@ -357,15 +357,18 @@ fn key(steps: &[Step]) -> Result<(String, Vec<String>), String> {
     for step in steps {
         let mut text = step.text.clone();
         for name in step.card_names() {
-            let places = |ending: &str| step.text.matches(&format!("「{name}{ending}")).count();
+            let quoted =
+                NAME_QUOTES.map(|(open, close)| (open, format!("{open}{name}{close}"), close));
+            let places: usize = (quoted.iter())
+                .map(|(_, quoted, _)| step.text.matches(quoted).count())
+                .sum();
             let named = step.card_names().filter(|other| *other == name).count();
-            if places("」") + places(WITH_EX) != named {
+            if places != named {
                 return Err(format!("「{name}」の位置が決まらない"));
             }
-            for ending in ["」", WITH_EX] {
-                let quoted = format!("「{name}{ending}");
-                if let Some(at) = text.find(&quoted) {
-                    let key = format!("「{{card_name}}{ending}");
+            for (open, quoted, close) in &quoted {
+                if let Some(at) = text.find(quoted) {
+                    let key = format!("{open}{{card_name}}{close}");
                     text.replace_range(at..at + quoted.len(), &key);
                     break;
                 }
@@ -619,7 +622,7 @@ mod tests {
                  （値 マヒ、相手のバトルポケモン）\n\
                  Entry { key: \"コインを1回投げオモテなら、相手のバトルポケモンをマヒにする。\", \
                  build: |_| Ok(effects(Effect::seq([\
-                 Effect::FlipCoins { flips: Flips::Times(n(1)), store: Var(0) }, \
+                 Effect::FlipCoins { player: PlayerSpec::You, flips: Flips::Times(n(1)), store: Var(0) }, \
                  Effect::when(Cond::heads(Var(0)), Effect::apply_condition(\
                  Target::Active(PlayerSpec::Opponent), SpecialCondition::Paralyzed))]))) },"
             ),

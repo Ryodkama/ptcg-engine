@@ -12,11 +12,14 @@ use std::mem;
 use arrayvec::ArrayVec;
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::Hp;
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
 use crate::decision::Outcome;
 use crate::effect::field_pokemon;
-use crate::ids::{AbilityIndex, AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId};
+use crate::ids::{
+    AbilityIndex, AttackIndex, AttackRef, CardId, CardIdx, CardName, PlayerId, PokemonId,
+};
 use crate::observe::CardView;
 use crate::rng::CoinFace;
 use crate::state::GameState;
@@ -60,6 +63,11 @@ pub enum Event {
         /// 山札の持ち主。
         player: PlayerId,
     },
+    /// ウラになっているサイドを切って、置き直した。
+    PrizesShuffled {
+        /// サイドの持ち主。
+        player: PlayerId,
+    },
     /// カードが動いた。
     CardMoved {
         /// 動いたカード。
@@ -91,6 +99,20 @@ pub enum Event {
         owner: PlayerId,
         /// 見たプレイヤー。
         to: PlayerId,
+    },
+    /// 選んだカードの名前だけを、相手に伝えた。どのカードかは伝えていない。
+    NameTold {
+        /// 伝えたプレイヤー。
+        player: PlayerId,
+        /// 伝えた名前。
+        name: CardName,
+    },
+    /// 名前を伝えられたポケモンの HP を答えた。
+    HpAnswered {
+        /// 答えたプレイヤー。
+        player: PlayerId,
+        /// 答えた HP。その名前のどのカードの HP でもない数なら `None`。
+        hp: Option<Hp>,
     },
     /// 裏向きの場のポケモンを表にした（準備で、サイドを置いたあと）。
     TurnedFaceUp {
@@ -141,7 +163,7 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         of: Option<CardId>,
     },
-    /// 手札にあるときに使う特性を、手札から使った。
+    /// 手札にあるときに使う特性を手札から使ったか、サイドをとったときに使う特性を、手札に加える前に使った。
     HandAbilityUsed {
         /// 使ったプレイヤー。
         player: PlayerId,
@@ -381,6 +403,9 @@ impl Event {
             | Event::BasicPokemonAnnounced { .. }
             | Event::Mulligan { .. }
             | Event::DeckShuffled { .. }
+            | Event::PrizesShuffled { .. }
+            | Event::NameTold { .. }
+            | Event::HpAnswered { .. }
             | Event::TurnedFaceUp { .. }
             | Event::TurnStarted { .. }
             | Event::EnergyAttached { .. }

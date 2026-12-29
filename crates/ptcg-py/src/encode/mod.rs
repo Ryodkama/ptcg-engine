@@ -180,6 +180,11 @@ impl Encoding {
         let (rows, _) = self.actions.as_chunks();
         rows.iter().map(ActionRow::read).map(move |action| {
             let mut hash = Fnv1a::new();
+            let purpose = if action.purpose == 0 {
+                purpose
+            } else {
+                action.purpose
+            };
             for value in [action.action, action.number, purpose] {
                 hash.add(&value.to_le_bytes());
             }
@@ -293,7 +298,7 @@ impl Encoding {
             self.add_history(db, turn, side);
         }
         self.add_resolving(db, observation);
-        self.add_globals(observation, decision);
+        self.add_globals(db, observation, decision);
         if let Some(decision) = decision {
             self.add_actions(observation, decision);
         }
@@ -336,6 +341,7 @@ impl Encoding {
             poison_counters: counters(CounterCondition::Poisoned),
             burn_counters: counters(CounterCondition::Burned),
             confusion_counters: conditions.confusion_counters().map_or(-1, i32::from),
+            sleep_coins: conditions.sleep_coins().map_or(-1, i32::from),
             paralyzed_turn: conditions.paralyzed_since().map_or(0, |t| number(t.get())),
             ..EntityRow::default()
         };
@@ -449,13 +455,19 @@ impl Encoding {
             };
             row.write(&mut self.history);
         }
-        let once = [
-            (VSTAR_POWER_USED, side.view.vstar_power_used()),
-            (GX_ATTACK_USED, side.view.gx_attack_used()),
-        ];
-        for (record, _) in once.into_iter().filter(|&(_, used)| used) {
+        if side.view.vstar_power_used() {
             let row = HistoryRow {
-                record,
+                record: VSTAR_POWER_USED,
+                side: side.code,
+                pokemon: NO_ROW,
+                index: -1,
+                ..HistoryRow::default()
+            };
+            row.write(&mut self.history);
+        }
+        if side.view.gx_attack_used() {
+            let row = HistoryRow {
+                record: GX_ATTACK_USED,
                 side: side.code,
                 pokemon: NO_ROW,
                 index: -1,
@@ -550,7 +562,12 @@ impl Encoding {
         place.copied().unwrap_or(NOWHERE)
     }
 
-    fn add_globals(&mut self, observation: &Observation, decision: Option<&PendingDecision>) {
+    fn add_globals(
+        &mut self,
+        db: &CardDb,
+        observation: &Observation,
+        decision: Option<&PendingDecision>,
+    ) {
         let me = observation.me();
         let own = observation.player(me);
         let opponent = observation.player(me.opponent());
@@ -600,7 +617,7 @@ impl Encoding {
             row.effect_picked = number(picked.count());
         }
         if let Some(decision) = decision {
-            self.add_decision(&mut row, observation, decision);
+            self.add_decision(db, &mut row, observation, decision);
         }
         if let Some(purpose) = observation.purpose() {
             add_purpose(&mut row, purpose);
@@ -610,6 +627,7 @@ impl Encoding {
 
     fn add_decision(
         &self,
+        db: &CardDb,
         row: &mut GlobalRow,
         observation: &Observation,
         decision: &PendingDecision,
@@ -663,6 +681,10 @@ impl Encoding {
                     | EffectPrompt::Order
                     | EffectPrompt::Attack
                     | EffectPrompt::YesNo => 0,
+                    EffectPrompt::Hp { name } => {
+                        row.decision_name = card_number(db, name.0);
+                        0
+                    }
                 };
                 source
             }
@@ -694,6 +716,10 @@ impl Encoding {
             let found = placed.find(|place| place.from_top() == u32::from(slot));
             found.map(|place| place.card().idx())
         };
+        let mut purposes = observation
+            .purpose()
+            .map_or(&[][..], ChoicePurpose::by_choice)
+            .iter();
         for &choice in decision.choices() {
             let (source, target, number) = match choice {
                 Choice::GoFirst
@@ -701,11 +727,15 @@ impl Encoding {
                 | Choice::EndTurn
                 | Choice::Done
                 | Choice::Yes
-                | Choice::No => (NOWHERE, NOWHERE, None),
-                Choice::Count(number) | Choice::Option(number) => (NOWHERE, NOWHERE, Some(number)),
+                | Choice::No
+                | Choice::OtherNumber => (NOWHERE, NOWHERE, None),
+                Choice::Count(number) | Choice::Option(number) => {
+                    (NOWHERE, NOWHERE, Some(number.into()))
+                }
+                Choice::Number(number) => (NOWHERE, NOWHERE, Some(number)),
                 Choice::PrizeSlot(slot) => {
                     let card = prize(slot).map_or(NOWHERE, |card| self.place(card));
-                    (card, NOWHERE, Some(slot))
+                    (card, NOWHERE, Some(slot.into()))
                 }
                 Choice::Card(card) | Choice::PlayBasic { card } | Choice::Play { card } => {
                     (self.place(card), NOWHERE, None)
@@ -720,10 +750,20 @@ impl Encoding {
                     to: target,
                 } => (self.place(card), self.place(target), None),
                 Choice::Retreat => (active, NOWHERE, None),
-                Choice::Attack { attack } => (active, NOWHERE, Some(attack.0)),
-                Choice::AttackOf { card, attack } => (self.place(card), NOWHERE, Some(attack.0)),
+                Choice::Attack { attack } => (active, NOWHERE, Some(attack.0.into())),
+                Choice::AttackOf { card, attack } => {
+                    (self.place(card), NOWHERE, Some(attack.0.into()))
+                }
+                Choice::BenchAttack {
+                    pokemon,
+                    of,
+                    attack,
+                } => {
+                    let of = of.map_or(NOWHERE, |of| self.place(of));
+                    (self.place(pokemon), of, Some(attack.0.into()))
+                }
                 Choice::UseAbility { pokemon, ability } => {
-                    (self.place(pokemon), NOWHERE, Some(ability.0))
+                    (self.place(pokemon), NOWHERE, Some(ability.0.into()))
                 }
                 Choice::UseStadium => (stadium, NOWHERE, None),
                 Choice::DiscardFossil { pokemon } => (self.place(pokemon), NOWHERE, None),
@@ -735,6 +775,9 @@ impl Encoding {
                 source_card: source.card,
                 target_card: target.card,
                 number: number.map_or(-1, i32::from),
+                purpose: purposes
+                    .next()
+                    .map_or(0, |&purpose| v::purpose_code(purpose)),
             };
             row.write(&mut self.actions);
         }

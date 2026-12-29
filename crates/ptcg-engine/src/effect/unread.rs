@@ -86,7 +86,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
             each,
             body,
         } => Use::reading(*pokemon == var).then(|| of_each(*each, body, var)),
-        Effect::FlipCoins { flips, store } => {
+        Effect::FlipCoins { flips, store, .. } => {
             let reads = match flips {
                 Flips::Times(times) => in_expr(times, var),
                 Flips::UntilTails => false,
@@ -153,9 +153,12 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         } => Use::storing(in_target(*target, var) || in_expr(count, var), *store, var),
         Effect::MoveCards { cards, .. }
         | Effect::PutInActive { card: cards }
+        | Effect::DiscardPokemon { pokemon: cards, .. }
         | Effect::MoveCardsRevealed { cards, .. }
         | Effect::Reveal { cards }
+        | Effect::TellName { card: cards }
         | Effect::ShuffleToDeckBottom { cards } => Use::reading(*cards == var),
+        Effect::AnswerHp { card, store, .. } => Use::storing(*card == var, *store, var),
         Effect::Exclude { cards, from } => {
             if [*cards, *from].contains(&var) {
                 Use::Reads
@@ -204,7 +207,9 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
             };
             Use::storing(reads, *store, var)
         }
-        Effect::ChooseFaceDownPrize { store, .. } => Use::storing(false, *store, var),
+        Effect::ChooseFaceDownPrize { store, .. } | Effect::LookAtPrizes { store, .. } => {
+            Use::storing(false, *store, var)
+        }
         Effect::ShowPrize { prize, .. } | Effect::SwapPrizeWithDeckTop { prize } => {
             Use::reading(*prize == var)
         }
@@ -222,6 +227,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::ExtraTurn
         | Effect::TakePrizes { .. }
         | Effect::ReplacePrizes { .. }
+        | Effect::ShufflePrizes { .. }
         | Effect::WinGame { .. }
         | Effect::FailAttack => Use::Leaves,
         Effect::UseTrainerEffect(card) if *card == var => Use::Reads,
@@ -272,6 +278,7 @@ pub(super) fn in_source(from: CardSource, var: Var) -> bool {
         CardSource::Looked(cards) | CardSource::Chosen(cards) => cards == var,
         CardSource::Attached(target) | CardSource::Tools(target) => in_target(target, var),
         CardSource::Zone { .. }
+        | CardSource::WholeDiscard(_)
         | CardSource::ThisCard
         | CardSource::Playing
         | CardSource::Stadium
@@ -368,7 +375,7 @@ pub(super) fn in_expr(expr: &Expr, var: Var) -> bool {
             *read == var
         }
         Expr::CountOf(read, filter) => *read == var || in_card_filter(filter, var),
-        Expr::CardsMatching { from, filter } => {
+        Expr::CardsMatching { from, filter } | Expr::SelectableCards { from, filter } => {
             in_source(*from, var) || in_card_filter(filter, var)
         }
         Expr::PokemonCount(target)
@@ -378,6 +385,7 @@ pub(super) fn in_expr(expr: &Expr, var: Var) -> bool {
         | Expr::EnergiesOf(target, _)
         | Expr::EnergiesOfEither(target, ..)
         | Expr::RetreatCost(target)
+        | Expr::TypesOn(target)
         | Expr::RemainingCounters(target) => in_target(*target, var),
         Expr::EnergiesOverCostOf(_) => false,
         Expr::TimesPicked { picked, pokemon } => *picked == var || *pokemon == var,

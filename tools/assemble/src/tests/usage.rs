@@ -905,6 +905,21 @@ fn triggered_tools() {
 
 // --- グッズとサポート ---
 
+/// 使うためにトラッシュしたカードは選べない（公式 Q&A のダウジングマシン）。除けない読み方では登録しない。
+#[test]
+fn cards_discarded_as_the_cost_are_not_left_to_choose() {
+    const RECOVER: &str = "自分のトラッシュからグッズを1枚選び、相手に見せて、手札に加える。";
+    let read = |cost: &str| try_trainer(TrainerKind::Item, &format!("{cost}{RECOVER}"));
+    assert!(read("").is_ok());
+    for cost in [
+        "このカードは、自分の手札を1枚トラッシュしなければ使えない。",
+        "このカードは、自分の手札からグッズを1枚トラッシュしなければ使えない。",
+    ] {
+        let rejection = read(cost).unwrap_err();
+        assert!(matches!(rejection, Rejection::Rule { .. }), "{rejection}");
+    }
+}
+
 #[test]
 fn trainer_conditions_and_costs() {
     let more_prizes = Cond::Compare(
@@ -1810,7 +1825,11 @@ fn committed_usage_registrations_match_the_phrases() {
         .chain(whole::pool_abilities::ABILITIES)
         .chain(whole::sv::ABILITIES)
         .chain(whole::older::ABILITIES)
-        .chain(whole::vstar::ABILITIES);
+        .chain(whole::vstar::ABILITIES)
+        .chain(whole::promo::ABILITIES)
+        .chain(whole::obsidian::ABILITIES)
+        .chain(whole::violet::ABILITIES)
+        .chain(whole::reprints::ABILITIES);
     let types = types.map(|whole| whole.key);
     assert_wholes_are_listed(TextKind::Ability, types, &wholes);
 
@@ -1830,6 +1849,10 @@ fn committed_usage_registrations_match_the_phrases() {
         .chain(whole::sv::TRAINERS)
         .chain(whole::older::TRAINERS)
         .chain(whole::vstar::TRAINERS)
+        .chain(whole::promo::TRAINERS)
+        .chain(whole::obsidian::TRAINERS)
+        .chain(whole::violet::TRAINERS)
+        .chain(whole::reprints::TRAINERS)
         .chain(whole::pool_trainers::TRAINERS);
     let types = types.map(|whole| whole.key);
     assert_wholes_are_listed(TextKind::Trainer, types, &wholes);
@@ -1907,12 +1930,20 @@ fn every_usage_phrase_is_used_and_can_be_written_as_code() {
         .chain(whole::sv::ABILITIES.iter().map(|w| w.key))
         .chain(whole::older::ABILITIES.iter().map(|w| w.key))
         .chain(whole::vstar::ABILITIES.iter().map(|w| w.key))
+        .chain(whole::promo::ABILITIES.iter().map(|w| w.key))
+        .chain(whole::obsidian::ABILITIES.iter().map(|w| w.key))
+        .chain(whole::violet::ABILITIES.iter().map(|w| w.key))
+        .chain(whole::reprints::ABILITIES.iter().map(|w| w.key))
         .chain(whole::TRAINERS.iter().map(|w| w.key))
         .chain(whole::decks::TRAINERS.iter().map(|w| w.key))
         .chain(whole::shown::TRAINERS.iter().map(|w| w.key))
         .chain(whole::sv::TRAINERS.iter().map(|w| w.key))
         .chain(whole::older::TRAINERS.iter().map(|w| w.key))
         .chain(whole::vstar::TRAINERS.iter().map(|w| w.key))
+        .chain(whole::promo::TRAINERS.iter().map(|w| w.key))
+        .chain(whole::obsidian::TRAINERS.iter().map(|w| w.key))
+        .chain(whole::violet::TRAINERS.iter().map(|w| w.key))
+        .chain(whole::reprints::TRAINERS.iter().map(|w| w.key))
         .chain(whole::pool_trainers::TRAINERS.iter().map(|w| w.key))
         .filter(|key| !used.contains(key))
         .collect();

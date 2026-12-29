@@ -515,6 +515,10 @@ fn every_phrase_type_has_an_example() {
         .chain(whole::shown::ATTACKS.iter().map(|w| w.key))
         .chain(whole::sv::ATTACKS.iter().map(|w| w.key))
         .chain(whole::older::ATTACKS.iter().map(|w| w.key))
+        .chain(whole::promo::ATTACKS.iter().map(|w| w.key))
+        .chain(whole::obsidian::ATTACKS.iter().map(|w| w.key))
+        .chain(whole::violet::ATTACKS.iter().map(|w| w.key))
+        .chain(whole::reprints::ATTACKS.iter().map(|w| w.key))
         .chain(whole::vstar::ATTACKS.iter().map(|w| w.key))
         .chain(whole::sword_shield::ATTACKS.iter().map(|w| w.key))
         .chain(whole::sword_shield::small::ATTACKS.iter().map(|w| w.key))
@@ -635,6 +639,7 @@ fn damage_to_each_of_a_group() {
 #[test]
 fn coin_damage() {
     let flip = |flips| Effect::FlipCoins {
+        player: YOU,
         flips,
         store: Var(0),
     };
@@ -1412,7 +1417,9 @@ fn eval(e: &Expr) -> u16 {
         | Expr::TypesOf(_)
         | Expr::CardsIn { .. }
         | Expr::CardsMatching { .. }
+        | Expr::SelectableCards { .. }
         | Expr::RetreatCost(_)
+        | Expr::TypesOn(_)
         | Expr::RemainingCounters(_)
         | Expr::DamageDealt
         | Expr::CountersReceived
@@ -1546,6 +1553,7 @@ fn coin_heads_conditions_an_effect() {
             damage: vec![opp_active(c(20))],
             effects: Some(Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: Flips::Times(c(1)),
                     store: Var(0)
                 },
@@ -1565,6 +1573,7 @@ fn coin_heads_adds_damage_before_damage() {
         def("コインを1回投げオモテなら、20ダメージ追加。", plus(10)),
         AttackDef {
             before_damage: Some(Effect::FlipCoins {
+                player: YOU,
                 flips: Flips::Times(c(1)),
                 store: Var(0)
             }),
@@ -1593,6 +1602,7 @@ fn coin_tails_fails_and_the_same_coin_is_reused() {
         AttackDef {
             before_damage: Some(Effect::seq([
                 Effect::FlipCoins {
+                    player: YOU,
                     flips: Flips::Times(c(1)),
                     store: Var(0)
                 },
@@ -1771,6 +1781,10 @@ fn committed_registrations_match_the_phrases() {
         .chain(whole::shown::ATTACKS)
         .chain(whole::sv::ATTACKS)
         .chain(whole::older::ATTACKS)
+        .chain(whole::promo::ATTACKS)
+        .chain(whole::obsidian::ATTACKS)
+        .chain(whole::violet::ATTACKS)
+        .chain(whole::reprints::ATTACKS)
         .chain(whole::vstar::ATTACKS)
         .chain(whole::sword_shield::ATTACKS)
         .chain(whole::sword_shield::small::ATTACKS)
@@ -1898,4 +1912,58 @@ fn old_wordings_are_read_as_current_ones() {
     ] {
         assert_eq!(def(old, None), def(current, None), "{old}");
     }
+}
+
+/// スカーレット＆バイオレットより前のカードの、ダメージカウンターや控えポケモンという言い回し（#273）。
+#[test]
+fn wordings_of_reprinted_cards_are_read_as_current_ones() {
+    for (old, current, damage) in [
+        (
+            "コインを投げて「うら」なら、自分にも10ダメージ。",
+            "コインを1回投げウラなら、このポケモンにも10ダメージ。",
+            plain(30),
+        ),
+        (
+            "自分の場にいるポケモンの数ぶんコインを投げ、「おもて」の数×20のダメージ。",
+            "自分の場のポケモンの数ぶんコインを投げ、オモテの数×20ダメージ。",
+            times(20),
+        ),
+        (
+            "お互いの場にいるポケモン全員から、それぞれダメージカウンターを1つずつ、とりのぞく。",
+            "おたがいのポケモン全員のHPを、それぞれ「10」回復する。",
+            None,
+        ),
+        (
+            "相手のベンチポケモンを1匹選び、そのポケモンにも20ダメージ。［ベンチへのダメージは弱点・抵抗力の計算をしない。］",
+            "相手のベンチポケモン1匹にも、20ダメージ。［ベンチは弱点・抵抗力を計算しない。］",
+            plain(100),
+        ),
+    ] {
+        assert_eq!(def(old, damage), def(current, damage), "{old}");
+    }
+}
+
+/// GX ワザの注記は、本文と分けて読む。VSTAR パワーとは別に数える。
+#[test]
+fn the_gx_note_limits_the_attack_to_once_per_game() {
+    const NOTE: &str = "［対戦中、自分はGXワザを1回しか使えない。］";
+    for (body, current, damage) in [
+        (
+            "自分のベンチポケモン2匹のHPを、すべて回復する。",
+            "自分のベンチポケモンを2匹選び、HPをすべて回復する。",
+            None,
+        ),
+        (
+            "自分のサイドの枚数×40ダメージ。",
+            "自分のサイドの枚数×40ダメージ。",
+            times(40),
+        ),
+    ] {
+        let limited = def(&format!("{body}{NOTE}"), damage);
+        assert!(limited.gx_attack && !limited.vstar_power);
+        let mut expected = def(current, damage);
+        expected.gx_attack = true;
+        assert_eq!(limited, expected, "{body}");
+    }
+    assert!(def(NOTE, plain(150)).gx_attack);
 }

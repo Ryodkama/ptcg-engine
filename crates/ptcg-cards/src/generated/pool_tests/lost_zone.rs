@@ -452,6 +452,24 @@ fn two_cards_of_the_opponents_discard_are_lost() {
     assert_eq!(discard(&game, OPPONENT), [FIRE]);
 }
 
+/// 「手札に加えられず、山札にもどせない」カード。
+const STAYS: &str = "おたがいのポケモン（「ルールを持つポケモン」をのぞく）全員は、相手の「ポケモンex・V」からワザのダメージを受けない。このカードは、トラッシュにあるかぎり、手札に加えられず、山札にもどせない。";
+
+/// 手札にも山札にももどせないカードも選べるので、2 枚あれば必ず 2 枚を選ぶ（公式 Q&A のキリンリキ「ロストおくり」）。
+#[test]
+fn cards_that_stay_in_the_discard_can_be_lost() {
+    const TEXT: &str = "相手のトラッシュにある好きなカードを2枚、ロストゾーンに置く。";
+    let card = trainer(CARD.0, TrainerKind::Stadium, STAYS);
+    let on = plain().discard([CARD, FIRE]);
+    let mut game = scenario(with_text(Some((30, None)), TEXT), card, me(), on).build();
+    game.use_attack(0);
+    must_pick(&mut game, CARD);
+    must_pick(&mut game, FIRE);
+    game.decision();
+    assert_eq!(lost(&game, OPPONENT), sorted(vec![CARD, FIRE]));
+    assert!(discard(&game, OPPONENT).is_empty());
+}
+
 /// 選んだカードは、オモテにして置く。
 #[effect_test("相手の手札からオモテを見ないで1枚選び、ロストゾーンに置く。")]
 fn an_unseen_card_of_the_opponents_hand_is_lost() {

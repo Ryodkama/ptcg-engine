@@ -9,6 +9,86 @@ fn evolve(game: &mut Game, id: CardId) {
     game.apply(Choice::Evolve { card, target });
 }
 
+const VITAL: &str = "自分のポケモン1匹のHPを「150」回復する。このカードは、トラッシュにあるかぎり、手札に加えられず、山札にもどせない。";
+
+/// 手札にも山札にももどせないカードも、トラッシュにあるので数える（公式の記述なし）。
+#[test]
+fn cards_that_stay_in_the_discard_are_counted() {
+    const TEXT: &str = "相手のトラッシュにあるグッズの枚数×30ダメージ。";
+    let holder = with_text(Some((30, Some(DamageMark::Times))), TEXT);
+    let card = trainer(CARD.0, TrainerKind::Item, VITAL);
+    let opponent = plain().discard([CARD, ITEM, FIRE]);
+    let mut game = place(
+        Vec::new(),
+        holder,
+        card,
+        Side::new().active(HOLDER),
+        opponent,
+    )
+    .build();
+    hit(&mut game);
+    assert_eq!(counters(&game, OPPONENT), 6);
+}
+
+/// トラッシュにポケバイタルA しか無くても使え、手札には加えられない（公式 Q&A のダークライVSTAR「スターアビス」）。
+#[test]
+fn an_ability_can_be_used_with_only_cards_that_stay_in_the_discard() {
+    const TEXT: &str = "自分の番に使える。自分のトラッシュからグッズを2枚まで選び、相手に見せて、手札に加える。［対戦中、自分はVSTARパワーを1回しか使えない。］";
+    for (in_discard, usable) in [(CARD, true), (FIRE, false)] {
+        let card = trainer(CARD.0, TrainerKind::Item, VITAL);
+        let you = Side::new().active(HOLDER).discard([in_discard]);
+        let mut game = place(Vec::new(), with_ability(TEXT), card, you, plain()).build();
+        assert_eq!(ability_offered(&mut game).is_some(), usable);
+        if usable {
+            activate(&mut game);
+            main_phase(&mut game);
+            assert!(game.ids(YOU, Zone::Hand).is_empty());
+            assert_eq!(game.ids(YOU, Zone::Discard), [CARD]);
+            assert!(ability_offered(&mut game).is_none());
+        }
+    }
+}
+
+/// あとの種類が、動かせないカードしか無ければ、先の種類から 1 枚は選ぶ。
+#[test]
+fn kinds_that_only_stay_in_the_discard_are_not_left_to_choose() {
+    const TEXT: &str = "自分のトラッシュから「ポケモン」と「ポケモンのどうぐ」と「スタジアム」と「エネルギー」を、それぞれ1枚まで選び、相手に見せて、山札にもどして切る。";
+    const NEUTRAL: &str = "おたがいのポケモン（「ルールを持つポケモン」をのぞく）全員は、相手の「ポケモンex・V」からワザのダメージを受けない。このカードは、トラッシュにあるかぎり、手札に加えられず、山札にもどせない。";
+    let stadium = trainer(FOURTH.0, TrainerKind::Stadium, NEUTRAL);
+    let card = trainer(CARD.0, TrainerKind::Supporter, TEXT);
+    let you = plain().hand([CARD]).discard([FOURTH, LEAF]);
+    let mut game = place(vec![stadium], holder(), card, you, plain()).build();
+    game.play(CARD);
+    must_pick(&mut game, LEAF);
+    main_phase(&mut game);
+    assert_eq!(game.ids(YOU, Zone::Deck), [LEAF]);
+}
+
+/// コストでトラッシュしたカードと、使ったカードは選べない（公式 Q&A のダウジングマシン）。
+#[effect_test(
+    "このカードは、自分の手札を2枚トラッシュしなければ使えない。自分のトラッシュからトレーナーズを1枚選び、相手に見せてから、手札に加える。"
+)]
+fn trainers_paid_as_the_cost_stay_in_the_discard() {
+    const TEXT: &str = "このカードは、自分の手札を2枚トラッシュしなければ使えない。自分のトラッシュからトレーナーズを1枚選び、相手に見せてから、手札に加える。";
+    let game = |discard: &[CardId]| {
+        let card = trainer(CARD.0, TrainerKind::Item, TEXT);
+        let you = plain().hand([CARD, ITEM, SUPPORTER]);
+        let you = you.discard(discard.iter().copied());
+        place(Vec::new(), holder(), card, you, plain()).build()
+    };
+    let mut without = game(&[FIRE]);
+    let card = without.in_hand(YOU, CARD);
+    assert!(!without.offers(Choice::Play { card }));
+    let mut game = game(&[TOOL, FIRE]);
+    game.play(CARD);
+    must_pick(&mut game, ITEM);
+    must_pick(&mut game, SUPPORTER);
+    assert_eq!(offered(&mut game), [TOOL]);
+    must_pick(&mut game, TOOL);
+    main_phase(&mut game);
+    assert_eq!(hand(&game, YOU), [TOOL]);
+}
+
 /// `damage` のワザを、`text` のどうぐをつけた `defender` に使ったあとの、のったダメカンの数とトラッシュした
 /// 枚数。
 fn against_a_berry(damage: u16, defender: Pokemon, coins: &[CoinFace]) -> (u16, usize) {
@@ -329,4 +409,30 @@ fn an_energy_the_pokemon_refuses_is_discarded() {
         assert_eq!(attached(&game, OPPONENT), [0, bench], "{to:?}");
         assert_eq!(game.ids(OPPONENT, Zone::Discard).len(), discarded);
     }
+}
+
+/// ラブトロスV「あいのしゅごしん」。
+pub(super) const GUARDIAN: &str = "このポケモンがいるかぎり、超エネルギーがついている自分のポケモン（「ラブトロスV」をのぞく）全員は、相手のポケモンから特性の効果を受けない。";
+
+/// 自身をのぞいて守る特性は、自身の特性がなくなることを防がない（公式 Q&A のガラル マタドガスとラブトロスV）。
+#[test]
+fn a_pokemon_is_not_protected_by_its_ability_for_others() {
+    const LESS: &str = "このポケモンが受けるワザのダメージは「-20」される。";
+    let mut guardian = named(FIRST, "ラブトロスV", 300);
+    guardian.abilities = vec![ability(GUARDIAN), ability(LESS)];
+    let guardian = CardData::Pokemon(tagged(guardian, [CardTag::V, CardTag::RuleBox]));
+    let taken = [
+        "このポケモンがバトル場にいるかぎり、相手の場のポケモンの特性（「かがくへんかガス」をのぞく）は、すべてなくなる。",
+        "このポケモンがいるかぎり、おたがいの場のたねポケモンの「ポケモンV」の特性は、すべてなくなる。",
+        "このポケモンがバトル場にいるかぎり、おたがいの場の「ルールを持つポケモン」（「未来」のポケモンをのぞく）の特性は、すべてなくなる。",
+    ]
+    .map(|negates| {
+        let you = Side::new().active(HOLDER);
+        let opponent = Side::new().active(pokemon(FIRST).energies([PSYCHIC]));
+        let cards = vec![guardian.clone()];
+        let mut game = place(cards, with_ability(negates), no_card(), you, opponent).build();
+        hit(&mut game);
+        counters(&game, OPPONENT)
+    });
+    assert_eq!(taken, [10; 3]);
 }

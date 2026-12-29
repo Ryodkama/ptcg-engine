@@ -294,58 +294,6 @@ fn a_condition_follows_a_named_attack() {
     }
 }
 
-// --- GX ワザ ---
-
-#[effect_test("自分のサイドの枚数×40ダメージ。［対戦中、自分はGXワザを1回しか使えない。］")]
-fn a_gx_attack_is_used_once_per_game() {
-    const TEXT: &str = "自分のサイドの枚数×40ダメージ。［対戦中、自分はGXワザを1回しか使えない。］";
-    let you = deck(&[FIRE; 3]);
-    let mut game = with([]).attack(per(40), TEXT, you, plain(), &[]);
-    assert_eq!(counters(&game, OPPONENT), 24);
-    game.end_turn();
-    assert_eq!(attacks(&mut game), 0);
-}
-
-#[effect_test(
-    "相手のバトルポケモンをマヒにする。このポケモンと、ついているすべてのカードを、手札にもどす。［対戦中、自分はGXワザを1回しか使えない。］"
-)]
-fn the_user_returns_after_paralyzing() {
-    const TEXT: &str = "相手のバトルポケモンをマヒにする。このポケモンと、ついているすべてのカードを、手札にもどす。［対戦中、自分はGXワザを1回しか使えない。］";
-    let you = Side::new()
-        .active(pokemon(HOLDER).energies([WATER]))
-        .bench(LEAF);
-    let mut game = with([]).attack(NONE, TEXT, you, plain(), &[]);
-    finish_knock_outs(&mut game);
-    assert!(is(&game, OPPONENT, SpecialCondition::Paralyzed));
-    assert_eq!(hand(&game, YOU), [HOLDER, WATER]);
-    assert_eq!(active_id(&game, YOU), LEAF);
-}
-
-#[effect_test(
-    "自分のベンチポケモン2匹のHPを、すべて回復する。［対戦中、自分はGXワザを1回しか使えない。］"
-)]
-fn two_benched_pokemon_recover_fully() {
-    const TEXT: &str = "自分のベンチポケモン2匹のHPを、すべて回復する。［対戦中、自分はGXワザを1回しか使えない。］";
-    let hurt = |id| pokemon(id).counters(4);
-    let you = me().bench(hurt(PLAIN)).bench(hurt(EX)).bench(hurt(TERA));
-    let game = with([]).attack(NONE, TEXT, you, plain(), &[PLAIN, TERA]);
-    assert_eq!(on_bench(&game, YOU), [0, 4, 0]);
-}
-
-#[effect_test(
-    "自分の山札にあるエネルギーを5枚まで、自分のポケモンに好きなようにつける。そして山札を切る。［対戦中、自分はGXワザを1回しか使えない。］"
-)]
-fn five_energies_come_from_the_deck() {
-    const TEXT: &str = "自分の山札にあるエネルギーを5枚まで、自分のポケモンに好きなようにつける。そして山札を切る。［対戦中、自分はGXワザを1回しか使えない。］";
-    let you = deck(&[FIRE, SPECIAL, LEAF, WATER]).bench(PLAIN);
-    let mut game = with([]).game(with_text(NONE, TEXT), no_card(), you, plain());
-    game.use_attack(0);
-    attach_everything(&mut game, YOU, PLAIN);
-    game.decision();
-    assert_eq!(attached(&game, YOU).iter().sum::<usize>(), 3);
-    assert_eq!(deck_size(&game, YOU), 1);
-}
-
 // --- 特性：継続効果 ---
 
 #[effect_test(

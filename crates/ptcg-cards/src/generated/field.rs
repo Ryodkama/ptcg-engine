@@ -6,14 +6,14 @@ use ptcg_engine::{
     AttackSource, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect,
     DamageCondition, DamageSpec, Destination, Duration, Effect, EnergyType, EvolveTiming, Expr,
     FieldFilter, Flips, Hp, KnockOutCondition, LastAttacker, Passive, PlayerSpec, PokemonFilter,
-    PokemonGroup, Position, Recipients, Selection, SpecialCondition, Stage, SwitchReceiver, Target,
-    TrainerKind, Var, Whose,
+    PokemonGroup, PokemonTraits, Position, Recipients, Selection, SpecialCondition, Stage,
+    SwitchReceiver, TagFilter, Target, TrainerKind, Var, Whose,
 };
 
 use super::{continuous, mul, n, optional, owned_by};
 use crate::registry::{
-    AttackText, Entry, before_damage, bonus_damage, effects, times_damage, unprinted,
-    usable_on_first_turn, usable_when, vstar_power,
+    AttackText, Entry, alternate_cost, before_damage, bonus_damage, effects, times_damage,
+    unprinted, usable_from_bench, usable_on_first_turn, usable_when, vstar_power,
 };
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
@@ -242,6 +242,28 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 このポケモンは、場をはなれるまで「相手の場の『ポケモンV』（『{card_name}』をのぞく）の特性は、すべてなくなる。」という効果の特性を持つ。
+    // 規則 注記 ［対戦中、自分はVSTARパワーを1回しか使えない。］
+    Entry {
+        key: "このポケモンは、\
+              場をはなれるまで「相手の場の『ポケモンV』（『{card_name}』を\
+              のぞく）の特性は、すべてなくなる。」という効果の特性を持つ。\
+              ［対戦中、自分はVSTARパワーを1回しか使えない。］",
+        build: |p| {
+            Ok(effects(Effect::GrantAbility {
+                target: Target::This,
+                ability: Box::new(Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Opponent, Position::Any)
+                            .tagged(TagFilter::With(CardTag::V))
+                            .except_named(p.card(0)?),
+                    ),
+                    ContinuousEffect::NegateAbilities,
+                )),
+            })
+            .and(vstar_power()))
+        },
+    },
     // 全体 このポケモンは、場をはなれるまで「相手の場のポケモン全員の弱点は、すべて{type}タイプになる。」という効果の特性を持つ。［弱点は「×2」で計算する。］（値 超）
     // 規則 注記 ［対戦中、自分はVSTARパワーを1回しか使えない。］
     Entry {
@@ -425,6 +447,32 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     per: None,
                 },
             )))
+        },
+    },
+    // 全体 このワザは、このポケモンがベンチにいても使える。
+    Entry {
+        key: "このワザは、このポケモンがベンチにいても使える。",
+        build: |_| Ok(usable_from_bench()),
+    },
+    // 全体 このワザは、このポケモンに「{card_name}」がついているなら、{type}エネルギー{n}個で使える。（値 無色、3）
+    Entry {
+        key: "このワザは、このポケモンに「{card_name}」がついているなら、\
+              無色エネルギー3個で使える。",
+        build: |p| {
+            Ok(alternate_cost(
+                Cond::Matches(
+                    Target::This,
+                    PokemonFilter::AllOf(PokemonTraits {
+                        tool: Some(p.card(0)?),
+                        ..PokemonTraits::default()
+                    }),
+                ),
+                [
+                    EnergyType::Colorless,
+                    EnergyType::Colorless,
+                    EnergyType::Colorless,
+                ],
+            ))
         },
     },
     // 句 このワザは、先攻プレイヤーの最初の番でも使える。
@@ -1056,6 +1104,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -1070,6 +1119,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(0),
                 },
@@ -1091,6 +1141,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -1119,6 +1170,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -1147,6 +1199,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -1166,25 +1219,26 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
-    // 規則 コインを1回投げオモテなら、 ＋ 句 相手のバトルポケモンと、ついているすべてのカードを、相手の手札にもどす。
+    // 全体 コインを1回投げオモテなら、相手のバトルポケモンと、ついているすべてのカードを、相手の手札にもどす。
     Entry {
         key: "コインを1回投げオモテなら、相手のバトルポケモンと、\
               ついているすべてのカードを、相手の手札にもどす。",
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
-                    store: Var(1),
+                    store: Var(0),
                 },
                 Effect::when(
-                    Cond::heads(Var(1)),
+                    Cond::heads(Var(0)),
                     Effect::seq([
                         Effect::CollectPokemon {
                             target: Target::Active(PlayerSpec::Opponent),
-                            store: Var(0),
+                            store: Var(1),
                         },
                         Effect::MoveCards {
-                            cards: Var(0),
+                            cards: Var(1),
                             to: Destination::Hand,
                         },
                     ]),
@@ -1201,6 +1255,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(effects(Effect::seq([
                 Effect::seq([
                     Effect::FlipCoins {
+                        player: PlayerSpec::You,
                         flips: Flips::Times(n(1)),
                         store: Var(0),
                     },
@@ -1242,6 +1297,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -1256,6 +1312,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(1)),
                     store: Var(1),
                 },
@@ -1283,6 +1340,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(2)),
                     store: Var(0),
                 },
@@ -1302,6 +1360,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(n(3)),
                     store: Var(1),
                 },
@@ -1402,10 +1461,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(effects(Effect::seq([
                 Effect::ChooseCards {
                     chooser: PlayerSpec::You,
-                    from: CardSource::Zone {
-                        player: PlayerSpec::Opponent,
-                        zone: CardZone::Discard,
-                    },
+                    from: CardSource::WholeDiscard(PlayerSpec::Opponent),
                     filter: CardFilter::Any,
                     selection: Selection::Exactly(n(2)),
                     store: Var(0),
@@ -2094,20 +2150,6 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
-    // 句 相手は相手自身のバトルポケモンをベンチポケモンと入れ替える。
-    // 規則 その後、 ＋ 句 新しく出てきたポケモンを{condition}にする。（値 ねむり）
-    Entry {
-        key: "相手は相手自身のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
-              その後、新しく出てきたポケモンをねむりにする。",
-        build: |_| {
-            Ok(effects(Effect::switch_opponent_active(Var(0)).and_then(
-                Effect::apply_condition(
-                    Target::Active(PlayerSpec::Opponent),
-                    SpecialCondition::Asleep,
-                ),
-            )))
-        },
-    },
     // 全体 相手は相手自身の場のポケモンが持っているワザを1つ選ぶ。選ばれたワザをこのワザとして使う。
     Entry {
         key: "相手は相手自身の場のポケモンが持っているワザを1つ選ぶ。\
@@ -2260,6 +2302,25 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 自分の場のポケモンについている{type}エネルギーを{n}個選び、トラッシュする。（値 雷、3）
+    Entry {
+        key: "自分の場のポケモンについている雷エネルギーを3個選び、トラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::EnergyOf(EnergyType::Lightning),
+                    selection: Selection::Units(n(3)),
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+            ])))
+        },
+    },
     // 規則 〜なら、：自分の手札が1枚もない ＋ 句 相手の場のポケモンが持つワザを{n}つ選び、このワザとして使う。（値 1）
     Entry {
         key: "自分の手札が1枚もないなら、相手の場のポケモンが持つワザを1つ選び、\
@@ -2297,6 +2358,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         build: |_| {
             Ok(effects(Effect::seq([
                 Effect::FlipCoins {
+                    player: PlayerSpec::You,
                     flips: Flips::Times(Expr::Energies(Target::Active(PlayerSpec::Opponent))),
                     store: Var(0),
                 },

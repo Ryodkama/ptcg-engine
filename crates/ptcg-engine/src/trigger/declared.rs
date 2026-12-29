@@ -7,10 +7,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::applied::Origin;
-use crate::catalog::{Ability, DeclaredWhen, MovedPokemon};
+use crate::card::CardInstance;
+use crate::catalog::{Ability, DeclaredWhen, EffectSlot, MovedPokemon};
 use crate::decision::{Choice, InternalError};
 use crate::derived::{Derived, PokemonDerived};
-use crate::effect::{EffectFrame, holds_now, may_change, same_name};
+use crate::effect::{EffectFrame, cabt_condition_holds, holds_now, may_change, same_name};
 use crate::event::Event;
 use crate::ids::{AbilityIndex, CardIdx, PlayerId, PokemonId};
 use crate::stack::Frame;
@@ -67,6 +68,26 @@ pub(crate) fn open_opportunities(state: &mut GameState, pokemon: CardIdx, when: 
     add(state, opened);
 }
 
+/// 場のポケモン `pokemon`（いちばん上のカード）に、手札から `energy` をつけたので使えるようになった特性を記録する。
+pub(crate) fn open_attached_opportunities(
+    state: &mut GameState,
+    pokemon: CardIdx,
+    energy: CardIdx,
+) {
+    let energy = state.card(energy).map(CardInstance::id);
+    let opened = matching(state, pokemon, |when| match when {
+        DeclaredWhen::EnergyAttached => true,
+        DeclaredWhen::EnergyAttachedNamed(part) => {
+            energy.is_some_and(|energy| state.catalog().name_contains(energy, part))
+        }
+        DeclaredWhen::Evolved
+        | DeclaredWhen::PlayedToBench
+        | DeclaredWhen::MovedToActive(_)
+        | DeclaredWhen::MovedToBench => false,
+    });
+    add(state, opened);
+}
+
 /// `player` のポケモン `promoted` がベンチからバトル場に出て、`benched` がバトル場からベンチにもどったので
 /// 使えるようになった特性を記録する。相手の番とポケモンチェックで得た機会は、使うかを聞く前に次の番の始まりで
 /// 消える（公式 Q&A のテツノブジンex「タキオンビット」）。
@@ -89,9 +110,10 @@ pub(crate) fn open_move_opportunities(
                 same_name(state, promoted, name)
             }
             DeclaredWhen::MovedToBench => benched == Some(holder),
-            DeclaredWhen::Evolved | DeclaredWhen::PlayedToBench | DeclaredWhen::EnergyAttached => {
-                false
-            }
+            DeclaredWhen::Evolved
+            | DeclaredWhen::PlayedToBench
+            | DeclaredWhen::EnergyAttached
+            | DeclaredWhen::EnergyAttachedNamed(_) => false,
         }));
     }
     add(state, opened);
@@ -170,7 +192,8 @@ pub(crate) fn declared_choices(
                             DeclaredWhen::MovedToActive(_) | DeclaredWhen::MovedToBench => true,
                             DeclaredWhen::Evolved
                             | DeclaredWhen::PlayedToBench
-                            | DeclaredWhen::EnergyAttached => false,
+                            | DeclaredWhen::EnergyAttached
+                            | DeclaredWhen::EnergyAttachedNamed(_) => false,
                         };
                         if once
                             && state.used_abilities().used(
@@ -183,8 +206,20 @@ pub(crate) fn declared_choices(
                         }
                         let pokemon = Some(opportunity.pokemon);
                         // 起動の特性と同じく、何も変わらないと分かっているなら使えない。
-                        holds_now(state, &declared.condition, player, pokemon)
-                            && may_change(state, &declared.effect, player, pokemon, None, None)
+                        let text = (card.id(), EffectSlot::Ability(opportunity.ability));
+                        cabt_condition_holds(state, text, player, pokemon, None).unwrap_or_else(
+                            || {
+                                holds_now(state, &declared.condition, player, pokemon)
+                                    && may_change(
+                                        state,
+                                        &declared.effect,
+                                        player,
+                                        pokemon,
+                                        None,
+                                        None,
+                                    )
+                            },
+                        )
                     })
             });
             (declared
@@ -211,10 +246,13 @@ pub(super) fn attached_choices(state: &GameState, player: PlayerId) -> Vec<Choic
         let abilities = state
             .card(pokemon)
             .map(|card| state.catalog().abilities(card.id()));
-        abilities
+        let when = abilities
             .and_then(|abilities| abilities.get(usize::from(ability.0)))
-            .and_then(declared_when)
-            == Some(DeclaredWhen::EnergyAttached)
+            .and_then(declared_when);
+        matches!(
+            when,
+            Some(DeclaredWhen::EnergyAttached | DeclaredWhen::EnergyAttachedNamed(_))
+        )
     };
     let mut choices = declared_choices(state, player, state.derived());
     choices.retain(by_energy);

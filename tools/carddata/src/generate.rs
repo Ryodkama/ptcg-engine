@@ -72,7 +72,7 @@ const ACE_SPEC_ENERGY_CODE: &str = "eace";
 /// これより小さい。
 const SECOND_HALF_ID_OFFSET: u32 = 1 << 16;
 
-/// 対戦中に 1 回だけ使えるワザの節。
+/// 古い刷りで、GX ワザに付いている節。この節の付いたカードは、まだ扱わない（#196）。
 const GX_SECTION: &str = "GXワザ";
 const VSTAR_SECTION: &str = "VSTARパワー";
 /// VSTAR パワーのワザか特性の、終わりの注記。使える回数は、効果の登録がこの文から決める。
@@ -104,7 +104,7 @@ pub(crate) struct Report {
 pub(crate) enum SkipReason {
     /// 剣盾期より前のカード
     OlderEra,
-    /// 対戦中に 1 回だけ使える GX ワザを持つポケモン
+    /// GX ワザに `section` の付いた古い刷りのポケモン（#196）
     GxAttack,
     /// V-UNION、レベルアップなど、まだ扱わない進化段階
     UnsupportedStage,
@@ -806,6 +806,7 @@ impl Sources<'_> {
             text.rules.extend(missing.map(str::to_owned));
         }
         let misplaced = ability_in_rules(id, &mut text);
+        // `section` の付いた古い刷りは、まだ扱わない（#196）。
         let section = |attack: &TextAttack| attack.section.as_deref() == Some(GX_SECTION);
         if text.attacks.iter().any(section) {
             return Ok(Outcome::Skipped(SkipReason::GxAttack));
@@ -1366,18 +1367,30 @@ fn unlisted_abilities(abilities: &[TextAbility]) -> Result<Vec<PokemonAbility>, 
         .collect()
 }
 
-/// 化石の文の、タイプのあと。剣盾期までと、その後の言い回し。
-const FOSSIL_TEXTS: [&str; 2] = [
-    "タイプのたねポケモンとして、場に出せる。",
-    "タイプのたねポケモンとして、場に出すことができる。",
+/// たねポケモンとして場に出せるトレーナーズの、HP とタイプの前後の文。化石は、いつでも場に出せる（剣盾期までと、
+/// その後の言い回し）。最後の 1 つは、対戦準備でだけ出せる。
+const FOSSIL_TEXTS: [(&str, &str); 3] = [
+    (
+        "このカードは、HP",
+        "タイプのたねポケモンとして、場に出せる。",
+    ),
+    (
+        "このカードは、HP",
+        "タイプのたねポケモンとして、場に出すことができる。",
+    ),
+    (
+        "対戦準備でポケモンを場に出すとき、このカードが手札にあるなら、このカードをHP",
+        "タイプのたねポケモンとして、ウラにして場に出してよい。",
+    ),
 ];
 
 /// 「このカードは、HP60の無色タイプのたねポケモンとして、場に出せる。」の化石。ほかのトレーナーズは `None`。
 fn fossil(text: &str, abilities: Vec<PokemonAbility>) -> Result<Option<Fossil>, CardErrorKind> {
-    let Some((value, _)) = text
-        .strip_prefix("このカードは、HP")
-        .and_then(|rest| FOSSIL_TEXTS.iter().find_map(|form| rest.split_once(form)))
-    else {
+    let value = FOSSIL_TEXTS.iter().find_map(|(before, after)| {
+        let (value, _) = text.strip_prefix(before)?.split_once(after)?;
+        Some(value)
+    });
+    let Some(value) = value else {
         return if abilities.is_empty() {
             Ok(None)
         } else {
@@ -2309,7 +2322,7 @@ mod tests {
         );
     }
 
-    /// 対戦中に 1 回だけ使える GX ワザは、まだ扱わない。
+    /// GX ワザに `section` の付いた古い刷りは、まだ扱わない（#196）。
     #[test]
     fn cards_with_once_per_game_attacks_are_skipped() {
         let mut f = Fixture::new();
@@ -3148,6 +3161,16 @@ mod tests {
             pokemon(&report, 2).evolves_from.as_deref(),
             Some("ふるい化石")
         );
+    }
+
+    /// 対戦準備でだけ場に出せるトレーナーズも、HP とタイプを持つ。
+    #[test]
+    fn a_card_that_enters_only_in_setup_keeps_its_hp() {
+        let text = "対戦準備でポケモンを場に出すとき、このカードが手札にあるなら、このカードをHP120の無色タイプのたねポケモンとして、ウラにして場に出してよい。（このカードは、対戦準備以外では場に出せない。）";
+        let fossil = fossil(text, Vec::new()).unwrap().unwrap();
+        assert_eq!(fossil.hp, Hp(120));
+        assert_eq!(fossil.pokemon_type, EnergyType::Colorless);
+        assert!(fossil.abilities.is_empty());
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! 山札の入れ替えのテスト（#293）。
 
 use super::*;
+use crate::effect::Purpose;
 use crate::event::Event;
 use crate::ids::PlayerId;
 use crate::rng::CoinFace::{Heads, Tails};
@@ -129,6 +130,31 @@ fn basic_energies_for_retreating_go_back_to_the_hand() {
     }
 }
 
+/// 選ぶエネルギーごとに、行き先を伝える。
+#[test]
+fn energies_for_retreating_are_told_apart() {
+    let active = pokemon(PLAIN).energies([FIRE, TWIN]);
+    let you = Side::new().active(active).bench(SLIMY).stadium(PARK);
+    let mut game = scenario(you, plain()).build();
+    game.apply(Choice::Retreat);
+    let choices = game.decision().choices().to_vec();
+    let seen = game.state().observe(YOU).purpose().cloned().unwrap();
+    assert_eq!(seen.by_choice().len(), choices.len());
+    for (&choice, &purpose) in choices.iter().zip(seen.by_choice()) {
+        let Choice::Card(energy) = choice else {
+            panic!("{choice:?}")
+        };
+        let to_hand = game.id_of(energy) == FIRE;
+        let expected = if to_hand {
+            Purpose::ToHand
+        } else {
+            Purpose::Discard
+        };
+        assert_eq!(purpose, expected);
+    }
+    assert_eq!(seen.uses().len(), 2);
+}
+
 /// ウラなら、つけたことにならず、もう一度つけられる。
 #[test]
 fn a_coin_decides_whether_an_energy_is_attached() {
@@ -200,6 +226,8 @@ fn a_pokemon_is_replaced_from_the_hand() {
     let you = Side::new().active(active).hand([PLAIN]);
     let mut game = scenario(you, plain()).build();
     use_ability(&mut game);
+    let card = game.decision().choices()[0];
+    game.apply(card);
     assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
     let active = game.active(YOU);
     assert_eq!(game.id_of(active.card()), PLAIN);

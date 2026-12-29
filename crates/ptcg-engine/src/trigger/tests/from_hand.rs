@@ -158,6 +158,8 @@ fn retreating_players_are_hurt_by_a_stadium() {
     let mut game = game(side().stadium(TOWN), side());
     for player in [YOU, OPPONENT] {
         game.apply(Choice::Retreat);
+        let bench = game.decision().choices()[0];
+        game.apply(bench);
         assert_eq!(game.waiting(), (player, DecisionKind::MainAction));
         assert_eq!(on_bench(&game, player), [2]);
         game.end_turn();
@@ -197,7 +199,7 @@ fn a_card_reacts_to_being_discarded_by_the_opponent() {
     let mut game = game(hold(&[SWEEP]), hold(&[TRAP, WATER]));
     game.play(SWEEP);
     assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
-    assert_eq!(game.ids(OPPONENT, Zone::Discard), [TRAP, WATER]);
+    assert_eq!(game.ids(OPPONENT, Zone::Discard), [WATER, TRAP]);
 
     let mut game = game_after_own_sweep(hold(&[SWEEP, TRAP]), hold(&[WATER]));
     assert_eq!(game.waiting(), (YOU, DecisionKind::MainAction));
