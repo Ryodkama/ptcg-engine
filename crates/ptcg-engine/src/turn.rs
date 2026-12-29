@@ -300,8 +300,10 @@ pub(crate) enum TurnFrame {
     },
     /// 番の中の行動のほかで得た機会の、宣言して使う特性を使う。
     DeclaredAbilities,
-    /// 手札から進化させたときに働くトリガーの前に、宣言して使う特性を使うかを選ぶ。順番は、進化させた
-    /// プレイヤーが決める（公式 Q&A のロケット団のデンリュウ「ダークインパルス」とヨルノズク「ほうせきさがし」）。
+    /// 手札から進化させたか、ベンチに出したときに働くトリガーの前に、宣言して使う特性を使うかを選ぶ。順番は、
+    /// そのポケモンの持ち主が決める（公式 Q&A のロケット団のデンリュウ「ダークインパルス」とヨルノズク
+    /// 「ほうせきさがし」、大口の沼とネオラントV「ルミナスサイン」）。ベンチに出したときは、順番で結果が
+    /// 変わりうるときだけ聞く。
     DeclaredBeforeTriggers,
     /// 1 回目のワザのあと、ワザを 2 回連続で使えるポケモンが 2 回目を使うかを選ぶ。使えなければ何もしない。
     SecondAttack {
@@ -352,10 +354,25 @@ impl TurnFrame {
             TurnFrame::KnockedOutNewActive { player } => {
                 new_active(state, player, NewActiveReason::KnockedOut)
             }
-            TurnFrame::DeclaredAbilities | TurnFrame::DeclaredBeforeTriggers => {
+            TurnFrame::DeclaredAbilities => {
                 let player = state.turn()?.player();
                 let choices = trigger::declared_choices(state, player, state.derived());
                 or_done(player, DecisionKind::DeclaredAbility, choices)
+            }
+            // 聞かれなければ手札に使えるカードが無いと相手に分かるので、使えなくても、使わない選択だけで聞く。
+            TurnFrame::DeclaredBeforeTriggers => {
+                let player = state.turn()?.player();
+                if trigger::declared_in_public(state, player).is_empty() {
+                    return None;
+                }
+                let mut choices = trigger::declared_choices(state, player, state.derived());
+                choices.push(Choice::Done);
+                PendingDecision::new(
+                    player,
+                    DecisionKind::DeclaredAbility,
+                    choices,
+                    Picks::up_to(1),
+                )
             }
             TurnFrame::SecondAttack { attacker, own } => {
                 let turn = state.turn()?;
