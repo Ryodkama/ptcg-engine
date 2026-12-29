@@ -72,8 +72,12 @@ const ACE_SPEC_ENERGY_CODE: &str = "eace";
 /// これより小さい。
 const SECOND_HALF_ID_OFFSET: u32 = 1 << 16;
 
-/// 古い刷りで、GX ワザに付いている節。この節の付いたカードは、まだ扱わない（#196）。
+/// 古い刷りで、GX ワザに付いている節。使える回数は、VSTAR パワーと同じく、注記から決まる。
 const GX_SECTION: &str = "GXワザ";
+/// GX ワザの、終わりの注記。
+const GX_NOTE: &str = "［対戦中、自分はGXワザを1回しか使えない。］";
+/// TAG TEAM の GX ワザの、コストの終わりにある「＋」のアイコン。
+const EXTRA_COST_ICON: &str = "plus";
 const VSTAR_SECTION: &str = "VSTARパワー";
 /// VSTAR パワーのワザか特性の、終わりの注記。使える回数は、効果の登録がこの文から決める。
 const VSTAR_NOTE: &str = "［対戦中、自分はVSTARパワーを1回しか使えない。］";
@@ -104,8 +108,6 @@ pub(crate) struct Report {
 pub(crate) enum SkipReason {
     /// 剣盾期より前のカード
     OlderEra,
-    /// GX ワザに `section` の付いた古い刷りのポケモン（#196）
-    GxAttack,
     /// V-UNION、レベルアップなど、まだ扱わない進化段階
     UnsupportedStage,
 }
@@ -114,7 +116,6 @@ impl fmt::Display for SkipReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = match self {
             SkipReason::OlderEra => "剣盾期より前",
-            SkipReason::GxAttack => "GXワザを持つポケモン",
             SkipReason::UnsupportedStage => "まだ扱わない進化段階（V-UNION など）",
         };
         f.write_str(text)
@@ -204,6 +205,8 @@ pub(crate) enum CardErrorKind {
     UnknownCostIcon(String),
     /// コストの欄にアイコンが無い。エネルギーが要らないワザは void のアイコンを持つ
     EmptyCost,
+    /// コストに「＋」があるのに、効果文に「追加で〜なら」が無い
+    ExtraCostWithoutText,
     InvalidDamage(String),
     /// 索引の詳細と効果文のデータで、ワザの名前かダメージが違う
     AttacksMismatch,
@@ -298,6 +301,9 @@ impl fmt::Display for CardErrorKind {
             CardErrorKind::AbilitiesMismatch => f.write_str("詳細と効果文のデータで特性が違う"),
             CardErrorKind::UnknownCostIcon(c) => write!(f, "分からないコストのアイコン {c:?}"),
             CardErrorKind::EmptyCost => f.write_str("コストのアイコンが無い"),
+            CardErrorKind::ExtraCostWithoutText => {
+                f.write_str("コストに「＋」があるのに、効果文に「追加で」が無い")
+            }
             CardErrorKind::InvalidDamage(d) => write!(f, "ダメージが読めない {d:?}"),
             CardErrorKind::AttacksMismatch => f.write_str("詳細と効果文のデータでワザが違う"),
             CardErrorKind::NoAttacksOrAbilities => f.write_str("ワザも特性も無い"),
@@ -806,11 +812,6 @@ impl Sources<'_> {
             text.rules.extend(missing.map(str::to_owned));
         }
         let misplaced = ability_in_rules(id, &mut text);
-        // `section` の付いた古い刷りは、まだ扱わない（#196）。
-        let section = |attack: &TextAttack| attack.section.as_deref() == Some(GX_SECTION);
-        if text.attacks.iter().any(section) {
-            return Ok(Outcome::Skipped(SkipReason::GxAttack));
-        }
         let evolves_from = self.evolves_from(*raw_id, &name, stage)?;
         let prizes = prize_count(&name, &text.rules)?;
         check_owners(
@@ -881,11 +882,13 @@ impl Sources<'_> {
         if is_paired {
             own_rules.push(&paired_rule);
         }
-        let mut sentences = text.texts.iter().chain(&text.rules);
-        if trainer_kind == TrainerKind::Tool
-            && sentences.any(|rule| rule.trim() == OLD_TOOL_RULES[0])
-        {
-            own_rules.extend(OLD_TOOL_RULES);
+        if trainer_kind == TrainerKind::Tool {
+            // グッズのルールの文は、どうぐのルールの文に添えてあるときだけ除く
+            own_rules.push(OLD_TOOL_RULE);
+            let mut sentences = text.texts.iter().chain(&text.rules);
+            if sentences.any(|sentence| own_rules.contains(&sentence.trim())) {
+                own_rules.extend(kind_rules(TrainerKind::Item));
+            }
         }
         let (text, printed) = effect_text(&own_rules, &text)?;
         let text = corrections::text(id.0, &text);
@@ -1054,11 +1057,9 @@ fn is_in_scope(set: &str) -> bool {
 }
 
 /// 剣盾期までの「ポケモンのどうぐ」のルールの文。どうぐはグッズの一種だったので、グッズのルールの文も付く。
-/// 今は、前の期のどうぐもグッズではない（公式の「ポケモンのどうぐ」の扱いの変更）。
-const OLD_TOOL_RULES: [&str; 2] = [
-    "ポケモンのどうぐは、自分のポケモンにつけて使う。ポケモン1匹につき1枚だけつけられ、つけたままにする。",
-    "グッズは、自分の番に何枚でも使える。",
-];
+/// 今は、前の期のどうぐもグッズではない（公式の「ポケモンのどうぐ」の扱いの変更）。どうぐのルールの文だけが
+/// 今の言い回しで、グッズのルールの文が残った印刷もある（かるいし）。
+const OLD_TOOL_RULE: &str = "ポケモンのどうぐは、自分のポケモンにつけて使う。ポケモン1匹につき1枚だけつけられ、つけたままにする。";
 
 /// 種類ごとのルールの文。公式データの文言のまま、知っているものを並べる。
 fn kind_rules(kind: TrainerKind) -> &'static [&'static str] {
@@ -1279,6 +1280,10 @@ fn parse_attacks(
     if !same {
         return Err(CardErrorKind::AttacksMismatch);
     }
+    let missing = corrections::missing_attack(id.0).filter(|_| attacks.is_empty());
+    if let Some(attack) = missing {
+        return Ok(vec![parse_attack(id, &attack)?]);
+    }
     if attacks.is_empty() && detail.ability_names().is_empty() {
         return Err(CardErrorKind::NoAttacksOrAbilities);
     }
@@ -1286,19 +1291,35 @@ fn parse_attacks(
 }
 
 fn parse_attack(id: CardId, attack: &TextAttack) -> Result<PokemonAttack, CardErrorKind> {
+    let text = corrections::text(id.0, &attack.text);
     if let Some(section) = &attack.section
-        && !is_vstar_power(section, &attack.text)
+        && !is_vstar_power(section, &text)
+        && !(section == GX_SECTION && text.ends_with(GX_NOTE))
     {
         return Err(CardErrorKind::UnsupportedAttackSection(section.clone()));
+    }
+    let (icons, extra_cost) = match attack.cost.as_slice() {
+        [icons @ .., last] if last == EXTRA_COST_ICON => (icons, true),
+        icons => (icons, false),
+    };
+    // 「＋」だけのコストは、エネルギーなしで使える（ベトベトミックスGX）
+    let cost = if extra_cost && icons.is_empty() {
+        Vec::new()
+    } else {
+        parse_cost(icons)?
+    };
+    // 「＋」が何を求めるかは、効果文が決める
+    if extra_cost && !text.contains("追加で") {
+        return Err(CardErrorKind::ExtraCostWithoutText);
     }
     // 見出しが、名前に付いているカードがある
     let name = attack.name.strip_prefix(VSTAR_SECTION).map(str::trim_start);
     Ok(PokemonAttack {
         name: name.unwrap_or(&attack.name).to_owned(),
-        cost: parse_cost(&attack.cost)?,
-        extra_cost: false,
+        cost,
+        extra_cost,
         damage: parse_damage(corrections::damage(id.0, &attack.name, &attack.damage))?,
-        text: corrections::text(id.0, &attack.text),
+        text,
     })
 }
 
@@ -1997,10 +2018,22 @@ mod tests {
     #[test]
     fn unsupported_attack_parts_are_errors() {
         let mut f = Fixture::new();
-        f.texts["cards"]["2"]["attacks"][0]["cost"] = json!(["fire", "plus"]);
+        f.texts["cards"]["2"]["attacks"][0]["cost"] = json!(["plus", "fire"]);
         assert_eq!(
             f.error_of_card2(),
             CardErrorKind::UnknownCostIcon("plus".to_owned())
+        );
+
+        let mut f = Fixture::new();
+        f.texts["cards"]["2"]["attacks"][0]["cost"] = json!(["fire", "plus"]);
+        assert_eq!(f.error_of_card2(), CardErrorKind::ExtraCostWithoutText);
+
+        // 使える回数の注記が無い GX ワザ
+        let mut f = Fixture::new();
+        f.texts["cards"]["2"]["attacks"][0]["section"] = json!("GXワザ");
+        assert_eq!(
+            f.error_of_card2(),
+            CardErrorKind::UnsupportedAttackSection("GXワザ".to_owned())
         );
 
         let mut f = Fixture::new();
@@ -2324,15 +2357,59 @@ mod tests {
         );
     }
 
-    /// GX ワザに `section` の付いた古い刷りは、まだ扱わない（#196）。
     #[test]
-    fn cards_with_once_per_game_attacks_are_skipped() {
+    fn reads_the_plus_in_the_cost_of_gx_attacks() {
+        use EnergyType::{Colorless, Fire};
+        let text = format!("追加でエネルギーが1個ついているなら、山札を1枚引く。{GX_NOTE}");
+        let cases: [(&[&str], &[EnergyType], bool); 3] = [
+            (&["fire", "none", "plus"], &[Fire, Colorless], true),
+            (&["plus"], &[], true),
+            (&["fire", "none"], &[Fire, Colorless], false),
+        ];
+        // 節の見出しは、付いていない印刷もある。注記の括弧は、半角の印刷もある
+        let half = text.replace('［', "[").replace('］', "]");
+        for (section, listed) in [(json!("GXワザ"), &half), (json!(null), &text)] {
+            for (icons, cost, extra_cost) in cases {
+                let mut f = Fixture::new();
+                let attack = &mut f.texts["cards"]["2"]["attacks"][0];
+                attack["cost"] = json!(icons);
+                attack["section"] = section.clone();
+                attack["text"] = json!(listed);
+                let report = f.report();
+                assert!(report.errors.is_empty(), "{:?}", report.errors);
+                let [attack] = pokemon(&report, 2).attacks.as_slice() else {
+                    panic!("ワザは 1 つ");
+                };
+                assert_eq!(
+                    (attack.cost.as_slice(), attack.extra_cost),
+                    (cost, extra_cost)
+                );
+                assert_eq!(attack.text, text);
+                // 「＋」が無いワザには項目を書かない
+                let json = serde_json::to_value(attack).unwrap();
+                let written = extra_cost.then_some(json!(true));
+                assert_eq!(json.get("extra_cost"), written.as_ref());
+                assert_eq!(
+                    serde_json::from_value::<PokemonAttack>(json).unwrap(),
+                    *attack
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_attack_missing_from_the_official_data_is_filled_in() {
         let mut f = Fixture::new();
-        f.texts["cards"]["2"]["attacks"][0]["section"] = json!("GXワザ");
+        f.add_card(45063, "オコリザル", "SV4a", "045063_P_X.jpg");
+        f.index["det"]["45063"] = json!(["fighting", "たね", 90, 57, "", [], []]);
+        f.texts["cards"]["45063"] = json!({"retreat": 1, "weakness": null, "resistance": null});
         let report = f.report();
         assert!(report.errors.is_empty(), "{:?}", report.errors);
-        let skipped = [(SkipReason::GxAttack, 1)];
-        assert_eq!(report.skipped, BTreeMap::from(skipped));
+        let [attack] = pokemon(&report, 45063).attacks.as_slice() else {
+            panic!("ワザは 1 つ");
+        };
+        assert_eq!(attack.name, "あばれパンチ");
+        assert_eq!(attack.cost, [EnergyType::Fighting]);
     }
 
     #[test]
@@ -2977,26 +3054,26 @@ mod tests {
 
     #[test]
     fn unknown_or_other_kind_rules_are_errors() {
-        // ポケモンのどうぐにグッズのルールの文がある（公式データのかるいし）
+        // どうぐのルールの文が無い
         let mut f = Fixture::new();
         f.add_trainer(
             40,
-            "かるいし",
+            "大きなおまもり",
             &["tool"],
-            json!({"texts": [TOOL_RULE, "効果文。", ITEM_RULE]}),
+            json!({"texts": ["効果文。", ITEM_RULE]}),
         );
         assert_eq!(
             only_error(&f, 40),
             CardErrorKind::UnknownTrainerRule(ITEM_RULE.to_owned())
         );
 
-        // 剣盾期までのどうぐには、グッズのルールの文も付く
-        let mut f = Fixture::new();
-        let [old_rule, item_rule] = OLD_TOOL_RULES;
-        assert_eq!(item_rule, ITEM_RULE);
-        let texts = json!({"texts": [old_rule, "効果文。", ITEM_RULE]});
-        f.add_trainer(40, "大きなおまもり", &["tool"], texts);
-        assert_eq!(trainer(&f.report(), 40).text, "効果文。");
+        // 剣盾期までのどうぐには、グッズのルールの文も付く。今の言い回しのどうぐの文に残った印刷もある
+        for tool_rule in [OLD_TOOL_RULE, TOOL_RULE] {
+            let mut f = Fixture::new();
+            let texts = json!({"texts": [tool_rule, "効果文。", ITEM_RULE]});
+            f.add_trainer(40, "大きなおまもり", &["tool"], texts);
+            assert_eq!(trainer(&f.report(), 40).text, "効果文。");
+        }
 
         // 知らない言い回しのルールの文
         let mut f = Fixture::new();

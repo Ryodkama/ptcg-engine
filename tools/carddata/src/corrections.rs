@@ -4,6 +4,8 @@
 
 use ptcg_cards::CardTag;
 
+use crate::input::TextAttack;
+
 /// 一覧に載っていない、カード検索の区分。
 const MISSING_GROUPS: [(u32, CardTag); 12] = [
     // ザルードV、デンリュウV、マホイップV、セキタンザンV、ハガネールV、トゲキッスV
@@ -41,7 +43,7 @@ const DAMAGES: [(u32, &str, &str, &str); 5] = [
 
 /// 効果文の誤り。カードの ID、公式データの言葉、カードの言葉。
 /// カードの言葉が空なら、効果文の全体がその言葉のときだけ直す。
-const TEXTS: [(u32, &str, &str); 7] = [
+const TEXTS: [(u32, &str, &str); 8] = [
     // ウールー。効果文の無いワザに、数字だけが入っている
     (37610, "0", ""),
     // ピカチュウ。効果文の無いワザに、ダメージの切れ端が入っている
@@ -52,7 +54,18 @@ const TEXTS: [(u32, &str, &str); 7] = [
     (38833, "からポケモンを", "からたねポケモンを"),
     (39243, "からポケモンを", "からたねポケモンを"),
     (39802, "タイプのポケモンを", "タイプのたねポケモンを"),
+    // アルセウス&ディアルガ&パルキアGX。「+」が空白になっている
+    (38911, "「 30」", "「+30」"),
 ];
+
+/// 公式データに無いワザ。カードの ID と、ワザの名前、コスト、ダメージ、効果文。オコリザル。
+const MISSING_ATTACKS: [(u32, &str, &[&str], &str, &str); 1] = [(
+    45063,
+    "あばれパンチ",
+    &["fighting"],
+    "70",
+    "このポケモンにも20ダメージ。",
+)];
 
 /// 公式のカード検索が「れんげき」のカードを 1 枚も出さないエキスパンション（スタートデッキ100）。カードには印がある。
 pub(crate) const UNTAGGED_SET: &str = "SI";
@@ -73,11 +86,16 @@ const EVOLVES_FROM: [(u32, &[&str], &str); 8] = [
     (41984, &["アローラロコンV"], "アローラ ロコンV"),
 ];
 
-/// 詳細に無い特別なルールの文。ピカチュウVMAX。
-const MISSING_RULES: [(u32, &str); 1] = [(
-    41152,
-    "ポケモンVMAXがきぜつしたとき、相手はサイドを3枚とる。",
-)];
+/// 詳細に無い特別なルールの文。
+const MISSING_RULES: [(u32, &str); 2] = [
+    // ピカチュウVMAX
+    (
+        41152,
+        "ポケモンVMAXがきぜつしたとき、相手はサイドを3枚とる。",
+    ),
+    // デデンネGX
+    (42905, "ポケモンGXがきぜつしたとき、相手はサイドを2枚とる。"),
+];
 
 /// 特性が、名前の無いまま特別なルールの欄に入っているカードと、その特性の名前。
 const ABILITY_NAMES: [(u32, &str); 2] = [
@@ -93,6 +111,20 @@ pub(crate) fn missing_rule(id: u32) -> Option<&'static str> {
         .iter()
         .find(|&&(card, _)| card == id)
         .map(|&(_, rule)| rule)
+}
+
+/// `id` のカードの、公式データに無いワザ。
+pub(crate) fn missing_attack(id: u32) -> Option<TextAttack> {
+    MISSING_ATTACKS
+        .iter()
+        .find(|&&(card, ..)| card == id)
+        .map(|&(_, name, cost, damage, text)| TextAttack {
+            name: name.to_owned(),
+            text: text.to_owned(),
+            cost: cost.iter().map(|&icon| icon.to_owned()).collect(),
+            damage: damage.to_owned(),
+            section: None,
+        })
 }
 
 /// `id` のカードの、特別なルールの欄に入っている特性の名前。
