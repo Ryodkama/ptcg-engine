@@ -1,7 +1,7 @@
 //! 起動の特性を使う（上級ガイド p.56〜58、docs/design-effects.md 9.1）。
 
 use crate::applied::{Origin, Phase};
-use crate::catalog::{AbilityLimit, Activated};
+use crate::catalog::{Ability, AbilityLimit, Activated, EffectSlot, UseEffect};
 use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
 use crate::effect::{EffectFrame, holds_now};
@@ -46,6 +46,7 @@ pub(crate) fn ability_choices(state: &GameState, turn: TurnInfo, derived: &Deriv
                             player,
                             pokemon: Some(pokemon.id()),
                             playing: None,
+                            text: (id, EffectSlot::Ability(index)),
                         },
                     )
                 {
@@ -67,20 +68,33 @@ pub(crate) fn hand_ability_choices(
     card: CardIdx,
     id: CardId,
 ) -> Vec<Choice> {
-    let user = User {
-        player,
-        pokemon: None,
-        playing: Some(card),
-    };
-    let abilities = (0..).zip(state.catalog().abilities(id));
+    usable_outside_play(state, player, card, id, |ability| {
+        ability.activated_in_hand.as_ref()
+    })
+}
+
+/// 場に無い `card` の特性のうち、`usage` の使い方で今使えるもの。
+fn usable_outside_play(
+    state: &GameState,
+    player: PlayerId,
+    card: CardIdx,
+    id: CardId,
+    usage: impl Fn(&Ability) -> Option<&UseEffect>,
+) -> Vec<Choice> {
+    let abilities = (0..).map(AbilityIndex).zip(state.catalog().abilities(id));
     abilities
-        .filter(|(_, ability)| {
-            let usage = ability.activated_in_hand.as_ref();
-            usage.is_some_and(|usage| usable(state, usage, user))
+        .filter(|&(index, ability)| {
+            let user = User {
+                player,
+                pokemon: None,
+                playing: Some(card),
+                text: (id, EffectSlot::Ability(index)),
+            };
+            usage(ability).is_some_and(|usage| usable(state, usage, user))
         })
-        .map(|(index, _)| Choice::UseAbility {
+        .map(|(ability, _)| Choice::UseAbility {
             pokemon: card,
-            ability: AbilityIndex(index),
+            ability,
         })
         .collect()
 }
@@ -100,22 +114,9 @@ pub(crate) fn prize_ability_choices(
     if !own_turn || state.is_face_up_prize(card) {
         return Vec::new();
     }
-    let user = User {
-        player,
-        pokemon: None,
-        playing: Some(card),
-    };
-    let abilities = (0..).zip(state.catalog().abilities(id));
-    abilities
-        .filter(|(_, ability)| {
-            let usage = ability.activated_as_prize.as_ref();
-            usage.is_some_and(|usage| usable(state, usage, user))
-        })
-        .map(|(index, _)| Choice::UseAbility {
-            pokemon: card,
-            ability: AbilityIndex(index),
-        })
-        .collect()
+    usable_outside_play(state, player, card, id, |ability| {
+        ability.activated_as_prize.as_ref()
+    })
 }
 
 /// `player` が、とろうとしているサイド `card` の `index` 番目の特性を使う。残りのサイドをとる途中なので、きぜつの

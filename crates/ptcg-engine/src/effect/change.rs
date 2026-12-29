@@ -8,9 +8,10 @@
 //! 変数を使う式、使う前に中身が変わる領域の枚数）は、変わるかもしれないとして扱い、使えるほうに倒す。
 
 use crate::applied::Duration;
-use crate::catalog::{ContinuousEffect, UseCost, UseEffect};
+use crate::catalog::{ContinuousEffect, EffectSlot, UseCost, UseEffect};
+use crate::config::RuleSet;
 use crate::derived::PokemonDerived;
-use crate::ids::{AttackRef, CardIdx, PlayerId, PokemonId};
+use crate::ids::{AttackRef, CardId, CardIdx, PlayerId, PokemonId};
 use crate::state::GameState;
 use crate::trigger::EventFacts;
 use crate::zones::{FieldPokemon, Zone};
@@ -173,6 +174,22 @@ pub(crate) fn holds_when_playing(
     Walker::new(scope, None, Reading::Guide)
         .holds(cond)
         .unwrap_or(true)
+}
+
+/// カードの定義に C++ 版の条件（[`CardCatalog::cabt_condition`](crate::catalog::CardCatalog::cabt_condition)）が
+/// あれば、互換モードで、`slot` の効果をその条件で使えるか。公式ルールか、条件が無ければ `None`。
+pub(crate) fn cabt_condition_holds(
+    state: &GameState,
+    (id, slot): (CardId, EffectSlot),
+    owner: PlayerId,
+    pokemon: Option<PokemonId>,
+    playing: Option<CardIdx>,
+) -> Option<bool> {
+    let cond = match state.config().rules {
+        RuleSet::Official => None,
+        RuleSet::CabtCompatible => state.catalog().cabt_condition(id, slot),
+    }?;
+    Some(holds_when_playing(state, cond, owner, pokemon, playing))
 }
 
 /// 何を「変わる」とみなすか。

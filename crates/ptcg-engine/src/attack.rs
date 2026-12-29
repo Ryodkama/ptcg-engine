@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::applied::Origin;
 use crate::card::CardInstance;
 use crate::catalog::{
-    Attack, AttackLender, BaseDamageChange, Damage, DamageMark, EnergyType, FirstTurn,
+    Attack, AttackLender, BaseDamageChange, Damage, DamageMark, EffectSlot, EnergyType, FirstTurn,
     PokemonAction,
 };
 use crate::condition::SpecialCondition;
@@ -21,7 +21,7 @@ use crate::decision::{Choice, InternalError, Outcome, PendingDecision};
 use crate::derived::{Cost, CostBasis, Derived, PokemonDerived, TwiceWith};
 use crate::effect::{
     Advance, ChoicePurpose, Cond, Effect, EffectFrame, Expr, PlayerSpec, Target,
-    cabt_attack_may_change, field_pokemon, holds_now,
+    cabt_attack_may_change, cabt_condition_holds, field_pokemon, holds_now,
 };
 use crate::event::Event;
 use crate::ids::{AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId};
@@ -399,7 +399,8 @@ fn rule_allows(
 ///
 /// C++ 版は、数字のダメージが書かれていないワザだけ、カードごとに手で書いた条件（山札がある、
 /// ベンチに空きがあるなど）を確かめる。効果の木にはその条件が無いので、[`cabt_attack_may_change`]
-/// で近似する。`attacks` は、宣言したワザと、その効果で選んだワザで、最後が `def` のワザ。
+/// で近似する。近似で合わないワザは、カードの定義が持つ条件を使う。`attacks` は、宣言したワザと、その効果で
+/// 選んだワザで、最後が `def` のワザ。
 pub(crate) fn cabt_allows(
     state: &GameState,
     player: PlayerId,
@@ -407,13 +408,20 @@ pub(crate) fn cabt_allows(
     attacks: &[AttackRef],
     def: &AttackDef,
 ) -> bool {
-    let printed = attacks
-        .last()
-        .and_then(|&attack| printed_attack(state, attack)?.damage);
+    let attack = attacks.last().copied();
+    let printed = attack.and_then(|attack| printed_attack(state, attack)?.damage);
+    if printed.is_some() {
+        return true;
+    }
+    let holds = attack.and_then(|AttackRef { card, attack }| {
+        let text = (card, EffectSlot::Attack(attack));
+        cabt_condition_holds(state, text, player, Some(pokemon), None)
+    });
+    if let Some(holds) = holds {
+        return holds;
+    }
     let parts: Vec<Effect> = def.parts().iter().filter_map(|&p| def.effect(p)).collect();
-    printed.is_some()
-        || parts.is_empty()
-        || cabt_attack_may_change(state, &parts, player, Some(pokemon), attacks)
+    parts.is_empty() || cabt_attack_may_change(state, &parts, player, Some(pokemon), attacks)
 }
 
 /// ワザを 2 回連続で使えるバトルポケモンが、2 回目に使えるワザ。`attacker` は 1 回目のワザを使ったポケモンで、
