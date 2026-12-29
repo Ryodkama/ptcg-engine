@@ -609,6 +609,24 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
         },
     },
     // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、2）
+    // 句 {holder}についているなら、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1、「ポケモンV・GX」）
+    Entry {
+        key: "このカードは、ポケモンについているかぎり、\
+              無色エネルギー2個ぶんとしてはたらく。\
+              「ポケモン【V】・【GX】」についているなら、\
+              無色エネルギー1個ぶんとしてはたらく。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![
+                    Provision::new(Provides::Type(EnergyType::Colorless), 2),
+                    Provision::new(Provides::Type(EnergyType::Colorless), 1)
+                        .only_when([ProvidesWhen::OnPokemonWith(CardTag::VOrGx)]),
+                ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、2）
     // 句 このカードをつけている{holder}が使うワザの、相手のポケモンへのダメージは「-{n}」される。（値 20、ポケモン）
     Entry {
         key: "このカードは、ポケモンについているかぎり、\

@@ -410,3 +410,29 @@ fn an_energy_the_pokemon_refuses_is_discarded() {
         assert_eq!(game.ids(OPPONENT, Zone::Discard).len(), discarded);
     }
 }
+
+/// ラブトロスV「あいのしゅごしん」。
+pub(super) const GUARDIAN: &str = "このポケモンがいるかぎり、超エネルギーがついている自分のポケモン（「ラブトロスV」をのぞく）全員は、相手のポケモンから特性の効果を受けない。";
+
+/// 自身をのぞいて守る特性は、自身の特性がなくなることを防がない（公式 Q&A のガラル マタドガスとラブトロスV）。
+#[test]
+fn a_pokemon_is_not_protected_by_its_ability_for_others() {
+    const LESS: &str = "このポケモンが受けるワザのダメージは「-20」される。";
+    let mut guardian = named(FIRST, "ラブトロスV", 300);
+    guardian.abilities = vec![ability(GUARDIAN), ability(LESS)];
+    let guardian = CardData::Pokemon(tagged(guardian, [CardTag::V, CardTag::RuleBox]));
+    let taken = [
+        "このポケモンがバトル場にいるかぎり、相手の場のポケモンの特性（「かがくへんかガス」をのぞく）は、すべてなくなる。",
+        "このポケモンがいるかぎり、おたがいの場のたねポケモンの「ポケモンV」の特性は、すべてなくなる。",
+        "このポケモンがバトル場にいるかぎり、おたがいの場の「ルールを持つポケモン」（「未来」のポケモンをのぞく）の特性は、すべてなくなる。",
+    ]
+    .map(|negates| {
+        let you = Side::new().active(HOLDER);
+        let opponent = Side::new().active(pokemon(FIRST).energies([PSYCHIC]));
+        let cards = vec![guardian.clone()];
+        let mut game = place(cards, with_ability(negates), no_card(), you, opponent).build();
+        hit(&mut game);
+        counters(&game, OPPONENT)
+    });
+    assert_eq!(taken, [10; 3]);
+}

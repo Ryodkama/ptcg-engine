@@ -16,6 +16,7 @@ mod promo;
 mod reprints;
 mod rulings;
 mod scarlet;
+mod sword_shield;
 mod trainers;
 mod using;
 mod violet;
