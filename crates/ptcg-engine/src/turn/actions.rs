@@ -11,7 +11,7 @@ use crate::card::CardInstance;
 use crate::catalog::{CardKind, DeclaredWhen, PokemonAction};
 use crate::decision::{Choice, InternalError, NewActiveReason, Picks};
 use crate::derived::{Derived, PokemonDerived, Source, most_more_cards};
-use crate::effect::attached_unit;
+use crate::effect::{attached_unit, enters_only_by_replacing};
 use crate::event::Event;
 use crate::ids::CardIdx;
 use crate::ids::PlayerId;
@@ -53,8 +53,11 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
                 && !catalog.enters_only_in_setup(id)
                 && derived.may_play_card(state, player, card)
         };
-        let is_basic =
-            || catalog.is_basic_pokemon(id) && derived.may_play_card(state, player, card);
+        let is_basic = || {
+            kind.is_basic_pokemon()
+                && !enters_only_by_replacing(state, card)
+                && derived.may_play_card(state, player, card)
+        };
         let by_ability = || {
             play::benched_from_hand(state, player, id) && derived.may_play_card(state, player, card)
         };
@@ -141,6 +144,7 @@ fn can_evolve(
     };
     let player = turn.player();
     if !(catalog.can_evolve_from(evolution, base) || as_other())
+        || enters_only_by_replacing(state, card)
         || !derived.may_evolve_from_hand(player)
         || !derived.may_play_card(state, player, card)
         || derived

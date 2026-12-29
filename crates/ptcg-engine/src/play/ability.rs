@@ -68,8 +68,12 @@ pub(crate) fn hand_ability_choices(
     card: CardIdx,
     id: CardId,
 ) -> Vec<Choice> {
+    let negated = || {
+        let derived = state.derived();
+        derived.negates_out_of_play(state.catalog(), player, id)
+    };
     usable_outside_play(state, player, card, id, |ability| {
-        ability.activated_in_hand.as_ref()
+        ability.activated_in_hand.as_ref().filter(|_| !negated())
     })
 }
 
@@ -315,5 +319,5 @@ pub(crate) fn benched_from_hand(state: &GameState, player: PlayerId, id: CardId)
     abilities.any(|ability| {
         let condition = ability.benched_from_hand.as_ref();
         condition.is_some_and(|condition| holds_now(state, condition, player, None))
-    })
+    }) && !(state.derived()).negates_out_of_play(state.catalog(), player, id)
 }

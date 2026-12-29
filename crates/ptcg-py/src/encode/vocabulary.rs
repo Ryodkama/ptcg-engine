@@ -517,6 +517,8 @@ names! {
         SleepCoins "SleepCoins" = ContinuousEffect::SleepCoins(_),
         KnockedOutToLostZone "KnockedOutToLostZone" = ContinuousEffect::KnockedOutToLostZone,
         PrizesToLostZone "PrizesToLostZone" = ContinuousEffect::PrizesToLostZone,
+        NegateAbilitiesOutOfPlay "NegateAbilitiesOutOfPlay" =
+            ContinuousEffect::NegateAbilitiesOutOfPlay(_),
     }
 }
 

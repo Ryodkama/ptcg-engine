@@ -2217,4 +2217,39 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 ［相手］についている「エネルギー」の数ぶんコインを投げる。1枚でも「おもて」なら、「どく・ねむり・こんらん」の中から1つを選び、相手をその状態にする。
+    Entry {
+        key: "［相手］についている「エネルギー」の数ぶんコインを投げる。\
+              1枚でも「おもて」なら、「どく・ねむり・こんらん」の中から1つを選び、\
+              相手をその状態にする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::FlipCoins {
+                    player: PlayerSpec::You,
+                    flips: Flips::Times(Expr::Energies(Target::Active(PlayerSpec::Opponent))),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::heads(Var(0)),
+                    Effect::ChooseOne {
+                        chooser: PlayerSpec::You,
+                        options: vec![
+                            Effect::apply_condition(
+                                Target::Active(PlayerSpec::Opponent),
+                                SpecialCondition::Poisoned,
+                            ),
+                            Effect::apply_condition(
+                                Target::Active(PlayerSpec::Opponent),
+                                SpecialCondition::Asleep,
+                            ),
+                            Effect::apply_condition(
+                                Target::Active(PlayerSpec::Opponent),
+                                SpecialCondition::Confused,
+                            ),
+                        ],
+                    },
+                ),
+            ])))
+        },
+    },
 ];

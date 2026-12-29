@@ -24,7 +24,9 @@ pub(crate) use change::{
     may_change,
 };
 pub use custom::{CustomCtx, CustomFn, CustomStage, CustomStep};
-pub(crate) use eval::{attached_unit, field_pokemon, matches_filter, same_name};
+pub(crate) use eval::{
+    attached_unit, enters_only_by_replacing, field_pokemon, matches_filter, same_name,
+};
 pub(crate) use frame::{Advance, EffectFrame};
 pub use purpose::{ChoicePurpose, ChosenUse, Purpose};
 pub(crate) use size::{MAX_WORK, work};

@@ -394,6 +394,7 @@ impl Assembler {
                 whole::sv::ATTACKS,
                 whole::older::ATTACKS,
                 whole::violet::ATTACKS,
+                whole::reprints::ATTACKS,
                 whole::vstar::ATTACKS,
             ])
             .map_err(table_error)?,
@@ -406,6 +407,7 @@ impl Assembler {
                 whole::sv::ABILITIES,
                 whole::older::ABILITIES,
                 whole::violet::ABILITIES,
+                whole::reprints::ABILITIES,
                 whole::vstar::ABILITIES,
             ])
             .map_err(table_error)?,
@@ -419,6 +421,7 @@ impl Assembler {
                 whole::sv::TRAINERS,
                 whole::older::TRAINERS,
                 whole::violet::TRAINERS,
+                whole::reprints::TRAINERS,
                 whole::vstar::TRAINERS,
             ])
             .map_err(table_error)?,
