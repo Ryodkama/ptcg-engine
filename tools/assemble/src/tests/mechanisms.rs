@@ -542,7 +542,7 @@ fn an_ability_used_in_the_hand_is_not_an_ability_on_the_field() {
         "このカードが手札にあるなら、自分の番に1回使えて、使ったなら、このカードをトラッシュする。";
     let ability = ability(&format!("{frame}自分の山札を1枚引く。"));
     assert_eq!(ability.activated, None);
-    let usage = ability.activated_in_hand.unwrap();
+    let usage = ability.activated_in_hand.unwrap().usage;
     assert_eq!(usage.cost, Some(UseCost::DiscardThis));
 }
 

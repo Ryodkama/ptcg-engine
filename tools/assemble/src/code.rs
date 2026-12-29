@@ -10,14 +10,14 @@ use std::fmt::{self, Write as _};
 use ptcg_cards::parts::{AttackText, TextPart, TrainerText, normalize};
 use ptcg_cards::{NAME_PARTS, OWNERS, SKILL_NAMES};
 use ptcg_engine::{
-    Ability, AbilityHolder, AttachTo, AttachedTo, AttackIndex, AttackSource, AttackerKind,
-    CardFilter, CardId, CardSource, CardTag, CardZone, Cond, ConditionImmunity, ContinuousEffect,
-    CustomId, DamageReceiver, DamageSpec, DeckEnd, Declared, DeclaredWhen, Destination, Effect,
-    EnergyFilter, Expr, FieldFilter, FieldState, FirstTurn, Flips, KnockOutCondition, LastAttacker,
-    MovedPokemon, NamePartId, Passive, PassiveCondition, PassiveCount, PlayerSpec, PokemonFilter,
-    PokemonGroup, PokemonTraits, PrizeSource, Provides, ProvidesWhen, Provision, Recipients,
-    Selection, Skill, SkillNameId, SpecialEnergyDef, Stacking, TagFilter, Target, Trigger,
-    TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var, WeaknessRule,
+    Ability, AbilityHolder, AbilityLimit, Activated, AttachTo, AttachedTo, AttackIndex,
+    AttackSource, AttackerKind, CardFilter, CardId, CardSource, CardTag, CardZone, Cond,
+    ConditionImmunity, ContinuousEffect, CustomId, DamageReceiver, DamageSpec, DeckEnd, Declared,
+    DeclaredWhen, Destination, Effect, EnergyFilter, Expr, FieldFilter, FieldState, FirstTurn,
+    Flips, KnockOutCondition, LastAttacker, MovedPokemon, NamePartId, Passive, PassiveCondition,
+    PassiveCount, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTraits, PrizeSource, Provides,
+    ProvidesWhen, Provision, Recipients, Selection, Skill, SkillNameId, SpecialEnergyDef, Stacking,
+    TagFilter, Target, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var, WeaknessRule,
 };
 
 /// コードが使う名前。生成するファイルの `use` にする。
@@ -147,9 +147,16 @@ impl<'a> Writer<'a> {
             let usage = self.usage(usage)?;
             return Ok(format!("{}({usage})", self.registry("activated_as_prize")));
         }
-        if let Some(usage) = activated_in_hand {
+        if let Some(Activated { limit, usage }) = activated_in_hand {
+            let part = match limit {
+                AbilityLimit::Unlimited => "activated_in_hand",
+                AbilityLimit::OncePerTurnByName => "activated_in_hand_once",
+                AbilityLimit::OncePerTurn | AbilityLimit::VstarPower => {
+                    return Err(unsupported(ability));
+                }
+            };
             let usage = self.usage(usage)?;
-            return Ok(format!("{}({usage})", self.registry("activated_in_hand")));
+            return Ok(format!("{}({usage})", self.registry(part)));
         }
         if let Some(condition) = benched_from_hand {
             let condition = self.cond(condition)?;
@@ -306,6 +313,7 @@ impl<'a> Writer<'a> {
             effect,
             first_turn,
             copies,
+            or_together,
         } = usage;
         let mut code = format!(
             "{}::new({})",
@@ -340,6 +348,9 @@ impl<'a> Writer<'a> {
         }
         if *copies != 1 {
             let _ = write!(code, ".played_together({copies})");
+        }
+        if let Some(usage) = or_together {
+            let _ = write!(code, ".or_together({})", self.usage(usage)?);
         }
         Ok(code)
     }
@@ -1192,6 +1203,13 @@ impl<'a> Writer<'a> {
                 self.name("PlayerSpec", player),
                 self.var(*store)
             ),
+            Effect::ChoosePrizes { up_to, store } => format!(
+                "Effect::ChoosePrizes {{ up_to: {up_to}, store: {} }}",
+                self.var(*store)
+            ),
+            Effect::PutInPrizes { cards } => {
+                format!("Effect::PutInPrizes {{ cards: {} }}", self.var(*cards))
+            }
             Effect::LookAtPrizes { player, store } => format!(
                 "Effect::LookAtPrizes {{ player: {}, store: {} }}",
                 self.name("PlayerSpec", player),
@@ -1512,6 +1530,15 @@ impl<'a> Writer<'a> {
                 self.name("Cmp", cmp),
                 self.expr(b)?
             ),
+            Cond::MovedFromBenchLastTurn(target) => {
+                format!("Cond::MovedFromBenchLastTurn({})", self.target(*target))
+            }
+            Cond::RetreatedLastTurn(target) => {
+                format!("Cond::RetreatedLastTurn({})", self.target(*target))
+            }
+            Cond::AttackCoinTails(target) => {
+                format!("Cond::AttackCoinTails({})", self.target(*target))
+            }
             Cond::MovedFromBench(target) => {
                 format!("Cond::MovedFromBench({})", self.target(*target))
             }
@@ -1588,6 +1615,13 @@ impl<'a> Writer<'a> {
                 )
             }
             Cond::EnergiesOverCost(more) => format!("Cond::EnergiesOverCost({more})"),
+            Cond::EnergiesOverCostOfEach(types) => {
+                let types: Vec<String> = types
+                    .iter()
+                    .map(|energy_type| self.name("EnergyType", energy_type))
+                    .collect();
+                format!("Cond::EnergiesOverCostOfEach(vec![{}])", types.join(", "))
+            }
             Cond::AttackedLastTurn {
                 player,
                 user,
@@ -1751,6 +1785,10 @@ impl<'a> Writer<'a> {
             ContinuousEffect::CannotAttachSpecialEnergy => {
                 "ContinuousEffect::CannotAttachSpecialEnergy".to_owned()
             }
+            ContinuousEffect::PrizesTakenDiscarded(when) => format!(
+                "ContinuousEffect::PrizesTakenDiscarded({})",
+                self.knock_out_condition(when)?
+            ),
             ContinuousEffect::PrizesTakenOncePerGame { amount, when } => format!(
                 "ContinuousEffect::PrizesTakenOncePerGame {{ amount: {amount}, when: {} }}",
                 self.knock_out_condition(when)?
@@ -1835,6 +1873,7 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::KeepsTrainersInDiscard
             | ContinuousEffect::KeepsEnergies { .. }
             | ContinuousEffect::SupportersOnlyDraw(_)
+            | ContinuousEffect::NoSupporterEffectsOnPlayer
             | ContinuousEffect::CoinsAreTails
             | ContinuousEffect::CannotEvolveByHand
             | ContinuousEffect::SleepCoins(_)
@@ -1996,6 +2035,7 @@ impl<'a> Writer<'a> {
             passives,
             triggers,
             discarded_at_end_of_turn,
+            hand_cost,
             attachable_as_prize,
         } = def;
         let provisions = provisions
@@ -2026,6 +2066,9 @@ impl<'a> Writer<'a> {
         }
         if *discarded_at_end_of_turn {
             fields.push("discarded_at_end_of_turn: true".to_owned());
+        }
+        if *hand_cost > 0 {
+            fields.push(format!("hand_cost: {hand_cost}"));
         }
         if *attachable_as_prize {
             fields.push("attachable_as_prize: true".to_owned());

@@ -38,13 +38,13 @@ pub mod parts {
     };
     pub use crate::registry::{
         AttackText, NAME_QUOTES, Params, Template, TextPart, TrainerText, activated_as_prize,
-        activated_in_discard, activated_in_hand, activated_when, activated_when_drawn,
-        active_in_setup, also_damage, also_damage_by, alternate_cost, become_damage, before_damage,
-        benched_from_hand, benched_only_by, bonus_damage, damage_weakness, declared,
-        declared_and_triggered, effects, gx_attack, ignoring_effects, minus_damage, normalize,
-        only_by_replacing, passives, stadium_use, times_damage, triggered, triggered_once,
-        unprinted, usable_from_bench, usable_on_first_turn, usable_when, vstar_power,
-        without_weakness,
+        activated_in_discard, activated_in_hand, activated_in_hand_once, activated_when,
+        activated_when_drawn, active_in_setup, also_damage, also_damage_by, alternate_cost,
+        become_damage, before_damage, benched_from_hand, benched_only_by, bonus_damage,
+        damage_weakness, declared, declared_and_triggered, effects, gx_attack, ignoring_effects,
+        minus_damage, normalize, only_by_replacing, passives, stadium_use, times_damage, triggered,
+        triggered_once, unprinted, usable_from_bench, usable_on_first_turn, usable_when,
+        vstar_power, without_weakness,
     };
 }
 

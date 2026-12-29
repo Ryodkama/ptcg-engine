@@ -21,7 +21,7 @@ use crate::effect::{Cond, Effect, Expr, Flips, PlayerSpec, Target, Var, holds_no
 use crate::ids::CardIdx;
 use crate::rng::GameRng;
 use crate::state::GameState;
-use crate::testing::random_battle::{HALVES, STADIUM, WIDE, catalog};
+use crate::testing::random_battle::{HALVES, HIDER, STADIUM, WIDE, catalog};
 use crate::testing::{OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
 use crate::turn::TurnInfo;
 
@@ -139,7 +139,7 @@ fn main_scenes(
 #[test]
 fn a_set_built_from_outside_equals_the_one_made_in_the_game() {
     let mut compared = 0;
-    let mut seen = [false; 6];
+    let mut seen = [false; 10];
     main_scenes(0..24, 3, |state, info, _| {
         let situation = info.situation().unwrap();
         for side in [&situation.own.public, &situation.opponent.public] {
@@ -149,7 +149,14 @@ fn a_set_built_from_outside_equals_the_one_made_in_the_game() {
             for pokemon in side.field() {
                 seen[1] |= pokemon.devolved;
                 seen[2] |= pokemon.attack_damage_taken.0 > 0;
+                seen[6] |= pokemon.moved_from_bench_last_turn;
+                seen[7] |= pokemon.retreated;
+                seen[8] |= pokemon
+                    .effects
+                    .iter()
+                    .any(|effect| effect.while_user_active);
             }
+            seen[9] |= side.used_abilities.iter().any(|used| used.card == HIDER);
             for attack in side.knock_outs.iter().filter_map(|record| record.attack) {
                 seen[3] |= attack.user_card.is_some();
             }
@@ -169,7 +176,7 @@ fn a_set_built_from_outside_equals_the_one_made_in_the_game() {
         compared += 1;
     });
     assert!(compared > 100, "{compared}");
-    assert_eq!(seen, [true; 6]);
+    assert_eq!(seen, [true; 10]);
 }
 
 /// 受けたワザのダメージは、自分の番なら前の番、相手の番なら今の番のものとして組み立てる。
@@ -509,8 +516,31 @@ fn a_devolved_pokemon_does_not_count_as_evolved() {
     }
 }
 
+/// 選択肢の違いが、同じ持ち主のトラッシュにある、同じ ID のカードの番号だけか。`pair` は、状態とその判断。
+fn differ_only_in_discarded_copies(pair: [(&GameState, &StepResult); 2]) -> bool {
+    let [
+        (one, StepResult::Decision(first)),
+        (other, StepResult::Decision(second)),
+    ] = pair
+    else {
+        return false;
+    };
+    let copy = |state: &GameState, choice| {
+        let Choice::Card(idx) = choice else {
+            return None;
+        };
+        let card = state.card(idx)?;
+        let discard = state.zones(card.owner()).discard();
+        (discard.contains(&idx)).then(|| (card.id(), card.owner()))
+    };
+    let mut choices = first.choices().iter().zip(second.choices());
+    (first.kind(), first.player(), first.choices().len())
+        == (second.kind(), second.player(), second.choices().len())
+        && choices.all(|(&x, &y)| x == y || copy(one, x).is_some_and(|x| copy(other, y) == Some(x)))
+}
+
 /// 見えるものに出ない違いも無いことを確かめる。同じ仮定と乱数で最後まで進め、どの時点でも、両者の観測と
-/// 判断が同じ。
+/// 判断が同じ。効果の出どころがトラッシュの同じカードのどれかは書き出さないので、選択肢のその番号だけは違ってよい。
 #[test]
 fn games_from_a_built_set_play_out_the_same_way() {
     let (mut games, mut steps) = (0, 0);
@@ -522,10 +552,19 @@ fn games_from_a_built_set_play_out_the_same_way() {
             [info, built].map(|info| info.determinize(&theirs, &mut sampler.clone()).unwrap());
         loop {
             let [one, other] = pair.each_mut().map(GameState::step);
-            assert_eq!(one, other);
+            let same = one == other;
+            assert!(
+                same || differ_only_in_discarded_copies([(&pair[0], &one), (&pair[1], &other)]),
+                "{one:?} {other:?}"
+            );
+            let decider = pair[0].pending_decision().map(|decision| decision.player());
             for player in PlayerId::ALL {
                 let [one, other] = pair.each_ref().map(|state| state.observe(player));
-                assert_eq!(one, other);
+                for side in PlayerId::ALL {
+                    assert_eq!(one.player(side), other.player(side));
+                }
+                // 選ぶプレイヤーの観測には、違ってよい選択肢が入る。
+                assert!(one == other || !same && Some(player) == decider);
             }
             let mut copy = rng.clone();
             advance(&mut pair[0], &mut copy);
@@ -1001,6 +1040,7 @@ fn listener(effect: Effect, depth: usize) -> PokemonEffectSituation {
             pokemon: Some(0),
         }),
         user: ME,
+        while_user_active: false,
     }
 }
 

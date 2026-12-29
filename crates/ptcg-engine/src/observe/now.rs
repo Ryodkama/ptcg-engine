@@ -246,6 +246,10 @@ impl PokemonStatsView {
 pub struct ThisTurnView {
     healed: bool,
     moved_from_bench: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    moved_from_bench_last_turn: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    retreated: bool,
     tool_attached_from_hand: bool,
     coins_reflipped: bool,
     attack_damage_taken: DamageCounters,
@@ -262,6 +266,18 @@ impl ThisTurnView {
     #[must_use]
     pub fn moved_from_bench(self) -> bool {
         self.moved_from_bench
+    }
+
+    /// 1 つ前の番に、ベンチからバトル場に出たか。
+    #[must_use]
+    pub fn moved_from_bench_last_turn(self) -> bool {
+        self.moved_from_bench_last_turn
+    }
+
+    /// 持ち主の最後の番（今が持ち主の番なら今の番）に、バトル場からにげたか。
+    #[must_use]
+    pub fn retreated(self) -> bool {
+        self.retreated
     }
 
     /// 手札からポケモンのどうぐをつけたか。
@@ -391,7 +407,7 @@ impl GameState {
                 Some(UsedAbilityView {
                     card: self.card(card)?.id(),
                     ability,
-                    pokemon: self.top_card(pokemon),
+                    pokemon: pokemon.and_then(|pokemon| self.top_card(pokemon)),
                 })
             })
             .collect()
@@ -407,6 +423,15 @@ impl GameState {
             attack_damage_taken: self.history().attack_damage_taken(turn, owner, pokemon),
             healed: false,
             moved_from_bench: false,
+            moved_from_bench_last_turn: self.history().happened_last_turn(
+                turn,
+                pokemon,
+                Happening::MovedFromBench,
+            ),
+            // 相手の番には、にげられない。
+            retreated: self
+                .history()
+                .happened_last_turn(turn, pokemon, Happening::Retreated),
             tool_attached_from_hand: false,
             coins_reflipped: false,
         };
@@ -414,7 +439,10 @@ impl GameState {
             match happening {
                 Happening::Healed => view.healed = true,
                 Happening::MovedFromBench => view.moved_from_bench = true,
+                Happening::Retreated => view.retreated = true,
                 Happening::ToolAttachedFromHand => view.tool_attached_from_hand = true,
+                // 番の終わりまでにほかの行動は無いので、見せない。
+                Happening::AttackCoinTails => {}
                 Happening::CoinsReflipped(_) => view.coins_reflipped = true,
             }
         }

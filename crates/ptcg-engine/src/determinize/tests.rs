@@ -255,7 +255,7 @@ fn every_public_reference_keeps_its_card_identified() {
         }),
         ("使った特性", |state, card| {
             let used = state.used_abilities_mut();
-            used.record(OPPONENT, PokemonId(0), card, AbilityIndex(0));
+            used.record(OPPONENT, Some(PokemonId(0)), card, AbilityIndex(0));
         }),
         ("最後に使ったワザ", |state, card| {
             let turn = state.turn();

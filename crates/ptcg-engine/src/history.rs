@@ -11,6 +11,7 @@ use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
+use crate::applied::Phase;
 use crate::catalog::EnergyType;
 use crate::damage::DamageCounters;
 use crate::ids::{AttackIndex, CardId, CardIdx, PlayerId, PokemonId};
@@ -22,12 +23,29 @@ use crate::turn::TurnInfo;
 pub(crate) enum Happening {
     /// ベンチからバトル場に出た（にげる、入れ替え、きぜつのあとに出す）。
     MovedFromBench,
+    /// バトル場からにげた。効果で入れ替わったときは数えない（公式 Q&A のスカタンクV とポケモンいれかえ）。
+    Retreated,
     /// HP を回復した。ダメカンを 1 個（10）以上取り除いたときだけ（上級ガイド p.65）。
     Healed,
     /// 手札から「ポケモンのどうぐ」をつけた。
     ToolAttachedFromHand,
     /// このカードの効果で、ワザのコインを投げなおした。
     CoinsReflipped(CardIdx),
+    /// 使ったワザのダメージや効果で持ち主が投げたコインに、ウラが出た。投げなおしたら、あとの結果で決める。
+    AttackCoinTails,
+}
+
+impl Happening {
+    /// 「前の相手の番に」の条件に使うので、次の番まで残すか。
+    fn is_read_next_turn(self) -> bool {
+        match self {
+            Happening::MovedFromBench | Happening::Retreated => true,
+            Happening::Healed
+            | Happening::ToolAttachedFromHand
+            | Happening::CoinsReflipped(_)
+            | Happening::AttackCoinTails => false,
+        }
+    }
 }
 
 /// 場のポケモン 1 匹に、ある番に起きたこと。
@@ -44,7 +62,7 @@ pub(crate) struct History {
     /// プレイヤー 0 と 1 のポケモンが、きぜつした番。新しいほうから 2 つ。今の番にきぜつしても、
     /// 前の番のきぜつを判定できるように 2 つ持つ。
     knocked_out: [[Option<NonZeroU32>; 2]; 2],
-    /// 今の番に起きたこと。前の番の記録は、次に記録するときに捨てる。
+    /// 今の番に起きたことと、前の番に起きて今の番の条件に使うもの。古い記録は、次に記録するときに捨てる。
     records: Vec<Record>,
     /// プレイヤー 0 と 1 が、最後にワザを使った番と、使ったポケモンとワザ。ワザを使ったことに
     /// ならなかった宣言は数えない（上級ガイド p.39）。
@@ -165,17 +183,32 @@ impl History {
         }
     }
 
-    /// 今の番 `turn` に、`pokemon` に `happening` が起きたと記録する。準備の間は記録しない。
+    /// 今の番 `turn` に、`pokemon` に `happening` が起きたと記録する。準備の間と、どちらの番にも含まない
+    /// ポケモンチェックでは記録しない。
     pub(crate) fn record(
         &mut self,
         turn: Option<TurnInfo>,
         pokemon: PokemonId,
         happening: Happening,
     ) {
+        let turn = turn.filter(|turn| turn.phase() == Phase::Turn);
         let Some(turn) = turn.map(TurnInfo::number_nonzero) else {
             return;
         };
-        self.records.retain(|record| record.turn == turn);
+        self.records.retain(|record| {
+            let ago = turn.get().saturating_sub(record.turn.get());
+            ago == 0 || ago == 1 && record.happening.is_read_next_turn()
+        });
+        self.add_record(turn, pokemon, happening);
+    }
+
+    /// 番号が `turn` の番に、`pokemon` に `happening` が起きたと記録する。
+    pub(crate) fn add_record(
+        &mut self,
+        turn: NonZeroU32,
+        pokemon: PokemonId,
+        happening: Happening,
+    ) {
         let record = Record {
             turn,
             pokemon,
@@ -186,11 +219,28 @@ impl History {
         }
     }
 
+    /// 今の番 `turn` の 1 つ前の番に、`pokemon` に `happening` が起きたか。
+    pub(crate) fn happened_last_turn(
+        &self,
+        turn: Option<TurnInfo>,
+        pokemon: PokemonId,
+        happening: Happening,
+    ) -> bool {
+        let previous = turn.and_then(|turn| turn.number().checked_sub(1));
+        self.records.iter().any(|record| {
+            record.pokemon == pokemon
+                && record.happening == happening
+                && Some(record.turn.get()) == previous
+        })
+    }
+
     /// 進化した `pokemon` に起きたことを消す。進化する前にベンチから出たことと回復したことは、進化した
     /// ポケモンには数えない（公式 Q&A のれんげきウーラオスVMAX「しっぷうづき」、ラランテスex
-    /// 「はつらつカッター」）。
+    /// 「はつらつカッター」）。使ったワザのコインは、どうぐの効果が読むので残す。
     pub(crate) fn forget(&mut self, pokemon: PokemonId) {
-        self.records.retain(|record| record.pokemon != pokemon);
+        self.records.retain(|record| {
+            record.pokemon != pokemon || record.happening == Happening::AttackCoinTails
+        });
     }
 
     /// 今の番 `turn` に、`player` のポケモンがきぜつしたと記録する。準備の間は記録しない。
@@ -366,8 +416,7 @@ impl History {
         };
         let Self {
             knocked_out,
-            // 番の中だけで使う。
-            records: _,
+            records,
             attacks,
             once_per_game: _,
             knock_outs,
@@ -381,6 +430,9 @@ impl History {
             turns.iter_mut().flatten().for_each(shift);
             // 新しい順にもどす。
             turns.sort_unstable_by(|a, b| b.cmp(a));
+        }
+        for record in records {
+            shift(&mut record.turn);
         }
         for used in attacks.iter_mut().flatten() {
             shift(&mut used.turn);
@@ -586,6 +638,12 @@ impl History {
             PlayerId::P1 => &mut self.knocked_out[1],
         }
     }
+}
+
+/// 今の番が `turn` のときの、`player` の最後の番の数。
+pub(crate) fn last_own_turn(turn: TurnInfo, player: PlayerId) -> Option<NonZeroU32> {
+    let back = u32::from(turn.player() != player);
+    turn.number().checked_sub(back).and_then(NonZeroU32::new)
 }
 
 /// 今の番が `turn` のときの、`player` の相手の最後の番の数。

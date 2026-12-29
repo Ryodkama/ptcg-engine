@@ -412,6 +412,7 @@ names! {
         OtherNumber "OtherNumber" = Choice::OtherNumber,
         UseInDiscard "UseInDiscard" = Choice::UseInDiscard { .. },
         HandSign "HandSign" = Choice::HandSign(_),
+        PlayTogether "PlayTogether" = Choice::PlayTogether { .. },
     }
 }
 
@@ -550,6 +551,9 @@ names! {
             ContinuousEffect::NegateAbilitiesOutOfPlay(_),
         KeepsEnergies "KeepsEnergies" = ContinuousEffect::KeepsEnergies { .. },
         SupportersOnlyDraw "SupportersOnlyDraw" = ContinuousEffect::SupportersOnlyDraw(_),
+        PrizesTakenDiscarded "PrizesTakenDiscarded" = ContinuousEffect::PrizesTakenDiscarded(_),
+        NoSupporterEffectsOnPlayer "NoSupporterEffectsOnPlayer" =
+            ContinuousEffect::NoSupporterEffectsOnPlayer,
     }
 }
 

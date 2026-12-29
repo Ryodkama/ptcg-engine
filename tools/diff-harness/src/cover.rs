@@ -297,6 +297,7 @@ impl Agent<'_> {
             | Choice::Card(_)
             | Choice::PrizeSlot(_)
             | Choice::Play { .. }
+            | Choice::PlayTogether { .. }
             | Choice::AttachTool { .. }
             | Choice::Retreat
             | Choice::Attack { .. }

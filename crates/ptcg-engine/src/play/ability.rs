@@ -78,8 +78,11 @@ pub(crate) fn hand_ability_choices(
             && !state.derived().may_play_card(state, player, card)
     };
     usable_outside_play(state, player, card, id, |ability| {
-        let usage = ability.activated_in_hand.as_ref()?;
-        (!negated() && !stuck(usage)).then_some(usage)
+        let activated = ability.activated_in_hand.as_ref()?;
+        let usage = &activated.usage;
+        let once = activated.limit == AbilityLimit::OncePerTurnByName;
+        let left = !once || !used_named(state, player, &ability.name);
+        (left && !negated() && !stuck(usage)).then_some(usage)
     })
 }
 
@@ -126,16 +129,22 @@ fn within_limit(
         // 1 匹ごとに数える。場を離れて出直したポケモンは番号が変わるので、また使える（p.56、60）。
         AbilityLimit::OncePerTurn => !used.used(pokemon.id(), pokemon.card(), index),
         // 同じ名前の特性は、どのポケモンのものでも番に 1 回（p.57〜58）。
-        AbilityLimit::OncePerTurnByName => !used.used_name(state, player, |used| used == name),
+        AbilityLimit::OncePerTurnByName => !used_named(state, player, name),
         AbilityLimit::VstarPower => !state.history().vstar_power_used(player),
     }
+}
+
+/// この番に、`player` が名前が `name` の特性を使ったか。
+fn used_named(state: &GameState, player: PlayerId, name: &str) -> bool {
+    let used = state.used_abilities();
+    used.used_name(state, player, |used| used == name)
 }
 
 impl UsedAbilities {
     /// この番に、場のポケモン `pokemon`（いちばん上のカードが `card`）が `ability` 番目の特性を使ったか。
     pub(crate) fn used(&self, pokemon: PokemonId, card: CardIdx, ability: AbilityIndex) -> bool {
         self.0.iter().any(|record| {
-            record.pokemon == pokemon && record.card == card && record.ability == ability
+            record.pokemon == Some(pokemon) && record.card == card && record.ability == ability
         })
     }
 
@@ -155,7 +164,7 @@ impl UsedAbilities {
         for record in &mut used.0 {
             // 下に重なっているカードの特性は、進化する前に使ったもの。
             let before_evolving = pokemon.cards().any(|under| under == record.card);
-            if record.pokemon != pokemon.id() || before_evolving {
+            if record.pokemon != Some(pokemon.id()) || before_evolving {
                 continue;
             }
             let name = abilities(record.card).get(usize::from(record.ability.0));
@@ -242,7 +251,7 @@ pub(crate) fn use_ability(
     if is_own {
         state
             .used_abilities_mut()
-            .record(player, user_id, card, index);
+            .record(player, Some(user_id), card, index);
     }
     if let Some(pokemon) = state.pokemon_ref(user) {
         state.emit(Event::AbilityUsed {
@@ -262,12 +271,16 @@ fn use_in_hand(
     id: CardId,
     index: AbilityIndex,
 ) -> Result<(), InternalError> {
-    let usage = state
+    let Activated { limit, usage } = state
         .catalog()
         .abilities(id)
         .get(usize::from(index.0))
         .and_then(|ability| ability.activated_in_hand.clone())
         .ok_or(InternalError::NoAbility(index))?;
+    if limit == AbilityLimit::OncePerTurnByName {
+        let used = state.used_abilities_mut();
+        used.record(player, None, card, index);
+    }
     if let Some(card) = state.card_view(card) {
         state.emit(Event::HandAbilityUsed {
             player,

@@ -321,7 +321,7 @@ pub(crate) fn use_declared(
     close(state, id, ability);
     state
         .used_abilities_mut()
-        .record(player, id, pokemon, ability);
+        .record(player, Some(id), pokemon, ability);
     // 宣言して使うので、起動の特性と同じく使ったことを両者に知らせる。
     if let Some(pokemon) = state.pokemon_ref(pokemon) {
         state.emit(Event::AbilityUsed {

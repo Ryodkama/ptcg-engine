@@ -146,6 +146,7 @@ fn choices(card: CardIdx, target: CardIdx) -> Vec<Choice> {
         Choice::OtherNumber,
         Choice::UseInDiscard { card },
         Choice::HandSign(HandSign::Paper),
+        Choice::PlayTogether { card },
     ]
 }
 
@@ -405,6 +406,8 @@ fn vocabulary_names_match_the_dictionary() {
                 returning: false,
             },
             E::SupportersOnlyDraw(3),
+            E::PrizesTakenDiscarded(KnockOutCondition::Any),
+            E::NoSupporterEffectsOnPlayer,
         ],
     );
     check_names(
@@ -582,6 +585,7 @@ fn every_decision_and_action_is_encoded() {
             Choice::Card(_)
             | Choice::PlayBasic { .. }
             | Choice::Play { .. }
+            | Choice::PlayTogether { .. }
             | Choice::UseInDiscard { .. } => [hand_row, NO_ROW, hand_card, 0, -1],
             Choice::Evolve { .. } | Choice::Attach { .. } | Choice::AttachTool { .. } => {
                 [hand_row, 0, hand_card, active_card, -1]

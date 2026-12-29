@@ -17,10 +17,10 @@ use crate::applied::{
     AppliedEffects, AppliedKind, Origin, PlayerEffects, PlayerListeners, Recorded,
 };
 use crate::card::CardInstance;
-use crate::catalog::{CardCatalog, stadium_cards};
+use crate::catalog::{Ability, CardCatalog, stadium_cards};
 use crate::damage::DamageCounters;
 use crate::effect::work;
-use crate::history::{Happening, History, KnockOutRecord, UsedAttack};
+use crate::history::{Happening, History, KnockOutRecord, UsedAttack, last_own_turn};
 use crate::ids::{AbilityIndex, AttackIndex, CardId, CardIdx, PlayerId, PokemonId};
 use crate::knockout::AttackKnockOut;
 use crate::observe::PokemonEffect;
@@ -292,7 +292,12 @@ impl<'a> Table<'a> {
     fn check_ability(&self, id: CardId, ability: AbilityIndex) -> Result<(), SituationError> {
         self.check_defined(id)?;
         let found = self.catalog.abilities(id).get(usize::from(ability.0));
-        match found.filter(|found| found.activated.is_some() || found.declared.is_some()) {
+        let used = |found: &&Ability| {
+            found.activated.is_some()
+                || found.declared.is_some()
+                || found.activated_in_hand.is_some()
+        };
+        match found.filter(used) {
             Some(_) => Ok(()),
             None => Err(SituationError::NoSuchAbility { id, ability }),
         }
@@ -825,7 +830,7 @@ impl<'a> Table<'a> {
             self.check_ability(used.card, used.ability)?;
             let (pokemon, card) = self.past_user(player, used.pokemon, used.card)?;
             log.used_abilities
-                .record(player, pokemon, card, used.ability);
+                .record(player, Some(pokemon), card, used.ability);
         }
         Ok(())
     }
@@ -850,6 +855,24 @@ impl<'a> Table<'a> {
                 log.history.record(Some(turn), id, happening);
             }
         }
+        let previous = NonZeroU32::new(turn.number().saturating_sub(1));
+        for (happened, on, happening) in [
+            (
+                pokemon.moved_from_bench_last_turn,
+                previous,
+                Happening::MovedFromBench,
+            ),
+            (
+                pokemon.retreated,
+                last_own_turn(turn, owner),
+                Happening::Retreated,
+            ),
+        ] {
+            if happened {
+                let on = on.ok_or(SituationError::Turn(0))?;
+                log.history.add_record(on, id, happening);
+            }
+        }
         let taken = pokemon.attack_damage_taken;
         if taken != DamageCounters::default()
             && !log.history.restore_attack_damage(turn, owner, id, taken)
@@ -867,6 +890,11 @@ impl<'a> Table<'a> {
                 period: effect.period,
                 origin: self.origin(effect.source)?,
                 user: Some(effect.user),
+                while_active: if effect.while_user_active {
+                    Some(self.active_user(effect.source)?)
+                } else {
+                    None
+                },
             };
             if !log.effects.restore(id, recorded) {
                 return Err(SituationError::Turn(0));

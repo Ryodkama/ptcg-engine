@@ -17,6 +17,28 @@ use super::{add, continuous, min, mul, n, name_part, optional, owned_by, sub};
 use crate::registry::{Entry, TrainerText, stadium_use};
 
 pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
+    // 全体 「{card_name}」は、{n}枚または{n}枚同時に使え、使った枚数によって効果が変わる。◆{n}枚使ったなら、自分のバトルポケモンのHPを「{n}」回復する。◆{n}枚同時に使ったなら、自分のポケモン全員のHPを、すべて回復する。（この効果は、{n}枚で1回はたらく。）（値 1、4、1、10、4、4）
+    Entry {
+        key: "「{card_name}」は、1枚または4枚同時に使え、\
+              使った枚数によって効果が変わる。\
+              ◆1枚使ったなら、自分のバトルポケモンのHPを「10」回復する。\
+              ◆4枚同時に使ったなら、自分のポケモン全員のHPを、すべて回復する。\
+              （この効果は、4枚で1回はたらく。）",
+        build: |_| {
+            Ok(UseEffect::new(Effect::Heal {
+                target: Target::Active(PlayerSpec::You),
+                amount: n(10),
+            })
+            .or_together(
+                UseEffect::new(Effect::Heal {
+                    target: Target::Field(PlayerSpec::You),
+                    amount: mul(Expr::DamageCounters(Target::Field(PlayerSpec::You)), n(10)),
+                })
+                .played_together(4),
+            )
+            .into())
+        },
+    },
     // 全体 「おたがいのプレイヤーは、それぞれサイドを{n}枚とる。」をのぞむか、相手にたずねる。相手がのぞむなら、おたがいのプレイヤーは、それぞれサイドを{n}枚とる。のぞまないなら、自分は山札を{n}枚引く。（値 1、1、4）
     Entry {
         key: "「おたがいのプレイヤーは、それぞれサイドを1枚とる。\
@@ -5716,6 +5738,22 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 このカードをつけているポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、そのポケモンがきぜつしたことで相手がとるサイドは、手札には加えず、トラッシュする。
+    Entry {
+        key: "このカードをつけているポケモンが、\
+              相手のポケモンからワザのダメージを受けてきぜつしたとき、\
+              そのポケモンがきぜつしたことで相手がとるサイドは、手札には加えず、\
+              トラッシュする。",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::PrizesTakenDiscarded(KnockOutCondition::AttackDamage(
+                    DamageCondition::OpponentsPokemon,
+                )),
+            )]
+            .into())
+        },
+    },
     // 規則 このカードをつけているポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、
     // 句 ワザを使ったポケモンにダメカンを{n}個のせる。（値 4）
     Entry {
@@ -5999,6 +6037,25 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         Position::Active,
                     ))),
             ]
+            .into())
+        },
+    },
+    // 全体 このカードをつけているポケモンがワザを使ったとき、ワザのダメージや効果で自分がコインを投げてウラが出たなら、自分の番の終わりに、自分の山札を{n}枚引く。（値 3）
+    Entry {
+        key: "このカードをつけているポケモンがワザを使ったとき、\
+              ワザのダメージや効果で自分がコインを投げてウラが出たなら、\
+              自分の番の終わりに、自分の山札を3枚引く。",
+        build: |_| {
+            Ok(Trigger {
+                when: TriggerWhen::EndOfTurn(Whose::Own),
+                effect: Effect::when(
+                    Cond::AttackCoinTails(Target::This),
+                    Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: n(3),
+                    },
+                ),
+            }
             .into())
         },
     },
@@ -9711,6 +9768,40 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 )
                 .only_while(PassiveCondition::MorePrizesRemaining),
             ]
+            .into())
+        },
+    },
+    // 全体 自分のサイドを{n}枚まで選び、手札に加える。その後、手札から、加えた枚数ぶんのカードを選び、ウラにしてサイドとして置く。（値 3）
+    Entry {
+        key: "自分のサイドを3枚まで選び、手札に加える。\
+              その後、手札から、加えた枚数ぶんのカードを選び、\
+              ウラにしてサイドとして置く。",
+        build: |_| {
+            Ok(UseEffect::new(
+                Effect::seq([
+                    Effect::ChoosePrizes {
+                        up_to: 3,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Hand,
+                    },
+                ])
+                .and_then(Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::Any,
+                        selection: Selection::Exactly(Expr::Count(Var(0))),
+                        store: Var(1),
+                    },
+                    Effect::PutInPrizes { cards: Var(1) },
+                ])),
+            )
             .into())
         },
     },

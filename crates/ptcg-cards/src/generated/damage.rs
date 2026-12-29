@@ -8624,6 +8624,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 前の相手の番に、相手のバトルポケモンが、ベンチからバトル場に出ていたなら、{n}ダメージ追加。（値 120）
+    Entry {
+        key: "前の相手の番に、相手のバトルポケモンが、\
+              ベンチからバトル場に出ていたなら、120ダメージ追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::MovedFromBenchLastTurn(Target::Active(
+                    PlayerSpec::Opponent,
+                )))),
+                n(120),
+            )))
+        },
+    },
     // 規則 〜なら、：前の相手の番に、自分のポケモンがきぜつしていた ＋ 句 {n}ダメージ追加。（値 120）
     Entry {
         key: "前の相手の番に、自分のポケモンがきぜつしていたなら、120ダメージ追加。",
@@ -12906,6 +12919,33 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 store: Var(0),
             })
             .and(also_damage(Target::Chosen(Var(0)), 20))
+            .and(unprinted()))
+        },
+    },
+    // 全体 相手のベンチポケモン1匹に、{n}ダメージ。前の相手の番に、そのポケモンがバトル場からにげていたなら、このワザのダメージは「{n}」になる。［ベンチは弱点・抵抗力を計算しない。］（値 30、120）
+    Entry {
+        key: "相手のベンチポケモン1匹に、30ダメージ。\
+              前の相手の番に、そのポケモンがバトル場からにげていたなら、\
+              このワザのダメージは「120」になる。\
+              ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| {
+            Ok(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            })
+            .and(also_damage_by(
+                Target::Chosen(Var(0)),
+                add(
+                    n(30),
+                    mul(
+                        Expr::Holds(Box::new(Cond::RetreatedLastTurn(Target::Chosen(Var(0))))),
+                        n(90),
+                    ),
+                ),
+            ))
             .and(unprinted()))
         },
     },
