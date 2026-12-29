@@ -42,7 +42,8 @@ impl TriggerFrame {
     /// エネルギーをつけたあとなら、それで使える特性も並べる（公式 Q&A のポポッコ「ソーラーしんか」とジェットエネルギー）。
     /// 効果をすべて行ったあとの特性は、番の中の行動として選ぶ。
     pub(crate) fn decision(&self, state: &GameState) -> Option<PendingDecision> {
-        let sources = self.sources();
+        let mut sources = self.sources();
+        sources.retain(|&card| !has_left_as_stadium(state, card));
         let orderer = super::orderer(state, self.timing)?;
         let abilities = if self.timing == TriggerTiming::OnAttachEnergy && !sources.is_empty() {
             attached_choices(state, orderer)

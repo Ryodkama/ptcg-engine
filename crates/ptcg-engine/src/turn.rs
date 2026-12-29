@@ -354,10 +354,25 @@ impl TurnFrame {
             TurnFrame::KnockedOutNewActive { player } => {
                 new_active(state, player, NewActiveReason::KnockedOut)
             }
-            TurnFrame::DeclaredAbilities | TurnFrame::DeclaredBeforeTriggers => {
+            TurnFrame::DeclaredAbilities => {
                 let player = state.turn()?.player();
                 let choices = trigger::declared_choices(state, player, state.derived());
                 or_done(player, DecisionKind::DeclaredAbility, choices)
+            }
+            // 聞かれなければ手札に使えるカードが無いと相手に分かるので、使えなくても、使わない選択だけで聞く。
+            TurnFrame::DeclaredBeforeTriggers => {
+                let player = state.turn()?.player();
+                if trigger::declared_in_public(state, player).is_empty() {
+                    return None;
+                }
+                let mut choices = trigger::declared_choices(state, player, state.derived());
+                choices.push(Choice::Done);
+                PendingDecision::new(
+                    player,
+                    DecisionKind::DeclaredAbility,
+                    choices,
+                    Picks::up_to(1),
+                )
             }
             TurnFrame::SecondAttack { attacker, own } => {
                 let turn = state.turn()?;

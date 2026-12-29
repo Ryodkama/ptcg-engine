@@ -1026,6 +1026,32 @@ fn vmax_come_from_the_deck_and_the_turn_ends() {
     assert_eq!(attached(&game, YOU).len(), 4);
 }
 
+/// 番が終わっても、スタジアムのダメカンはのる。順番は、結果が変わるときに持ち主が選ぶ（公式 Q&A のかがやく
+/// ムゲンダイナ「クライマックスゲート」と大口の沼）。
+#[test]
+fn the_stadium_works_even_if_the_ability_ends_the_turn() {
+    const TEXT: &str = "自分の番に、このカードを手札からベンチに出したとき、1回使えて、使ったなら、自分の番は終わる。自分の山札から「ポケモンVMAX」を2枚まで選び、ベンチに出す。そして山札を切る。";
+    const SWAMP: &str = "おたがいのプレイヤーは、それぞれ、手札からたねポケモンをベンチに出すたび、そのポケモンにダメカンを2個のせる。";
+    const CURSE: &str = "このポケモンがバトル場にいるかぎり、相手の場のダメカンがのっているポケモン（ポケモンexをのぞく）の特性は、すべてなくなる。";
+    for (against, asked) in [(FOURTH, true), (PLAIN, false)] {
+        let mut lock = named(FOURTH, "ロック", 100);
+        lock.abilities.push(ability(CURSE));
+        let mut all = v_line();
+        all.push(CardData::Pokemon(lock));
+        let field = trainer(CARD.0, TrainerKind::Stadium, SWAMP);
+        let you = plain().hand([HOLDER]).deck([SECOND, FIRE]).stadium(CARD);
+        let opponent = Side::new().active(against).deck([FIRE; 3]);
+        let mut game = place(all, with_ability(TEXT), field, you, opponent).build();
+        let card = game.in_hand(YOU, HOLDER);
+        game.apply(Choice::PlayBasic { card });
+        assert_eq!(game.waiting().1 == DecisionKind::DeclaredAbility, asked);
+        activate(&mut game);
+        answer(&mut game, &[SECOND]);
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        assert_eq!(on_bench(&game, YOU), [2, 0]);
+    }
+}
+
 // --- トレーナーズ ---
 
 /// 公式 Q&A のローズ：手札がこのカードだけでも使え、基本エネルギーか「ポケモンVMAX」が無ければ使えない。

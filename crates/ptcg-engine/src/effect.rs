@@ -20,8 +20,8 @@ mod unread;
 mod var_table;
 
 pub(crate) use change::{
-    cabt_attack_may_change, cabt_condition_holds, cabt_skips_check, holds_now, holds_when_playing,
-    may_change, picks_stadium,
+    SeenBy, cabt_attack_may_change, cabt_condition_holds, cabt_skips_check, declared_may_be_used,
+    holds_now, holds_when_playing, may_change, picks_stadium,
 };
 pub use custom::{CustomCtx, CustomFn, CustomStage, CustomStep};
 pub(crate) use eval::{

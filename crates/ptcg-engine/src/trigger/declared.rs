@@ -11,9 +11,7 @@ use crate::card::CardInstance;
 use crate::catalog::{Ability, DeclaredWhen, EffectSlot, MovedPokemon};
 use crate::decision::{Choice, InternalError};
 use crate::derived::{Derived, PokemonDerived};
-use crate::effect::{
-    EffectFrame, cabt_condition_holds, holds_now, may_change, picks_stadium, same_name,
-};
+use crate::effect::{EffectFrame, SeenBy, declared_may_be_used, picks_stadium, same_name};
 use crate::event::Event;
 use crate::ids::{AbilityIndex, CardIdx, PlayerId, PokemonId};
 use crate::stack::Frame;
@@ -167,6 +165,21 @@ pub(crate) fn declared_choices(
     player: PlayerId,
     derived: &Derived,
 ) -> Vec<Choice> {
+    choices_seen_by(state, player, derived, SeenBy::Owner)
+}
+
+/// 相手から見て、`player` が今使えるかもしれない、宣言して使う特性。相手の知らない手札の中身では変わらない。
+/// [`declared_choices`] の特性を、すべて含む。
+pub(crate) fn declared_in_public(state: &GameState, player: PlayerId) -> Vec<Choice> {
+    choices_seen_by(state, player, state.derived(), SeenBy::Both)
+}
+
+fn choices_seen_by(
+    state: &GameState,
+    player: PlayerId,
+    derived: &Derived,
+    seen: SeenBy,
+) -> Vec<Choice> {
     let opportunities = &state.triggers().opportunities;
     if opportunities.is_empty() {
         return Vec::new();
@@ -206,21 +219,15 @@ pub(crate) fn declared_choices(
                         {
                             return false;
                         }
-                        let pokemon = Some(opportunity.pokemon);
                         // 起動の特性と同じく、何も変わらないと分かっているなら使えない。
                         let text = (card.id(), EffectSlot::Ability(opportunity.ability));
-                        cabt_condition_holds(state, text, player, pokemon, None).unwrap_or_else(
-                            || {
-                                holds_now(state, &declared.condition, player, pokemon)
-                                    && may_change(
-                                        state,
-                                        &declared.effect,
-                                        player,
-                                        pokemon,
-                                        None,
-                                        None,
-                                    )
-                            },
+                        declared_may_be_used(
+                            state,
+                            text,
+                            declared,
+                            player,
+                            opportunity.pokemon,
+                            seen,
                         )
                     })
             });

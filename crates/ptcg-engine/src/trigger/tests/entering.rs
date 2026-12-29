@@ -1,7 +1,9 @@
 //! ポケモンがベンチに出たか、もどったときと、手札からエネルギーをつけたときのトリガーのテスト。
 
 use super::*;
+use crate::card::CardInstance;
 use crate::catalog::FieldState;
+use crate::rng::GameRng;
 use crate::zones::Location;
 
 /// たねポケモンをベンチに出すたび、ダメカンを 2 個のせるスタジアム。悪ポケモンはのぞく。
@@ -28,6 +30,16 @@ const FRAIL: CardId = CardId(40);
 const BREAKS: CardId = CardId(41);
 /// 相手の、ダメカンがのっているポケモンの特性をなくす。
 const LOCK: CardId = CardId(42);
+/// 手札からベンチに出したとき、1 回使える：自分の手札から炎エネルギーを 2 枚まで選び、このポケモンにつける。
+const CHARGES: CardId = CardId(43);
+/// [`PLAIN`] から進化する。進化させたとき、[`CHARGES`] と同じ特性を使える。
+const EVOLVED_CHARGES: CardId = CardId(44);
+/// [`PLAIN`] から進化する。進化させたとき、[`BREAKS`] と同じ特性を使える。
+const EVOLVED_BREAKS: CardId = CardId(45);
+/// 相手が手札から進化させるたび、そのポケモンにダメカンを 1 個のせる。
+const PUNISHES: CardId = CardId(46);
+/// おたがいが手札から進化させるたび、そのポケモンにダメカンを 2 個のせるスタジアム。
+const EVOLVED_RUINS: CardId = CardId(47);
 
 fn on_event(count: u16) -> Effect {
     Effect::PlaceDamageCounters {
@@ -36,8 +48,42 @@ fn on_event(count: u16) -> Effect {
     }
 }
 
+fn break_stadium() -> Effect {
+    Effect::seq([
+        Effect::CollectCards {
+            from: CardSource::Stadium,
+            filter: CardFilter::Any,
+            store: Var(0),
+        },
+        Effect::MoveCards {
+            cards: Var(0),
+            to: Destination::Discard,
+        },
+    ])
+}
+
+fn charge() -> Effect {
+    Effect::seq([
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Hand,
+            },
+            filter: CardFilter::EnergyOf(EnergyType::Fire),
+            selection: Selection::UpTo(Expr::Const(2)),
+            store: Var(0),
+        },
+        Effect::AttachEnergy {
+            cards: Var(0),
+            to: Target::This,
+        },
+    ])
+}
+
 fn cards() -> Arc<dyn CardCatalog> {
     let basic = |hp| TestPokemon::basic(EnergyType::Colorless, hp).retreat(0);
+    let stage1 = || basic(100).evolves_from(Stage::Stage1, PLAIN);
     let ruins = TriggerWhen::BasicPutOnBench {
         except: Some(EnergyType::Darkness),
     };
@@ -85,20 +131,31 @@ fn cards() -> Arc<dyn CardCatalog> {
         )
         .add_pokemon(
             BREAKS,
-            basic(100).declared(
-                DeclaredWhen::PlayedToBench,
-                Effect::seq([
-                    Effect::CollectCards {
-                        from: CardSource::Stadium,
-                        filter: CardFilter::Any,
-                        store: Var(0),
-                    },
-                    Effect::MoveCards {
-                        cards: Var(0),
-                        to: Destination::Discard,
-                    },
-                ]),
+            basic(100).declared(DeclaredWhen::PlayedToBench, break_stadium()),
+        )
+        .add_pokemon(
+            CHARGES,
+            basic(100).declared(DeclaredWhen::PlayedToBench, charge()),
+        )
+        .add_pokemon(
+            EVOLVED_CHARGES,
+            stage1().declared(DeclaredWhen::Evolved, charge()),
+        )
+        .add_pokemon(
+            EVOLVED_BREAKS,
+            stage1().declared(DeclaredWhen::Evolved, break_stadium()),
+        )
+        .add_pokemon(
+            PUNISHES,
+            basic(100).trigger(
+                TriggerWhen::EvolvedFromHand(TriggerPokemon::Field(Whose::Opponent)),
+                on_event(1),
             ),
+        )
+        .add_stadium_trigger(
+            EVOLVED_RUINS,
+            TriggerWhen::EvolvedFromHand(TriggerPokemon::Field(Whose::Both)),
+            on_event(2),
         )
         .add_pokemon(
             LOCK,
@@ -244,6 +301,103 @@ fn a_stadium_discarded_first_does_not_work() {
         // 先に使わなかった特性は、のせたあとに使える。
         assert_eq!(usable(&mut game).is_some(), !uses);
         assert_eq!(bench_counters(&game, YOU), [if uses { 0 } else { 2 }]);
+    }
+}
+
+/// 手札に炎エネルギーがある（`holds`）か無いかだけが違う場面で、[`CHARGES`] を出すか、進化させる。
+fn charging(evolves: bool, holds: bool) -> Game {
+    let (rest, bottom) = if holds {
+        (ENERGY, PLAIN)
+    } else {
+        (PLAIN, ENERGY)
+    };
+    let id = if evolves { EVOLVED_CHARGES } else { CHARGES };
+    let you = Side::new().active(PLAIN).stadium(RUINS).hand([id, rest]);
+    let you = you.deck([PLAIN, ENERGY, bottom]);
+    let against = if evolves { PUNISHES } else { LOCK };
+    let mut game = game(you, Side::new().active(against));
+    game.state_mut().set_event_recording(EventRecording::On);
+    let (card, target) = (game.in_hand(YOU, id), game.active(YOU).card());
+    game.apply(if evolves {
+        Choice::Evolve { card, target }
+    } else {
+        Choice::PlayBasic { card }
+    });
+    game
+}
+
+/// 手札のカードで使えるかが決まる特性は、使えるカードが無くても聞く。聞かれたことから、相手に手札は分からない。
+#[test]
+fn being_asked_does_not_tell_the_hand() {
+    for evolves in [false, true] {
+        let seen = [true, false].map(|holds| {
+            let mut game = charging(evolves, holds);
+            assert_eq!(game.waiting(), (YOU, DecisionKind::DeclaredAbility));
+            assert_eq!(usable(&mut game).is_some(), holds);
+            let mut seen = Vec::new();
+            for choice in [Some(Choice::Done), None] {
+                game.decision();
+                let events = game.state_mut().take_events().view(OPPONENT);
+                seen.push((game.waiting(), game.state().observe(OPPONENT), events));
+                if let Some(choice) = choice {
+                    game.apply(choice);
+                }
+            }
+            seen
+        });
+        assert_eq!(seen[0], seen[1]);
+        assert_eq!(seen[0][1].0, (YOU, DecisionKind::MainAction));
+    }
+}
+
+/// 順番を聞かれている間に相手から作り直しても、手札によらず、同じ判断を待つ。
+#[test]
+fn the_question_remains_whatever_hand_the_opponent_assumes() {
+    for (evolves, holds) in [(false, true), (false, false), (true, true), (true, false)] {
+        let mut game = charging(evolves, holds);
+        game.decision();
+        let state = game.state();
+        let own = state.cards().iter().filter(|card| card.owner() == YOU);
+        let deck: Vec<CardId> = own.map(CardInstance::id).collect();
+        let info = state.information_set(OPPONENT).unwrap();
+        let mut offered = [0, 0];
+        for seed in 0..40 {
+            let mut rng = GameRng::from_seed([seed; 32]);
+            let mut built = info.determinize(&deck, &mut rng).unwrap();
+            let StepResult::Decision(decision) = built.step() else {
+                panic!("判断待ちではない");
+            };
+            assert_eq!(decision.player(), YOU);
+            assert_eq!(decision.kind(), DecisionKind::DeclaredAbility);
+            assert!(decision.choices().contains(&Choice::Done));
+            offered[decision.choices().len() - 1] += 1;
+            built.apply(Choice::Done).unwrap();
+            assert!(matches!(built.step(), StepResult::Decision(_)));
+        }
+        assert!(offered.iter().all(|&count| count > 0));
+    }
+}
+
+/// もう場に無いスタジアムは、順番を選ぶものに数えない。
+#[test]
+fn a_stadium_that_is_gone_is_not_ordered() {
+    for uses in [true, false] {
+        let you = Side::new().active(PLAIN).stadium(EVOLVED_RUINS);
+        let opponent = Side::new().active(PUNISHES).bench(PUNISHES);
+        let mut game = game(you.hand([EVOLVED_BREAKS]), opponent);
+        let card = game.in_hand(YOU, EVOLVED_BREAKS);
+        let target = game.active(YOU).card();
+        game.apply(Choice::Evolve { card, target });
+        let choice = usable(&mut game).unwrap();
+        game.apply(if uses { choice } else { Choice::Done });
+        let (_, kind) = game.waiting();
+        assert!(matches!(kind, DecisionKind::TriggerOrder { .. }));
+        assert_eq!(game.decision().choices().len(), if uses { 2 } else { 3 });
+        while let (_, DecisionKind::TriggerOrder { .. }) = game.waiting() {
+            let first = game.decision().choices()[0];
+            game.apply(first);
+        }
+        assert_eq!(game.damage_counters(YOU).0, if uses { 2 } else { 4 });
     }
 }
 

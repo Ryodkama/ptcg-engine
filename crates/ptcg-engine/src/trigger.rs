@@ -33,8 +33,8 @@ use crate::turn::{TurnFrame, TurnInfo};
 use crate::zones::Zone;
 
 pub(crate) use declared::{
-    Opportunity, clear_opportunities, declared_choices, open_attached_opportunities,
-    open_move_opportunities, open_opportunities, use_declared,
+    Opportunity, clear_opportunities, declared_choices, declared_in_public,
+    open_attached_opportunities, open_move_opportunities, open_opportunities, use_declared,
 };
 pub(crate) use frame::TriggerFrame;
 
@@ -461,12 +461,13 @@ pub(crate) fn queue_moves(state: &mut GameState) {
 /// ベンチに出したときに使える特性と、`frame` の効果のどちらを先にするかで、結果が変わりうるか。
 ///
 /// `frame` の効果を先に行うと、特性が使えなくなるか（公式 Q&A の大口の沼とネオラントV）、ポケモンがきぜつする
-/// とき。特性がスタジアムを動かすときも変わる。
+/// とき。特性がスタジアムを動かすときも変わる。聞くかどうかで手札が相手に分からないように、両者に見えている
+/// ことだけで決める。
 fn order_matters(state: &GameState, frame: &TriggerFrame) -> bool {
     let Some(turn) = state.turn() else {
         return false;
     };
-    let usable = |state: &GameState| declared_choices(state, turn.player(), state.derived());
+    let usable = |state: &GameState| declared_in_public(state, turn.player());
     let before = usable(state);
     if before.is_empty() {
         return false;

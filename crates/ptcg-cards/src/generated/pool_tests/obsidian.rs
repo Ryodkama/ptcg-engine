@@ -651,20 +651,21 @@ fn own_pokemon_are_free_from_stadium_triggers_and_uses() {
     }
 }
 
-/// ベンチに出したときの特性と危ない廃墟は、順番で結果が変わるときだけ、持ち主が順番を選ぶ（公式 Q&A の大口の沼、
+/// ベンチに出したときの特性と、大口の沼や危ない廃墟は、順番で結果が変わるときだけ、持ち主が順番を選ぶ（公式 Q&A の大口の沼、
 /// ネオラントV、ディンルーex）。
 #[test]
 fn the_owner_orders_a_bench_ability_and_the_stadium() {
     const RUINS: &str = "おたがいのプレイヤーは、それぞれ、自分の番に、たねポケモン（悪ポケモンをのぞく）をベンチに出すたび、そのポケモンにダメカンを2個のせる。";
+    const SWAMP: &str = "おたがいのプレイヤーは、それぞれ、手札からたねポケモンをベンチに出すたび、そのポケモンにダメカンを2個のせる。";
     const SEARCH: &str = "自分の番に、このカードを手札からベンチに出したとき、1回使える。自分の山札からサポートを1枚選び、相手に見せて、手札に加える。そして山札を切る。";
     const SMASH: &str = "自分の番に、このカードを手札からベンチに出したとき、1回使える。場に出ているスタジアムをトラッシュする。";
     const CURSE: &str = "このポケモンがバトル場にいるかぎり、相手の場のダメカンがのっているポケモン（ポケモンexをのぞく）の特性は、すべてなくなる。";
-    let game = |text, against| {
+    let game = |stadium, text, against| {
         let mut lock = named_card(FIRST, "ロック");
         if let CardData::Pokemon(lock) = &mut lock {
             lock.abilities.push(ability(CURSE));
         }
-        let field = trainer(CARD.0, TrainerKind::Stadium, RUINS);
+        let field = trainer(CARD.0, TrainerKind::Stadium, stadium);
         let you = plain().hand([HOLDER]).deck([SUPPORTER, FIRE]).stadium(CARD);
         let opponent = Side::new().active(against);
         let mut game = place(vec![lock], with_ability(text), field, you, opponent).build();
@@ -672,12 +673,15 @@ fn the_owner_orders_a_bench_ability_and_the_stadium() {
         game.apply(Choice::PlayBasic { card });
         game
     };
-    for (text, against, asked, after) in [
-        (SEARCH, FIRST, true, 2),
-        (SEARCH, PLAIN, false, 2),
-        (SMASH, PLAIN, true, 0),
+    for (stadium, text, against, asked, after) in [
+        (SWAMP, SEARCH, FIRST, true, 2),
+        (RUINS, SEARCH, FIRST, true, 2),
+        (SWAMP, SEARCH, PLAIN, false, 2),
+        (RUINS, SEARCH, PLAIN, false, 2),
+        (SWAMP, SMASH, PLAIN, true, 0),
+        (RUINS, SMASH, PLAIN, true, 0),
     ] {
-        let mut game = game(text, against);
+        let mut game = game(stadium, text, against);
         let (_, kind) = game.waiting();
         assert_eq!(kind == DecisionKind::DeclaredAbility, asked);
         activate(&mut game);
@@ -688,6 +692,12 @@ fn the_owner_orders_a_bench_ability_and_the_stadium() {
         main_phase(&mut game);
         assert_eq!(on_bench(&game, YOU), [after]);
     }
+    // 先にのせれば、特性は使えない。
+    let mut first = game(SWAMP, SEARCH, FIRST);
+    first.done();
+    main_phase(&mut first);
+    assert_eq!(on_bench(&first, YOU), [2]);
+    assert!(ability_offered(&mut first).is_none());
 }
 
 const DUST: &str = "このポケモンがバトル場にいるかぎり、相手がベンチに出せるポケモンの数は3匹になる。相手のベンチに4匹以上いるなら、相手はベンチが3匹になるまでポケモンをトラッシュする。［ベンチの数を変更する効果は、少ない数が優先される。］";
