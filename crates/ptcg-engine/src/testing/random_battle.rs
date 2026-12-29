@@ -15,8 +15,8 @@ use crate::catalog::{
     AbilityLimit, AttackLender, CardCatalog, CardTag, ConditionImmunity, ContinuousEffect,
     CounterChange, CounterCondition, DamageCondition, DeclaredWhen, EnergyType, FieldFilter,
     KnockOutCondition, MovedPokemon, Passive, PassiveCondition, PokemonAction, Position, Provides,
-    Recipients, Stage, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect,
-    UseFrom, Whose,
+    Recipients, SpecialEnergyDef, Stage, TrainerKind, Trigger, TriggerPokemon, TriggerWhen,
+    UseCost, UseEffect, UseFrom, Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::config::{GameConfig, RuleSet};
@@ -164,8 +164,15 @@ const DUEL_ITEM: CardId = CardId(60);
 /// 相手の場のエネルギーを 1 個、トラッシュする。
 const HAMMER_ITEM: CardId = CardId(61);
 
+/// トラッシュのポケモンを、自分のいた場所に出す。
+const CHANGER: CardId = CardId(28);
+/// サイドからとったとき、山札のポケモンをベンチに出せるグッズ。
+const DREAM_ITEM: CardId = CardId(62);
+/// サイドからとったとき、自分のポケモンにつけられるエネルギー。
+const TREASURE: CardId = CardId(63);
+
 /// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
-const POOL: [CardId; 54] = [
+const POOL: [CardId; 57] = [
     EMBER,
     BLAZE,
     SCOUT,
@@ -220,10 +227,13 @@ const POOL: [CardId; 54] = [
     MANTLE,
     DUEL_ITEM,
     HAMMER_ITEM,
+    CHANGER,
+    DREAM_ITEM,
+    TREASURE,
 ];
-const BASICS: [CardId; 16] = [
+const BASICS: [CardId; 17] = [
     EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER, HOARDER, BURR, LUCKY, SNIPER,
-    DRIFTER, RISER, GAOLER,
+    DRIFTER, RISER, GAOLER, CHANGER,
 ];
 
 fn counters_on(target: Target, count: u16) -> Effect {
@@ -723,8 +733,8 @@ fn duel(then: Effect) -> Effect {
     Effect::PlayRockPaperScissors { store: V0 }.and_then(Effect::when(won, then))
 }
 
-/// トラッシュのカード、引いたカード、相手のグッズとサポート、ジャンケンについてのポケモン（#294）。
-fn outside_pokemon() -> [(CardId, TestPokemon); 2] {
+/// トラッシュのカード、引いたカード、相手のグッズとサポート、ジャンケンについてのポケモン（#294、#313）。
+fn outside_pokemon() -> [(CardId, TestPokemon); 3] {
     use EnergyType::{Colorless, Lightning};
     let room = Cond::Compare(Expr::BenchRoom(PlayerSpec::You), Cmp::Ge, Expr::Const(1));
     let rise = || UseEffect::new(this_to(Destination::Bench)).when(room.clone());
@@ -732,6 +742,19 @@ fn outside_pokemon() -> [(CardId, TestPokemon); 2] {
         basic_only: false,
         returning: true,
     };
+    let change = Effect::seq([
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: own(CardZone::Discard),
+            filter: CardFilter::Pokemon,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::PutInPlaceOf {
+            card: V0,
+            pokemon: Target::This,
+        },
+    ]);
     let own = FieldFilter::new(Whose::Own, Position::Any);
     let only_draw = Passive::new(
         Recipients::Players(Whose::Opponent),
@@ -755,7 +778,27 @@ fn outside_pokemon() -> [(CardId, TestPokemon); 2] {
                 .ability([only_draw])
                 .attack(&[Colorless, Colorless], 40),
         ),
+        (
+            CHANGER,
+            TestPokemon::basic(Colorless, 80)
+                .retreat(1)
+                .activated_ability("へんげ", AbilityLimit::OncePerTurn, UseEffect::new(change))
+                .attack(&[Colorless], 20),
+        ),
     ]
+}
+
+/// 山札のポケモンを 1 枚、ベンチに出す。
+fn dream() -> Effect {
+    let one = Selection::Exactly(Expr::Const(1));
+    Effect::search_deck(CardFilter::Pokemon, one, Destination::Bench, V0)
+}
+
+fn treasure() -> SpecialEnergyDef {
+    SpecialEnergyDef {
+        attachable_as_prize: true,
+        ..SpecialEnergyDef::new(Provides::Type(EnergyType::Colorless), 1)
+    }
 }
 
 /// 相手の場のポケモンを 1 匹選び、そのエネルギーを 1 枚トラッシュする。
@@ -979,6 +1022,8 @@ pub(crate) fn catalog() -> Arc<dyn CardCatalog> {
         .add_energy(PSYCHIC_ENERGY, EnergyType::Psychic)
         .add_energy(LIGHTNING_ENERGY, EnergyType::Lightning)
         .add_special_energy(DOUBLE, Provides::Type(EnergyType::Colorless), 2)
+        .add_special_energy_def(TREASURE, treasure())
+        .add_prize_item(DREAM_ITEM, UseEffect::new(dream()))
         .add_item(DRAW_ITEM, UseEffect::new(draw(2)))
         .add_item(
             HEAL_ITEM,
