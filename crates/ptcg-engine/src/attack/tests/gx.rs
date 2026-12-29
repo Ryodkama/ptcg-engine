@@ -16,6 +16,8 @@ const COPIER: CardId = CardId(2);
 /// 相手のたねポケモンのワザのダメージを受けない。
 const WALL: CardId = CardId(3);
 const BENCH: CardId = CardId(4);
+/// 0：相手のバトルポケモンのワザを使う GX ワザ、1：10 ダメージ。
+const TRICKSTER: CardId = CardId(5);
 
 const GX: u8 = 0;
 const POWER: u8 = 1;
@@ -46,7 +48,18 @@ fn cards() -> Arc<dyn CardCatalog> {
                 .vstar_power()
                 .attack(&[], 10),
         )
-        .add_pokemon(COPIER, basic(300).attack_without_damage(&[]).effect(copy))
+        .add_pokemon(
+            COPIER,
+            basic(300).attack_without_damage(&[]).effect(copy.clone()),
+        )
+        .add_pokemon(
+            TRICKSTER,
+            basic(300)
+                .attack_without_damage(&[])
+                .effect(copy)
+                .gx_attack()
+                .attack(&[], 10),
+        )
         .add_pokemon(
             WALL,
             basic(300).ability([Passive::new(Recipients::This, safe)]),
@@ -179,6 +192,27 @@ fn a_borrowed_gx_attack_counts_for_the_player_who_used_it() {
     game.state_mut().history_mut().record_gx_attack(YOU);
     game.use_attack(0);
     assert_eq!(attacks(&mut game), [POWER, PLAIN_ATTACK]);
+}
+
+/// GX ワザの効果でも、相手の GX ワザを選べる（公式 Q&A のゾロアークGX「トリックスターGX」）。
+#[test]
+fn a_gx_attack_can_borrow_a_gx_attack_and_is_used_up() {
+    let mut game = scenario(TRICKSTER, HOLDER).build();
+    game.use_attack(0);
+    assert_eq!(attacks(&mut game), [GX, POWER, PLAIN_ATTACK]);
+    let choice = game.decision().choices()[0];
+    game.apply(choice);
+    game.decision();
+    assert_eq!(game.damage_counters(OPPONENT), DamageCounters(5));
+    assert_eq!(used(&game), [true, false]);
+    pass(&mut game);
+    assert_eq!(attacks(&mut game), [1]);
+
+    // VSTAR パワーの 1 回は、別に数える。
+    let mut game = scenario(TRICKSTER, HOLDER).build();
+    game.state_mut().history_mut().record_vstar_power(YOU);
+    game.use_attack(0);
+    assert_eq!(attacks(&mut game), [GX, PLAIN_ATTACK]);
 }
 
 #[test]

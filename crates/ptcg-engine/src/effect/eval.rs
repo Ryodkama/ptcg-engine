@@ -329,9 +329,16 @@ impl<'a> Scope<'a> {
         };
         // すでに VSTAR パワーを使っていれば、そのワザは選べない（公式 Q&A のレジドラゴVSTAR「りゅうむそう」）。
         // GX ワザも同じ（公式 Q&A のミュウツー&ミュウGX「パーフェクション」）。
+        // GX ワザの効果で選ぶなら、その 1 回は今使っているワザのものなので、GX ワザも選べる（公式 Q&A のゾロアークGX
+        // 「トリックスターGX」と「れいとうビームGX」）。ほかのワザを選ぶ VSTAR パワーのワザは無い。
+        let mut using = self.attacks.used.iter();
+        let using_gx = using.any(|&used| attack_def(state, used).is_some_and(|def| def.gx_attack));
         let spent = |attack: AttackRef| {
             let def = attack_def(state, attack);
-            to_use && def.is_some_and(|def| !limited_use_left(state, self.owner, &def))
+            to_use
+                && def.is_some_and(|def| {
+                    !(def.gx_attack && using_gx || limited_use_left(state, self.owner, &def))
+                })
         };
         let mut seen: Vec<CardId> = Vec::new();
         let mut options = Vec::new();
