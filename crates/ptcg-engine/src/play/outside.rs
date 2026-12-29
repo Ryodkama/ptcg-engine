@@ -135,13 +135,14 @@ fn choices(state: &GameState, player: PlayerId, card: CardIdx, from: UseFrom) ->
 
 /// `effect` が `card` 自身をベンチに出すなら、今出せるか。出せないカードで、後半の効果だけを使わせない。
 ///
-/// 手札から使う効果ではないので、手札から出せなくする効果は見ない。
+/// 手札から出せなくする効果は見ない。手札から使うなら、[`moves_itself`] と合わせて別に見る。
 pub(super) fn can_bench_itself(state: &GameState, card: CardIdx, effect: &Effect) -> bool {
-    !moves_itself(effect, Destination::Bench) || can_enter_bench(state, card)
+    !moves_itself(effect, Destination::Bench)
+        || can_enter_bench(state, card, Some(Origin::Ability(card)))
 }
 
 /// `effect` が、このカード自身を `wanted` に動かすか。
-fn moves_itself(effect: &Effect, wanted: Destination) -> bool {
+pub(super) fn moves_itself(effect: &Effect, wanted: Destination) -> bool {
     if let Effect::AndThen { first, .. } = effect {
         return moves_itself(first, wanted);
     }

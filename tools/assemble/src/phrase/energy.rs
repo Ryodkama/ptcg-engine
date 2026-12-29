@@ -165,6 +165,25 @@ pub(crate) const ENERGIES: &[EnergyPhrase] = &[
         },
     },
     EnergyPhrase {
+        key: "このカードは、進化ポケモンにしかつけられず、つけた番の終わりにトラッシュする。",
+        build: |_| {
+            Ok(EnergyParts {
+                attach_to: Some(AttachTo::Evolved),
+                discarded_at_end_of_turn: true,
+                ..EnergyParts::default()
+            })
+        },
+    },
+    EnergyPhrase {
+        key: "（このカードが進化ポケモン以外についているなら、トラッシュする。）",
+        build: |_| {
+            Ok(EnergyParts {
+                attach_to: Some(AttachTo::Evolved),
+                ..EnergyParts::default()
+            })
+        },
+    },
+    EnergyPhrase {
         key: "（このカードが{type}ポケモン以外についているなら、トラッシュする。）",
         build: |p| {
             Ok(EnergyParts {

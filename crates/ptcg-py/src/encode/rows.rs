@@ -214,7 +214,7 @@ row! {
         source_card: Card, "source のカード";
         target_card: Card, "target のカード";
         number: Number, "数か並び順（枚数、サイドの位置、ワザ、特性、効果、答える HP）。無ければ -1";
-        purpose: Category(v::PURPOSE), "行動ごとに使いみちが違う判断での、この行動の使いみち。きぜつしたポケモンの行き先を選ぶ TriggerOrder で出し、ほかは 0";
+        purpose: Category(v::PURPOSE), "行動ごとに使いみちが違う判断での、この行動の使いみち。きぜつしたポケモンの行き先を選ぶ TriggerOrder と、行き先の違うエネルギーがある RetreatEnergy で出し、ほかは 0";
     }
 }
 

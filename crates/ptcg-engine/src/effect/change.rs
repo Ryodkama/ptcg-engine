@@ -7,7 +7,7 @@
 //! 分岐は、分岐の前の状態からそれぞれたどって合わせる。判定できないもの（カード固有の処理、
 //! 変数を使う式、使う前に中身が変わる領域の枚数）は、変わるかもしれないとして扱い、使えるほうに倒す。
 
-use crate::applied::Duration;
+use crate::applied::{Duration, Origin};
 use crate::catalog::{ContinuousEffect, EffectSlot, UseCost, UseEffect};
 use crate::config::RuleSet;
 use crate::derived::PokemonDerived;
@@ -42,7 +42,7 @@ pub(crate) fn may_change(
         pokemon,
         vars: &vars,
         playing,
-        source: playing,
+        source: playing.map(Origin::Trainer),
         knocked_out: &[],
         damage_dealt: 0,
         attacks: UsedAttacks::default(),
@@ -93,7 +93,12 @@ pub(crate) fn cabt_attack_may_change(
 pub(crate) fn cabt_skips_check(usage: &UseEffect) -> bool {
     let limited = match &usage.cost {
         Some(UseCost::DiscardFromHand { filter, .. }) => *filter != CardFilter::Any,
-        Some(UseCost::LoseFromHand { .. } | UseCost::KnockOutThis | UseCost::DiscardThis)
+        Some(
+            UseCost::LoseFromHand { .. }
+            | UseCost::KnockOutThis
+            | UseCost::DiscardThis
+            | UseCost::BenchThis,
+        )
         | None => false,
     };
     limited
@@ -280,6 +285,7 @@ impl<'a> Walker<'a> {
             filter,
             PokemonFilter::Other(_)
                 | PokemonFilter::OtherWithTag(..)
+                | PokemonFilter::OtherOfType(..)
                 | PokemonFilter::SkipsStage1Into(_)
                 | PokemonFilter::EvolvesInto(..)
         ) && self.scope.pokemon_group(*from, *filter).is_empty()
@@ -643,6 +649,11 @@ impl<'a> Walker<'a> {
             Effect::ShufflePrizes { .. } => false,
             // 見れば、知識が変わる。
             Effect::ShowPrize { prize, .. } => self.known.filled.contains(*prize),
+            Effect::SwapPrizeWithDeckTop { prize } => {
+                let owner = self.known.owners.get(*prize).copied();
+                self.known.filled.contains(*prize)
+                    && owner.is_none_or(|owner| !self.scope.state.zones(owner).deck().is_empty())
+            }
             Effect::SwapPrize { prize, card } => {
                 self.known.filled.contains(*prize) && self.known.filled.contains(*card)
             }
@@ -766,7 +777,10 @@ impl<'a> Walker<'a> {
                     self.reading == Reading::CabtAttack && self.scope.attacks.used.len() > 1;
                 let known = match from {
                     AttackSource::Pokemon(..) if nested => return true,
-                    AttackSource::Pokemon(..) => Some(self.scope.attack_options(from, true).len()),
+                    AttackSource::EvolvedFrom(Target::Chosen(_)) => return true,
+                    AttackSource::Pokemon(..) | AttackSource::EvolvedFrom(_) => {
+                        Some(self.scope.attack_options(from, true).len())
+                    }
                     AttackSource::Cards(var, _) => (!self.known.filled.contains(*var)).then_some(0),
                 };
                 self.known.chosen.remove(*store);
@@ -1022,7 +1036,9 @@ impl<'a> Walker<'a> {
         let (payable, count, paid_to) = match self.cost.filter(|_| player == PlayerSpec::You) {
             Some(UseCost::DiscardFromHand { filter, count }) => (filter, count, CardZone::Discard),
             Some(UseCost::LoseFromHand { count }) => (&CardFilter::Any, count, CardZone::LostZone),
-            Some(UseCost::KnockOutThis | UseCost::DiscardThis) | None => return Some(now),
+            Some(UseCost::KnockOutThis | UseCost::DiscardThis | UseCost::BenchThis) | None => {
+                return Some(now);
+            }
         };
         let count = u32::from(*count);
         let payable = cards_in(CardZone::Hand, payable);
@@ -1111,6 +1127,8 @@ impl<'a> Walker<'a> {
             | Cond::VstarPowerUsed(_) => Some(self.scope.holds(cond)),
             // 与えるダメージは、使う前には求めない。
             Cond::KnockedOutByThisAttack(_) => None,
+            // 相手の手札は見えない。
+            Cond::HandsShareName => None,
             Cond::Matches(target, filter) => {
                 let of_chosen = matches!(target, Target::Chosen(_)) || filter_uses_vars(*filter);
                 (!of_chosen).then(|| self.scope.holds(cond))
@@ -1185,6 +1203,10 @@ fn depends_on_chosen(filter: &CardFilter) -> bool {
         | CardFilter::PokemonWithAbility
         | CardFilter::WithSkill(_)
         | CardFilter::SameNameAsField(_)
+        | CardFilter::EvolvesFromCard(_)
+        | CardFilter::EvolvesFromNameContains(_)
+        | CardFilter::DifferentNameFromPicked
+        | CardFilter::SameNameAsDiscarded(_)
         | CardFilter::ResistsType(_)
         | CardFilter::SkipsStage1 => false,
     }
@@ -1195,6 +1217,7 @@ fn filter_uses_vars(filter: PokemonFilter) -> bool {
     match filter {
         PokemonFilter::Other(_)
         | PokemonFilter::OtherWithTag(..)
+        | PokemonFilter::OtherOfType(..)
         | PokemonFilter::SkipsStage1Into(_)
         | PokemonFilter::EvolvesInto(..) => true,
         PokemonFilter::Any

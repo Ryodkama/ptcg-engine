@@ -2,6 +2,7 @@
 
 mod attaching;
 mod entering;
+mod from_hand;
 mod moves;
 
 use std::num::NonZeroU32;

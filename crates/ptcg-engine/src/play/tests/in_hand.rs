@@ -21,6 +21,10 @@ const LONELY: CardId = CardId(4);
 const RULED: CardId = CardId(5);
 /// 手札にあるなら、自身をトラッシュして山札を 1 枚引き、使っている途中のトレーナーズを手札にもどす。
 const RETURNER: CardId = CardId(6);
+/// 手札にあるなら、自身をトラッシュし、ベンチに出して、山札を 1 枚引く。
+const RISER: CardId = CardId(7);
+/// 相手が、手札から特性を持つポケモンを場に出せない。
+const GLARER: CardId = CardId(8);
 const FIRE: CardId = CardId(11);
 const WATER: CardId = CardId(12);
 /// [`PLAIN`] にだけつけられる特殊エネルギー。
@@ -142,6 +146,22 @@ fn cards() -> Arc<dyn CardCatalog> {
         look(PlayerSpec::Opponent, Var(1)),
     ]);
     let peek = UseEffect::new(look(PlayerSpec::You, V0));
+    let rise = Effect::seq([
+        Effect::CollectCards {
+            from: CardSource::ThisCard,
+            filter: CardFilter::Any,
+            store: V0,
+        },
+        Effect::MoveCards {
+            cards: V0,
+            to: Destination::Bench,
+        },
+        draw(1),
+    ]);
+    let glare = Passive::new(
+        Recipients::Players(Whose::Opponent),
+        ContinuousEffect::CannotPlayPokemonWithAbility { except: None },
+    );
     TestCatalog::new()
         .add_pokemon(PEEPER, basic().activated_in_hand("のぞき見", peek))
         .add_pokemon(PLAIN, basic())
@@ -155,6 +175,11 @@ fn cards() -> Arc<dyn CardCatalog> {
             LONELY,
             basic().activated_in_hand("ひとり", UseEffect::new(draw(1)).when(empty_hand)),
         )
+        .add_pokemon(
+            RISER,
+            basic().activated_in_hand("おきあがる", UseEffect::new(rise)),
+        )
+        .add_pokemon(GLARER, basic().ability([glare]))
         .add_pokemon(RULED, basic().tags([CardTag::RuleBox]))
         .add_energy(FIRE, EnergyType::Fire)
         .add_energy(WATER, EnergyType::Water)
@@ -239,6 +264,19 @@ fn an_ability_used_in_the_hand_needs_a_card_to_look_at() {
     let mut in_play = table(Side::new().active(PEEPER).deck([FIRE]), opponent());
     let choice = ability(&in_play, None);
     assert!(!in_play.offers(choice));
+}
+
+/// 自身をベンチに出す特性は、手札から出せないなら使えない（公式 Q&A のロケット団のアーボック）。
+#[test]
+fn an_ability_that_benches_its_card_needs_the_card_to_be_playable() {
+    for (opponent, usable) in [(PLAIN, true), (GLARER, false)] {
+        let you = Side::new().active(PLAIN).hand([RISER, PEEPER]).deck([FIRE]);
+        let mut game = table(you, Side::new().active(opponent).deck([FIRE]));
+        let rise = from_hand(&game, RISER);
+        assert_eq!(game.offers(rise), usable);
+        let peek = from_hand(&game, PEEPER);
+        assert!(game.offers(peek));
+    }
 }
 
 /// 場の特性をなくす効果では、手札の特性はなくならない（公式 Q&A のビブラーバと「伝説の溶岩洞」）。

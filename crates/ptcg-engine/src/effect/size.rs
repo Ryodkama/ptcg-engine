@@ -72,7 +72,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         Effect::CollectCards { filter: wanted, .. } => total([filter(wanted)]),
         Effect::ChoosePokemon { selection, .. } => total([of_selection(selection, depth)]),
         Effect::ChooseAttack { from, .. } => match from {
-            AttackSource::Pokemon(..) => Some(1),
+            AttackSource::Pokemon(..) | AttackSource::EvolvedFrom(_) => Some(1),
             AttackSource::Cards(_, wanted) => total([filter(wanted)]),
         },
         Effect::LookAtDeckTop { count, .. }
@@ -136,6 +136,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::ShufflePrizes { .. }
         | Effect::ShowPrize { .. }
         | Effect::SwapPrize { .. }
+        | Effect::SwapPrizeWithDeckTop { .. }
         | Effect::ForbidAttack { .. }
         | Effect::EndTurn
         | Effect::ExtraTurn
@@ -221,6 +222,7 @@ fn of_cond(cond: &Cond, depth: u32) -> Option<u64> {
         | Cond::Resists(..)
         | Cond::WeakToTypeOf(..)
         | Cond::UsedAbilityNamed(..)
+        | Cond::HandsShareName
         | Cond::VstarPowerUsed(_) => Some(1),
     }
 }
@@ -258,6 +260,10 @@ fn of_filter(filter: &CardFilter, depth: u32) -> Option<u64> {
         | CardFilter::NotChosen(_)
         | CardFilter::EvolvesFrom(..)
         | CardFilter::SkipsStage1
+        | CardFilter::EvolvesFromCard(_)
+        | CardFilter::EvolvesFromNameContains(_)
+        | CardFilter::DifferentNameFromPicked
+        | CardFilter::SameNameAsDiscarded(_)
         | CardFilter::SameNameAsField(_) => Some(1),
     }
 }

@@ -18,7 +18,7 @@ use crate::decision::{
 };
 use crate::effect::{
     CardFilter, ChoicePurpose, EffectFrame, Purpose, cabt_condition_holds, cabt_skips_check,
-    holds_when_playing, may_change,
+    can_enter_bench, holds_when_playing, may_change,
 };
 use crate::ids::{AbilityIndex, CardId, CardIdx, PlayerId, PokemonId};
 use crate::knockout::KnockOutFrame;
@@ -288,7 +288,8 @@ fn usable(state: &GameState, usage: &UseEffect, user: User) -> bool {
     let cost = usage.cost.as_ref();
     holds_when_playing(state, &usage.condition, player, pokemon, playing)
         && payable()
-        && (rule_skips_check(state, usage)
+        && (usage.cost == Some(UseCost::BenchThis)
+            || rule_skips_check(state, usage)
             || may_change(state, &usage.effect, player, pokemon, playing, cost))
 }
 
@@ -312,6 +313,11 @@ fn can_pay(state: &GameState, cost: &UseCost, user: User) -> bool {
         }
         UseCost::KnockOutThis => user.pokemon.is_some(),
         UseCost::DiscardThis => user.playing.is_some(),
+        UseCost::BenchThis => user.playing.is_some_and(|card| {
+            state.zones(user.player).bench_room() > 0
+                && can_enter_bench(state, card, None)
+                && state.derived().may_play_card(state, user.player, card)
+        }),
     }
 }
 
@@ -367,6 +373,11 @@ fn start(
         Some(UseCost::DiscardThis) => {
             let hand = Location::new(player, Zone::Hand);
             state.move_card(origin.card(), hand, Location::new(player, Zone::Discard))?;
+            None
+        }
+        Some(UseCost::BenchThis) => {
+            let hand = Location::new(player, Zone::Hand);
+            state.move_card(origin.card(), hand, Location::new(player, Zone::Bench))?;
             None
         }
         None => None,

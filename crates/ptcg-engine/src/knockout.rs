@@ -122,6 +122,9 @@ pub(crate) struct AttackKnockOut {
     /// ワザを使ったポケモンのカード。タグは持ち主を保存できないので、カードから引く。
     #[serde(default)]
     pub(crate) user_card: Option<CardId>,
+    /// きぜつしたポケモンに、ダメージを受ける前はダメカンがのっていなかったか。
+    #[serde(default)]
+    pub(crate) at_full_hp: bool,
 }
 
 /// ワザのダメージを受けても、「きぜつせず、残り HP が 10 で残る」効果で残ったポケモン。

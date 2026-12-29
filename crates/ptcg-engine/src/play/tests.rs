@@ -635,6 +635,7 @@ fn hand_len(game: &Game) -> usize {
 }
 
 mod in_hand;
+mod limits;
 mod outside;
 
 #[test]

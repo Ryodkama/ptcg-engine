@@ -4,10 +4,10 @@ use std::fmt::Debug;
 use ptcg_engine::{
     AbilityHolder, AbilityIndex, AttachedTo, AttackIndex, AttackLender, AttackRef, AttackerKind,
     BaseDamageChange, CardCatalog, CardId, CardName, CardTag, CardTags, ConditionImmunity,
-    ContinuousEffect, CounterChange, CounterCondition, DamageCondition, DamageMark, DamageSize,
-    EnergyType, GameConfig, HandSign, KnockOutCondition, NewActiveReason, Picks, PokemonAction,
-    Position, PrizeSource, Purpose, SkillNameId, SpecialCondition, Stage, TrainerKind,
-    TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
+    ContinuousEffect, CounterChange, CounterCondition, DamageCondition, DamageMark, DamageReceiver,
+    DamageSize, EnergyType, GameConfig, HandSign, KnockOutCondition, NewActiveReason, Picks,
+    PokemonAction, Position, PrizeSource, Purpose, SkillNameId, SpecialCondition, Stage,
+    TrainerKind, TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -386,6 +386,19 @@ fn vocabulary_names_match_the_dictionary() {
             E::SleepCoins(2),
             E::KnockedOutToLostZone,
             E::PrizesToLostZone,
+            E::NegateToolsExcept(CardId(1)),
+            E::TypesOfOwnBasicEnergy,
+            E::AttackAsleepOrParalyzed,
+            E::EnergyFromHandNeedsHeads,
+            E::TurnContinuesAfter(CardId(1)),
+            E::KeepsConditionOnHeads(SpecialCondition::Burned),
+            E::DamageToOpponents {
+                amount: 30,
+                to: Position::Active,
+                receiver: DamageReceiver::OfType(T::Fire),
+            },
+            E::BasicRetreatEnergyToHand,
+            E::SupporterLimit(3),
             E::NegateAbilitiesOutOfPlay(AbilityHolder::OfStage(Stage::Basic)),
             E::KeepsEnergies {
                 basic_only: true,
@@ -418,6 +431,10 @@ fn vocabulary_names_match_the_dictionary() {
             TriggerWhen::DiscardedFromDeckByOpponent,
             TriggerWhen::OwnNamedDamagedInActiveByOpponent([CardId(1); 2]),
             TriggerWhen::StayedAsleep,
+            TriggerWhen::BasicPlayedToBench,
+            TriggerWhen::OwnActiveBenched,
+            TriggerWhen::EnergyOfAttachedFromHand(T::Water),
+            TriggerWhen::DiscardedFromHandByOpponent,
         ],
     );
 }
@@ -444,6 +461,20 @@ fn every_tag_has_its_own_code() {
     assert_eq!(name(v::Argument::WithSpecialEnergy), "with_special_energy");
     assert_eq!(name(v::Argument::EnergiesAtMost), "energies_at_most");
     assert_eq!(name(v::Argument::Benched), "benched");
+    for (argument, expected) in [
+        (
+            v::Argument::AttacksOf(AttackLender::OwnDiscardedBasics),
+            "own_discarded_basics",
+        ),
+        (
+            v::Argument::AttacksOf(AttackLender::OwnBasics),
+            "own_basics",
+        ),
+        (v::Argument::RemainingHpAtMost, "remaining_hp_at_most"),
+        (v::Argument::OfAttackersWeakness, "of_attackers_weakness"),
+    ] {
+        assert_eq!(name(argument), expected);
+    }
     assert_eq!(name(v::Argument::Active), "active");
     for (stage, expected) in [
         (Stage::Basic, "basic"),

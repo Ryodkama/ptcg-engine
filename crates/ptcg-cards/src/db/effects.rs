@@ -223,7 +223,7 @@ pub enum EffectError {
     Attack(AttackTextError),
     /// トレーナーズの種類と、登録の定義の形（使う効果か、場にあるかぎり働く効果か）が合わない。
     TrainerKind(TrainerKind),
-    /// 手札にあるときに使う特性（[`Ability::activated_in_hand`]）のコストが、[`UseCost::DiscardThis`] でない。
+    /// 手札にあるときに使う特性（[`Ability::activated_in_hand`]）のコストで、そのカードが手札を離れない。
     HandAbilityCost,
     /// サイドからとったときに使う効果に、コストがある。
     PrizeCost,
@@ -244,7 +244,7 @@ impl fmt::Display for EffectError {
             EffectError::HandAbilityCost => {
                 write!(
                     f,
-                    "手札にあるときに使う特性が、使ったカードをトラッシュしない"
+                    "手札にあるときに使う特性で、使ったカードが手札を離れない"
                 )
             }
         }
@@ -387,7 +387,10 @@ fn attacks_and_abilities(
         });
         // 手札を離れないと、何度でも使えてしまう。
         let in_hand = built.activated_in_hand.as_ref();
-        if in_hand.is_some_and(|usage| usage.cost != Some(UseCost::DiscardThis)) {
+        let leaves = |usage: &UseEffect| {
+            matches!(usage.cost, Some(UseCost::DiscardThis | UseCost::BenchThis))
+        };
+        if in_hand.is_some_and(|usage| !leaves(usage)) {
             return Err(fail(EffectError::HandAbilityCost));
         }
         let as_prize = built.activated_as_prize.as_ref();
@@ -475,10 +478,17 @@ fn trainer(
                 (on_field || t.trainer_kind == TrainerKind::Tool)
                     && triggers.all(|trigger| {
                         let both = TriggerPokemon::Field(Whose::Both);
-                        let from_field =
-                            matches!(trigger.when, TriggerWhen::BasicPutOnBench { .. })
-                                || trigger.when == TriggerWhen::EvolvedFromHand(both)
-                                || trigger.when == TriggerWhen::EnergyAttachedFromHand(both);
+                        let from_field = matches!(
+                            trigger.when,
+                            TriggerWhen::BasicPutOnBench { .. }
+                                | TriggerWhen::BasicPlayedToBench
+                                | TriggerWhen::OwnActiveBenched
+                                | TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::ExceptType(
+                                    Whose::Both,
+                                    _
+                                ))
+                        ) || trigger.when == TriggerWhen::EvolvedFromHand(both)
+                            || trigger.when == TriggerWhen::EnergyAttachedFromHand(both);
                         from_field == on_field
                     })
             }

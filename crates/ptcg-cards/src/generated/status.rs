@@ -575,6 +575,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ))
         },
     },
+    // 全体 このワザは、前の自分の番に「{card_name}」が「{card_name}」を使っていなければ使えない。相手のバトルポケモンを{condition}にする。（値 マヒ）
+    Entry {
+        key: "このワザは、\
+              前の自分の番に「{card_name}」が「{card_name}」を使\
+              っていなければ使えない。相手のバトルポケモンをマヒにする。",
+        build: |p| {
+            Ok(usable_when(Cond::AttackedLastTurn {
+                player: PlayerSpec::You,
+                user: LastAttacker::Named(p.card(0)?),
+                attack: Some(p.card_name(1)?.to_owned()),
+            })
+            .and(effects(Effect::apply_condition(
+                Target::Active(PlayerSpec::Opponent),
+                SpecialCondition::Paralyzed,
+            ))))
+        },
+    },
     // 規則 〜なら、：この番、このポケモンが「{card_name}」から進化していた ＋ 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
     Entry {
         key: "この番、このポケモンが「{card_name}」から進化していたなら、\

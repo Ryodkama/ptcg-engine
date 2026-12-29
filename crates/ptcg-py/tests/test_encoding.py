@@ -124,6 +124,18 @@ EFFECTS = [
     {"SleepCoins": 2},
     {"NegateAbilitiesOutOfPlay": {"OfStage": "basic"}},
     {"NegateAbilitiesOutOfPlay": {"ExceptType": "psychic"}},
+    {"NoAttackDamageFromOpponents": {"RemainingHpAtMost": 40}},
+    {"NegateToolsExcept": 1},
+    "TypesOfOwnBasicEnergy",
+    "AttackAsleepOrParalyzed",
+    "EnergyFromHandNeedsHeads",
+    {"TurnContinuesAfter": 1},
+    {"KeepsConditionOnHeads": "Burned"},
+    {"DamageToOpponents": {"amount": 30, "to": "Active", "receiver": {"OfType": "fire"}}},
+    {"DamageToOpponents": {"amount": 30, "to": "Bench", "receiver": {"WithTag": "ex"}}},
+    {"DamageToOpponents": {"amount": 30, "to": "Active", "receiver": "OfAttackersWeakness"}},
+    "BasicRetreatEnergyToHand",
+    {"SupporterLimit": 3},
     {"KeepsEnergies": {"basic_only": True, "returning": False}},
     {"SupportersOnlyDraw": 3},
 ]
@@ -150,6 +162,13 @@ LISTENERS = [
     "StayedAsleep",
     {"EnergyAttachedFromHand": {"Field": "Opponent"}},
     {"EvolvedFromHand": {"Field": "Opponent"}},
+    {"EnergyAttachedFromHand": {"ExceptType": ["Both", "psychic"]}},
+    {"EnergyAttachedFromHand": {"WithTag": ["Both", "ex"]}},
+    {"EnergyOfAttachedFromHand": "water"},
+    "BasicPlayedToBench",
+    "OwnActiveBenched",
+    "DiscardedFromHandByOpponent",
+    {"KnockedOut": {"pokemon": "This", "when": "AttackDamageFromOpponentsAtFullHp"}},
 ]
 
 FIELD = {
@@ -379,7 +398,17 @@ class SameAsTheDictionary(unittest.TestCase):
                 (0, False, "owner:シロナ", None),
                 (0, False, "with_special_energy", None),
                 (0, False, "energies_at_most", None),
+                (0, False, "remaining_hp_at_most", None),
             ],
+            "KeepsConditionOnHeads": [(0, False, "condition:Burned", None)],
+            "DamageToOpponents": [
+                (30, False, "type:fire", None),
+                (30, False, "tag:ex", None),
+                (30, False, "of_attackers_weakness", None),
+            ],
+            "SupporterLimit": [(3, False, None, None)],
+            "NegateToolsExcept": [(0, False, None, None)],
+            "on:EnergyOfAttachedFromHand": [(0, False, "type:water", None)] * 2,
             "NoCondition": [(0, False, None, None), (0, False, "condition:Asleep", None)],
             "NegateSpecialEnergy": [(1, False, None, None)],
             "RecoversFrom": [(0, False, None, None), (0, False, "condition:Confused", None)],
@@ -412,7 +441,12 @@ class SameAsTheDictionary(unittest.TestCase):
             "BasicEnergyUnits": [(2, False, "type:grass", None)],
             "on:OwnDamagedInActiveByOpponent": [(0, False, "type:fire", None)] * 2,
             "on:BasicPutOnBench": [(0, False, "type:darkness", None)] * 2,
-            "on:EnergyAttachedFromHand": [(0, False, "pokemon_of:Opponent", None)] * 2,
+            "on:EnergyAttachedFromHand": [
+                (0, False, "pokemon_of:Opponent", None),
+                (0, False, "pokemon_of:Both", None),
+                (0, False, "pokemon_of:Both", None),
+            ]
+            * 2,
             "on:EvolvedFromHand": [(0, False, "pokemon_of:Opponent", None)] * 2,
             "MorePrizes": [(1, False, "active", None), (2, False, "stage1", None)],
             "WeaknessType": [(0, False, "type:psychic", None)],
@@ -430,6 +464,7 @@ class SameAsTheDictionary(unittest.TestCase):
             "on:KnockedOut": [
                 (0, False, "pokemon_of:Own", None),
                 (0, False, "pokemon_of:Opponent", None),
+                (0, False, "this_pokemon", "opponents_attack_damage_at_full_hp"),
             ]
             * 2,
         }.items():

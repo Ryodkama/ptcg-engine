@@ -642,6 +642,11 @@ pub enum Effect {
         /// 同じ持ち主の、手札か使用中のカード。
         card: Var,
     },
+    /// 変数に入れた、ウラになっているサイドを、持ち主の山札のいちばん上のカードと、ウラのまま入れ替える。
+    SwapPrizeWithDeckTop {
+        /// サイド。
+        prize: Var,
+    },
     /// `target` のポケモンそれぞれが、`duration` の間、変数に入れたワザを使えないようにする（「選ばれたワザが
     /// 使えない」）。
     ForbidAttack {
@@ -730,6 +735,8 @@ pub enum AttackSource {
     Pokemon(PokemonGroup, PokemonFilter),
     /// 変数に入れたカードのうち、条件に合うもの。
     Cards(Var, CardFilter),
+    /// 対象のポケモンに重なっている、進化前のカード（「進化前に持っていたワザ」）。
+    EvolvedFrom(Target),
 }
 
 /// 進化の時期の制限（上級ガイド p.8）を守るか。
@@ -767,6 +774,8 @@ pub enum PokemonFilter {
     NameContains(NamePartId),
     /// このタグを持つ、変数に入れたポケモンとは別のポケモン（「「古代」のポケモンを2匹まで」の 2 匹目）。
     OtherWithTag(Var, CardTag),
+    /// このタイプの、変数に入れたポケモンとは別のポケモン（「自分の別の超ポケモン」）。
+    OtherOfType(Var, EnergyType),
     /// 変数に入れたカード（最初の 1 枚）へ、1 進化をとばして進化できるたねポケモン。最初の番と、
     /// この番に場に出たポケモンは除く（「ふしぎなアメ」の括弧書き）。
     SkipsStage1Into(Var),
@@ -838,6 +847,9 @@ pub struct PokemonTraits {
     pub except_name: Option<CardId>,
     /// 「別のポケモン」。このポケモンを除く。
     pub except_this: bool,
+    /// 「ポケモンのどうぐ」がついている。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub with_tool: bool,
     /// 特性を持つ。特性がなくなっているポケモンは含まない（上級ガイド p.47）。
     pub with_ability: bool,
     /// ついているエネルギー。
@@ -974,6 +986,15 @@ pub enum CardFilter {
     /// 対象のポケモンのどれかについている基本エネルギーと、同じタイプのポケモン。ポケモンのタイプはカードの
     /// タイプで比べる（公式 Q&A のマホイップとスコヴィラン）。
     PokemonOfBasicEnergyOn(Target),
+    /// このカードと同じ名前のポケモンから、そのまま進化するポケモン（「「●●」から進化するカード」）。
+    EvolvesFromCard(CardId),
+    /// 進化元の名前にこの言葉がつくポケモン（「名前に「化石」とつくグッズから進化するポケモン」）。
+    EvolvesFromNameContains(NamePartId),
+    /// 同じ選択ですでに選んだカードのどれとも、名前が違うカード（「それぞれちがう名前の」）。選んでいる途中で
+    /// なければ、どのカードも満たす。
+    DifferentNameFromPicked,
+    /// `PlayerSpec` のトラッシュにあるポケモンのどれかと、同じ名前のポケモン。
+    SameNameAsDiscarded(PlayerSpec),
 }
 
 /// 選ぶ数。
@@ -1253,6 +1274,8 @@ pub enum Cond {
     /// しれない。デッキに入れられる枚数が、すべて自分の場とトラッシュに見えている名前は、残っていない
     /// （公式 Q&A のラブラブボール）。
     SameNameMayRemain(PlayerSpec),
+    /// おたがいの手札に、同じ名前のカードがある。
+    HandsShareName,
 }
 
 /// [`Cond::AttackedLastTurn`] の、ワザを使ったポケモン。
@@ -1264,6 +1287,8 @@ pub enum LastAttacker {
     This,
     /// このポケモン以外の、このタグを持つポケモン。使ったときのいちばん上のカードで判定する。
     OtherWithTag(CardTag),
+    /// このカードと同じ名前のポケモン。使ったときのいちばん上のカードで判定する。
+    Named(CardId),
 }
 
 /// 効果を受ける側（docs/design-effects.md 4.1）。防ぐ効果は、受ける側について判定する。
@@ -1327,6 +1352,7 @@ impl Effect {
             | Effect::MoveCardsRevealed { cards, .. }
             | Effect::ShowPrize { prize: cards, .. }
             | Effect::SwapPrize { prize: cards, .. }
+            | Effect::SwapPrizeWithDeckTop { prize: cards }
             | Effect::ShuffleToDeckBottom { cards } => Recipient::HoldersOf(*cards),
             Effect::Draw { player, .. }
             | Effect::DrawFromBottom { player, .. }
@@ -2089,6 +2115,10 @@ impl CardFilter {
             | CardFilter::WithSkill(_)
             | CardFilter::NotChosen(_)
             | CardFilter::SameNameAsField(_)
+            | CardFilter::EvolvesFromCard(_)
+            | CardFilter::EvolvesFromNameContains(_)
+            | CardFilter::DifferentNameFromPicked
+            | CardFilter::SameNameAsDiscarded(_)
             | CardFilter::EvolvesFrom(..)
             | CardFilter::ResistsType(_)
             | CardFilter::PokemonOfBasicEnergyOn(_)
@@ -2125,6 +2155,10 @@ impl CardFilter {
             | CardFilter::WithSkill(_)
             | CardFilter::NotChosen(_)
             | CardFilter::SameNameAsField(_)
+            | CardFilter::EvolvesFromCard(_)
+            | CardFilter::EvolvesFromNameContains(_)
+            | CardFilter::DifferentNameFromPicked
+            | CardFilter::SameNameAsDiscarded(_)
             | CardFilter::EvolvesFrom(..)
             | CardFilter::ResistsType(_)
             | CardFilter::PokemonOfBasicEnergyOn(_)

@@ -46,6 +46,7 @@ pub(super) fn damaged(filter: PokemonFilter) -> Result<PokemonFilter, BuildError
         | PokemonFilter::SameName(_)
         | PokemonFilter::NameContains(_)
         | PokemonFilter::OtherWithTag(..)
+        | PokemonFilter::OtherOfType(..)
         | PokemonFilter::SkipsStage1Into(_)
         | PokemonFilter::EvolvesInto(..)
         | PokemonFilter::EvolvableOfStage(_)

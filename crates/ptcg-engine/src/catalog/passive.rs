@@ -31,6 +31,10 @@ pub struct Ability {
     /// でだけ場に出せ、進化でも、ベンチに出す効果でも場に出せない。
     #[serde(default)]
     pub enters_only_by_replacing: bool,
+    /// [`Ability::enters_only_by_replacing`] のカードを、この名前の特性の効果でなら、ベンチに出せる（公式 Q&A の
+    /// テッカニン「からぬけ」とヌケニン）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub benched_by_ability: Option<String>,
     /// 「対戦準備でポケモンをバトル場に出すとき、このカードが手札にあるなら、ウラにしてバトル場に出してよい」。
     /// たねポケモンでなくてもよいが、「手札にたねポケモンがある」ことにはならない。
     #[serde(default)]
@@ -108,6 +112,10 @@ pub(crate) struct Reads {
     pub(crate) lost_zones: bool,
     /// トラッシュにある、この名前のカードの枚数。
     pub(crate) discarded: Option<CardId>,
+    /// 自分のトラッシュにある、この種類のトレーナーズの枚数。
+    pub(crate) discarded_trainers: Option<TrainerKind>,
+    /// 自分がこの番に手札から使った、この名前のトレーナーズがあるか。
+    pub(crate) played: Option<CardId>,
     /// このプレイヤーのトラッシュに、名前にこの言葉がつくカードがあるか。
     pub(crate) discarded_part: Option<(Whose, NamePartId)>,
 }
@@ -142,12 +150,17 @@ impl Passive {
             PassiveCondition::Hand(_) => reads.hands = true,
             PassiveCondition::OwnLostZoneAtLeast(_) => reads.lost_zones = true,
             PassiveCondition::Discarded(whose, part) => reads.discarded_part = Some((whose, part)),
+            PassiveCondition::OwnDiscardedAtLeast(kind, _) => reads.discarded_trainers = Some(kind),
+            PassiveCondition::PlayedThisTurn(card) => reads.played = Some(card),
+            PassiveCondition::Prizes(_) => reads.prizes = true,
             PassiveCondition::Always
             | PassiveCondition::MorePrizesRemaining
             | PassiveCondition::StadiumInPlay(_)
             | PassiveCondition::ToolAttached(_)
             | PassiveCondition::SecondPlayersFirstTurn
             | PassiveCondition::AnyToolAttached
+            | PassiveCondition::HolderWithoutAbility
+            | PassiveCondition::AnyStadiumInPlay(_)
             | PassiveCondition::EnergiesMatchOpponentsActive
             | PassiveCondition::AllInPlay(_) => {}
         }
@@ -256,9 +269,31 @@ pub enum PassiveCondition {
     Discarded(Whose, NamePartId),
     /// 自分のロストゾーンに、カードがこの枚数以上あるあいだ。
     OwnLostZoneAtLeast(u8),
+    /// 自分のトラッシュに、この種類のトレーナーズがこの枚数以上あるあいだ。
+    OwnDiscardedAtLeast(TrainerKind, u8),
+    /// この番、自分が手札からこのカードと同じ名前のトレーナーズを使っていたあいだ。
+    PlayedThisTurn(CardId),
+    /// サイドの残り枚数の条件を満たすあいだ。
+    Prizes(PrizeCondition),
+    /// 場に、このプレイヤーが出したスタジアムが出ているあいだ。
+    AnyStadiumInPlay(Whose),
+    /// どうぐが付いているポケモンが、特性を持たないあいだ（「このカードをつけているポケモン（特性を持つポケモンを
+    /// のぞく）」）。特性がなくなっているポケモンも、特性を持たない（公式 Q&A のフルフェイスガード）。
+    HolderWithoutAbility,
     /// 特性を持つポケモンと、相手のバトルポケモンについているエネルギーの個数が同じあいだ。どちらもついていないときも
     /// 満たす（公式 Q&A のバリヤード「ものまねバリア」）。
     EnergiesMatchOpponentsActive,
+}
+
+/// [`PassiveCondition::Prizes`] の、サイドの残り枚数の条件。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PrizeCondition {
+    /// 自分のサイドが、ちょうどこの枚数。
+    OwnExactly(u8),
+    /// 相手のサイドが、この枚数以下。
+    OpponentsAtMost(u8),
+    /// 相手のサイドが、自分のサイドより多い。
+    OpponentsMore,
 }
 
 /// [`PassiveCondition::Hand`] の、手札の枚数の条件。枚数は両者に見える。
@@ -391,6 +426,12 @@ pub enum EnergyFilter {
     },
     /// ついているエネルギーが、この個数以下。1 枚で複数個ぶんのエネルギーは個数で数える。
     AtMost(u8),
+    /// ついているエネルギーが、タイプによらず、この個数以上。1 枚で複数個ぶんのエネルギーは個数で数える。
+    TotalAtLeast(u8),
+    /// このタイプの基本エネルギーがついている。
+    BasicOf(EnergyType),
+    /// どちらかのタイプとして働くエネルギーがついている（「水または闘エネルギーがついている」）。
+    OfEither(EnergyType, EnergyType),
 }
 
 impl FieldFilter {
@@ -591,6 +632,8 @@ pub enum ContinuousEffect {
     NegateAbilitiesOutOfPlay(AbilityHolder),
     /// 層 1：付いているどうぐの効果がなくなる。
     NegateTools,
+    /// 層 1：付いているどうぐのうち、このカードと同じ名前ではないものの効果がなくなる。どうぐだけが持つ。
+    NegateToolsExcept(CardId),
     /// 層 1：ついている特殊エネルギーの効果がなくなり、無色エネルギーこの個数ぶんとして働く。スタジアムだけが
     /// 持つ。つけられるポケモンの制限は残る（公式の資料に記述なし）。
     NegateSpecialEnergy(u8),
@@ -600,6 +643,9 @@ pub enum ContinuousEffect {
     /// [`ContinuousEffect::AddType`] を反映したもので、この効果どうしは参照しない（ベンチ全員ぶんを足すので、
     /// 参照しても増えない）。
     AddTypesOfOwnBench,
+    /// 層 2：カードのタイプの代わりに、ついている基本エネルギーのタイプすべてになる。基本エネルギーがついていなければ、
+    /// カードのタイプのまま（公式 Q&A のカクレオン「いろいろへんげ」）。
+    TypesOfOwnBasicEnergy,
     /// 層 2：最大 HP を増減する。
     MaxHp(i16),
     /// 層 2：弱点がなくなる。
@@ -663,6 +709,8 @@ pub enum ContinuousEffect {
     EvolveAnyTurn,
     /// 層 4：先攻プレイヤーの最初の番でも、ワザが使える。ねむりとマヒの制限は外さない。
     AttackOnFirstTurn,
+    /// 層 4：ねむりまたはマヒでも、ワザが使える。ほかの制限は外さない（公式 Q&A のからくりアーム）。
+    AttackAsleepOrParalyzed,
     /// 層 4：この並び順のワザが使えない（「【ワザ名】が使えない」、上級ガイド p.33）。ほかのワザは使える。
     CannotUseAttack(AttackIndex),
     /// 層 4：このワザと同じ名前のワザが使えない。[`ContinuousEffect::CannotUseAttack`] は、ほかのカードに
@@ -707,12 +755,21 @@ pub enum ContinuousEffect {
     /// ならず、トラッシュする。コストは、オモテが出てから払う（公式 Q&A のガマゲロゲ「ゆさぶるこぶし」）。
     /// [`Recipients::Players`] と組み合わせる。
     TrainersNeedHeads,
+    /// 層 4：プレイヤーが、手札からエネルギーをポケモンにつけるたび、つける前にコインを 1 回投げ、ウラなら、つけた
+    /// ことにならず、トラッシュする。効果でつけるときも同じ（公式 Q&A のヌメルゴン「ぬるぬるルーム」）。
+    /// [`Recipients::Players`] と組み合わせる。
+    EnergyFromHandNeedsHeads,
+    /// 層 4：プレイヤーが、このカードと同じ名前の自分のカードを使っても、自分の番が終わらない。
+    /// [`Recipients::Players`] と組み合わせる。
+    TurnContinuesAfter(CardId),
     /// 層 4：手札から出すエネルギーをつけられない。効果でつけようとした手札のエネルギーは、トラッシュする
     /// （公式 Q&A のオーロット「のろいのねっこ」とサクラビス「クレシェンドウェーブ」）。
     NoEnergyFromHand,
     /// 層 4：このポケモンと、ついているカードを、手札にもどせない。はがしたカードを手札にもどす退化もしない
     /// （公式 Q&A のミロカロス「なぎのきょうち」とクエスパトラ「ミスティックアイ」）。
     CannotReturnToHand,
+    /// 層 4：ポケモンチェックのコインがオモテでも、この特殊状態から回復しない。
+    KeepsConditionOnHeads(SpecialCondition),
     /// 層 4：進化・退化しても、この特殊状態から回復しない。
     KeepsCondition(SpecialCondition),
     /// 層 4：`name` のポケモンとしても、手札の `into` のポケモンに進化できる（「「イーブイ」から進化する
@@ -730,7 +787,8 @@ pub enum ContinuousEffect {
     /// 伝説の海溝とマシマシラ「アドレナブレイン」）。
     HealsDouble,
     /// 層 4：相手が手札から出して使ったこの種類のトレーナーズの効果を受けない。カードは使え、
-    /// ほかのポケモンやプレイヤーへの部分は行う（上級ガイド p.65〜66）。
+    /// ほかのポケモンやプレイヤーへの部分は行う（上級ガイド p.65〜66）。[`Recipients::Players`] と組み合わせると、
+    /// そのプレイヤーと手札が受けない（公式 Q&A のミロカロス「しずくのまもり」）。
     NoTrainerEffects(TrainerKind),
     /// 層 4：特殊状態にならない。すでになっている特殊状態は回復しない。
     NoCondition(ConditionImmunity),
@@ -763,6 +821,16 @@ pub enum ContinuousEffect {
     DamageToOpponentsActiveWithAbility(i16),
     /// 層 5：与えるワザのダメージのうち、相手のベンチポケモンへのものを増減する（ダメージ計算の手順 2）。
     DamageToOpponentsBench(i16),
+    /// 層 5：与えるワザのダメージのうち、相手の `to` の `receiver` のポケモンへのものを増減する（ダメージ計算の
+    /// 手順 2。「相手のバトル場の悪ポケモンへのダメージは「+30」される」）。
+    DamageToOpponents {
+        /// 増減する量。
+        amount: i16,
+        /// 受けるポケモンの場所。
+        to: Position,
+        /// 受けるポケモン。
+        receiver: DamageReceiver,
+    },
     /// 層 5：使うワザのダメージで、抵抗力を計算しない（ダメージ計算の手順 4）。
     IgnoresResistance,
     /// 層 5：使うワザのダメージで、相手のバトルポケモンにかかっている効果を計算しない（ダメージ計算の
@@ -965,6 +1033,10 @@ pub enum ContinuousEffect {
     NoPrizesTaken(KnockOutCondition),
     /// 置き換え：にげるためのエネルギーを、トラッシュせず手札にもどす。
     RetreatEnergyToHand,
+    /// 置き換え：にげるためにトラッシュする基本エネルギーを、トラッシュせず手札にもどす。
+    BasicRetreatEnergyToHand,
+    /// 自分の番に使えるサポートの枚数が、この枚数になる。プレイヤーが受ける。
+    SupporterLimit(u8),
 }
 
 impl ContinuousEffect {
@@ -980,6 +1052,17 @@ impl ContinuousEffect {
         }
         self
     }
+}
+
+/// [`ContinuousEffect::DamageToOpponents`] の、ワザのダメージを受けるポケモン。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DamageReceiver {
+    /// このタグを持つポケモン。いちばん上のカードで判定する。
+    WithTag(CardTag),
+    /// このタイプのポケモン。タイプを足す効果を反映したタイプで比べる。
+    OfType(EnergyType),
+    /// ワザを使うポケモンの弱点と、同じタイプのポケモン。
+    OfAttackersWeakness,
 }
 
 /// [`ContinuousEffect::NegateAbilitiesOutOfPlay`] で、特性がなくなるポケモン。カードに書かれたことだけで決める。
@@ -1042,6 +1125,10 @@ pub enum AttackLender {
     /// この効果を持つどうぐ（「このカードに書かれているワザを使える」「このVSTARパワーを使える」）。どうぐの
     /// 特性も使える。
     ThisTool,
+    /// 自分のトラッシュのたねポケモン（「ルールを持つポケモン」をのぞく）。
+    OwnDiscardedBasics,
+    /// 自分の場のたねポケモン。
+    OwnBasics,
 }
 
 /// [`ContinuousEffect::NoCondition`] でならない特殊状態。
@@ -1076,6 +1163,8 @@ pub enum KnockOutCondition {
     /// 相手の、このタグを持つポケモンから、ワザのダメージを受けてきぜつしたときだけ（「相手の「ポケモンex」
     /// から」）。
     AttackDamageFromOpponentsWithTag(CardTag),
+    /// HP がまんたんの状態で、相手のポケモンからワザのダメージを受けてきぜつしたときだけ。
+    AttackDamageFromOpponentsAtFullHp,
 }
 
 impl KnockOutCondition {
@@ -1098,6 +1187,9 @@ impl KnockOutCondition {
                 let from = attack.filter(|attack| attack.user != owner);
                 from.and_then(|attack| catalog.pokemon(attack.user_card?))
                     .is_some_and(|stats| stats.tags.contains(tag))
+            }
+            KnockOutCondition::AttackDamageFromOpponentsAtFullHp => {
+                attack.is_some_and(|attack| attack.at_full_hp && attack.user != owner)
             }
         }
     }
@@ -1171,6 +1263,8 @@ pub enum AttackerKind {
     WithSpecialEnergy,
     /// ついているエネルギーがこの個数以下のポケモン。働く個数で数える（公式 Q&A のトリデプス）。
     EnergiesAtMost(u8),
+    /// 残り HP がこの値以下のポケモン。ダメージを計算するときの残り HP で比べる（公式 Q&A のパニックマスク）。
+    RemainingHpAtMost(Hp),
 }
 
 /// ワザを使ったポケモンの、[`AttackerKind`] の判定に使う値。
@@ -1185,6 +1279,8 @@ pub(crate) struct AttackerTraits<'a> {
     pub(crate) has_ability: bool,
     pub(crate) has_special_energy: bool,
     pub(crate) energies: u32,
+    /// 残り HP。
+    pub(crate) remaining_hp: u32,
     pub(crate) conditions: &'a SpecialConditions,
 }
 
@@ -1217,6 +1313,7 @@ impl AttackerKind {
             }
             AttackerKind::WithSpecialEnergy => attacker.has_special_energy,
             AttackerKind::EnergiesAtMost(most) => attacker.energies <= u32::from(most),
+            AttackerKind::RemainingHpAtMost(most) => attacker.remaining_hp <= u32::from(most.0),
         }
     }
 }

@@ -69,6 +69,8 @@ struct Groups {
     owner: Option<OwnerId>,
     /// 名前につく言葉。
     name_parts: NameParts,
+    /// 進化元の名前につく言葉。
+    evolves_from_parts: NameParts,
     /// 書かれているワザと特性のうち、効果文が名前で指すもの。
     skills: Skills,
 }
@@ -423,6 +425,11 @@ impl CardCatalog for CardDb {
             .is_some_and(|groups| groups.name_parts.contains(part))
     }
 
+    fn evolves_from_name_containing(&self, id: CardId, part: NamePartId) -> bool {
+        self.groups(id)
+            .is_some_and(|groups| groups.evolves_from_parts.contains(part))
+    }
+
     fn has_skill(&self, id: CardId, skill: Skill) -> bool {
         self.groups(id)
             .is_some_and(|groups| groups.skills.contains(skill))
@@ -642,22 +649,20 @@ fn group(cards: &[CardData]) -> Result<Vec<Groups>, CardDbError> {
                 def
             }
         };
-        let evolves_from = match card {
-            CardData::Pokemon(Pokemon {
-                id,
-                evolves_from: Some(from),
-                ..
-            }) => Some(*names.get(from.as_str()).ok_or_else(|| {
-                CardDbError::UnresolvedEvolvesFrom {
-                    id: *id,
-                    name: from.clone(),
-                }
-            })?),
-            CardData::Pokemon(_)
-            | CardData::BasicEnergy(_)
-            | CardData::SpecialEnergy(_)
-            | CardData::Trainer(_) => None,
+        let from = match card {
+            CardData::Pokemon(pokemon) => pokemon.evolves_from.as_deref(),
+            CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) | CardData::Trainer(_) => None,
         };
+        let evolves_from = from
+            .map(|from| {
+                let name = names.get(from);
+                name.copied()
+                    .ok_or_else(|| CardDbError::UnresolvedEvolvesFrom {
+                        id: card.id(),
+                        name: from.to_owned(),
+                    })
+            })
+            .transpose()?;
         let owner = match card {
             CardData::Pokemon(p) => owner_of(&p.name),
             CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) | CardData::Trainer(_) => None,
@@ -668,6 +673,7 @@ fn group(cards: &[CardData]) -> Result<Vec<Groups>, CardDbError> {
             evolves_from,
             owner,
             name_parts: NameParts::of(card.name()),
+            evolves_from_parts: NameParts::of(from.unwrap_or_default()),
             skills: Skills::of(
                 card.attacks().iter().map(|attack| attack.name.as_str()),
                 card.abilities().iter().map(|ability| ability.name.as_str()),
