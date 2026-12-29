@@ -268,6 +268,8 @@ pub struct RareTraits {
     pub attacks_from_bench: bool,
     /// 場にあるかぎり、コインをウラにする（[`ContinuousEffect::CoinsAreTails`]）。
     pub makes_coins_tails: bool,
+    /// 場にあるかぎり、手札のサポートの効果を変える（[`ContinuousEffect::SupportersOnlyDraw`]）。
+    pub changes_supporters: bool,
     /// トラッシュから使える（[`UseFrom::Discard`]）。
     pub used_from_discard: bool,
     /// 番のはじめに引いたとき、手札に加える前に使える（[`UseFrom::Drawn`]）。
@@ -280,12 +282,15 @@ impl RareTraits {
         attacks: impl IntoIterator<Item = &'a AttackDef>,
         passives: impl IntoIterator<Item = &'a Passive>,
     ) -> Self {
-        let mut passives = passives.into_iter();
-        Self {
+        let mut traits = Self {
             attacks_from_bench: attacks.into_iter().any(|def| def.usable_from_bench),
-            makes_coins_tails: passives.any(|p| p.effect == ContinuousEffect::CoinsAreTails),
             ..Self::default()
+        };
+        for Passive { effect, .. } in passives {
+            traits.makes_coins_tails |= *effect == ContinuousEffect::CoinsAreTails;
+            traits.changes_supporters |= matches!(effect, ContinuousEffect::SupportersOnlyDraw(_));
         }
+        traits
     }
 
     /// 特性 `abilities` か、`from` から使えるかを `trainer` が答えるトレーナーズの効果を、場にも手札にも無いときに
@@ -306,6 +311,7 @@ impl RareTraits {
         Self {
             attacks_from_bench: self.attacks_from_bench || other.attacks_from_bench,
             makes_coins_tails: self.makes_coins_tails || other.makes_coins_tails,
+            changes_supporters: self.changes_supporters || other.changes_supporters,
             used_from_discard: self.used_from_discard || other.used_from_discard,
             used_when_drawn: self.used_when_drawn || other.used_when_drawn,
         }

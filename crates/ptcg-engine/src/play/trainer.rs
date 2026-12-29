@@ -161,8 +161,8 @@ pub(crate) fn trainer_usage(state: &GameState, card: CardIdx) -> Option<TrainerU
     let instance = state.card(card)?;
     let (id, owner) = (instance.id(), instance.owner());
     let usage = state.catalog().trainer_effect(id)?;
-    // ほとんどの盤面では変わっていない。
-    if let Some(count) = state.derived().supporters_only_draw(owner)
+    if state.catalog().traits_in_game().changes_supporters
+        && let Some(count) = state.derived().supporters_only_draw(owner)
         && state.catalog().kind(id) == Some(CardKind::Trainer(TrainerKind::Supporter))
         && state.zones(owner).hand().contains(&card)
     {

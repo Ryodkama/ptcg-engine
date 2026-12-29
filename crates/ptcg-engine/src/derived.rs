@@ -443,10 +443,7 @@ impl PokemonDerived {
     /// 付いているエネルギーが、相手のグッズとサポートの効果でトラッシュされないか。`returning` なら、手札と山札に
     /// もどされないか。
     pub(crate) fn keeps_energy(&self, is_basic: bool, returning: bool) -> bool {
-        self.receives(|received| {
-            let mut kept = received.kept_energies.iter();
-            kept.any(|&(basic_only, all)| (is_basic || !basic_only) && (all || !returning))
-        })
+        self.receives(|received| received.kept_energies.keeps(is_basic, returning))
     }
 
     /// 手札から出すエネルギーをつけられないか。
@@ -2268,11 +2265,32 @@ struct Received {
     cannot_evolve_by_hand: bool,
     sleep_coins: Option<u8>,
     cannot_return_to_hand: bool,
-    /// 相手のグッズとサポートから守られているエネルギー。基本エネルギーだけかと、もどす効果も防ぐか。
-    kept_energies: Vec<(bool, bool)>,
+    /// 相手のグッズとサポートから守られているエネルギー。
+    kept_energies: KeptEnergies,
     keeps_conditions: Vec<SpecialCondition>,
     evolves_from_hand_as: Vec<(CardId, CardTag)>,
     replacements: Replacements,
+}
+
+/// 受けている [`ContinuousEffect::KeepsEnergies`] の種類の組。1 つの種類を 1 ビットで表す。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct KeptEnergies(u8);
+
+impl KeptEnergies {
+    /// 基本エネルギーだけを守る種類のビット。
+    const BASIC_ONLY: u8 = 0b1010;
+    /// もどす効果も防ぐ種類のビット。
+    const RETURNING: u8 = 0b1100;
+
+    fn insert(&mut self, basic_only: bool, returning: bool) {
+        self.0 |= 1 << (u8::from(basic_only) | (u8::from(returning) << 1));
+    }
+
+    fn keeps(self, is_basic: bool, returning: bool) -> bool {
+        let skipped = if is_basic { 0 } else { Self::BASIC_ONLY };
+        let wanted = if returning { Self::RETURNING } else { u8::MAX };
+        self.0 & wanted & !skipped != 0
+    }
 }
 
 impl Received {
@@ -2381,7 +2399,7 @@ impl Received {
             ContinuousEffect::KeepsEnergies {
                 basic_only,
                 returning,
-            } => self.kept_energies.push((basic_only, returning)),
+            } => self.kept_energies.insert(basic_only, returning),
             ContinuousEffect::CannotReturnToHand => self.cannot_return_to_hand = true,
             ContinuousEffect::KeepsCondition(condition) => self.keeps_conditions.push(condition),
             ContinuousEffect::EvolvesFromHandAs { name, into } => {
