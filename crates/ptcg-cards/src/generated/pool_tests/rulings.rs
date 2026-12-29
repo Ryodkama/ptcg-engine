@@ -417,7 +417,6 @@ pub(super) const GUARDIAN: &str = "このポケモンがいるかぎり、超エ
 /// 自身をのぞいて守る特性は、自身の特性がなくなることを防がない（公式 Q&A のガラル マタドガスとラブトロスV）。
 #[test]
 fn a_pokemon_is_not_protected_by_its_ability_for_others() {
-    const LESS: &str = "このポケモンが受けるワザのダメージは「-20」される。";
     let mut guardian = named(FIRST, "ラブトロスV", 300);
     guardian.abilities = vec![ability(GUARDIAN), ability(LESS)];
     let guardian = CardData::Pokemon(tagged(guardian, [CardTag::V, CardTag::RuleBox]));
@@ -435,4 +434,67 @@ fn a_pokemon_is_not_protected_by_its_ability_for_others() {
         counters(&game, OPPONENT)
     });
     assert_eq!(taken, [10; 3]);
+}
+
+const LESS: &str = "このポケモンが受けるワザのダメージは「-20」される。";
+
+/// ラブトロスV。
+fn guardian() -> CardData {
+    let mut guardian = named(THIRD, "ラブトロスV", 300);
+    guardian.abilities = vec![ability(GUARDIAN)];
+    CardData::Pokemon(tagged(guardian, [CardTag::V, CardTag::RuleBox]))
+}
+
+/// 味方の「あいのしゅごしん」は、特性をなくす相手の特性からも守る（公式 Q&A に直接の答えなし）。守る特性がなくなれば、
+/// 守られていた特性もなくなる（公式 Q&A のガラル マタドガスとラブトロスV、クレッフィとラブトロスV）。
+#[test]
+fn an_ally_guards_abilities_from_being_negated() {
+    const RAPID: &str =
+        "このポケモンがいるかぎり、相手の場の「れんげき」のポケモンの特性は、すべてなくなる。";
+    const EMPEROR: &str = "このポケモンがバトル場にいるかぎり、相手の場のたねポケモン（「ルールを持つポケモン」をのぞく）の特性は、すべてなくなる。";
+    const GAS: &str = "このポケモンがバトル場にいるかぎり、相手の場のポケモンの特性（「かがくへんかガス」をのぞく）は、すべてなくなる。";
+    const LOCK: &str = "このポケモンがバトル場にいるかぎり、おたがいの場のたねポケモンの特性（「いたずらロック」をのぞく）は、すべてなくなる。";
+    for (negates, ally, energy, damage) in [
+        (RAPID, THIRD, PSYCHIC, 8),
+        (RAPID, PLAIN, PSYCHIC, 10),
+        (RAPID, THIRD, FIRE, 10),
+        (EMPEROR, THIRD, PSYCHIC, 8),
+        (GAS, THIRD, PSYCHIC, 10),
+        (LOCK, THIRD, PSYCHIC, 10),
+    ] {
+        let mut guarded = named(FIRST, "まもられるポケモン", 300);
+        guarded.abilities.push(ability(LESS));
+        let guarded = CardData::Pokemon(tagged(guarded, [CardTag::RapidStrike]));
+        let active = pokemon(FIRST).energies([energy]);
+        let opponent = Side::new().active(active).bench(ally);
+        let you = Side::new().active(HOLDER);
+        let cards = vec![guarded, guardian()];
+        let mut game = place(cards, with_ability(negates), no_card(), you, opponent).build();
+        hit(&mut game);
+        assert_eq!(counters(&game, OPPONENT), damage, "{negates} {ally:?}");
+    }
+}
+
+/// 公式 Q&A のヨノワールとラブトロスV：守られたポケモンの「オーロラエネルギー」は、すべてのタイプとしてはたらく。
+/// まだ登録していないので、同じように働く「プリズムエネルギー」で確かめる。
+#[test]
+fn an_ally_guards_special_energies() {
+    const PRISM: &str = "このカードは、ポケモンについているかぎり、無色エネルギー1個ぶんとしてはたらく。たねポケモンについているなら、すべてのタイプのエネルギー1個ぶんとしてはたらく。";
+    const BLEACH: &str = "このポケモンがいるかぎり、おたがいの場のポケモンについている特殊エネルギーの効果はすべてなくなり、無色エネルギー1個ぶんとしてはたらく。";
+    for (ally, works) in [(THIRD, true), (PLAIN, false)] {
+        let mut user = named(FIRST, "まもられるポケモン", 300);
+        user.attacks[0].cost = vec![EnergyType::Water];
+        let cards = vec![
+            CardData::Pokemon(user),
+            super::attaching::special(SECOND, "プリズムエネルギー", PRISM),
+            guardian(),
+        ];
+        let you = Side::new().active(pokemon(FIRST).energies([SECOND]));
+        let opponent = Side::new().active(HOLDER);
+        let holder = with_ability(BLEACH);
+        let mut game = place(cards, holder, no_card(), you.bench(ally), opponent).build();
+        let choices = game.decision().choices().to_vec();
+        let attacks = |choice: &Choice| matches!(choice, Choice::Attack { .. });
+        assert_eq!(choices.iter().any(attacks), works, "{ally:?}");
+    }
 }
