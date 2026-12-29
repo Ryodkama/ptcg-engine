@@ -33,6 +33,8 @@ pub struct AttackText {
     alternate_cost: Option<(Cond, Vec<EnergyType>)>,
     /// VSTAR パワーのワザか。
     vstar_power: bool,
+    /// GX ワザか。
+    gx_attack: bool,
 }
 
 /// ダメージの表記の記号（＋、×、−）に対応する、素点の変え方。
@@ -86,6 +88,8 @@ pub enum TextPart<'a> {
     AlternateCost(&'a Cond, &'a [EnergyType]),
     /// [`vstar_power`]
     VstarPower,
+    /// [`gx_attack`]
+    GxAttack,
     /// [`effects`]
     Effects(&'a Effect),
 }
@@ -123,6 +127,7 @@ impl AttackText {
             .chain(ignoring)
             .chain(self.effects.iter().map(TextPart::Effects))
             .chain(self.vstar_power.then_some(TextPart::VstarPower))
+            .chain(self.gx_attack.then_some(TextPart::GxAttack))
             .collect()
     }
 
@@ -137,6 +142,7 @@ impl AttackText {
         self.ignores_effects |= other.ignores_effects;
         self.unprinted |= other.unprinted;
         self.vstar_power |= other.vstar_power;
+        self.gx_attack |= other.gx_attack;
         self.conditions.extend(other.conditions);
         self.alternate_cost = other.alternate_cost.or(self.alternate_cost);
         self.first_turn = match self.first_turn {
@@ -221,6 +227,7 @@ impl AttackText {
             first_turn: self.first_turn,
             alternate_cost: self.alternate_cost,
             vstar_power: self.vstar_power,
+            gx_attack: self.gx_attack,
             ..AttackDef::default()
         })
     }
@@ -358,6 +365,15 @@ pub fn alternate_cost(condition: Cond, cost: impl IntoIterator<Item = EnergyType
 pub fn vstar_power() -> AttackText {
     AttackText {
         vstar_power: true,
+        ..AttackText::default()
+    }
+}
+
+/// GX ワザ。「対戦中、自分はGXワザを1回しか使えない。」
+#[must_use]
+pub fn gx_attack() -> AttackText {
+    AttackText {
+        gx_attack: true,
         ..AttackText::default()
     }
 }

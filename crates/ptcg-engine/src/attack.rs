@@ -53,6 +53,8 @@ pub struct AttackDef {
     pub alternate_cost: Option<(Cond, Vec<EnergyType>)>,
     /// VSTAR パワーのワザか。「対戦中、自分は VSTAR パワーを1回しか使えない」。
     pub vstar_power: bool,
+    /// GX ワザか。「対戦中、自分はGXワザを1回しか使えない」。
+    pub gx_attack: bool,
 }
 
 /// ワザの段階 3〜5 を行う順。
@@ -306,7 +308,7 @@ impl Declaring<'_> {
             return false;
         };
         let player = self.turn.player();
-        if !vstar_power_left(self.state, player, &def) {
+        if !once_per_game_left(self.state, player, &def) {
             return false;
         }
         // ねむり・マヒのポケモンはワザを宣言できない（上級ガイド p.4）。
@@ -334,9 +336,11 @@ impl Declaring<'_> {
     }
 }
 
-/// ワザ `def` が VSTAR パワーなら、`player` がまだ VSTAR パワーを使っていないか。
-pub(crate) fn vstar_power_left(state: &GameState, player: PlayerId, def: &AttackDef) -> bool {
-    !(def.vstar_power && state.history().vstar_power_used(player))
+/// ワザ `def` が VSTAR パワーか GX ワザなら、`player` がまだ使っていないか。
+pub(crate) fn once_per_game_left(state: &GameState, player: PlayerId, def: &AttackDef) -> bool {
+    let history = state.history();
+    !(def.vstar_power && history.vstar_power_used(player)
+        || def.gx_attack && history.gx_attack_used(player))
 }
 
 /// ワザに書かれている、使える条件を満たすか。
@@ -594,7 +598,7 @@ impl AttackFrame {
                     Some(true) => self.stage = AttackStage::KnockOut,
                     Some(false) => {
                         self.ctx.used = true;
-                        self.spend_vstar_power(state)?;
+                        self.spend_once_per_game(state)?;
                         self.enter_next_part(state)?;
                     }
                     None => return Ok(self.wait_for_coin(state)),
@@ -786,7 +790,7 @@ impl AttackFrame {
         let usable = attack_def(state, attack)
             .is_some_and(|def| condition_holds(state, &def, player, self.attacker));
         if usable {
-            self.spend_vstar_power(state)?;
+            self.spend_once_per_game(state)?;
             self.enter_next_part(state)
         } else {
             self.stage = AttackStage::AfterEffects;
@@ -794,14 +798,21 @@ impl AttackFrame {
         }
     }
 
-    /// 今のワザが VSTAR パワーなら、使ったと記録する。コインやこんらんで失敗したワザは数えず、相手のポケモンの
+    /// 今のワザが VSTAR パワーか GX ワザなら、使ったと記録する。コインやこんらんで失敗したワザは数えず、相手のポケモンの
     /// ワザを使ったときは、使ったプレイヤーのものに数える（公式 Q&A のオイルかけ、キュウコンV「きゅうびへんげ」）。
-    fn spend_vstar_power(&self, state: &mut GameState) -> Result<(), InternalError> {
+    fn spend_once_per_game(&self, state: &mut GameState) -> Result<(), InternalError> {
         let attack = self.current(state);
         let def = attack.and_then(|attack| attack_def(state, attack));
-        if def.is_some_and(|def| def.vstar_power) {
-            let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
+        let (vstar, gx) = def.map_or((false, false), |def| (def.vstar_power, def.gx_attack));
+        if !vstar && !gx {
+            return Ok(());
+        }
+        let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
+        if vstar {
             state.history_mut().record_vstar_power(player);
+        }
+        if gx {
+            state.history_mut().record_gx_attack(player);
         }
         Ok(())
     }

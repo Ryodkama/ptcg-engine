@@ -68,6 +68,9 @@ pub(crate) struct History {
     /// プレイヤー 0 と 1 が、VSTAR パワーを使ったか。ワザ、特性、どうぐのものを合わせて、対戦中に 1 回だけ使える。
     #[serde(default, skip_serializing_if = "used_by_nobody")]
     vstar_power: [bool; 2],
+    /// プレイヤー 0 と 1 が、GX ワザを使ったか。対戦中に 1 回だけ使える。
+    #[serde(default, skip_serializing_if = "used_by_nobody")]
+    gx_attack: [bool; 2],
 }
 
 /// 使ったプレイヤーがいないか。前の版と同じ保存データにするため。
@@ -334,6 +337,22 @@ impl History {
         }
     }
 
+    /// `player` が、この対戦で GX ワザを使ったか。
+    pub(crate) fn gx_attack_used(&self, player: PlayerId) -> bool {
+        match player {
+            PlayerId::P0 => self.gx_attack[0],
+            PlayerId::P1 => self.gx_attack[1],
+        }
+    }
+
+    /// `player` が GX ワザを使ったと記録する。
+    pub(crate) fn record_gx_attack(&mut self, player: PlayerId) {
+        match player {
+            PlayerId::P0 => self.gx_attack[0] = true,
+            PlayerId::P1 => self.gx_attack[1] = true,
+        }
+    }
+
     /// 番 `skipped` をとばすので、1 つ前の同じプレイヤーの番の記録を、その番のものにする。「前の相手の番」は、
     /// とばした番ではなく、行った番を指すため。
     pub(crate) fn move_to_skipped(&mut self, skipped: NonZeroU32) {
@@ -356,6 +375,7 @@ impl History {
             attack_damage,
             prizes_taken,
             vstar_power: _,
+            gx_attack: _,
         } = self;
         for turns in knocked_out {
             turns.iter_mut().flatten().for_each(shift);
@@ -391,6 +411,7 @@ impl History {
             attack_damage,
             prizes_taken,
             vstar_power: _,
+            gx_attack: _,
         } = self;
         let types = knock_outs.iter().map(|record| record.types.len());
         [records.len(), p0.len(), p1.len(), played.len()]
@@ -412,6 +433,7 @@ impl History {
             attack_damage: _,
             prizes_taken: _,
             vstar_power: _,
+            gx_attack: _,
             // カードの種類だけで、どのカードかは指さない。
             once_per_game: _,
         } = self;

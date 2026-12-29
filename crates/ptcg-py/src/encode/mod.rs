@@ -449,9 +449,13 @@ impl Encoding {
             };
             row.write(&mut self.history);
         }
-        if side.view.vstar_power_used() {
+        let once = [
+            (VSTAR_POWER_USED, side.view.vstar_power_used()),
+            (GX_ATTACK_USED, side.view.gx_attack_used()),
+        ];
+        for (record, _) in once.into_iter().filter(|&(_, used)| used) {
             let row = HistoryRow {
-                record: VSTAR_POWER_USED,
+                record,
                 side: side.code,
                 pokemon: NO_ROW,
                 index: -1,
@@ -882,6 +886,7 @@ const ABILITY_USED: i32 = 3;
 const ATTACK_USED: i32 = 4;
 const ONCE_PER_GAME: i32 = 5;
 const VSTAR_POWER_USED: i32 = 6;
+const GX_ATTACK_USED: i32 = 7;
 
 /// 語彙 [`v::ANSWER`] の番号。
 fn answer(answer: Option<bool>) -> i32 {

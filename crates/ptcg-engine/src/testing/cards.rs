@@ -682,6 +682,17 @@ impl TestPokemon {
         self
     }
 
+    /// 最後に足したワザを、GX ワザにする。
+    ///
+    /// # Panics
+    ///
+    /// まだワザを足していないとき。
+    #[must_use]
+    pub fn gx_attack(mut self) -> Self {
+        self.last_def().gx_attack = true;
+        self
+    }
+
     /// 最後に足したワザの定義。表記だけで決まらないワザ（「×」）は、何もしない定義から始める。
     fn last_def(&mut self) -> &mut AttackDef {
         self.defs

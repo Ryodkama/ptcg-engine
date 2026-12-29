@@ -99,6 +99,13 @@ fn describe(
             limit == Some(AbilityLimit::VstarPower)
         })
     });
+    let gx_attack = card.is_some_and(|(db, data)| {
+        let mut attacks = (0..).zip(data.attacks());
+        attacks.any(|(i, _)| {
+            let def = db.attack_def(data.id(), AttackIndex(i));
+            def.is_some_and(|def| def.gx_attack)
+        })
+    });
     let supported = card.is_some_and(|(db, data)| db.is_supported(data.id()));
 
     macro_rules! put {
@@ -148,6 +155,7 @@ fn describe(
         "has_text", Flag, i32::from(has_text), "効果文か特性があるか";
         "supported", Flag, i32::from(supported), "効果がすべて書いてあり、デッキに入れられるか";
         "vstar_power", Flag, i32::from(vstar_power), "VSTAR パワーのワザか特性があるか";
+        "gx_attack", Flag, i32::from(gx_attack), "GX ワザがあるか";
         "ability_count", Number, data.map_or(0, |data| number(data.abilities().len())), "特性の数";
         "attack_count", Number, data.map_or(0, |data| number(data.attacks().len())), "ワザの数";
     }

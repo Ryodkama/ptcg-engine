@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::attachment::can_attach;
-use crate::attack::{AttackDef, attack_def, cabt_allows, vstar_power_left};
+use crate::attack::{AttackDef, attack_def, cabt_allows, once_per_game_left};
 use crate::card::CardInstance;
 use crate::catalog::{CardKind, CardTag, EnergyFilter, EnergyType, Hp, Stage};
 use crate::config::RuleSet;
@@ -331,10 +331,10 @@ impl<'a> Scope<'a> {
                 false
             }
         };
-        // すでに VSTAR パワーを使っていれば、そのワザは選べない（公式 Q&A のレジドラゴVSTAR「りゅうむそう」）。
+        // すでに VSTAR パワーか GX ワザを使っていれば、そのワザは選べない（公式 Q&A のレジドラゴVSTAR「りゅうむそう」）。
         let spent = |attack: AttackRef| {
             let def = attack_def(state, attack);
-            to_use && def.is_some_and(|def| !vstar_power_left(state, self.owner, &def))
+            to_use && def.is_some_and(|def| !once_per_game_left(state, self.owner, &def))
         };
         let mut seen: Vec<CardId> = Vec::new();
         let mut options = Vec::new();

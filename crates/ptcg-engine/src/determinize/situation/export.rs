@@ -322,6 +322,7 @@ impl InformationSet {
                 .collect(),
             once_per_game: history.once_per_game(player).to_vec(),
             vstar_power_used: history.vstar_power_used(player),
+            gx_attack_used: history.gx_attack_used(player),
             last_attack: history.last_attack(player).and_then(|used| {
                 Some(LastAttackSituation {
                     turn: used.turn.get(),

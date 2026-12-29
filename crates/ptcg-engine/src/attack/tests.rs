@@ -4,6 +4,7 @@
 mod borrowed;
 mod energy;
 mod granted;
+mod gx;
 mod incoming;
 mod prevention;
 mod procedure;

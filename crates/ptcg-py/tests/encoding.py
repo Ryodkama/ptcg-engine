@@ -450,8 +450,9 @@ def expected(cards, observation):
                     "types": set(),
                     "used": (None, -1, 0),
                 }
-            ]
-            * view["vstar_power_used"],
+                for record in ("vstar_power_used", "gx_attack_used")
+                if view.get(record)
+            ],
         }
 
     first, second = observation["players"]
