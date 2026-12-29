@@ -1901,6 +1901,167 @@ fn a_kept_deck_is_discarded_when_its_owner_chooses_to() {
     }
 }
 
+/// 山札を見て、選んだカードをトラッシュし、切る効果が防がれるときは、見ることも切ることもしない。ほかの部分は行う
+/// （公式 Q&A のビーダルと、ミルホッグ「しなさだめ」、アローラ ベトベトン、ベロベルト「ベロベロらんぶ」）。
+/// トラッシュしない効果（ドローンロトム）、スタジアムの効果、山札の持ち主が選んだ効果では、見て切る。
+#[test]
+fn a_kept_deck_is_neither_seen_nor_shuffled() {
+    const USED: CardId = CardId(91);
+    const KEEPER: CardId = CardId(92);
+    let zone = CardSource::Zone {
+        player: PlayerSpec::Opponent,
+        zone: CardZone::Deck,
+    };
+    let look = || Effect::LookAtDeckTop {
+        player: PlayerSpec::Opponent,
+        count: Expr::Const(3),
+        store: Var(0),
+    };
+    let look_at_bottom = Effect::LookAtDeckBottom {
+        player: PlayerSpec::Opponent,
+        count: Expr::Const(3),
+        store: Var(0),
+    };
+    let choose = |from| Effect::ChooseCards {
+        chooser: PlayerSpec::You,
+        from,
+        filter: CardFilter::Any,
+        selection: Selection::Exactly(Expr::Const(1)),
+        store: Var(1),
+    };
+    let discard = || Effect::MoveCards {
+        cards: Var(1),
+        to: Destination::Discard,
+    };
+    let shuffle = || Effect::ShuffleDeck {
+        player: PlayerSpec::Opponent,
+    };
+    let looked = CardSource::Looked(Var(0));
+    let mill = || Effect::seq([look(), choose(looked), discard(), shuffle()]);
+    let optional = Effect::Optional {
+        chooser: PlayerSpec::You,
+        effect: Box::new(discard()),
+    };
+    let chosen = |chooser| Effect::ChooseOne {
+        chooser,
+        options: vec![mill(), draw(1)],
+    };
+    let cases = [
+        (mill(), false, true),
+        (
+            Effect::seq([look_at_bottom, choose(looked), discard(), shuffle()]),
+            false,
+            true,
+        ),
+        (
+            Effect::seq([look(), choose(looked), optional, shuffle()]),
+            false,
+            true,
+        ),
+        (
+            Effect::seq([choose(zone), discard(), shuffle()]),
+            false,
+            true,
+        ),
+        (chosen(PlayerSpec::You), false, true),
+        (chosen(PlayerSpec::Opponent), false, false),
+        (mill(), true, false),
+        (Effect::seq([look(), shuffle()]), false, false),
+    ];
+    for (case, (effect, stadium, kept)) in cases.into_iter().enumerate() {
+        let usage = UseEffect::new(Effect::seq([effect, draw(2)]));
+        let keeps = Passive::new(Recipients::Players(Whose::Own), ContinuousEffect::KeepsDeck);
+        let keeper = TestPokemon::basic(EnergyType::Fire, 100).ability([keeps]);
+        let catalog = TestCatalog::new()
+            .add_pokemon(MON, TestPokemon::basic(EnergyType::Fire, 100))
+            .add_pokemon(KEEPER, keeper)
+            .add_energy(ENERGY, EnergyType::Fire);
+        let you = Side::new().active(MON).deck([ENERGY; 6]);
+        let (catalog, you) = if stadium {
+            (catalog.add_stadium_effect(USED, usage), you.stadium(USED))
+        } else {
+            (catalog.add_item(USED, usage), you.hand([USED]))
+        };
+        let opponent = Side::new().active(KEEPER).deck([ENERGY; 20]);
+        let scenario = Scenario::new(catalog.build()).you(you).opponent(opponent);
+        let mut game = scenario.build();
+        game.decision();
+        let before = game.state().zones(OPPONENT).deck().to_vec();
+        let hand = game.ids(YOU, Zone::Hand).len();
+        if stadium {
+            game.apply(Choice::UseStadium);
+        } else {
+            game.play(USED);
+        }
+        while game.decision().kind() != DecisionKind::MainAction {
+            let seen = before.iter().any(|&card| game.state().is_known(card, YOU));
+            assert!(!kept || !seen, "{case}");
+            let choice = game.decision().choices()[0];
+            game.apply(choice);
+        }
+        let after = game.state().zones(OPPONENT).deck();
+        let seen = before.iter().any(|&card| game.state().is_known(card, YOU));
+        assert_eq!(after == before, kept, "{case}");
+        assert!(!kept || !seen, "{case}");
+        let used = usize::from(!stadium);
+        assert_eq!(game.ids(YOU, Zone::Hand).len(), hand - used + 2, "{case}");
+        game.state().check_invariants().unwrap();
+    }
+}
+
+/// 防がれたあとに、同じ効果のほかの部分で山札にカードをもどしたら、切る。
+#[test]
+fn a_kept_deck_is_shuffled_when_cards_return_to_it() {
+    const ITEM: CardId = CardId(91);
+    const KEEPER: CardId = CardId(92);
+    let shuffle = || Effect::ShuffleDeck {
+        player: PlayerSpec::Opponent,
+    };
+    let effect = Effect::seq([
+        Effect::LookAtDeckTop {
+            player: PlayerSpec::Opponent,
+            count: Expr::Const(3),
+            store: Var(0),
+        },
+        Effect::MoveCards {
+            cards: Var(0),
+            to: Destination::Discard,
+        },
+        Effect::CollectCards {
+            from: CardSource::Zone {
+                player: PlayerSpec::Opponent,
+                zone: CardZone::Discard,
+            },
+            filter: CardFilter::Any,
+            store: Var(1),
+        },
+        Effect::MoveCards {
+            cards: Var(1),
+            to: Destination::DeckTop,
+        },
+        shuffle(),
+    ]);
+    let keeps = Passive::new(Recipients::Players(Whose::Own), ContinuousEffect::KeepsDeck);
+    let keeper = TestPokemon::basic(EnergyType::Fire, 100).ability([keeps]);
+    let catalog = TestCatalog::new()
+        .add_pokemon(MON, TestPokemon::basic(EnergyType::Fire, 100))
+        .add_pokemon(KEEPER, keeper)
+        .add_energy(ENERGY, EnergyType::Fire)
+        .add_item(ITEM, UseEffect::new(effect))
+        .build();
+    let you = Side::new().active(MON).hand([ITEM]);
+    let opponent = Side::new().active(KEEPER);
+    let opponent = opponent.deck([ENERGY; 20]).discard([ENERGY]);
+    let mut game = Scenario::new(catalog).you(you).opponent(opponent).build();
+    game.decision();
+    let before = game.state().zones(OPPONENT).deck().to_vec();
+    game.play(ITEM);
+    game.decision();
+    let after = game.state().zones(OPPONENT).deck();
+    assert_eq!(after.len(), 21);
+    assert_ne!(after[..20], before);
+}
+
 /// スタジアムの効果がかけたリスナーは、スタジアムが替わったあとや、相手の番に働いても、使った人が選ぶ。
 #[test]
 fn a_listener_from_a_stadium_asks_its_user() {

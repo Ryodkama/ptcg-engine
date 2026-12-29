@@ -467,6 +467,35 @@ fn a_kept_deck_is_discarded_only_by_its_owners_choice() {
     assert_eq!(discard(&forced, OPPONENT), [FIRE; 3]);
 }
 
+/// 公式 Q&A のビーダル「あんしんダム」と野盗三姉妹：見ることもトラッシュすることもできず、サポートをトラッシュして
+/// 終わる。
+#[effect_test(
+    "このポケモンがベンチにいるかぎり、自分の山札は、相手のワザ・特性・グッズ・サポートによる、山札をトラッシュするカードの効果を受けない。"
+)]
+fn a_kept_deck_is_not_seen_by_a_supporter() {
+    const TEXT: &str = "このポケモンがベンチにいるかぎり、自分の山札は、相手のワザ・特性・グッズ・サポートによる、山札をトラッシュするカードの効果を受けない。";
+    const SEARCH: &str = "相手の山札を上から5枚見て、その中からグッズを好きなだけ選び、トラッシュする。残りのカードは山札にもどして切る。";
+    for (active, bench, kept) in [(PLAIN, HOLDER, true), (HOLDER, PLAIN, false)] {
+        let card = trainer(CARD.0, TrainerKind::Supporter, SEARCH);
+        let opponent = Side::new().active(active).bench(bench);
+        let opponent = opponent.deck([ITEM, FIRE, ITEM, GRASS, WATER, LEAF, FIRE, GRASS, TOOL]);
+        let mut game = with([]).game(with_ability(TEXT), card, me().hand([CARD]), opponent);
+        game.decision();
+        let before = game.state().zones(OPPONENT).deck().to_vec();
+        game.play(CARD);
+        if !kept {
+            assert_eq!(offered(&mut game), [ITEM]);
+            answer(&mut game, &[ITEM]);
+        }
+        main_phase(&mut game);
+        assert_eq!(discard(&game, YOU), [CARD]);
+        assert_eq!(discard(&game, OPPONENT).len(), usize::from(!kept));
+        assert_eq!(game.state().zones(OPPONENT).deck() == before, kept);
+        let view = game.state().observe(YOU);
+        assert!(!kept || view.player(OPPONENT).deck().known().is_empty());
+    }
+}
+
 #[effect_test(
     "のぞむなら、自分の手札から基本エネルギーを2枚まで選び、ベンチポケモンに好きなようにつける。その後、つけたポケモンのHPをすべて回復する。"
 )]
