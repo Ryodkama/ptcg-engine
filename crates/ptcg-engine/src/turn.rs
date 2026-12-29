@@ -273,6 +273,9 @@ pub(crate) enum TurnFrame {
         /// トレーナーズを使う行動。
         choice: Choice,
     },
+    /// 手番のプレイヤーが手札の `energy` を `to` につける前に、コインを投げる。オモテならつけ、ウラなら
+    /// トラッシュする。
+    AttachCoin { energy: CardIdx, to: CardIdx },
     /// 手番のプレイヤーがにげるために、バトルポケモンのエネルギーを 1 つずつ選んでトラッシュする。
     ///
     /// にげるプレイヤーは手番から導く。必要な数は、エネルギーをトラッシュすると変わりうるので、にげると
@@ -362,6 +365,7 @@ impl TurnFrame {
             TurnFrame::Draw
             | TurnFrame::RetreatCoin { .. }
             | TurnFrame::TrainerCoin { .. }
+            | TurnFrame::AttachCoin { .. }
             | TurnFrame::End
             | TurnFrame::Ended => None,
         }
@@ -398,6 +402,9 @@ impl TurnFrame {
             TurnFrame::Drawn { .. } => state.push_frame(Frame::Turn(TurnFrame::Main)),
             TurnFrame::RetreatCoin { cost } => return actions::flip_to_retreat(state, cost),
             TurnFrame::TrainerCoin { choice } => return actions::flip_to_play(state, choice),
+            TurnFrame::AttachCoin { energy, to } => {
+                return actions::flip_to_attach(state, energy, to);
+            }
             // 選び終えて判断が自動で終わった。エネルギーが足りずに終わったのなら、
             // にげられるかの判定と食い違っている。
             TurnFrame::RetreatEnergy {
@@ -442,20 +449,25 @@ impl TurnFrame {
     pub(crate) fn choice_purpose(&self, state: &GameState) -> Option<ChoicePurpose> {
         match *self {
             TurnFrame::RetreatEnergy { .. } => {
-                let player = state.turn()?.player();
-                Some(ChoicePurpose::only(
-                    if actions::retreat_energy_returns(state, player) {
-                        Purpose::ToHand
-                    } else {
-                        Purpose::Discard
-                    },
-                ))
+                let decision = self.decision(state)?;
+                let choices = decision.choices().iter();
+                let by_choice: Vec<Purpose> = choices
+                    .map(|&choice| {
+                        if let Choice::Card(energy) = choice {
+                            actions::retreat_energy_purpose(state, decision.player(), energy)
+                        } else {
+                            Purpose::Unknown
+                        }
+                    })
+                    .collect();
+                Some(ChoicePurpose::by_choice_of(by_choice).unless_the_same())
             }
             TurnFrame::Draw
             | TurnFrame::Drawn { .. }
             | TurnFrame::Main
             | TurnFrame::RetreatCoin { .. }
             | TurnFrame::TrainerCoin { .. }
+            | TurnFrame::AttachCoin { .. }
             | TurnFrame::RetreatSwitch
             | TurnFrame::KnockedOutNewActive { .. }
             | TurnFrame::DeclaredAbilities
@@ -496,6 +508,7 @@ impl TurnFrame {
             TurnFrame::Draw
             | TurnFrame::RetreatCoin { .. }
             | TurnFrame::TrainerCoin { .. }
+            | TurnFrame::AttachCoin { .. }
             | TurnFrame::End
             | TurnFrame::Ended => Err(InternalError::UnexpectedChoice(choice)),
         }
@@ -549,6 +562,10 @@ impl TurnFrame {
             TurnFrame::TrainerCoin { choice } => state.turn().is_some_and(|turn| {
                 actions::trainer_to_play(state, choice)
                     .is_some_and(|card| state.zones(turn.player()).hand().contains(&card))
+            }),
+            TurnFrame::AttachCoin { energy, to } => state.turn().is_some_and(|turn| {
+                let zones = state.zones(turn.player());
+                zones.hand().contains(&energy) && zones.find_pokemon(to).is_some()
             }),
             TurnFrame::Drawn { card } => state
                 .turn()

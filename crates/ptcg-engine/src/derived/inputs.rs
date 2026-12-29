@@ -8,7 +8,7 @@ use smallvec::SmallVec;
 
 use crate::applied::{AppliedKind, Origin, Phase};
 use crate::card::CardInstance;
-use crate::catalog::{ContinuousEffect, Passive, Reads};
+use crate::catalog::{CardKind, ContinuousEffect, Passive, Reads, TrainerKind};
 use crate::condition::SpecialConditions;
 use crate::damage::DamageCounters;
 use crate::effect::field_pokemon;
@@ -50,6 +50,10 @@ pub(super) struct Counts {
     discarded: Vec<(PlayerId, CardId, usize)>,
     /// トラッシュに、名前にこの言葉がつくカードがあるプレイヤー。
     discarded_parts: Vec<(PlayerId, NamePartId)>,
+    /// トラッシュにある、この種類のトレーナーズの枚数。
+    discarded_trainers: Vec<(PlayerId, TrainerKind, usize)>,
+    /// この番に手札からこの名前のトレーナーズを使ったプレイヤー。
+    played: Vec<(PlayerId, CardId)>,
 }
 
 /// 対戦の始めのサイドの枚数（あそびかた「対戦の準備」）。
@@ -67,6 +71,23 @@ impl Counts {
     /// `player` がとったサイドの枚数。
     pub(super) fn prizes_taken(&self, player: PlayerId) -> usize {
         Self::of(self.prizes_taken, player)
+    }
+
+    /// `player` のサイドの残り枚数。
+    pub(super) fn prizes_left(&self, player: PlayerId) -> usize {
+        PRIZE_COUNT.saturating_sub(self.prizes_taken(player))
+    }
+
+    /// `player` のトラッシュにある、`kind` のトレーナーズの枚数。
+    pub(super) fn discarded_trainers(&self, player: PlayerId, kind: TrainerKind) -> usize {
+        let mut counts = self.discarded_trainers.iter();
+        let found = counts.find(|&&(owner, of, _)| (owner, of) == (player, kind));
+        found.map_or(0, |&(_, _, count)| count)
+    }
+
+    /// `player` が、この番に手札から `card` と同じ名前のトレーナーズを使っていたか。
+    pub(super) fn has_played(&self, player: PlayerId, card: CardId) -> bool {
+        self.played.contains(&(player, card))
     }
 
     /// `player` の手札の枚数。
@@ -271,6 +292,8 @@ impl Inputs {
         let mut reads = Reads::default();
         let mut discarded: SmallVec<[(PlayerId, CardId); 2]> = SmallVec::new();
         let mut parts: SmallVec<[(PlayerId, NamePartId); 2]> = SmallVec::new();
+        let mut trainers: SmallVec<[(PlayerId, TrainerKind); 2]> = SmallVec::new();
+        let mut played: SmallVec<[(PlayerId, CardId); 2]> = SmallVec::new();
         let mut add = |player, passive: &Passive| {
             let more = passive.reads();
             reads.field_state |= more.field_state;
@@ -281,6 +304,16 @@ impl Inputs {
                 && !discarded.contains(&(player, named))
             {
                 discarded.push((player, named));
+            }
+            if let Some(kind) = more.discarded_trainers
+                && !trainers.contains(&(player, kind))
+            {
+                trainers.push((player, kind));
+            }
+            if let Some(card) = more.played
+                && !played.contains(&(player, card))
+            {
+                played.push((player, card));
             }
             if let Some((whose, part)) = more.discarded_part {
                 let players = PlayerId::ALL.into_iter();
@@ -341,6 +374,26 @@ impl Inputs {
             };
             let count = state.zones(player).discard().iter().filter(same).count();
             self.counts.discarded.push((player, named, count));
+        }
+        for (player, kind) in trainers {
+            let of_kind = |&&card: &&CardIdx| {
+                let id = state.card(card).map(CardInstance::id);
+                id.and_then(|id| catalog.kind(id)) == Some(CardKind::Trainer(kind))
+            };
+            let count = state.zones(player).discard().iter().filter(of_kind);
+            let count = count.count();
+            self.counts.discarded_trainers.push((player, kind, count));
+        }
+        for (player, named) in played {
+            let name = catalog.name_id(named);
+            let mut used = state.history().played_this_turn(state.turn(), player);
+            let same = |card: CardIdx| {
+                let id = state.card(card).map(CardInstance::id);
+                name.is_some() && id.and_then(|id| catalog.name_id(id)) == name
+            };
+            if used.any(same) {
+                self.counts.played.push((player, named));
+            }
         }
         for (player, part) in parts {
             let id = |&card: &CardIdx| state.card(card).map(CardInstance::id);

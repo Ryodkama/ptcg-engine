@@ -920,6 +920,7 @@ impl<'a> Table<'a> {
                 in_active: attack.in_active,
                 more_prizes: attack.more_prizes,
                 user_card,
+                at_full_hp: attack.at_full_hp,
             }),
         })
     }

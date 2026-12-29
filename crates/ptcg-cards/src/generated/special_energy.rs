@@ -225,6 +225,32 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
         },
     },
     // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    // 規則 注記 このカードをつけている「ポケモンV」を、手札から出したポケモンに進化させるたび、
+    // 句 そのポケモンのHPを「{n}」回復する。（値 100）
+    Entry {
+        key: "このカードは、ポケモンについているかぎり、\
+              無色エネルギー1個ぶんとしてはたらく。\
+              このカードをつけている「ポケモンV」を、\
+              手札から出したポケモンに進化させるたび、\
+              そのポケモンのHPを「100」回復する。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 1)],
+                triggers: vec![Trigger {
+                    when: TriggerWhen::EvolvedFromHand(TriggerPokemon::This),
+                    effect: Effect::when(
+                        Cond::Matches(Target::This, PokemonFilter::WithTag(CardTag::V)),
+                        Effect::Heal {
+                            target: Target::This,
+                            amount: n(100),
+                        },
+                    ),
+                }],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
     // 規則 注記 このカードをつけているポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、
     // 句 ワザを使ったポケモンにダメカンを{n}個のせる。（値 2）
     Entry {
@@ -884,6 +910,23 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
                         count: n(2),
                     },
                 }],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、進化ポケモンにしかつけられず、つけた番の終わりにトラッシュする。
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、3）
+    // 句 （このカードが進化ポケモン以外についているなら、トラッシュする。）
+    Entry {
+        key: "このカードは、進化ポケモンにしかつけられず、\
+              つけた番の終わりにトラッシュする。\
+              このカードはポケモンについているかぎり無色エネルギー3個ぶんとしてはたら\
+              く。（このカードが進化ポケモン以外についているなら、トラッシュする。）",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 3)],
+                attach_to: Some(AttachTo::Evolved),
+                discarded_at_end_of_turn: true,
                 ..SpecialEnergyDef::default()
             })
         },

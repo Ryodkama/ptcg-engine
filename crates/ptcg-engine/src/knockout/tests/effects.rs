@@ -216,6 +216,7 @@ fn knock_out(game: &mut Game, target: CardIdx, by_attack: bool) {
         in_active: true,
         more_prizes: 0,
         user_card: None,
+        at_full_hp: false,
     };
     let damaged: Vec<_> = by_attack
         .then(|| (game.state().pokemon_id(target).unwrap(), attack))

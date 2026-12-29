@@ -127,11 +127,11 @@ impl ChoicePurpose {
         }
     }
 
-    /// 選択肢ごとに使いみちが違う判断。`by_choice` は選択肢と同じ並び。
+    /// 選択肢ごとに使いみちが違う判断。`by_choice` は選択肢と同じ並びで、選び終える選択肢は [`Purpose::Unknown`]。
     pub(crate) fn by_choice_of(by_choice: Vec<Purpose>) -> Self {
         let mut uses: Vec<ChosenUse> = Vec::new();
         for &purpose in &by_choice {
-            if uses.iter().all(|used| used.purpose != purpose) {
+            if purpose != Purpose::Unknown && uses.iter().all(|used| used.purpose != purpose) {
                 uses.push(ChosenUse::without_amount(purpose));
             }
         }
@@ -140,6 +140,14 @@ impl ChoicePurpose {
             remaining: None,
             by_choice,
         }
+    }
+
+    /// 使いみちが 1 つだけなら、選択肢ごとには分けない。
+    pub(crate) fn unless_the_same(mut self) -> Self {
+        if self.uses.len() == 1 {
+            self.by_choice.clear();
+        }
+        self
     }
 
     /// `uses` が空なら、効果からは分からない。
@@ -171,8 +179,9 @@ impl ChoicePurpose {
 
     /// 選択肢ごとに使いみちが違うときの、選択肢と同じ並びの使いみち。ほかの選択では空。
     ///
-    /// きぜつしたポケモンを手札にもどすか、ロストゾーンに置くかを選ぶ判断で使う。動くのは、選んだカードではなく、
-    /// きぜつしたポケモン。
+    /// きぜつしたポケモンを手札にもどすか、ロストゾーンに置くかを選ぶ判断（動くのは、選んだカードではなく、
+    /// きぜつしたポケモン）と、手札にもどるものとトラッシュするものがある、にげるためのエネルギーを選ぶ判断で使う。
+    /// 選び終える選択肢は [`Purpose::Unknown`]。
     #[must_use]
     pub fn by_choice(&self) -> &[Purpose] {
         &self.by_choice
@@ -525,7 +534,7 @@ impl<'a> Tracer<'a> {
                 self.store(*store, false);
             }
             // カードを選ぶ判断では選ばない。
-            Effect::ShowPrize { .. } => {}
+            Effect::ShowPrize { .. } | Effect::SwapPrizeWithDeckTop { .. } => {}
             Effect::SwapPrize { prize, .. } => self.add_if(self.holds(*prize), Purpose::ToHand),
             // 残りは、後の文が使う。
             Effect::Exclude { .. } => {}
