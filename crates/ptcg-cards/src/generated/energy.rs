@@ -4252,6 +4252,55 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 相手の場のポケモンについているエネルギーを1個、相手の別のポケモンにつけ替える。その後、つけ替えたポケモンにダメカンを{n}個のせる。（値 3）
+    Entry {
+        key: "相手の場のポケモンについているエネルギーを1個、\
+              相手の別のポケモンにつけ替える。\
+              その後、つけ替えたポケモンにダメカンを3個のせる。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::And(vec![
+                    Cond::Compare(
+                        Expr::PokemonCount(Target::Field(PlayerSpec::Opponent)),
+                        Cmp::Ge,
+                        n(2),
+                    ),
+                    Cond::Compare(
+                        Expr::CardsMatching {
+                            from: CardSource::Attached(Target::Field(PlayerSpec::Opponent)),
+                            filter: CardFilter::Any,
+                        },
+                        Cmp::Ge,
+                        n(1),
+                    ),
+                ]),
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::Field(PlayerSpec::Opponent)),
+                        filter: CardFilter::Any,
+                        selection: Selection::Units(n(1)),
+                        store: Var(1),
+                    },
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Field(PlayerSpec::Opponent),
+                        filter: PokemonFilter::Other(Var(1)),
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::AttachEnergy {
+                        cards: Var(1),
+                        to: Target::Chosen(Var(0)),
+                    },
+                ])
+                .and_then(Effect::PlaceDamageCounters {
+                    target: Target::Chosen(Var(0)),
+                    count: n(3),
+                }),
+            )))
+        },
+    },
     // 句 相手の場のポケモンについているエネルギーを{n}個選び、相手の別のポケモンにつけ替える。（値 1）
     Entry {
         key: "相手の場のポケモンについているエネルギーを1個選び、\
@@ -4402,6 +4451,35 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 },
             ]))
             .and(gx_attack()))
+        },
+    },
+    // 全体 相手の手札からオモテを見ないで1枚トラッシュし、相手の山札を上から1枚トラッシュし、相手のバトルポケモンについているエネルギーを、1個トラッシュする。
+    Entry {
+        key: "相手の手札からオモテを見ないで1枚トラッシュし、\
+              相手の山札を上から1枚トラッシュし、\
+              相手のバトルポケモンについているエネルギーを、1個トラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::PickUnseen {
+                    player: PlayerSpec::Opponent,
+                    count: n(1),
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+                Effect::DiscardDeckTop {
+                    player: PlayerSpec::Opponent,
+                    count: n(1),
+                    store: Var(1),
+                },
+                Effect::discard_energy(
+                    Target::Active(PlayerSpec::Opponent),
+                    Selection::Units(n(1)),
+                    Var(2),
+                ),
+            ])))
         },
     },
     // 句 自分のベンチポケモンについている{energy}を{n}個選び、このポケモンにつけ替える。（値 1、エネルギー）

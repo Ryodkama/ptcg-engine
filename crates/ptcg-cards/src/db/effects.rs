@@ -58,7 +58,8 @@ impl CardEffects {
             .with_uses(&self.abilities, |from| {
                 self.trainer_effect_from(from).is_some()
             })
-            .with_tags(tags);
+            .with_tags(tags)
+            .with_energy(self.energy.as_ref());
         Self {
             reads_counts,
             rare_traits,

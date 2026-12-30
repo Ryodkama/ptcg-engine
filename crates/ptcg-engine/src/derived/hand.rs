@@ -82,6 +82,7 @@ impl HandEffect {
             | ContinuousEffect::Can(..)
             | ContinuousEffect::EvolveOnEnteredTurn(..)
             | ContinuousEffect::EvolveAnyTurn
+            | ContinuousEffect::EvolveOnEnteredTurnToAny
             | ContinuousEffect::AttackOnFirstTurn
             | ContinuousEffect::CannotUseAttack(..)
             | ContinuousEffect::CannotUseAttackOf(..)
@@ -98,6 +99,8 @@ impl HandEffect {
             | ContinuousEffect::CannotReturnToHand
             | ContinuousEffect::KeepsCondition(..)
             | ContinuousEffect::EvolvesFromHandAs { .. }
+            | ContinuousEffect::EvolvesFromHandHealingAs(..)
+            | ContinuousEffect::EvolvesFromHandInto(..)
             | ContinuousEffect::NoHeal
             | ContinuousEffect::NoTrainerEffects(..)
             | ContinuousEffect::NoCondition(..)

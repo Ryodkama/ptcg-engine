@@ -31,7 +31,7 @@ use crate::phrase::passive::{
 };
 use crate::phrase::{
     self, AFTER, AFTER_THEN, Bound, BuildError, Condition, Keyed, Phrase, ability, any_kind,
-    black_white, fossils, lost_zone, not, older, sun_moon_passive, usage, xy,
+    black_white, fossils, lost_zone, not, older, sun_moon_energy, sun_moon_passive, usage, xy,
 };
 use crate::sentence::{Unit, split};
 use crate::{Assembler, CardContext, PhraseUse, Rejection, Rule, Scope, Step, slot, whole};
@@ -115,7 +115,7 @@ impl UsageTables {
                 black_white::TOOL_PASSIVES,
                 xy::TOOL_PASSIVES,
             ])?,
-            energies: Matcher::new(ENERGIES)?,
+            energies: Matcher::of_tables(&[ENERGIES, sun_moon_energy::ENERGIES])?,
             energy_passives: Matcher::of_tables(&[
                 TOOL_PASSIVES,
                 older::TOOL_PASSIVES,
@@ -123,7 +123,7 @@ impl UsageTables {
                 xy::TOOL_PASSIVES,
                 ENERGY_PASSIVES,
             ])?,
-            energy_phrases: Matcher::new(ENERGY_PHRASES)?,
+            energy_phrases: Matcher::of_tables(&[ENERGY_PHRASES, sun_moon_energy::ENERGY_PHRASES])?,
             whiles: Matcher::of_tables(&[
                 WHILES,
                 ability::WHILES,
@@ -627,16 +627,18 @@ struct EnergyReading {
 impl EnergyReading {
     fn add(&mut self, sentence: &str, parts: EnergyParts) -> Result<(), Rejection> {
         let EnergyParts {
-            provision,
+            provisions,
             attach_to,
             discarded_at_end_of_turn,
             hand_cost,
             attachable_as_prize,
+            returned_when_discarded,
         } = parts;
-        self.def.provisions.extend(provision);
+        self.def.provisions.extend(provisions);
         self.def.discarded_at_end_of_turn |= discarded_at_end_of_turn;
         self.def.hand_cost += hand_cost;
         self.def.attachable_as_prize |= attachable_as_prize;
+        self.def.returned_when_discarded |= returned_when_discarded;
         if attach_to.is_some() {
             if self.def.attach_to.is_some() && self.def.attach_to != attach_to {
                 return Err(rule(sentence, "つけられるポケモンが 2 つある"));
@@ -1164,6 +1166,10 @@ impl Assembler {
         occasions.push((
             "このカードを手札からベンチポケモンにつけたとき、".to_owned(),
             TriggerWhen::AttachedFromHand(AttachedTo::Bench),
+        ));
+        occasions.push((
+            "このカードを手札からバトルポケモンにつけたとき、".to_owned(),
+            TriggerWhen::AttachedFromHand(AttachedTo::Active),
         ));
         let mut holders = Vec::new();
         for (pokemon, of_type) in typed_pokemon() {

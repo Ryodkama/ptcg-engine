@@ -411,6 +411,9 @@ fn vocabulary_names_match_the_dictionary() {
             E::PrizesTakenDiscarded(KnockOutCondition::Any),
             E::NoSupporterEffectsOnPlayer,
             E::TurnContinuesOnEvolvingInto(CardId(1)),
+            E::EvolveOnEnteredTurnToAny,
+            E::EvolvesFromHandHealingAs(CardId(1)),
+            E::EvolvesFromHandInto(Stage::Stage1),
         ],
     );
     check_names(

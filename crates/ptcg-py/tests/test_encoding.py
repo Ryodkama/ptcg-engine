@@ -142,6 +142,9 @@ EFFECTS = [
     {"PrizesTakenDiscarded": {"AttackDamage": "OpponentsPokemon"}},
     "NoSupporterEffectsOnPlayer",
     {"TurnContinuesOnEvolvingInto": 1},
+    "EvolveOnEnteredTurnToAny",
+    {"EvolvesFromHandHealingAs": 1},
+    {"EvolvesFromHandInto": "stage1"},
 ]
 """ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
 
@@ -151,6 +154,7 @@ LISTENERS = [
     {"EnergyAttached": "This"},
     {"AttachedFromHand": "Any"},
     {"AttachedFromHand": "Bench"},
+    {"AttachedFromHand": "Active"},
     {"DiscardedByHoldersAttack": "fire"},
     {"EndOfTurn": "Opponent"},
     "Checkup",
@@ -417,7 +421,12 @@ class SameAsTheDictionary(unittest.TestCase):
             "NegateSpecialEnergy": [(1, False, None, None)],
             "RecoversFrom": [(0, False, None, None), (0, False, "condition:Confused", None)],
             "PrizesTakenOncePerGame": [(-1, False, None, "opponents_attack_damage")],
-            "on:AttachedFromHand": [(0, False, None, None), (0, False, "benched", None)] * 2,
+            "on:AttachedFromHand": [
+                (0, False, None, None),
+                (0, False, "benched", None),
+                (0, False, "active", None),
+            ]
+            * 2,
             "on:DiscardedByHoldersAttack": [(0, False, "type:fire", None)] * 2,
             "DamageToOpponentsActiveWithTag": [(30, False, "tag:ex", None)],
             "ConditionCounters": [
@@ -438,6 +447,7 @@ class SameAsTheDictionary(unittest.TestCase):
             "NoAttackDamageOf": [(200, False, None, None), (60, False, None, "opponents_pokemon")],
             "KeepsCondition": [(0, False, "condition:Poisoned", None)],
             "EvolvesFromHandAs": [(0, False, "tag:ex", None)],
+            "EvolvesFromHandInto": [(0, False, "stage1", None)],
             "DamageToOpponentsActiveWithAbility": [(50, False, "with_ability", None)],
             "DamageTakenThenDiscard": [(-60, False, "type:psychic", None)],
             "CannotPlayPokemonWithAbility": [(0, False, "tag:ex", None)],

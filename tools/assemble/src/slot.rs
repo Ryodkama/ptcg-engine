@@ -513,6 +513,10 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
             "ポケモンまたは基本エネルギー",
             CardFilter::Pokemon.or(CardFilter::BasicEnergy),
         ),
+        (
+            "ポケモンまたはエネルギー",
+            CardFilter::Pokemon.or(any_energy()),
+        ),
         ("好きなカード", CardFilter::Any),
         (
             "「TAG TEAM」のカード",

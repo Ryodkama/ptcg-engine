@@ -616,6 +616,12 @@ impl EffectFrame {
         }
     }
 
+    /// 誰もが知っている `cards` を、始めから変数 `store` に入れておく。
+    pub(crate) fn with_known_cards(mut self, store: Var, cards: Vec<CardIdx>) -> Self {
+        self.set_cards(store, cards, Watchers::EVERYONE);
+        self
+    }
+
     /// 続けて `effect` を解決する。変数と、それまでの結果は引き継ぐ。ワザの手順が、段階ごとの
     /// 効果を 1 つのフレームで解決するのに使う。
     pub(crate) fn start(&mut self, effect: Effect) {
@@ -2320,6 +2326,8 @@ impl EffectFrame {
                         let (catalog, owner) = (state.catalog(), instance.owner());
                         (state.derived()).may_put_in_play(catalog, owner, instance.id())
                     })
+                    && !(state.zones(self.owner).contains(Zone::Hand, card)
+                        && stays_on_field(state, pokemon))
                     && state.replace_card(card, pokemon)?
                 {
                     self.mark_performed();
@@ -2374,6 +2382,22 @@ impl EffectFrame {
                         );
                     }
                     None => self.set_cards(store, Vec::new(), Watchers::EVERYONE),
+                }
+            }
+            Effect::CollectPrizes { player, store } => {
+                let prizes = state.zones(self.player(player)).prizes().to_vec();
+                let watchers = watchers_of_prizes(state, &prizes);
+                self.set_cards(store, prizes, watchers);
+            }
+            Effect::PutDeckTopInPrizes { player, count } => {
+                let (player, count) = (self.player(player), self.scope(state).eval(&count));
+                self.looked = None;
+                for _ in 0..count {
+                    if state.zones(player).deck().is_empty() {
+                        break;
+                    }
+                    state.move_deck_top(player, Location::new(player, Zone::Prizes))?;
+                    self.mark_performed();
                 }
             }
             Effect::PutInPrizes { cards } => {
@@ -2747,6 +2771,8 @@ impl EffectFrame {
             | Effect::ReplacePrizes { .. }
             | Effect::ChooseFaceDownPrize { .. }
             | Effect::ChoosePrizes { .. }
+            | Effect::CollectPrizes { .. }
+            | Effect::PutDeckTopInPrizes { .. }
             | Effect::PutInPrizes { .. }
             | Effect::LookAtPrizes { .. }
             | Effect::ShufflePrizes { .. }
@@ -2978,7 +3004,7 @@ impl EffectFrame {
         is_basic().is_some_and(|basic| values.keeps_energy(basic, returning)) && of_opponent()
     }
 
-    /// 効果を使ったプレイヤーの手札か山札の `card` を、そのプレイヤーの場の `target` にのせて進化させる。
+    /// 効果を使ったプレイヤーの手札か山札かトラッシュの `card` を、そのプレイヤーの場の `target` にのせて進化させる。
     /// 進化させたら `true`。手札からなら、「進化させたとき」の特性を使える（上級ガイド p.53）。
     fn evolve(
         &self,
@@ -2987,7 +3013,7 @@ impl EffectFrame {
         target: CardIdx,
     ) -> Result<bool, InternalError> {
         let owner = self.owner;
-        let from = [Zone::Hand, Zone::Deck]
+        let from = [Zone::Hand, Zone::Deck, Zone::Discard]
             .into_iter()
             .find(|&zone| state.zones(owner).contains(zone, card));
         let own = state

@@ -943,17 +943,42 @@ impl GameState {
     ///
     /// ◇（プリズムスター）のカードは、トラッシュに行くとき、代わりにロストゾーンに置く。場、手札、山札、サイドの
     /// どこから、どんな理由で行くときも同じなので、カードを置く処理はすべてここを通す。
+    /// 「場からトラッシュされるとき、手札にもどす」特殊エネルギーも、場にあるあいだに、ここで決める。
     pub(crate) fn resting_place(&self, card: CardIdx, to: Location) -> Location {
         // このルールの無い対戦で、カードを動かすたびにタグを調べない。
-        if to.zone != Zone::Discard || !self.catalog.traits_in_game().never_discarded {
+        let traits = self.catalog.traits_in_game();
+        if to.zone != Zone::Discard || !(traits.never_discarded || traits.returned_when_discarded) {
             return to;
         }
         let id = self.card(card).map(CardInstance::id);
         if id.is_some_and(|id| self.catalog.tags(id).contains(CardTag::PrismStar)) {
             Location::new(to.player, Zone::LostZone)
+        } else if traits.returned_when_discarded && self.returns_when_discarded(card) {
+            Location::new(to.player, Zone::Hand)
         } else {
             to
         }
+    }
+
+    /// 場のポケモンについている `card` が、トラッシュされるときに手札にもどる特殊エネルギーか。特殊エネルギーの効果が
+    /// なくなっているか（公式 Q&A のヨノワール「ゴーストブリーチ」）、手札にもどせないポケモンについていれば、
+    /// もどらない。
+    fn returns_when_discarded(&self, card: CardIdx) -> bool {
+        let returned = |card: &CardInstance| {
+            let energy = self.catalog.special_energy(card.id());
+            energy.is_some_and(|def| def.returned_when_discarded)
+        };
+        let holder = || {
+            let mut zones = PlayerId::ALL.into_iter().map(|player| self.zones(player));
+            zones.find_map(|zones| zones.holder_of_energy(card))
+        };
+        self.card(card).is_some_and(returned)
+            && holder().is_some_and(|(_, holder)| {
+                let values = self.derived().pokemon(holder);
+                values.is_some_and(|values| {
+                    !values.special_energy_negated() && !values.cannot_return_to_hand()
+                })
+            })
     }
 
     fn move_card_facing(
@@ -2506,20 +2531,22 @@ impl GameState {
         true
     }
 
-    /// 手札の `card` を、ウラにして持ち主のサイドの後ろに置く。`watchers` は、どのカードが動くかを知っている。
-    /// 手札に無ければ、何もせず `false`。
+    /// 手札かトラッシュの `card` を、ウラにして持ち主のサイドの後ろに置く。`watchers` は、どのカードが動くかを知って
+    /// いる。どちらにも無ければ、何もせず `false`。
     pub(crate) fn put_in_prizes(
         &mut self,
         card: CardIdx,
         watchers: Watchers,
     ) -> Result<bool, ZoneError> {
         let owner = self.card(card).ok_or(ZoneError::UnknownCard(card))?.owner();
-        let hand = Location::new(owner, Zone::Hand);
-        if !self.zones(owner).contains(Zone::Hand, card) {
+        let from = [Zone::Hand, Zone::Discard]
+            .into_iter()
+            .find(|&zone| self.zones(owner).contains(zone, card));
+        let Some(from) = from.map(|zone| Location::new(owner, zone)) else {
             return Ok(false);
-        }
+        };
         let prizes = Location::new(owner, Zone::Prizes);
-        self.move_card_watched(card, hand, prizes, DeckEnd::Top, watchers)?;
+        self.move_card_watched(card, from, prizes, DeckEnd::Top, watchers)?;
         Ok(true)
     }
 

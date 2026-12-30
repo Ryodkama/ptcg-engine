@@ -7,15 +7,18 @@
 
 pub(crate) mod black_white;
 pub(crate) mod decks;
+pub(crate) mod evolving;
 pub(crate) mod obsidian;
 pub(crate) mod older;
 pub(crate) mod pool_abilities;
 pub(crate) mod pool_attacks;
 pub(crate) mod pool_trainers;
+pub(crate) mod prizes;
 pub(crate) mod promo;
 pub(crate) mod reprints;
 pub(crate) mod shown;
 pub(crate) mod sun_moon;
+pub(crate) mod sun_moon_rest;
 pub(crate) mod sv;
 pub(crate) mod sword_shield;
 pub(crate) mod sword_shield_large;

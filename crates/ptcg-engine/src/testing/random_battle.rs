@@ -23,8 +23,8 @@ use crate::config::{GameConfig, RuleSet};
 use crate::damage::DamageSpec;
 use crate::decision::{Outcome, StepResult};
 use crate::effect::{
-    AttackSource, CardFilter, CardSource, CardZone, Cmp, Cond, Destination, Effect, Expr, Flips,
-    PlayerSpec, PokemonFilter, PokemonGroup, Selection, Target, Var,
+    AttackSource, CardFilter, CardSource, CardZone, Cmp, Cond, Destination, Effect, EvolveTiming,
+    Expr, Flips, PlayerSpec, PokemonFilter, PokemonGroup, Selection, Target, Var,
 };
 use crate::ids::CardId;
 use crate::state::GameState;
@@ -187,8 +187,17 @@ const ONE_OR_TWO_ITEM: CardId = CardId(65);
 /// 手札から、ほかの手札を 1 枚トラッシュしてつける特殊エネルギー。
 const COSTLY: CardId = CardId(66);
 
+/// 基本エネルギーをつけると、同じタイプの進化先へ山札から進化できる。手札からなら、どの 1 進化にも進化できる。
+const SPROUT: CardId = CardId(70);
+/// [`SPROUT`] から進化する水ポケモン。出したばかりでも進化でき、ワザは相手を退化させ、トラッシュから進化する。
+const VINE: CardId = CardId(71);
+/// 3 つのタイプとして働き、場からトラッシュされるときに手札にもどるエネルギー。
+const RECYCLED: CardId = CardId(72);
+/// 自分のサイドをすべて山札にもどして置き直し、相手のトラッシュと山札のカードを相手のサイドに置く。
+const PILE_SUPPORTER: CardId = CardId(73);
+
 /// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
-const POOL: [CardId; 64] = [
+const POOL: [CardId; 68] = [
     EMBER,
     BLAZE,
     SCOUT,
@@ -253,10 +262,14 @@ const POOL: [CardId; 64] = [
     PRIZE_SUPPORTER,
     ONE_OR_TWO_ITEM,
     COSTLY,
+    SPROUT,
+    VINE,
+    RECYCLED,
+    PILE_SUPPORTER,
 ];
-const BASICS: [CardId; 19] = [
+const BASICS: [CardId; 20] = [
     EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER, HOARDER, BURR, LUCKY, SNIPER,
-    DRIFTER, RISER, GAOLER, CHANGER, HIDER, CLINGER,
+    DRIFTER, RISER, GAOLER, CHANGER, HIDER, CLINGER, SPROUT,
 ];
 
 fn counters_on(target: Target, count: u16) -> Effect {
@@ -868,6 +881,111 @@ fn recording_pokemon() -> [(CardId, TestPokemon); 2] {
     ]
 }
 
+/// 進化のしかたを変えるポケモン（#344）。
+fn growing_pokemon() -> [(CardId, TestPokemon); 2] {
+    use EnergyType::{Colorless, Grass, Water};
+    let evolve = |from, filter| {
+        let evolve = Effect::seq([
+            Effect::CollectPokemon {
+                target: Target::This,
+                store: V2,
+            },
+            Effect::Evolve {
+                card: V1,
+                pokemon: V2,
+            },
+        ]);
+        let chosen = Cond::Compare(Expr::Count(V1), Cmp::Ge, Expr::Const(1));
+        Effect::seq([
+            Effect::ChooseCards {
+                chooser: PlayerSpec::You,
+                from: own(from),
+                filter,
+                selection: Selection::Exactly(Expr::Const(1)),
+                store: V1,
+            },
+            Effect::when(chosen, evolve),
+        ])
+    };
+    let next = CardFilter::EvolvesFrom(Target::This, EvolveTiming::AnyTime);
+    let same_type = next.clone().and(CardFilter::PokemonOfTypeAmong(V0));
+    let shuffle = Effect::ShuffleDeck {
+        player: PlayerSpec::You,
+    };
+    let anything = Passive::new(
+        Recipients::This,
+        ContinuousEffect::EvolvesFromHandInto(Stage::Stage1),
+    );
+    let quick = Passive::new(Recipients::This, ContinuousEffect::EvolveOnEnteredTurnToAny);
+    let peel = Effect::Devolve {
+        target: opponent_active(),
+        to: Destination::Hand,
+    };
+    let evolved = Cond::HasPreEvolution(opponent_active());
+    [
+        (
+            SPROUT,
+            TestPokemon::basic(Grass, 70)
+                .retreat(1)
+                .ability([anything])
+                .declared(
+                    DeclaredWhen::BasicEnergyAttached(V0),
+                    Effect::seq([evolve(CardZone::Deck, same_type), shuffle]),
+                )
+                .attack(&[Colorless], 10)
+                .effect(evolve(CardZone::Discard, next)),
+        ),
+        (
+            VINE,
+            TestPokemon::basic(Water, 110)
+                .evolves_from(Stage::Stage1, SPROUT)
+                .retreat(2)
+                .ability([quick])
+                .attack(&[Colorless, Colorless], 40)
+                .effect(Effect::when(evolved, peel)),
+        ),
+    ]
+}
+
+/// 自分のサイドを置き直し、相手のサイドを、相手のトラッシュと山札から 1 枚ずつ増やす。
+fn pile_prizes() -> UseEffect {
+    let (you, opponent) = (PlayerSpec::You, PlayerSpec::Opponent);
+    UseEffect::new(Effect::seq([
+        Effect::SetNumber {
+            value: Expr::PrizesRemaining(you),
+            store: V0,
+        },
+        Effect::CollectPrizes {
+            player: you,
+            store: V1,
+        },
+        Effect::MoveCards {
+            cards: V1,
+            to: Destination::DeckTop,
+        },
+        Effect::ShuffleDeck { player: you },
+        Effect::PutDeckTopInPrizes {
+            player: you,
+            count: Expr::Count(V0),
+        },
+        Effect::ChooseCards {
+            chooser: you,
+            from: CardSource::Zone {
+                player: opponent,
+                zone: CardZone::Discard,
+            },
+            filter: CardFilter::Any,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V2,
+        },
+        Effect::PutInPrizes { cards: V2 },
+        Effect::PutDeckTopInPrizes {
+            player: opponent,
+            count: Expr::Const(1),
+        },
+    ]))
+}
+
 /// 自分のサイドを 2 枚まで手札に加え、同じ枚数の手札をサイドに置く。
 fn exchange_prizes() -> UseEffect {
     UseEffect::new(Effect::seq([
@@ -1103,6 +1221,7 @@ fn test_cards(prism_stars: &[CardId]) -> TestCatalog {
         .chain(prize_pokemon())
         .chain(outside_pokemon())
         .chain(recording_pokemon())
+        .chain(growing_pokemon())
     {
         let pokemon = if prism_stars.contains(&id) {
             pokemon.tags([CardTag::PrismStar])
@@ -1342,6 +1461,22 @@ fn test_cards(prism_stars: &[CardId]) -> TestCatalog {
                 ..SpecialEnergyDef::new(Provides::AllTypes, 1)
             },
         )
+        .add_special_energy_def(
+            RECYCLED,
+            SpecialEnergyDef {
+                returned_when_discarded: true,
+                ..SpecialEnergyDef::new(
+                    Provides::OfAnyType([
+                        Some(EnergyType::Fire),
+                        Some(EnergyType::Water),
+                        Some(EnergyType::Psychic),
+                        None,
+                    ]),
+                    1,
+                )
+            },
+        )
+        .add_supporter(PILE_SUPPORTER, pile_prizes())
         .add_tool_trigger(
             MISS_TOOL,
             TriggerWhen::EndOfTurn(Whose::Own),

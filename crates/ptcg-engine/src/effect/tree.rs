@@ -272,8 +272,9 @@ pub enum Effect {
     /// ワザの定義で行い、この命令のあとの命令は行わない。「このポケモン」は、ワザを使っているポケモンのまま。
     /// 選んだワザに必要なエネルギーはいらない（公式 Q&A のピッピ「ゆびをふる」）。
     UseAttack(Var),
-    /// `pokemon` のいちばん上のカードを `card` の山札かトラッシュのカードと入れ替え、もとのカードを `card` が
-    /// あった領域に置く（山札なら上）。
+    /// `pokemon` のいちばん上のカードを `card` の手札か山札かトラッシュのカードと入れ替え、もとのカードを `card` が
+    /// あった領域に置く（山札なら上）。手札にもどせないポケモンは、手札のカードとは入れ替わらない（公式 Q&A のヨワシ
+    /// 「ぎょぐん」とバリヤード「かいしゅうふうじ」）。
     /// 付いているカード、ダメカン、特殊状態、受けている効果、場に出た番は、そのまま引きつぐ。
     ReplaceCard {
         /// 新しいカード。
@@ -585,13 +586,13 @@ pub enum Effect {
         /// 勝つプレイヤー。
         player: PlayerSpec,
     },
-    /// 手札か山札の `card`（最初の 1 枚）を、`pokemon`（最初の 1 匹）にのせて進化させる。そのまま進化
+    /// 手札か山札かトラッシュの `card`（最初の 1 枚）を、`pokemon`（最初の 1 匹）にのせて進化させる。そのまま進化
     /// できるか、1 進化をとばして進化できるときだけ行う。手札からなら、手札から出して進化させたことに
     /// なり（上級ガイド p.53）、「進化させたとき」の特性を使える。山札からなら使えない（公式 Q&A の
     /// ハハコモリ「こそだて」とモロバレル）。進化の時期の制限は、効果文に書かれていれば選ぶ元の条件で
     /// 表す（上級ガイド p.31）。
     Evolve {
-        /// 進化先のカード。効果を使ったプレイヤーの手札か山札にあるもの。
+        /// 進化先のカード。効果を使ったプレイヤーの手札か山札かトラッシュにあるもの。
         card: Var,
         /// 進化させる、効果を使ったプレイヤーの場のポケモン。
         pokemon: Var,
@@ -622,10 +623,25 @@ pub enum Effect {
         /// 入れる変数。
         store: Var,
     },
-    /// 変数に入れた自分の手札のカードを、入れた順に、ウラにして自分のサイドの後ろに置く。
+    /// 変数に入れた手札かトラッシュのカードを、入れた順に、ウラにして、持ち主のサイドの後ろに置く。サイドは 7 枚以上に
+    /// なってもよい（公式 Q&A のウツロイドGX「パラサイトGX」）。
     PutInPrizes {
         /// 置くカード。
         cards: Var,
+    },
+    /// `player` のサイドを、選ばず、オモテも見ずに、すべて `store` に入れる（「サイドをすべて」）。
+    CollectPrizes {
+        /// サイドの持ち主。
+        player: PlayerSpec,
+        /// 入れる変数。
+        store: Var,
+    },
+    /// `player` の山札を上から `count` 枚、誰も見ずに、ウラのままサイドの後ろに置く。足りなければ、あるだけ置く。
+    PutDeckTopInPrizes {
+        /// 山札とサイドの持ち主。
+        player: PlayerSpec,
+        /// 置く枚数。
+        count: Expr,
     },
     /// `player` の、ウラになっているサイドのオモテを、効果を使ったプレイヤーがすべて見る。見たカードを、並びの順に
     /// `store` に入れる。サイドの並びは変えない。
@@ -792,6 +808,8 @@ pub enum PokemonFilter {
     /// 変数に入れたカード（最初の 1 枚）へ、1 進化をとばして進化できるたねポケモン。最初の番と、
     /// この番に場に出たポケモンは除く（「ふしぎなアメ」の括弧書き）。
     SkipsStage1Into(Var),
+    /// [`PokemonFilter::SkipsStage1Into`] と同じで、進化の時期の制限を守らない。
+    SkipsStage1AnyTimeInto(Var),
     /// 変数に入れたカード（最初の 1 枚）へ、そのまま進化できるポケモン。
     EvolvesInto(Var, EvolveTiming),
     /// 今、進化の時期の制限（[`EvolveTiming::ByRule`]）にかからない、この進化段階のポケモン。進化先が
@@ -799,6 +817,9 @@ pub enum PokemonFilter {
     EvolvableOfStage(Stage),
     /// 今、進化の時期の制限にかからない、たね・復元・1 進化のポケモン。進化先があるかは見ない。
     Evolvable,
+    /// このカードと同じ名前のポケモンに、そのまま進化できるポケモン（「「●●」に進化できるポケモン」）。進化の時期の
+    /// 制限は見ない。
+    EvolvesIntoCard(CardId),
     /// ダメカンがちょうどこの数のっているポケモン（「ダメカンが6個のっている相手のポケモン」。
     /// 公式 Q&A のグレイシアex「ユークレース」）。
     WithDamageCounters(u16),
@@ -996,6 +1017,11 @@ pub enum CardFilter {
     /// 持ち主の場のたねポケモンのどれかへ、1 進化をとばして進化できる 2 進化ポケモン。
     /// 進化させるたねポケモンの条件は [`PokemonFilter::SkipsStage1Into`] と同じ。
     SkipsStage1,
+    /// [`CardFilter::SkipsStage1`] と同じで、進化の時期の制限を守らない（公式 Q&A のメガニウム「そうじゅくハーブ」）。
+    SkipsStage1AnyTime,
+    /// 変数に入れた基本エネルギーのどれかと、同じタイプのポケモン（「つけたエネルギーと同じタイプの」）。ポケモンのタイプは
+    /// カードのタイプで比べる。
+    PokemonOfTypeAmong(Var),
     /// 抵抗力がこのタイプのポケモン。
     ResistsType(EnergyType),
     /// 対象のポケモンのどれかについている基本エネルギーと、同じタイプのポケモン。ポケモンのタイプはカードの
@@ -1382,6 +1408,7 @@ impl Effect {
             | Effect::PickUnseen { .. }
             | Effect::ChooseFaceDownPrize { .. }
             | Effect::ChoosePrizes { .. }
+            | Effect::CollectPrizes { .. }
             | Effect::LookAtPrizes { .. }
             | Effect::SetNumber { .. }
             | Effect::ChangePrizes { .. } => Recipient::Nobody,
@@ -1403,6 +1430,7 @@ impl Effect {
             | Effect::ShuffleHandIntoDeck { player }
             | Effect::ReplacePrizes { player }
             | Effect::ShufflePrizes { player }
+            | Effect::PutDeckTopInPrizes { player, .. }
             | Effect::WinGame { player }
             | Effect::ApplyContinuousToPlayer { player, .. } => Recipient::Player(*player),
             Effect::ListenForYou { .. } => Recipient::Player(PlayerSpec::You),
@@ -2161,7 +2189,9 @@ impl CardFilter {
             | CardFilter::EvolvesFrom(..)
             | CardFilter::ResistsType(_)
             | CardFilter::PokemonOfBasicEnergyOn(_)
-            | CardFilter::SkipsStage1 => false,
+            | CardFilter::SkipsStage1
+            | CardFilter::SkipsStage1AnyTime
+            | CardFilter::PokemonOfTypeAmong(_) => false,
         }
     }
 
@@ -2201,7 +2231,9 @@ impl CardFilter {
             | CardFilter::EvolvesFrom(..)
             | CardFilter::ResistsType(_)
             | CardFilter::PokemonOfBasicEnergyOn(_)
-            | CardFilter::SkipsStage1 => false,
+            | CardFilter::SkipsStage1
+            | CardFilter::SkipsStage1AnyTime
+            | CardFilter::PokemonOfTypeAmong(_) => false,
         }
     }
 

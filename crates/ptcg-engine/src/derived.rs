@@ -417,7 +417,10 @@ impl PokemonDerived {
 
     /// 場に出したか進化したその番でも、タイプが `into` のポケモンに進化できるか。
     pub(crate) fn may_evolve_on_entered_turn(&self, into: EnergyType) -> bool {
-        self.receives(|received| received.evolve_on_entered_turn.contains(&into))
+        self.receives(|received| {
+            received.evolve_on_entered_turn_to_any
+                || received.evolve_on_entered_turn.contains(&into)
+        })
     }
 
     /// 「ワザを使うとき、コインを投げ、ウラなら失敗」の効果の出どころ。効果ごとに 1 回投げる。
@@ -518,6 +521,18 @@ impl PokemonDerived {
             let mut into = received.turn_continues_on_evolving_into.iter();
             into.any(|&into| name.is_some() && catalog.name_id(into) == name)
         })
+    }
+
+    /// 手札からなら、この名前のポケモンとしても、HP をすべて回復してから進化できる。
+    pub(crate) fn evolves_from_hand_healing_as(&self) -> &[CardId] {
+        let received = self.received.as_deref();
+        received.map_or(&[], |received| &received.evolves_from_hand_healing_as)
+    }
+
+    /// 手札からなら、この進化段階のどのポケモンにも進化できる。
+    pub(crate) fn evolves_from_hand_into(&self) -> &[Stage] {
+        let received = self.received.as_deref();
+        received.map_or(&[], |received| &received.evolves_from_hand_into)
     }
 
     /// `user` の `attacker` のポケモンから、`owner` のこのポケモンがワザのダメージを受けないか。
@@ -2663,6 +2678,7 @@ struct Received {
     attacks_twice: Option<TwiceWith>,
     evolve_on_entered_turn: Vec<EnergyType>,
     evolve_any_turn: bool,
+    evolve_on_entered_turn_to_any: bool,
     attack_on_first_turn: bool,
     attack_asleep_or_paralyzed: bool,
     keeps_on_heads: Vec<SpecialCondition>,
@@ -2705,6 +2721,8 @@ struct Received {
     keeps_conditions: Vec<SpecialCondition>,
     evolves_from_hand_as: Vec<(CardId, CardTag)>,
     turn_continues_on_evolving_into: Vec<CardId>,
+    evolves_from_hand_healing_as: Vec<CardId>,
+    evolves_from_hand_into: Vec<Stage>,
     replacements: Replacements,
 }
 
@@ -2846,6 +2864,12 @@ impl Received {
             ContinuousEffect::TurnContinuesOnEvolvingInto(card) => {
                 self.turn_continues_on_evolving_into.push(card);
             }
+            ContinuousEffect::EvolvesFromHandHealingAs(name) => {
+                self.evolves_from_hand_healing_as.push(name);
+            }
+            ContinuousEffect::EvolvesFromHandInto(stage) => {
+                self.evolves_from_hand_into.push(stage);
+            }
             ContinuousEffect::RetreatCost(n) => {
                 self.retreat_cost = self.retreat_cost.saturating_add(i32::from(n));
             }
@@ -2883,6 +2907,7 @@ impl Received {
                 }
             }
             ContinuousEffect::EvolveAnyTurn => self.evolve_any_turn = true,
+            ContinuousEffect::EvolveOnEnteredTurnToAny => self.evolve_on_entered_turn_to_any = true,
             ContinuousEffect::AttackOnFirstTurn => self.attack_on_first_turn = true,
             ContinuousEffect::AttackAsleepOrParalyzed => self.attack_asleep_or_paralyzed = true,
             ContinuousEffect::KeepsConditionOnHeads(condition) => {
@@ -3172,6 +3197,16 @@ fn provides_when(board: Board<'_>, pokemon: &OnField<'_>, when: ProvidesWhen) ->
         ProvidesWhen::OnPokemonWithout(tag) => !pokemon.tags().contains(tag),
         ProvidesWhen::MorePrizesRemaining => board.inputs.more_prizes == Some(pokemon.player),
         ProvidesWhen::WithOtherSpecialEnergy => special_energies(board, pokemon) > 1,
+        ProvidesWhen::Stage2InPlay(count) => {
+            let own = board
+                .inputs
+                .field
+                .iter()
+                .filter(|on| on.player == pokemon.player);
+            let stages = own.map(|on| board.catalog.stage(on.top.id));
+            let stage2 = stages.filter(|&stage| stage == Some(Stage::Stage2));
+            stage2.count() >= usize::from(count)
+        }
     }
 }
 

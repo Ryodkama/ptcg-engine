@@ -516,6 +516,9 @@ fn every_phrase_type_has_an_example() {
         .chain(whole::sv::ATTACKS.iter().map(|w| w.key))
         .chain(whole::older::ATTACKS.iter().map(|w| w.key))
         .chain(whole::sun_moon::ATTACKS.iter().map(|w| w.key))
+        .chain(whole::prizes::ATTACKS.iter().map(|w| w.key))
+        .chain(whole::evolving::ATTACKS.iter().map(|w| w.key))
+        .chain(whole::sun_moon_rest::ATTACKS.iter().map(|w| w.key))
         .chain(whole::promo::ATTACKS.iter().map(|w| w.key))
         .chain(whole::obsidian::ATTACKS.iter().map(|w| w.key))
         .chain(whole::violet::ATTACKS.iter().map(|w| w.key))
@@ -1758,7 +1761,7 @@ fn committed_registrations_match_the_phrases() {
         let key = registered.key();
         // 名前は、2 つ目のワザの名前にして、並び順が名前から引かれることも確かめる。カードの名前と
         // しても引けるようにする
-        let text = normalize(&key.replace("{card_name}", ATTACKS[1]));
+        let text = more::attack_text(key);
         let card = CardContext {
             card_of: &any_card,
             attacks: &attacks,
@@ -1786,6 +1789,9 @@ fn committed_registrations_match_the_phrases() {
         .chain(whole::sv::ATTACKS)
         .chain(whole::older::ATTACKS)
         .chain(whole::sun_moon::ATTACKS)
+        .chain(whole::prizes::ATTACKS)
+        .chain(whole::evolving::ATTACKS)
+        .chain(whole::sun_moon_rest::ATTACKS)
         .chain(whole::promo::ATTACKS)
         .chain(whole::obsidian::ATTACKS)
         .chain(whole::violet::ATTACKS)
