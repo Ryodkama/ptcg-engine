@@ -133,10 +133,9 @@ pub trait CardCatalog: Send + Sync {
         false
     }
 
-    /// `base` の名前のポケモンから進化する、BREAK進化のカードがあるか。デッキに入っているかは見ない。既定では、無い。
-    fn evolves_into_break(&self, _base: CardId) -> bool {
-        false
-    }
+    /// `base` の名前のポケモンから進化するカードの、どれかが持つタグ。進化するカードが 1 枚も無ければ `None`。カードの
+    /// 一覧だけで決め、デッキに入っているかは見ない（[`CardCatalog::can_evolve_from`] と同じ照合）。
+    fn evolution_tags(&self, base: CardId) -> Option<CardTags>;
 
     /// `id` のポケモンの `attack` 番目のワザの、効果文を反映した定義（docs/design-effects.md 2.2）。
     /// `None` なら、ダメージの表記だけから定義を作る（[`AttackDef::printed`]）。既定では、どのワザも
@@ -882,9 +881,9 @@ impl Catalog {
         self.0.can_evolve_skipping_stage1(evolution, base)
     }
 
-    /// `base` の名前のポケモンから進化する、BREAK進化のカードがあるか。
-    pub(crate) fn evolves_into_break(&self, base: CardId) -> bool {
-        self.0.evolves_into_break(base)
+    /// `base` の名前のポケモンから進化するカードの、どれかが持つタグ。進化するカードが無ければ `None`。
+    pub(crate) fn evolution_tags(&self, base: CardId) -> Option<CardTags> {
+        self.0.evolution_tags(base)
     }
 
     /// `id` のポケモンの `attack` 番目のワザの、カードの定義が持つ定義。
@@ -960,6 +959,11 @@ pub(crate) mod testing {
             self.evolves_from.get(&evolution) == Some(&base)
         }
 
+        fn evolution_tags(&self, base: CardId) -> Option<CardTags> {
+            let mut bases = self.evolves_from.values();
+            bases.any(|&from| from == base).then(CardTags::default)
+        }
+
         // ワザを使わないテストのための定義なので、ワザとダメージ計算の定義は持たない。
         fn pokemon(&self, _id: CardId) -> Option<PokemonStats<'_>> {
             None
@@ -996,6 +1000,10 @@ pub(crate) mod testing {
     struct AllBasic;
 
     impl CardCatalog for AllBasic {
+        fn evolution_tags(&self, _base: CardId) -> Option<CardTags> {
+            None
+        }
+
         fn kind(&self, _id: CardId) -> Option<CardKind> {
             Some(pokemon(Stage::Basic, 1))
         }

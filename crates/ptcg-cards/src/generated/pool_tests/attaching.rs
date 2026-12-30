@@ -167,3 +167,93 @@ fn counters_placed_first_can_take_the_ability_away() {
         }
     }
 }
+
+const RAINBOW: &str = "このカードを手札からポケモンにつけたとき、そのポケモンにダメカンを1個のせる。このカードは、ポケモンについているかぎり、すべてのタイプのエネルギー1個ぶんとしてはたらく。 ポケモンについていないなら、無色エネルギー1個ぶんとしてはたらく。";
+
+/// 先に進化させると、ダメカンをのせない（公式 Q&A のポポッコ「ソーラーしんか」とレインボーエネルギー。#348）。
+#[test]
+fn evolving_first_avoids_the_counter_of_the_rainbow() {
+    const SOLAR: &str = "自分の番に、自分の手札からエネルギーをこのポケモンにつけるたび、1回使える。このポケモンから進化するカードを、自分の山札から1枚選び、このポケモンにのせて進化させる。そして山札を切る。";
+    for ability_first in [true, false] {
+        let after = evolution(SECOND, "しんかさき", Stage::Stage1, "ためすポケモン");
+        let cards = vec![
+            special(FIRST, "レインボーエネルギー", RAINBOW),
+            CardData::Pokemon(after),
+        ];
+        let you = Side::new().active(HOLDER).hand([FIRST]);
+        let you = you.deck([FIRE, SECOND, FIRE]);
+        let mut game = place(cards, with_ability(SOLAR), no_card(), you, plain()).build();
+        let to = game.active(YOU).card();
+        attach(&mut game, FIRST, to);
+        assert_eq!(game.waiting(), (YOU, ORDER));
+        if ability_first {
+            let used = ability_offered(&mut game).unwrap();
+            game.apply(used);
+        } else {
+            order(&mut game, FIRST);
+            activate(&mut game);
+        }
+        answer(&mut game, &[SECOND]);
+        main_phase(&mut game);
+        assert_eq!(game.id_of(game.active(YOU).card()), SECOND);
+        assert_eq!(counters(&game, YOU), u16::from(!ability_first));
+    }
+}
+
+/// 先にダメカンをのせると、特性がなくなって使えない（公式 Q&A のフシギバナ&ツタージャGX「かがやくつる」、ミミッキュ
+/// 「シャドーボックス」とレインボーエネルギー。#348）。
+#[test]
+fn the_counter_of_the_rainbow_can_take_the_ability_away() {
+    const VINES: &str = "自分の番に、このポケモンがバトル場にいるなら、自分の手札から草エネルギーをこのポケモンにつけるたび、1回使える。相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。";
+    for ability_first in [true, false] {
+        let cards = vec![
+            special(FIRST, "レインボーエネルギー", RAINBOW),
+            gifted(SECOND, "ためすディンルー", CURSED_LAND),
+        ];
+        let you = Side::new().active(HOLDER).hand([FIRST]);
+        let opponent = Side::new().active(SECOND).bench(PLAIN);
+        let mut game = place(cards, with_ability(VINES), no_card(), you, opponent).build();
+        let to = game.active(YOU).card();
+        attach(&mut game, FIRST, to);
+        assert_eq!(game.waiting(), (YOU, ORDER));
+        if ability_first {
+            activate(&mut game);
+            answer(&mut game, &[PLAIN]);
+        } else {
+            order(&mut game, FIRST);
+            assert_eq!(ability_offered(&mut game), None);
+        }
+        main_phase(&mut game);
+        let active = game.id_of(game.active(OPPONENT).card());
+        assert_eq!(active, if ability_first { PLAIN } else { SECOND });
+        assert_eq!(counters(&game, YOU), 1);
+    }
+}
+
+/// 進化させたときに使える特性と、スタジアムの「進化させるたび」の順番も選べる（公式 Q&A のポータウンとハピナス
+/// 「うみたてタマゴ」、オリーヴァ「まんたんオイル」。#348）。
+#[test]
+fn healing_by_evolving_is_ordered_with_the_stadium() {
+    const TOWN: &str = "おたがいのプレイヤーが、それぞれ手札からポケモンを出して進化させるたび、そのポケモンにダメカンを3個のせる。";
+    const OIL: &str = "自分の番に、このカードを手札から出して進化させたとき、1回使える。自分のポケモン1匹のHPを、すべて回復する。";
+    for ability_first in [true, false] {
+        let mut after = evolution(SECOND, "しんかさき", Stage::Stage1, "ふつうのポケモン");
+        after.abilities.push(ability(OIL));
+        let cards = vec![CardData::Pokemon(after)];
+        let you = Side::new().active(pokemon(PLAIN).counters(2));
+        let you = you.hand([CARD, SECOND]);
+        let town = trainer(CARD.0, TrainerKind::Stadium, TOWN);
+        let mut game = place(cards, holder(), town, you, plain()).build();
+        game.play(CARD);
+        let (card, target) = (game.in_hand(YOU, SECOND), game.active(YOU).card());
+        game.apply(Choice::Evolve { card, target });
+        assert_eq!(game.waiting(), (YOU, DecisionKind::DeclaredAbility));
+        if !ability_first {
+            game.done();
+        }
+        activate(&mut game);
+        answer(&mut game, &[SECOND]);
+        main_phase(&mut game);
+        assert_eq!(counters(&game, YOU), if ability_first { 3 } else { 0 });
+    }
+}

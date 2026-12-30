@@ -296,6 +296,15 @@ impl CardTags {
         }
     }
 
+    /// 印刷された区分を、どちらかが持つものすべてにした集まり。持ち主は無い。
+    #[must_use]
+    pub fn printed_in_either(self, other: Self) -> Self {
+        Self {
+            printed: self.printed | other.printed,
+            ..Self::default()
+        }
+    }
+
     /// タグを 1 つも持たないか。
     #[must_use]
     pub fn is_empty(self) -> bool {

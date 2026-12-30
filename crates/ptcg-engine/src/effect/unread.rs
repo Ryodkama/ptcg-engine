@@ -309,6 +309,7 @@ pub(super) fn in_pokemon_filter(filter: PokemonFilter, var: Var) -> bool {
         | PokemonFilter::OfType(_)
         | PokemonFilter::EvolvableOfStage(_)
         | PokemonFilter::Evolvable
+        | PokemonFilter::EvolvableIntoTag(_)
         | PokemonFilter::EvolvesIntoCard(_)
         | PokemonFilter::WithDamageCounters(_)
         | PokemonFilter::RemainingHpAtMost(_)

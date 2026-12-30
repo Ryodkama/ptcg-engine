@@ -80,6 +80,10 @@ impl CardCatalog for TestCards {
     fn can_evolve_from(&self, evolution: CardId, base: CardId) -> bool {
         (evolution, base) == (STAGE1, BASIC)
     }
+
+    fn evolution_tags(&self, base: CardId) -> Option<CardTags> {
+        (base == BASIC).then(CardTags::default)
+    }
 }
 
 fn cards() -> Arc<dyn CardCatalog> {

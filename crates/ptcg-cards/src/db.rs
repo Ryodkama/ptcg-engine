@@ -47,8 +47,8 @@ pub struct CardDb {
     effects: Vec<CardEffects>,
     /// 1 進化ポケモンの名前ごとの、進化元の名前。1 進化をとばす進化に使う。
     stage1_bases: BTreeMap<NameId, BTreeSet<NameId>>,
-    /// BREAK進化ポケモンの、進化元の名前。
-    break_bases: BTreeSet<NameId>,
+    /// 進化元の名前ごとの、そこから進化するカードのどれかが持つタグ。
+    evolution_tags: BTreeMap<NameId, CardTags>,
     /// ポケモンの名前ごとの、名前だけから分かること。
     pokemon_names: BTreeMap<NameId, PokemonName>,
 }
@@ -165,7 +165,7 @@ impl CardDb {
         let groups = group(&cards)?;
         let effects = effects::resolve(&cards, registry)?;
         let stage1_bases = stage1_bases(&cards, &groups);
-        let break_bases = break_bases(&cards, &groups);
+        let evolution_tags = evolution_tags(&cards, &groups);
         let pokemon_names = pokemon_names(&cards, &groups);
         Ok(Self {
             positions: Positions::new(&cards),
@@ -173,7 +173,7 @@ impl CardDb {
             groups,
             effects,
             stage1_bases,
-            break_bases,
+            evolution_tags,
             pokemon_names,
         })
     }
@@ -467,8 +467,9 @@ impl CardCatalog for CardDb {
         CardDb::can_evolve_skipping_stage1(self, evolution, base)
     }
 
-    fn evolves_into_break(&self, base: CardId) -> bool {
-        (self.name_id(base)).is_some_and(|name| self.break_bases.contains(&name))
+    fn evolution_tags(&self, base: CardId) -> Option<CardTags> {
+        self.stage_in_play(base)?;
+        self.evolution_tags.get(&self.name_id(base)?).copied()
     }
 
     fn attack_def(&self, id: CardId, attack: AttackIndex) -> Option<&AttackDef> {
@@ -732,14 +733,16 @@ fn stage1_bases(cards: &[CardData], groups: &[Groups]) -> BTreeMap<NameId, BTree
     bases
 }
 
-/// BREAK進化ポケモンの、進化元の名前。`groups` は `cards` と同じ並び。
-fn break_bases(cards: &[CardData], groups: &[Groups]) -> BTreeSet<NameId> {
-    let is_break =
-        |card: &CardData| matches!(card, CardData::Pokemon(p) if p.stage == Stage::Break);
-    let evolutions = cards.iter().zip(groups).filter(|(card, _)| is_break(card));
-    evolutions
-        .filter_map(|(_, group)| group.evolves_from)
-        .collect()
+/// 進化元の名前ごとの、そこから進化するカードのどれかが持つタグ。`groups` は `cards` と同じ並び。
+fn evolution_tags(cards: &[CardData], groups: &[Groups]) -> BTreeMap<NameId, CardTags> {
+    let mut bases: BTreeMap<NameId, CardTags> = BTreeMap::new();
+    for (card, group) in cards.iter().zip(groups) {
+        if let (CardData::Pokemon(pokemon), Some(from)) = (card, group.evolves_from) {
+            let tags = bases.entry(from).or_default();
+            *tags = tags.printed_in_either(pokemon.tags);
+        }
+    }
+    bases
 }
 
 /// ポケモンの名前ごとの、名前だけから分かること。`cards` は ID の昇順で、`groups` は同じ並び。
