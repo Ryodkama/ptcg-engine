@@ -575,6 +575,7 @@ fn stage_name(stage: Stage) -> &'static str {
         Stage::VMax => "VMAX",
         Stage::VStar => "VSTAR",
         Stage::Restored => "復元",
+        Stage::VUnion => "V-UNION",
     }
 }
 

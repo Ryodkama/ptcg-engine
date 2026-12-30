@@ -276,6 +276,17 @@ impl Side {
                 top = card;
             }
             let pokemon = top;
+            for _ in &spec.united_with {
+                let zones = state.zones_mut(player);
+                let card = next();
+                zones.remove(Zone::Deck, card);
+                zones.pokemon_mut(pokemon).expect("場にいる").unite(card);
+                state.turn_face_up(card).expect("山札にあった");
+            }
+            // 場にいるなら、対戦中に 1 回の出し方をもう使っている。
+            if !spec.united_with.is_empty() {
+                state.history_mut().record_once_per_game(player, spec.id);
+            }
             for _ in &spec.energies {
                 let energy = next();
                 state
@@ -322,6 +333,7 @@ impl Side {
 pub struct PokemonSpec {
     id: CardId,
     evolved_from: Vec<CardId>,
+    united_with: Vec<CardId>,
     energies: Vec<CardId>,
     tools: Vec<CardId>,
     counters: DamageCounters,
@@ -333,6 +345,7 @@ pub fn pokemon(id: CardId) -> PokemonSpec {
     PokemonSpec {
         id,
         evolved_from: Vec::new(),
+        united_with: Vec::new(),
         energies: Vec::new(),
         tools: Vec::new(),
         counters: DamageCounters(0),
@@ -350,6 +363,12 @@ impl PokemonSpec {
     /// 下に重なっているカード。下から順。前の番に進化したことにする。
     pub fn evolved_from(mut self, cards: impl IntoIterator<Item = CardId>) -> Self {
         self.evolved_from.extend(cards);
+        self
+    }
+
+    /// 組み合わせて 1 匹になっているほかのカード。種類の順。
+    pub fn united_with(mut self, cards: impl IntoIterator<Item = CardId>) -> Self {
+        self.united_with.extend(cards);
         self
     }
 
@@ -391,6 +410,7 @@ impl PokemonSpec {
             .iter()
             .copied()
             .chain([self.id])
+            .chain(self.united_with.iter().copied())
             .chain(self.energies.iter().copied())
             .chain(self.tools.iter().copied())
     }

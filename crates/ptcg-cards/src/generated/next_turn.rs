@@ -1563,6 +1563,21 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 句 次の相手の番、このワザを受けたポケモンが使うワザのダメージは「-{n}」される。（値 150）
+    Entry {
+        key: "次の相手の番、\
+              このワザを受けたポケモンが使うワザのダメージは「-150」される。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::Active(PlayerSpec::Opponent),
+                ContinuousEffect::DamageDealt {
+                    amount: -150,
+                    when: DamageCondition::Always,
+                },
+                Duration::OpponentsNextTurn,
+            )))
+        },
+    },
     // 句 次の相手の番、このワザを受けたポケモンが使うワザのダメージは「-{n}」される。（値 20）
     Entry {
         key: "次の相手の番、\

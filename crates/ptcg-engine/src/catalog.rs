@@ -263,6 +263,14 @@ pub trait CardCatalog: Send + Sync {
         None
     }
 
+    /// 組み合わせて 1 匹のポケモンになるカード `id` の、同じ刷りのすべての種類。はじめの 1 枚が、場のポケモンを表す
+    /// カード。1 枚で 1 匹になるカードか、知らない ID なら空。
+    ///
+    /// 刷りが違っても、[`CardCatalog::def_id`] が同じなら同じ種類。
+    fn union_parts(&self, _id: CardId) -> &[CardId] {
+        &[]
+    }
+
     /// `id` の特殊エネルギーの定義。特殊エネルギーでないか、知らない ID なら `None`。
     fn special_energy(&self, _id: CardId) -> Option<&SpecialEnergyDef> {
         None
@@ -336,6 +344,8 @@ pub struct RareTraits {
     pub used_from_discard: bool,
     /// 番のはじめに引いたとき、手札に加える前に使える（[`UseFrom::Drawn`]）。
     pub used_when_drawn: bool,
+    /// トラッシュで組み合わせて、場に出す（[`CardTag::VUnion`]）。
+    pub united_in_discard: bool,
     /// トラッシュに行く代わりに、ロストゾーンに行く（[`CardTag::PrismStar`]）。
     pub never_discarded: bool,
     /// 相手のポケモンにつけるどうぐ（[`CardTag::FlareGear`]）。
@@ -431,6 +441,7 @@ impl RareTraits {
             attached_to_opponent: tags.contains(CardTag::FlareGear),
             ancient_trait: tags.contains(CardTag::AncientTrait),
             break_evolution: tags.contains(CardTag::Break),
+            united_in_discard: tags.contains(CardTag::VUnion),
             ..self
         }
     }
@@ -455,6 +466,7 @@ impl RareTraits {
             shields_player: self.shields_player || other.shields_player,
             used_from_discard: self.used_from_discard || other.used_from_discard,
             used_when_drawn: self.used_when_drawn || other.used_when_drawn,
+            united_in_discard: self.united_in_discard || other.united_in_discard,
             never_discarded: self.never_discarded || other.never_discarded,
             attached_to_opponent: self.attached_to_opponent || other.attached_to_opponent,
             ancient_trait: self.ancient_trait || other.ancient_trait,
@@ -586,6 +598,9 @@ pub enum Stage {
     /// 復元。カードの効果でだけ場に出せる。たねポケモンでも進化ポケモンでもない（公式 Q&A のしんかのきせき、
     /// 化石発掘員）。
     Restored,
+    /// ポケモン V-UNION。4 種類のカードを組み合わせて場に出す（[`CardCatalog::union_parts`]）。たねポケモンでも
+    /// 進化ポケモンでもない（公式 Q&A のクイックボール、しんかのおこう）。
+    VUnion,
 }
 
 impl Stage {
@@ -609,7 +624,7 @@ impl Stage {
             | Stage::Break
             | Stage::VMax
             | Stage::VStar => true,
-            Stage::Basic | Stage::Restored => false,
+            Stage::Basic | Stage::Restored | Stage::VUnion => false,
         }
     }
 }
@@ -735,10 +750,25 @@ impl Catalog {
 
     /// `id` が、効果でベンチに出せるポケモンか化石か。化石を出せるのは、化石を選べる効果だけ。場への出し方を限る特性は
     /// 見ない（[`enters_only_by_replacing`](crate::effect::enters_only_by_replacing)）。BREAK進化ポケモンは出せない
-    /// （公式 Q&A のアオギリの切り札、カイリューGX）。
+    /// （公式 Q&A のアオギリの切り札、カイリューGX）。組み合わせて出すカードも出せない（公式 Q&A のベラカス
+    /// 「さいきのいのり」）。
     pub(crate) fn can_be_benched(&self, id: CardId) -> bool {
         let pokemon = self.kind(id).is_some_and(CardKind::is_pokemon) || self.is_fossil(id);
-        pokemon && !self.enters_only_in_setup(id) && self.stage(id) != Some(Stage::Break)
+        pokemon
+            && !self.enters_only_in_setup(id)
+            && self.stage(id) != Some(Stage::Break)
+            && self.union_parts(id).is_empty()
+    }
+
+    /// 組み合わせて 1 匹のポケモンになるカード `id` の、同じ刷りのすべての種類。
+    pub(crate) fn union_parts(&self, id: CardId) -> &[CardId] {
+        self.0.union_parts(id)
+    }
+
+    /// ポケモン `id` について、場に出ていないとき、名前とタイプと区分のほかは調べられないか（公式 Q&A のマメパト
+    /// 「とりぶえ」と V-UNION）。
+    pub(crate) fn is_unknown_out_of_play(&self, id: CardId) -> bool {
+        !self.union_parts(id).is_empty()
     }
 
     /// `id` が、たねポケモンとして場に出せるトレーナーズ（化石）か。場に出ていないときは、トレーナーズとして

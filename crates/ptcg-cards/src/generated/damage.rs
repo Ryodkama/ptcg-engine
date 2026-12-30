@@ -2572,6 +2572,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ]))))
         },
     },
+    // 句 {held}をすべてトラッシュし、その枚数×{n}ダメージ。（値 100、このポケモンについているエネルギー）
+    Entry {
+        key: "このポケモンについているエネルギーをすべてトラッシュし、\
+              その枚数×100ダメージ。",
+        build: |_| {
+            Ok(before_damage(Effect::CollectCards {
+                from: CardSource::Attached(Target::This),
+                filter: CardFilter::Any,
+                store: Var(0),
+            })
+            .and(times_damage(Expr::Count(Var(0)), 100))
+            .and(effects(Effect::MoveCards {
+                cards: Var(0),
+                to: Destination::Discard,
+            })))
+        },
+    },
     // 規則 このポケモンについている{energy}をすべてトラッシュし、（値 エネルギー） ＋ 句 相手の{kind}{n}匹に、{n}ダメージ。（値 1、160、「ポケモンV・GX」）
     // 規則 注記 ベンチは弱点・抵抗力を計算しない。
     Entry {
@@ -21046,6 +21063,13 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(unprinted())
             .and(damage_weakness(WeaknessRule::Always)))
         },
+    },
+    // 句 {who}に、それぞれ{n}ダメージ。（値 100、相手のベンチポケモン全員）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "相手のベンチポケモン全員に、それぞれ100ダメージ。\
+              ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| Ok(also_damage(Target::Bench(PlayerSpec::Opponent), 100).and(unprinted())),
     },
     // 句 {who}に、それぞれ{n}ダメージ。（値 20、相手のベンチポケモン全員）
     // 規則 注記 ベンチは弱点・抵抗力を計算しない。

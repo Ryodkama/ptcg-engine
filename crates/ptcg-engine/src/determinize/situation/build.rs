@@ -473,6 +473,11 @@ impl<'a> Table<'a> {
         self.next_pokemon_id = following(id);
         let card = self.card(player, pokemon.card, &PlayerId::ALL)?;
         let evolved_from = self.open_cards(player, &pokemon.evolved_from)?;
+        let others = match pokemon.united_with.as_slice() {
+            [] => self.catalog.union_parts(pokemon.card).get(1..),
+            written => Some(written),
+        };
+        let united_with = self.open_cards(player, others.unwrap_or_default())?;
         let energies = self.open_cards(player, &pokemon.energies)?;
         let mut tools = Vec::new();
         for &tool in &pokemon.tools {
@@ -488,6 +493,9 @@ impl<'a> Table<'a> {
         let entered = entered.map(|turn| self.past_turn(turn)).transpose()?;
         let mut made =
             FieldPokemon::new(card, id, entered).with_cards(&evolved_from, &energies, &tools);
+        for other in united_with {
+            made.unite(other);
+        }
         made.set_devolved(pokemon.devolved);
         made.place_damage_counters(pokemon.damage_counters);
         *made.conditions_mut() = pokemon.conditions;
@@ -837,7 +845,18 @@ impl<'a> Table<'a> {
                 })
             }
         };
-        let once_per_game = side.once_per_game.clone();
+        let mut once_per_game = side.once_per_game.clone();
+        // 組み合わせるポケモンは、対戦中に 1 回の出し方でしか場に出ないので、場にいれば、もう出している。
+        for pokemon in side.field() {
+            let id = pokemon.card;
+            let mut recorded = once_per_game.iter();
+            let name = self.catalog.name_id(id);
+            if !self.catalog.union_parts(id).is_empty()
+                && !recorded.any(|&other| self.catalog.name_id(other) == name)
+            {
+                once_per_game.push(id);
+            }
+        }
         log.history
             .restore_player(turn, player, knock_outs, played, once_per_game, attack);
         if side.vstar_power_used {

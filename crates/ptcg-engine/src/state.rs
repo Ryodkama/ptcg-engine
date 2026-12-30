@@ -1609,6 +1609,41 @@ impl GameState {
         self.turn_face_up(pokemon)
     }
 
+    /// `player` のトラッシュの `card` をベンチに出し、同じトラッシュの `others` を組み合わせて、1 匹のポケモンにする。
+    ///
+    /// 失敗したときは状態を変えない。
+    ///
+    /// # Errors
+    ///
+    /// `others` のどれかがトラッシュに無い：[`ZoneError::NotInLocation`]。`card` は [`GameState::move_card`] と同じ。
+    pub(crate) fn unite(
+        &mut self,
+        player: PlayerId,
+        card: CardIdx,
+        others: &[CardIdx],
+    ) -> Result<(), ZoneError> {
+        let [from, to] = [Zone::Discard, Zone::Bench].map(|zone| Location::new(player, zone));
+        let zones = self.zones(player);
+        let missing = |&&other: &&CardIdx| !zones.contains(Zone::Discard, other) || other == card;
+        if let Some(&card) = others.iter().find(missing) {
+            return Err(ZoneError::NotInLocation {
+                card,
+                location: from,
+            });
+        }
+        self.move_card(card, from, to)?;
+        for &other in others {
+            let zones = self.zones_mut(player);
+            zones.remove(Zone::Discard, other);
+            if let Some(pokemon) = zones.pokemon_mut(card) {
+                pokemon.unite(other);
+            }
+            self.update_knowledge(other, from, to, Facing::Up, Watchers::NOBODY, &[]);
+            self.emit_move(other, from, to, ArrayVec::new());
+        }
+        Ok(())
+    }
+
     /// 今の番の数。準備の間は `None`。
     fn turn_number(&self) -> Option<NonZeroU32> {
         self.core.board.turn.map(TurnInfo::number_nonzero)
@@ -1686,8 +1721,9 @@ impl GameState {
 
     /// 場のポケモン `pokemon`（いちばん上のカード）のいちばん上のカードを、持ち主の手札か山札かトラッシュの `card` と
     /// 入れ替え、もとのカードを `card` があった領域（山札なら上）に置く。もとのカードがトラッシュに行けなければ、
-    /// ロストゾーンに置く（公式 Q&A のクチナシ）。ほかはすべてそのまま引きつぐ。`card` がどこにも無いか、
-    /// ポケモンでなければ、何もせず `false`。
+    /// ロストゾーンに置く（公式 Q&A のクチナシ）。組み合わせて 1 匹になっていたカードは、すべて同じように動く。
+    /// ほかはすべてそのまま引きつぐ。`card` がどこにも無いか、1 枚で 1 匹のポケモンになるカードでなければ、
+    /// 何もせず `false`。
     ///
     /// # Errors
     ///
@@ -1702,7 +1738,9 @@ impl GameState {
             .ok_or(ZoneError::NotInPlay(pokemon))?;
         let is_pokemon = self
             .card(card)
-            .and_then(|instance| self.catalog.kind(instance.id()))
+            .map(CardInstance::id)
+            .filter(|&id| self.catalog.union_parts(id).is_empty())
+            .and_then(|id| self.catalog.kind(id))
             .is_some_and(CardKind::is_pokemon);
         let from = [Zone::Hand, Zone::Deck, Zone::Discard]
             .into_iter()
@@ -1721,9 +1759,8 @@ impl GameState {
         }
         let zones = self.zones_mut(at.player);
         zones.remove(zone, card);
-        if let Some(target) = zones.pokemon_mut(pokemon) {
-            target.replace_card(card);
-        }
+        let target = zones.pokemon_mut(pokemon);
+        let united = target.map_or_else(Vec::new, |target| target.replace_card(card));
         let used = self.used_abilities().inherited(self, card);
         *self.used_abilities_mut() = used;
         let left = self.resting_place(pokemon, from);
@@ -1740,6 +1777,13 @@ impl GameState {
         }
         if left != from {
             self.emit_move(pokemon, from, left, ArrayVec::new());
+        }
+        for other in united {
+            let left = self.resting_place(other, from);
+            self.zones_mut(at.player)
+                .insert_at(left.zone, other, DeckEnd::Top);
+            self.update_knowledge(other, at, left, Facing::Up, Watchers::EVERYONE, &[]);
+            self.emit_move(other, at, left, ArrayVec::new());
         }
         Ok(true)
     }
@@ -2833,6 +2877,11 @@ impl GameState {
                         });
                     }
                 }
+                if !self.is_united_correctly(pokemon) {
+                    violations.push(InvariantViolation::WrongUnion {
+                        pokemon: pokemon.card(),
+                    });
+                }
                 if derived
                     .as_ref()
                     .is_some_and(|derived| is_knocked_out(derived, pokemon))
@@ -3050,6 +3099,22 @@ impl GameState {
 }
 
 impl GameState {
+    /// 組み合わせて 1 匹になるポケモンなら、すべての種類が順にそろい、ほかのポケモンなら 1 枚だけか。
+    fn is_united_correctly(&self, pokemon: &FieldPokemon) -> bool {
+        let Some(id) = self.card(pokemon.card()).map(CardInstance::id) else {
+            return true;
+        };
+        let def = |id| self.catalog.def_id(id);
+        let others = pokemon.united_with().iter();
+        let others = others.map(|&card| self.card(card).and_then(|card| def(card.id())));
+        let parts = self.catalog.union_parts(id);
+        if parts.is_empty() {
+            return others.count() == 0;
+        }
+        let wanted = parts.iter().map(|&part| def(part));
+        wanted.eq(std::iter::once(def(id)).chain(others))
+    }
+
     /// `card` の種類が `is` を満たすか。アリーナに無いか定義に無いカードは満たさない。
     fn has_kind(&self, card: CardIdx, is: impl Fn(CardKind) -> bool) -> bool {
         self.card(card)
@@ -3466,6 +3531,11 @@ pub enum InvariantViolation {
         /// ポケモンでないカード。
         card: CardIdx,
         /// その場のポケモンのいちばん上のカード。
+        pokemon: CardIdx,
+    },
+    /// 組み合わせて 1 匹になるポケモンの種類がそろっていないか、1 枚で 1 匹になるポケモンに組み合わせたカードがある。
+    WrongUnion {
+        /// 場のポケモンのいちばん上のカード。
         pokemon: CardIdx,
     },
     /// 判断待ちなのに、残り HP がなくなったポケモンが場に残っている。きぜつの処理が漏れている。

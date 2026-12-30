@@ -11,7 +11,7 @@ use ptcg_engine::{
 use serde::{Deserialize, Serialize};
 
 /// ファイルの形の版。形を変えたら上げる。
-pub const FORMAT_VERSION: u32 = 15;
+pub const FORMAT_VERSION: u32 = 16;
 
 /// ファイル全体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,6 +173,10 @@ pub struct Pokemon {
     pub evolves_from: Option<String>,
     /// きぜつしたときに相手がとるサイドの枚数。
     pub prizes: PrizeCount,
+    /// 何枚かを組み合わせて 1 匹になるカードなら、同じ刷りのすべての種類の ID（このカードも含む）。はじめの 1 枚が、場の
+    /// ポケモンを表す。1 枚で 1 匹になるカードは空。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub union_parts: Vec<CardId>,
     /// ポケモンex、テラスタルなどの、印刷された区分のタグ。持ち主は名前から決まるので書かない
     /// （[`crate::owner_of`]）。
     #[serde(default)]

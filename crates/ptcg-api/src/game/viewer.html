@@ -213,6 +213,7 @@ function pokemonNode(pokemon) {
   if (pokemon.energies.length) lines.push(`エネルギー：${pokemon.energies.map(cardName).join("、")}`);
   if (pokemon.tools.length) lines.push(`どうぐ：${pokemon.tools.map(cardName).join("、")}`);
   if (pokemon.evolved_from.length) lines.push(`進化前：${pokemon.evolved_from.map(cardName).join("、")}`);
+  if (pokemon.united_with) lines.push(`組み合わせ：${pokemon.united_with.length + 1} 枚`);
   lines.forEach((line) => box.append(node("small", line)));
   return box;
 }

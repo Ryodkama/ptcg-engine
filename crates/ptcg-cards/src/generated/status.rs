@@ -893,6 +893,16 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             }))
         },
     },
+    // 句 {who}のHPを「{n}」回復する。（値 200、このポケモン）
+    Entry {
+        key: "このポケモンのHPを「200」回復する。",
+        build: |_| {
+            Ok(effects(Effect::Heal {
+                target: Target::This,
+                amount: n(200),
+            }))
+        },
+    },
     // 句 このポケモンのHPを「{n}」回復し、特殊状態もすべて回復する。（値 20）
     Entry {
         key: "このポケモンのHPを「20」回復し、特殊状態もすべて回復する。",
@@ -2511,6 +2521,17 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Var(0),
             ))
             .and(gx_attack()))
+        },
+    },
+    // 句 ダメカン{n}個を、相手のポケモンに好きなようにのせる。（値 16）
+    Entry {
+        key: "ダメカン16個を、相手のポケモンに好きなようにのせる。",
+        build: |_| {
+            Ok(effects(Effect::distribute_damage_counters(
+                PokemonGroup::Field(PlayerSpec::Opponent),
+                n(16),
+                Var(0),
+            )))
         },
     },
     // 句 ダメカン{n}個を、相手のベンチポケモンに好きなようにのせる。（値 2）

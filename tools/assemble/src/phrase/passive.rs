@@ -398,6 +398,10 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
         build: |_| this(ContinuousEffect::NoAttackEffects(FROM_OPPONENT)),
     },
     PassivePhrase {
+        key: "このポケモンは、相手が手札からグッズを出して使ったとき、その効果を受けない。",
+        build: |_| this(ContinuousEffect::NoTrainerEffects(TrainerKind::Item)),
+    },
+    PassivePhrase {
         key: "このポケモンは、相手が手札からグッズまたはサポートを出して使ったとき、その効果を受けない。",
         build: |_| {
             Ok([TrainerKind::Item, TrainerKind::Supporter]

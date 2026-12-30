@@ -32,6 +32,8 @@ pub struct TestCatalog {
     name_parts: Vec<(CardId, NamePartId)>,
     /// 2 枚を組み合わせて出すスタジアムの、組み合わせるカード。
     stadium_partners: BTreeMap<CardId, CardId>,
+    /// 組み合わせて 1 匹になるポケモンの、同じ刷りのすべての種類。
+    union_parts: BTreeMap<CardId, Vec<CardId>>,
     /// 上下の向きを選んで出すスタジアム。
     sided_stadiums: Vec<CardId>,
     /// ポケモンの名前ごとの、カードに書かれている HP。
@@ -220,6 +222,26 @@ impl TestCatalog {
         self.stadium_partners.extend([(a, b), (b, a)]);
         self.add_stadium(a, passives.clone())
             .add_stadium(b, passives)
+    }
+
+    /// 組み合わせて 1 匹になる `parts` の、どの 1 枚も `pokemon` と同じ定義にする。名前は同じ。
+    ///
+    /// # Panics
+    ///
+    /// `parts` のどれかをもう登録しているか、`parts` が空のとき。
+    #[must_use]
+    pub fn add_union(mut self, parts: &[CardId], pokemon: &TestPokemon) -> Self {
+        let first = *parts.first().expect("種類が 1 つはある");
+        for &part in parts {
+            self.union_parts.insert(part, parts.to_vec());
+            let mut pokemon = pokemon.clone();
+            pokemon.stage = Stage::VUnion;
+            pokemon.named_as = Some(first);
+            pokemon.tags = CardTags::new([CardTag::RuleBox, CardTag::V, CardTag::VUnion])
+                .expect("V-UNION の区分");
+            self = self.add_pokemon(part, pokemon);
+        }
+        self
     }
 
     /// `id` に、上下の向きを選んで出し、場にあるかぎり `passives` が働くスタジアムを登録する。
@@ -413,6 +435,10 @@ impl CardCatalog for TestCatalog {
 
     fn stadium_partner(&self, id: CardId) -> Option<CardId> {
         self.stadium_partners.get(&id).copied()
+    }
+
+    fn union_parts(&self, id: CardId) -> &[CardId] {
+        self.union_parts.get(&id).map_or(&[], Vec::as_slice)
     }
 
     fn stadium_has_sides(&self, id: CardId) -> bool {

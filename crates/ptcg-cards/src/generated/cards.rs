@@ -9230,6 +9230,28 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 句 自分のトラッシュから{cards}を{n}枚まで選び、このポケモンにつける。（値 2、水エネルギー）
+    Entry {
+        key: "自分のトラッシュから水エネルギーを2枚まで選び、このポケモンにつける。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Discard,
+                    },
+                    filter: CardFilter::EnergyOf(EnergyType::Water),
+                    selection: Selection::UpTo(n(2)),
+                    store: Var(0),
+                },
+                Effect::AttachEnergy {
+                    cards: Var(0),
+                    to: Target::This,
+                },
+            ])))
+        },
+    },
     // 句 自分のトラッシュから{cards}を{n}枚まで選び、このポケモンにつける。（値 3、水エネルギー）
     Entry {
         key: "自分のトラッシュから水エネルギーを3枚まで選び、このポケモンにつける。",
@@ -9698,6 +9720,28 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 句 自分のトラッシュから{cards}を{n}枚まで選び、このポケモンにつける。（値 2、超エネルギー）
+    Entry {
+        key: "自分のトラッシュから超エネルギーを2枚まで選び、このポケモンにつける。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Discard,
+                    },
+                    filter: CardFilter::EnergyOf(EnergyType::Psychic),
+                    selection: Selection::UpTo(n(2)),
+                    store: Var(0),
+                },
+                Effect::AttachEnergy {
+                    cards: Var(0),
+                    to: Target::This,
+                },
+            ])))
+        },
+    },
     // 句 {pile}から{cards}を{n}枚まで選び、{mine}{n}匹につける。（値 2、1、自分のトラッシュ、超エネルギー、自分のポケモン）
     Entry {
         key: "自分のトラッシュから超エネルギーを2枚まで選び、\
@@ -9946,6 +9990,28 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                     filter: CardFilter::EnergyOf(EnergyType::Lightning),
                     selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::AttachEnergy {
+                    cards: Var(0),
+                    to: Target::This,
+                },
+            ])))
+        },
+    },
+    // 句 自分のトラッシュから{cards}を{n}枚まで選び、このポケモンにつける。（値 2、雷エネルギー）
+    Entry {
+        key: "自分のトラッシュから雷エネルギーを2枚まで選び、このポケモンにつける。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Discard,
+                    },
+                    filter: CardFilter::EnergyOf(EnergyType::Lightning),
+                    selection: Selection::UpTo(n(2)),
                     store: Var(0),
                 },
                 Effect::AttachEnergy {
@@ -20433,6 +20499,22 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     count: n(3),
                 }),
             ))
+        },
+    },
+    // 句 自分の手札が{n}枚になるように、山札を引く。（値 10）
+    Entry {
+        key: "自分の手札が10枚になるように、山札を引く。",
+        build: |_| {
+            Ok(effects(Effect::Draw {
+                player: PlayerSpec::You,
+                count: sub(
+                    n(10),
+                    Expr::CardsIn {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                ),
+            }))
         },
     },
     // 全体 自分の手札が{n}枚になるように、山札を引く。のぞむなら、山札を引く前に、自分の手札を好きなだけトラッシュする。（値 10）

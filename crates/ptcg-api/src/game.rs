@@ -43,8 +43,9 @@ pub use timeline::{
 /// 9 で場にも手札にも無いカードを使う判断、[`Event::UsedOutsidePlay`]、ジャンケンを、10 でとったサイドを使う判断を、
 /// 11 で [`Choice::PlayTogether`]、ポケモンの前の番の記録、使ったポケモンがいるあいだ続く効果を、
 /// 12 で、バトル場でワザのダメージを受けたかを、
-/// 13 で、スタジアムの向きと [`Choice::PlayTurned`] を足した。
-pub const VIEW_FORMAT: u32 = 13;
+/// 13 で、スタジアムの向きと [`Choice::PlayTurned`] を、
+/// 14 で、組み合わせて 1 匹になっているカード（`united_with`）を足した。
+pub const VIEW_FORMAT: u32 = 14;
 
 /// 保存の形の版。形を変えたら上げる。2 で一人回しを、3 で
 /// [`Event::DamageCountersMoved`] を、4 で [`Event::HandAbilityUsed`] を、5 で VSTAR パワーと、続けて行う番を、
@@ -57,8 +58,9 @@ pub const VIEW_FORMAT: u32 = 13;
 /// 17 で、相手が投げたコインの投げなおしと、投げなおせなくなった記録を、
 /// 18 で、コインで減るダメージと、トラッシュで使った特性の記録を、
 /// 19 できぜつの記録に、きぜつするときの場所で決まるサイドの枚数を、ワザの途中に、使い始めたときの HP を、
-/// プレイヤーが受けている効果に、GX ワザの効果かを足した。
-const SAVE_FORMAT: u32 = 19;
+/// プレイヤーが受けている効果に、GX ワザの効果かを、
+/// 20 で、何枚かを組み合わせたポケモンを足した。
+const SAVE_FORMAT: u32 = 20;
 
 /// 読める最も古い形の版。足したものが無いだけで、ほかは今と同じ。
 const OLDEST_SAVE_FORMAT: u32 = 1;

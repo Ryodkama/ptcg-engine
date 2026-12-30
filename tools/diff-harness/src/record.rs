@@ -919,6 +919,7 @@ fn card_token(state: &GameState, chooser: PlayerId, card: CardIdx) -> Option<Str
                 ("energy", pokemon.energies()),
                 ("tool", pokemon.tools()),
                 ("evolved", pokemon.evolved_from()),
+                ("united", pokemon.united_with()),
             ];
             if let Some((name, _)) = attached.iter().find(|(_, cards)| cards.contains(&card)) {
                 return Some(format!("{o}{name}:{pos}:{id}"));
