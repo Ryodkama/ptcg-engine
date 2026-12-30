@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::applied::{AppliedKind, Duration, Origin};
+use crate::applied::{AppliedKind, Duration, Exempt, Origin};
 use crate::attachment::{can_attach, can_pay_hand_cost, hand_cost};
 use crate::card::CardInstance;
 use crate::catalog::{
@@ -934,6 +934,7 @@ impl EffectFrame {
         }
         loop {
             // 前の段までに働き始めた特性は、この段で働き始めるものより先とする（公式 Q&A のグズマとソーナンス）。
+            state.update_sheltered();
             state.update_ability_order();
             let Some(task) = self.tasks.pop() else {
                 return Ok(Advance::Done);
@@ -2185,8 +2186,7 @@ impl EffectFrame {
                     per,
                     ..Passive::new(recipients, effect)
                 };
-                let except = shielded.iter().filter_map(|&card| state.pokemon_id(card));
-                let (origin, except) = (self.origin, except.collect());
+                let (origin, except) = (self.origin, self.exempt(state, &shielded));
                 if state
                     .apply_player_effect(player, passive, duration, origin, self.owner, except)?
                 {
@@ -2793,6 +2793,29 @@ impl EffectFrame {
                 effect.recipient() == Recipient::Player(PlayerSpec::Opponent)
                     && !reaches_field(effect)
             }
+        }
+    }
+
+    /// 「ポケモン全員は」のワザの効果を受けないポケモン `shielded` を、守られなくなったら受けるものと分ける。自分だけに
+    /// 働く効果でも防いだものは、このあとも受けない（公式 Q&A のトドゼルガと「ミストエネルギー」）。
+    fn exempt(&self, state: &GameState, shielded: &[CardIdx]) -> Exempt {
+        let derived = state.derived();
+        let attacker = self.attacker(state, derived);
+        let sheltered = shielded.iter().copied().filter(|&card| {
+            let owner = state.find_pokemon(card).map(|at| at.player);
+            let values = owner.zip(derived.pokemon(card));
+            values.is_some_and(|(owner, values)| {
+                values.sheltered_from_attacks(self.owner, owner)
+                    && !values.guards_itself_from_attacks(self.owner, owner)
+                    && !attacker.is_some_and(|attacker| {
+                        values.blocks_attack_effects_from(attacker, self.owner, owner)
+                    })
+            })
+        });
+        let id = |card| state.pokemon_id(card);
+        Exempt {
+            sheltered: sheltered.filter_map(id).collect(),
+            all: shielded.iter().copied().filter_map(id).collect(),
         }
     }
 
@@ -4644,6 +4667,7 @@ fn put_in_place_of(
         return Ok(false);
     }
     // もとのポケモンがいなくなって働き始めた特性は、新しく出るポケモンの特性より先とする。
+    state.update_sheltered();
     state.update_ability_order();
     state.move_card(card, Location::new(owner, Zone::Discard), place)?;
     Ok(true)

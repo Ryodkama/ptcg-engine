@@ -974,3 +974,136 @@ fn a_named_opponent_takes_more_damage() {
     assert_eq!(dealt(EXTRA), 70);
     assert_eq!(dealt(OTHER), 20);
 }
+
+// --- エネルギーのタイプを変える特性 ---
+
+/// 選ぶ効果も、変わったあとのタイプで判定する（公式 Q&A のサザンドラ「ダークオーラ」と「ダークトランス」、
+/// フレフワン「フェアリートランス」）。
+#[test]
+fn an_energy_is_chosen_by_its_changed_type() {
+    let aura = "このポケモンについているエネルギーは、すべて悪タイプになる。";
+    let shift = "自分のポケモンについている悪エネルギーを1個選び、自分の別のポケモンにつけ替える。この特性は、自分の番に何回でも使える。";
+    let back = "のぞむなら、このポケモンについている水エネルギーを1個選び、手札にもどしてよい。その場合、20ダメージを追加。";
+    let game = |changed: bool| {
+        let mut user = attacker(Some(60), back);
+        if changed {
+            user.abilities.push(ability(aura));
+        }
+        let mut mover = named(EXTRA, "うつすポケモン");
+        mover.abilities.push(ability(shift));
+        let you = mine().active(pokemon(USER).energies([WATER])).bench(EXTRA);
+        with_extra(user, [mover], you, theirs().active(FIGHTER))
+    };
+    let mover = |game: &Game| ability_of(game.bench(YOU, 0).card());
+    // ワザで水エネルギーを手札にもどせるか。
+    let returns = |game: &mut Game| {
+        game.use_attack(0);
+        while game.waiting().0 == YOU {
+            let first = game.decision().choices()[0];
+            game.apply(first);
+        }
+        game.ids(YOU, Zone::Hand).contains(&WATER)
+    };
+    let mut plain = game(false);
+    let ability = mover(&plain);
+    assert!(!plain.offers(ability));
+    assert!(returns(&mut plain));
+
+    let mut changed = game(true);
+    let ability = mover(&changed);
+    assert!(changed.offers(ability));
+    assert!(!returns(&mut changed));
+
+    // つけ替えると、もとの水にもどるので、もう選べない。
+    let mut moved = game(true);
+    moved.apply(ability);
+    while moved.waiting() != (YOU, DecisionKind::MainAction) {
+        let first = moved.decision().choices()[0];
+        moved.apply(first);
+    }
+    assert_eq!(energies(&moved, YOU), 0);
+    assert!(!moved.offers(ability));
+}
+
+/// 「基本●●エネルギー」と書いた文も、変わったあとのタイプで判定する（公式 Q&A のサザンドラ「ダークオーラ」と、
+/// ダークライLV.X「ダークシャドー」）。
+#[test]
+fn a_basic_energy_is_chosen_by_its_changed_type() {
+    let shift = "自分の番に何回でも使える。自分の場のポケモンについている基本悪エネルギーを1個、自分の別のポケモンにつけ替える。";
+    for (aura, movable) in [("悪", true), ("炎", false)] {
+        let aura = format!("このポケモンについているエネルギーは、すべて{aura}タイプになる。");
+        let mut mover = named(EXTRA, "うつすポケモン");
+        mover.abilities.push(ability(shift));
+        let you = mine().active(pokemon(USER).energies([WATER])).bench(EXTRA);
+        let mut game = with_extra(gifted(&aura), [mover], you, theirs().active(FIGHTER));
+        let ability = ability_of(game.bench(YOU, 0).card());
+        assert_eq!(game.offers(ability), movable);
+    }
+}
+
+// --- 「かげぬい」と「かぜのまもり」 ---
+
+const SHADOW: &str = "次の相手の番の終わりまで、相手の場・手札・トラッシュのカードに書かれている特性は、すべてなくなる。（新しく場に出したカードもふくむ。）";
+const WIND: &str = "このポケモンがバトル場にいるかぎり、自分のポケモン全員は、相手のポケモンが使うワザの効果を受けない。（すでに受けている効果はなくならない。）";
+
+/// [`WIND`] の [`EXTRA`] が 1 匹ずつバトル場とベンチにいて、[`OTHER`] がベンチにいる相手に、[`SHADOW`] を使った
+/// あとの相手の番。
+fn shadowed_behind_the_wind() -> Game {
+    let mut wind = named(EXTRA, "かぜのポケモン");
+    wind.abilities.push(ability(WIND));
+    let switch = "自分のバトルポケモンをベンチポケモンと入れ替える。";
+    let switch = trainer(CARD.0, TrainerKind::Item, switch);
+    let extra = vec![CardData::Pokemon(wind), CardData::Pokemon(drawer(OTHER))];
+    let foe = theirs().active(EXTRA).bench(OTHER).bench(EXTRA);
+    let foe = foe.hand([CARD, CARD, OTHER]);
+    let user = attacker(Some(40), SHADOW);
+    let mut game = scenario_with(user, switch, extra, mine().active(USER), foe).build();
+    game.use_attack(0);
+    assert_main(&mut game, OPPONENT);
+    game
+}
+
+/// 場の [`OTHER`] が特性を使えるか。すべて同じはず。
+fn others_work(game: &mut Game) -> bool {
+    let view = game.state().observe(OPPONENT);
+    let bench = view.player(OPPONENT).bench().len();
+    let mut field = vec![game.active(OPPONENT).card()];
+    field.extend((0..bench).map(|index| game.bench(OPPONENT, index).card()));
+    field.retain(|&card| game.id_of(card) == OTHER);
+    let works = field.into_iter().map(|card| game.offers(ability_of(card)));
+    let works: Vec<bool> = works.collect();
+    assert!(!works.is_empty() && works.iter().all(|&one| one == works[0]));
+    works[0]
+}
+
+fn switch_to(game: &mut Game, id: CardId) {
+    game.play(CARD);
+    choose(game, id);
+    assert_main(game, OPPONENT);
+}
+
+/// 守る特性のポケモンがベンチに下がると、「かげぬい」が働き始め、もどっても守られない（公式 Q&A のスイクンと
+/// ゲッコウガ）。守られている間に出したポケモンも同じ。
+#[test]
+fn abilities_go_away_once_the_wind_no_longer_guards() {
+    let mut game = shadowed_behind_the_wind();
+    assert!(others_work(&mut game));
+    let card = game.in_hand(OPPONENT, OTHER);
+    game.apply(Choice::PlayBasic { card });
+    assert!(others_work(&mut game));
+    switch_to(&mut game, OTHER);
+    assert!(!others_work(&mut game));
+    switch_to(&mut game, EXTRA);
+    assert!(!others_work(&mut game));
+}
+
+/// 守る特性を持つ別のポケモンと入れ替えたら、守られたまま（公式 Q&A のスイクンとゲッコウガ）。
+#[test]
+fn abilities_stay_when_another_wind_takes_over() {
+    let mut game = shadowed_behind_the_wind();
+    switch_to(&mut game, EXTRA);
+    assert!(others_work(&mut game));
+    let card = game.in_hand(OPPONENT, OTHER);
+    game.apply(Choice::PlayBasic { card });
+    assert!(others_work(&mut game));
+}

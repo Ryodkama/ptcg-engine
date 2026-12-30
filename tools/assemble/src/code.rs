@@ -2180,8 +2180,9 @@ impl<'a> Writer<'a> {
                 .collect::<Result<Vec<_>, _>>()?;
             fields.push(format!("triggers: vec![{}]", triggers.join(", ")));
         }
-        if *discarded_at_end_of_turn {
-            fields.push("discarded_at_end_of_turn: true".to_owned());
+        if let Some(turn) = discarded_at_end_of_turn {
+            let turn = self.name("DiscardTurn", turn);
+            fields.push(format!("discarded_at_end_of_turn: Some({turn})"));
         }
         if *hand_cost > 0 {
             fields.push(format!("hand_cost: {hand_cost}"));

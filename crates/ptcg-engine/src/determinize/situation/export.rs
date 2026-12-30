@@ -280,6 +280,11 @@ impl InformationSet {
                     .iter()
                     .filter_map(|&id| self.field_number(player, id))
                     .collect(),
+                sheltered: recorded
+                    .sheltered
+                    .iter()
+                    .filter_map(|&id| self.field_number(player, id))
+                    .collect(),
             })
         });
         let listeners = base.recorded_listeners(player);

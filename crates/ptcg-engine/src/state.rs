@@ -1099,7 +1099,9 @@ impl GameState {
             Removed::Card(moved) => {
                 if is_field(to.zone) {
                     let pokemon = self.issue_pokemon_id(moved, turn_number);
+                    let id = pokemon.id();
                     self.zones_mut(to.player).insert_pokemon(to.zone, pokemon);
+                    self.shelter_entered(to.player, id);
                 } else {
                     let to_zones = self.zones_mut(to.player);
                     for &(moved, to, _) in &moving {
@@ -1675,6 +1677,8 @@ impl GameState {
                 facing,
             });
         }
+        // 守る特性を持つポケモンが下がったら、出たポケモンの特性を使えるかを決める前に、効果を受ける。
+        self.update_sheltered();
         trigger::open_move_opportunities(self, player, bench_card, benched);
         Ok(())
     }
@@ -2099,7 +2103,9 @@ impl GameState {
         self.zones_mut(player).pop_deck_top();
         if is_field(to.zone) {
             let pokemon = self.issue_pokemon_id(top, self.turn_number());
+            let id = pokemon.id();
             self.zones_mut(to.player).insert_pokemon(to.zone, pokemon);
+            self.shelter_entered(to.player, id);
         } else {
             self.zones_mut(to.player).insert(to.zone, top);
         }

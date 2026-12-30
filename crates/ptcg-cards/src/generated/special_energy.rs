@@ -4,10 +4,11 @@
 
 use ptcg_engine::{
     AttachTo, AttachedTo, AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cond,
-    ConditionImmunity, ContinuousEffect, DamageCondition, Destination, Effect, EnergyType, Expr,
-    FieldFilter, KnockOutCondition, Passive, PassiveCondition, PlayerSpec, PokemonFilter, Position,
-    Provides, ProvidesWhen, Provision, Recipients, Selection, SpecialCondition, SpecialEnergyDef,
-    SwitchReceiver, Target, Trigger, TriggerPokemon, TriggerWhen, Var, Whose,
+    ConditionImmunity, ContinuousEffect, DamageCondition, Destination, DiscardTurn, Effect,
+    EnergyType, Expr, FieldFilter, KnockOutCondition, Passive, PassiveCondition, PlayerSpec,
+    PokemonFilter, Position, Provides, ProvidesWhen, Provision, Recipients, Selection,
+    SpecialCondition, SpecialEnergyDef, SwitchReceiver, Target, Trigger, TriggerPokemon,
+    TriggerWhen, Var, Whose,
 };
 
 use super::{n, owned_by, sub};
@@ -1110,7 +1111,7 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
             Ok(SpecialEnergyDef {
                 provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 3)],
                 attach_to: Some(AttachTo::Evolved),
-                discarded_at_end_of_turn: true,
+                discarded_at_end_of_turn: Some(DiscardTurn::Attached),
                 ..SpecialEnergyDef::default()
             })
         },
@@ -1236,7 +1237,7 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
             Ok(SpecialEnergyDef {
                 provisions: vec![Provision::new(Provides::Type(EnergyType::Water), 2)],
                 attach_to: Some(AttachTo::Tagged(owned_by("アクア団")?)),
-                discarded_at_end_of_turn: true,
+                discarded_at_end_of_turn: Some(DiscardTurn::Attached),
                 ..SpecialEnergyDef::default()
             })
         },
@@ -1277,7 +1278,7 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
             Ok(SpecialEnergyDef {
                 provisions: vec![Provision::new(Provides::Type(EnergyType::Fighting), 2)],
                 attach_to: Some(AttachTo::Tagged(owned_by("マグマ団")?)),
-                discarded_at_end_of_turn: true,
+                discarded_at_end_of_turn: Some(DiscardTurn::Attached),
                 ..SpecialEnergyDef::default()
             })
         },
@@ -1699,7 +1700,7 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
                     Provision::new(Provides::Type(EnergyType::Colorless), 3)
                         .only_when([ProvidesWhen::OnEvolved]),
                 ],
-                discarded_at_end_of_turn: true,
+                discarded_at_end_of_turn: Some(DiscardTurn::Own),
                 ..SpecialEnergyDef::default()
             })
         },

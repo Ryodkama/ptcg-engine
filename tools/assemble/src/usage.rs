@@ -650,7 +650,8 @@ impl EnergyReading {
             returned_when_discarded,
         } = parts;
         self.def.provisions.extend(provisions);
-        self.def.discarded_at_end_of_turn |= discarded_at_end_of_turn;
+        self.def.discarded_at_end_of_turn =
+            (self.def.discarded_at_end_of_turn).or(discarded_at_end_of_turn);
         self.def.hand_cost += hand_cost;
         self.def.attachable_as_prize |= attachable_as_prize;
         self.def.returned_when_discarded |= returned_when_discarded;

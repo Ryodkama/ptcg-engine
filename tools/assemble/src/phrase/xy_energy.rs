@@ -1,7 +1,9 @@
 //! XY 期の特殊エネルギーの句の型（#346）。
 
 use ptcg_cards::owner_id;
-use ptcg_engine::{AttachTo, CardTag, ContinuousEffect, DamageCondition, KnockOutCondition};
+use ptcg_engine::{
+    AttachTo, CardTag, ContinuousEffect, DamageCondition, DiscardTurn, KnockOutCondition,
+};
 
 use super::BuildError;
 use super::energy::{EnergyParts, EnergyPhrase};
@@ -13,7 +15,7 @@ pub(crate) const ENERGIES: &[EnergyPhrase] = &[
         build: |p| {
             Ok(EnergyParts {
                 attach_to: Some(AttachTo::Tagged(p.tag(0)?)),
-                discarded_at_end_of_turn: true,
+                discarded_at_end_of_turn: Some(DiscardTurn::Attached),
                 ..EnergyParts::default()
             })
         },

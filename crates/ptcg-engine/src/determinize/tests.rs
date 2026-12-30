@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::*;
-use crate::applied::{AppliedKind, Duration, Origin};
+use crate::applied::{AppliedKind, Duration, Exempt, Origin};
 use crate::catalog::testing::{BASIC, ENERGY, OTHER_BASIC, STAGE1, sample};
 use crate::catalog::{
     CardCatalog, ContinuousEffect, EnergyType, Passive, Recipients, TriggerWhen, Whose,
@@ -249,7 +249,7 @@ fn every_public_reference_keeps_its_card_identified() {
                     Duration::ThisTurn,
                     origin,
                     OPPONENT,
-                    Vec::new(),
+                    Exempt::default(),
                 )
                 .unwrap();
         }),

@@ -247,6 +247,7 @@ fn a_pokemon_not_reached_by_an_effect_on_the_player_is_kept() {
             pokemon: Some(0),
         }),
         except,
+        sheltered: Vec::new(),
         while_user_active: false,
     };
     let mut situation = small_situation();
@@ -269,6 +270,17 @@ fn a_pokemon_not_reached_by_an_effect_on_the_player_is_kept() {
         let seen = seen.player(ME).effects()[0].except().len();
         assert_eq!(seen, usize::from(may[1]));
     }
+    // 守られているだけのポケモンも、番号のまま残る。
+    let sheltered = PlayerEffectSituation {
+        sheltered: vec![1],
+        ..effect(vec![0, 1])
+    };
+    situation.own.public.effects = vec![sheltered.clone()];
+    let info = situation.information_set(catalog()).unwrap();
+    assert_eq!(info.situation().unwrap().own.public.effects, [sheltered]);
+    let seen = info.observe();
+    let seen = &seen.player(ME).effects()[0];
+    assert_eq!((seen.except().len(), seen.sheltered().len()), (2, 1));
     // 同じポケモンを何度書いても、1 匹として扱う。
     situation.own.public.effects = vec![effect(vec![1, 0, 1, 1])];
     let info = situation.information_set(catalog()).unwrap();
@@ -299,6 +311,7 @@ fn an_effect_on_the_player_can_depend_on_the_active_user() {
             pokemon,
         }),
         except: Vec::new(),
+        sheltered: Vec::new(),
         while_user_active: true,
     };
     let mut situation = small_situation();

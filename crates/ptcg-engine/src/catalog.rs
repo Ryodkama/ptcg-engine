@@ -24,7 +24,7 @@ use crate::ids::{
     SkillNameId,
 };
 
-pub use energy::{AttachTo, Provides, ProvidesWhen, Provision, SpecialEnergyDef};
+pub use energy::{AttachTo, DiscardTurn, Provides, ProvidesWhen, Provision, SpecialEnergyDef};
 pub use passive::{
     Ability, AbilityHolder, AttackLender, AttackerKind, BaseDamageChange, BeforeEvolving,
     ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, DamageCondition,
@@ -327,6 +327,11 @@ pub struct RareTraits {
     pub returned_when_discarded: bool,
     /// BREAK進化ポケモン（[`Stage::Break`]、[`CardTag::Break`]）。
     pub break_evolution: bool,
+    /// ついているエネルギーのタイプを変える（[`ContinuousEffect::EnergiesAre`]）。
+    /// 効果で受けるものは数えない。
+    pub changes_energy_types: bool,
+    /// 場のポケモンに広く、ワザの効果を受けなくする（[`ContinuousEffect::NoAttackEffects`]）。
+    pub shelters_field: bool,
 }
 
 impl RareTraits {
@@ -355,7 +360,15 @@ impl RareTraits {
     }
 
     /// 出どころの種類によらない性質を足す。
-    fn add(&mut self, Passive { effect, .. }: &Passive) {
+    fn add(
+        &mut self,
+        Passive {
+            effect, recipients, ..
+        }: &Passive,
+    ) {
+        self.changes_energy_types |= matches!(effect, ContinuousEffect::EnergiesAre(_));
+        self.shelters_field |= matches!(effect, ContinuousEffect::NoAttackEffects(_))
+            && matches!(recipients, Recipients::Field(_));
         self.makes_coins_tails |= *effect == ContinuousEffect::CoinsAreTails;
         self.changes_supporters |= matches!(effect, ContinuousEffect::SupportersOnlyDraw(_));
         self.shields_player |= *effect == ContinuousEffect::NoSupporterEffectsOnPlayer;
@@ -410,6 +423,8 @@ impl RareTraits {
             ancient_trait: self.ancient_trait || other.ancient_trait,
             returned_when_discarded: self.returned_when_discarded || other.returned_when_discarded,
             break_evolution: self.break_evolution || other.break_evolution,
+            changes_energy_types: self.changes_energy_types || other.changes_energy_types,
+            shelters_field: self.shelters_field || other.shelters_field,
         }
     }
 }

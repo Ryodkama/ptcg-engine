@@ -19,8 +19,8 @@ pub struct SpecialEnergyDef {
     pub passives: Vec<Passive>,
     /// 出来事に合わせて働く効果。「このポケモン」は、ついているポケモン。
     pub triggers: Vec<Trigger>,
-    /// 自分の番の終わりにトラッシュするか。
-    pub discarded_at_end_of_turn: bool,
+    /// 番の終わりにトラッシュするなら、どの番か。
+    pub discarded_at_end_of_turn: Option<DiscardTurn>,
     /// 手札からポケモンにつけるときに、手札からトラッシュするほかのカードの枚数。足りなければ、つけられない。
     pub hand_cost: u8,
     /// 「自分の番に、ウラになっている自分のサイドからこのカードをとったとき、手札に加える前に、このカードを自分の
@@ -41,6 +41,17 @@ impl SpecialEnergyDef {
             ..Self::default()
         }
     }
+}
+
+/// 特殊エネルギーを、終わりにトラッシュする番。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DiscardTurn {
+    /// 「自分の番の終わりに」。相手がつけたときは、ついているポケモンの持ち主の、次の番（公式 Q&A のネイティオ
+    /// 「エナジーリープ」と「イグニッションエネルギー」）。
+    Own,
+    /// 「つけた番の終わりに」。相手がつけたときは、相手の番（公式 Q&A のブルンゲル「おせっかい」と
+    /// 「ダブルアクアエネルギー」、イオルブ「ジャミングアタッチ」と「トリプル加速エネルギー」）。
+    Attached,
 }
 
 /// 働くタイプと個数。

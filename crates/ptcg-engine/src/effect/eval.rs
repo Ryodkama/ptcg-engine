@@ -9,7 +9,9 @@ use crate::applied::Origin;
 use crate::attachment::can_attach;
 use crate::attack::{AttackDef, attack_def, cabt_allows, limited_use_left};
 use crate::card::CardInstance;
-use crate::catalog::{CardKind, CardTag, EnergyFilter, EnergyType, Hp, Stage, TrainerKind};
+use crate::catalog::{
+    CardKind, CardTag, EnergyFilter, EnergyType, Hp, Provides, Stage, TrainerKind,
+};
 use crate::config::RuleSet;
 use crate::damage::DamageCounters;
 use crate::derived::{EnergyUnit, PokemonDerived};
@@ -654,9 +656,7 @@ impl<'a> Scope<'a> {
                     values(&|values| values.energy().count_of(energy_type) >= u32::from(count))
                 }
                 EnergyFilter::BasicOf(energy_type) => pokemon.energies().iter().any(|&energy| {
-                    let id = state.card(energy).map(CardInstance::id);
-                    id.and_then(|id| state.catalog().kind(id))
-                        == Some(CardKind::BasicEnergy { energy_type })
+                    self.matches(energy, &CardFilter::BasicEnergyOf(energy_type), &[])
                 }),
                 EnergyFilter::OfEither(first, second) => values(&|values| {
                     let energy = values.energy();
@@ -1258,6 +1258,19 @@ pub(crate) fn attached_unit(state: &GameState, card: CardIdx) -> Option<EnergyUn
     state.derived().pokemon(holder)?.energy().unit(card)
 }
 
+/// `printed` タイプの基本エネルギー `card` の、今のタイプ。ポケモンについている間は、タイプを変える特性に従う
+/// （公式 Q&A のサザンドラ「ダークオーラ」とフレフワン「フェアリートランス」、ダークライLV.X「ダークシャドー」）。
+fn basic_energy_type(state: &GameState, card: CardIdx, printed: EnergyType) -> EnergyType {
+    // ついているポケモンを探すのは重いので、変える特性があるときだけにする。
+    if !state.catalog().traits_in_game().changes_energy_types {
+        return printed;
+    }
+    match attached_unit(state, card).map(|unit| unit.provides) {
+        Some(Provides::Type(energy_type)) => energy_type,
+        _ => printed,
+    }
+}
+
 impl Scope<'_> {
     /// [`Cond::AttackedLastTurn`] の判定。今の番に使ったワザは、手順の終わりに記録するので、解決の間は
     /// 最後の記録が前の番のもの。
@@ -1511,11 +1524,15 @@ impl Scope<'_> {
                 .is_some_and(|name| catalog.name_id(*named) == Some(name)),
             CardFilter::BasicEnergy => kind.is_basic_energy(),
             CardFilter::BasicEnergyOf(wanted) => match kind {
-                CardKind::BasicEnergy { energy_type } => energy_type == *wanted,
+                CardKind::BasicEnergy { energy_type } => {
+                    basic_energy_type(state, card, energy_type) == *wanted
+                }
                 CardKind::Pokemon { .. } | CardKind::SpecialEnergy | CardKind::Trainer(_) => false,
             },
             CardFilter::EnergyOf(wanted) => match kind {
-                CardKind::BasicEnergy { energy_type } => energy_type == *wanted,
+                CardKind::BasicEnergy { energy_type } => {
+                    basic_energy_type(state, card, energy_type) == *wanted
+                }
                 CardKind::SpecialEnergy => {
                     attached_unit(state, card).is_some_and(|unit| unit.provides.includes(*wanted))
                 }
