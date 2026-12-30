@@ -4,10 +4,11 @@
 
 use ptcg_engine::{
     AttachTo, AttachedTo, AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cond,
-    ConditionImmunity, ContinuousEffect, DamageCondition, Destination, Effect, EnergyType, Expr,
-    FieldFilter, KnockOutCondition, Passive, PassiveCondition, PlayerSpec, PokemonFilter, Position,
-    Provides, ProvidesWhen, Provision, Recipients, Selection, SpecialCondition, SpecialEnergyDef,
-    SwitchReceiver, Target, Trigger, TriggerPokemon, TriggerWhen, Var, Whose,
+    ConditionImmunity, ContinuousEffect, DamageCondition, Destination, DiscardTurn, Effect,
+    EnergyType, Expr, FieldFilter, KnockOutCondition, Passive, PassiveCondition, PlayerSpec,
+    PokemonFilter, Position, Provides, ProvidesWhen, Provision, Recipients, Selection,
+    SpecialCondition, SpecialEnergyDef, SwitchReceiver, Target, Trigger, TriggerPokemon,
+    TriggerWhen, Var, Whose,
 };
 
 use super::{n, owned_by, sub};
@@ -1110,7 +1111,7 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
             Ok(SpecialEnergyDef {
                 provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 3)],
                 attach_to: Some(AttachTo::Evolved),
-                discarded_at_end_of_turn: true,
+                discarded_at_end_of_turn: Some(DiscardTurn::Attached),
                 ..SpecialEnergyDef::default()
             })
         },
@@ -1222,6 +1223,25 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
             })
         },
     },
+    // 句 このカードは{kind}にしかつけられず、つけた番の終わりにトラッシュする。（値 「アクア団」のポケモン）
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 水、2）
+    // 句 （このカードが「{card_name}」のポケモン以外についているなら、トラッシュする。）
+    Entry {
+        key: "このカードは「アクア団」のポケモンにしかつけられず、\
+              つけた番の終わりにトラッシュする。\
+              このカードはポケモンについているかぎり、\
+              水エネルギー2個ぶんとしてはたらく。\
+              （このカードが「{card_name}」のポケモン以外についているなら、\
+              トラッシュする。）",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Water), 2)],
+                attach_to: Some(AttachTo::Tagged(owned_by("アクア団")?)),
+                discarded_at_end_of_turn: Some(DiscardTurn::Attached),
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
     // 句 このカードは{kind}にしかつけられず、{kind}以外についているなら、トラッシュする。（値 「フュージョン」のポケモン、「フュージョン」のポケモン）
     // 句 このカードは、ポケモンについているかぎり、すべてのタイプのエネルギー{n}個ぶんとしてはたらく。（値 1）
     // 句 このカードをつけている{holder}は、相手のポケモンから特性の効果を受けない。（値 ポケモン）
@@ -1240,6 +1260,25 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
                     Recipients::This,
                     ContinuousEffect::NoOpponentsAbilityEffects,
                 )],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは{kind}にしかつけられず、つけた番の終わりにトラッシュする。（値 「マグマ団」のポケモン）
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 闘、2）
+    // 句 （このカードが「{card_name}」のポケモン以外についているなら、トラッシュする。）
+    Entry {
+        key: "このカードは「マグマ団」のポケモンにしかつけられず、\
+              つけた番の終わりにトラッシュする。\
+              このカードはポケモンについているかぎり、\
+              闘エネルギー2個ぶんとしてはたらく。\
+              （このカードが「{card_name}」のポケモン以外についているなら、\
+              トラッシュする。）",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Fighting), 2)],
+                attach_to: Some(AttachTo::Tagged(owned_by("マグマ団")?)),
+                discarded_at_end_of_turn: Some(DiscardTurn::Attached),
                 ..SpecialEnergyDef::default()
             })
         },
@@ -1301,6 +1340,108 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
                         FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Fairy),
                     )),
                 ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは{type}ポケモンにしかつけられず、ついているかぎり{type}エネルギー{n}個ぶんとしてはたらく。（値 悪、悪、1）
+    // 規則 注記 このカードをつけている悪ポケモンが、バトル場で相手の「ポケモンEX」からワザのダメージを受けるたび、
+    // 句 ワザを使ったポケモンにダメカンを{n}個のせる。（値 2）
+    // 句 （このカードが{type}ポケモン以外についているなら、トラッシュする。）（値 悪）
+    Entry {
+        key: "このカードは悪ポケモンにしかつけられず、\
+              ついているかぎり悪エネルギー1個ぶんとしてはたらく。\
+              このカードをつけている悪ポケモンが、\
+              バトル場で相手の「ポケモンEX」からワザのダメージを受けるたび、\
+              ワザを使った「ポケモンEX」にダメカンを2個のせる。\
+              （このカードが悪ポケモン以外についているなら、トラッシュする。）",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Darkness), 1)],
+                attach_to: Some(AttachTo::OfType(EnergyType::Darkness)),
+                triggers: vec![Trigger {
+                    when: TriggerWhen::DamagedInActiveByOpponent,
+                    effect: Effect::when(
+                        Cond::And(vec![
+                            Cond::Matches(
+                                Target::This,
+                                PokemonFilter::OfType(EnergyType::Darkness),
+                            ),
+                            Cond::Matches(
+                                Target::AttackUser,
+                                PokemonFilter::WithTag(CardTag::OldEx),
+                            ),
+                        ]),
+                        Effect::PlaceDamageCounters {
+                            target: Target::AttackUser,
+                            count: n(2),
+                        },
+                    ),
+                }],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは{type}ポケモンにしかつけられず、ついているかぎり{type}エネルギー{n}個ぶんとしてはたらく。（値 水、水、1）
+    // 句 このカードをつけている{holder}が、相手のポケモンからワザのダメージを受けてきぜつしたとき、トラッシュせずに手札にもどす。（値 水ポケモン）
+    // 規則 注記 （ポケモン以外のカードは、すべてトラッシュする。）
+    // 句 （このカードが{type}ポケモン以外についているなら、トラッシュする。）（値 水）
+    Entry {
+        key: "このカードは水ポケモンにしかつけられず、\
+              ついているかぎり水エネルギー1個ぶんとしてはたらく。\
+              このカードをつけている水ポケモンが、\
+              相手のポケモンからワザのダメージを受けてきぜつしたとき、\
+              トラッシュせずに手札にもどす。\
+              （ポケモン以外のカードは、すべてトラッシュする。\
+              ）（このカードが水ポケモン以外についているなら、トラッシュする。）",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Water), 1)],
+                attach_to: Some(AttachTo::OfType(EnergyType::Water)),
+                passives: vec![
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::KnockedOutToHand(KnockOutCondition::AttackDamage(
+                            DamageCondition::OpponentsPokemon,
+                        )),
+                    )
+                    .only_while(PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Water),
+                    )),
+                ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは{type}ポケモンにしかつけられず、ついているかぎり{type}エネルギー{n}個ぶんとしてはたらく。（値 炎、炎、1）
+    // 規則 注記 このカードをつけている炎ポケモンが使うワザの効果で、このカードがトラッシュされたなら、ワザのダメージや効果のあとに、
+    // 句 もとのポケモンにつけなおす。
+    // 句 （このカードが{type}ポケモン以外についているなら、トラッシュする。）（値 炎）
+    Entry {
+        key: "このカードは炎ポケモンにしかつけられず、\
+              ついているかぎり炎エネルギー1個ぶんとしてはたらく。\
+              このカードをつけている炎ポケモンのワザで、\
+              このカードがトラッシュされたなら、ダメージや効果のあと、\
+              もとのポケモンにつけなおす。\
+              （このカードが炎ポケモン以外についているなら、トラッシュする。）",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Fire), 1)],
+                attach_to: Some(AttachTo::OfType(EnergyType::Fire)),
+                triggers: vec![Trigger {
+                    when: TriggerWhen::DiscardedByHoldersAttack(Some(EnergyType::Fire)),
+                    effect: Effect::seq([
+                        Effect::CollectCards {
+                            from: CardSource::ThisCard,
+                            filter: CardFilter::Any,
+                            store: Var(0),
+                        },
+                        Effect::AttachEnergy {
+                            cards: Var(0),
+                            to: Target::This,
+                        },
+                    ]),
+                }],
                 ..SpecialEnergyDef::default()
             })
         },
@@ -1386,6 +1527,31 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
                     effect: Effect::Draw {
                         player: PlayerSpec::You,
                         count: n(1),
+                    },
+                }],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは{type}ポケモンにしかつけられず、ついているかぎり{type}エネルギー{n}個ぶんとしてはたらく。（値 草、草、1）
+    // 規則 注記 このカードを手札から草ポケモンにつけたとき、
+    // 句 そのポケモンのHPを「{n}」回復する。（値 30）
+    // 句 （このカードが{type}ポケモン以外についているなら、トラッシュする。）（値 草）
+    Entry {
+        key: "このカードは草ポケモンにしかつけられず、\
+              ついているかぎり草エネルギー1個ぶんとしてはたらく。\
+              このカードを手札から草ポケモンにつけたとき、\
+              そのポケモンのHPを「30」回復する。\
+              （このカードが草ポケモン以外についているなら、トラッシュする。）",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Grass), 1)],
+                attach_to: Some(AttachTo::OfType(EnergyType::Grass)),
+                triggers: vec![Trigger {
+                    when: TriggerWhen::AttachedFromHand(AttachedTo::OfType(EnergyType::Grass)),
+                    effect: Effect::Heal {
+                        target: Target::This,
+                        amount: n(30),
                     },
                 }],
                 ..SpecialEnergyDef::default()
@@ -1534,7 +1700,7 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
                     Provision::new(Provides::Type(EnergyType::Colorless), 3)
                         .only_when([ProvidesWhen::OnEvolved]),
                 ],
-                discarded_at_end_of_turn: true,
+                discarded_at_end_of_turn: Some(DiscardTurn::Own),
                 ..SpecialEnergyDef::default()
             })
         },

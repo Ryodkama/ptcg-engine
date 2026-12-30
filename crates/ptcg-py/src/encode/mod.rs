@@ -611,6 +611,10 @@ impl Encoding {
             row.stadium_effect_used = i32::from(stadium.is_some());
             row.stadium_effect_card = stadium.map_or(0, |card| self.place(card).card);
         }
+        let mut sides = PlayerId::ALL
+            .map(|player| observation.player(player))
+            .into_iter();
+        row.stadium_turned = i32::from(sides.any(PlayerView::stadium_turned));
         row.first_attack = i32::from(observation.first_attack());
         if let Some(picked) = observation.picked() {
             row.effect_picker = side(me, picked.player());
@@ -754,6 +758,7 @@ impl Encoding {
                 | Choice::PlayBasic { card }
                 | Choice::Play { card }
                 | Choice::PlayTogether { card }
+                | Choice::PlayTurned { card }
                 | Choice::UseInDiscard { card } => (self.place(card), NOWHERE, None),
                 Choice::Evolve { card, target }
                 | Choice::Attach {

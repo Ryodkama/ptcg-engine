@@ -11,13 +11,14 @@ use ptcg_cards::parts::{AttackText, TextPart, TrainerText, normalize};
 use ptcg_cards::{NAME_PARTS, OWNERS, SKILL_NAMES};
 use ptcg_engine::{
     Ability, AbilityHolder, AbilityLimit, Activated, AttachTo, AttachedTo, AttackIndex,
-    AttackSource, AttackerKind, CardFilter, CardId, CardSource, CardTag, CardZone, Cond,
-    ConditionImmunity, ContinuousEffect, CustomId, DamageReceiver, DamageSpec, DeckEnd, Declared,
-    DeclaredWhen, Destination, Effect, EnergyFilter, Expr, FieldFilter, FieldState, FirstTurn,
-    Flips, KnockOutCondition, LastAttacker, MovedPokemon, NamePartId, Passive, PassiveCondition,
-    PassiveCount, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTraits, PrizeSource, Provides,
-    ProvidesWhen, Provision, Recipients, Selection, Skill, SkillNameId, SpecialEnergyDef, Stacking,
-    TagFilter, Target, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var, WeaknessRule,
+    AttackSource, AttackerKind, BeforeEvolving, CardFilter, CardId, CardSource, CardTag, CardZone,
+    Cond, ConditionImmunity, ContinuousEffect, CustomId, DamageReceiver, DamageSpec, DeckEnd,
+    Declared, DeclaredWhen, Destination, Effect, EnergyFilter, Expr, FieldFilter, FieldState,
+    FirstTurn, Flips, KnockOutCondition, LastAttacker, MovedPokemon, NamePartId, Passive,
+    PassiveCondition, PassiveCount, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTraits,
+    PrizeSource, Provides, ProvidesWhen, Provision, Recipients, Selection, Skill, SkillNameId,
+    SpecialEnergyDef, Stacking, TagFilter, Target, Trigger, TriggerPokemon, TriggerWhen, UseCost,
+    UseEffect, Var, WeaknessRule,
 };
 
 /// コードが使う名前。生成するファイルの `use` にする。
@@ -59,6 +60,9 @@ impl fmt::Display for CodeError {
 
 type Code = Result<String, CodeError>;
 
+/// [`EX_SUFFIXES`] のそれぞれのカードを引く、`Params` のメソッド。
+pub(crate) const EX_METHODS: [&str; 3] = ["ex_card", "old_ex_card", "gx_card"];
+
 /// 1 つの効果文の部品をコードにする。
 #[derive(Debug)]
 pub(crate) struct Writer<'a> {
@@ -66,8 +70,8 @@ pub(crate) struct Writer<'a> {
     names: &'a [String],
     /// `names` のそれぞれの名前を持つカード。
     cards: &'a [Option<CardId>],
-    /// `names` のそれぞれの名前に「ex」をつけた名前のカード。
-    ex_cards: &'a [Option<CardId>],
+    /// `names` のそれぞれの名前に、[`EX_SUFFIXES`] の順に「ex」などをつけた名前のカード。
+    ex_cards: &'a [[Option<CardId>; 3]],
     /// 効果文を持つポケモンのワザの名前。並び順どおり。
     attacks: &'a [String],
     uses: Uses,
@@ -88,8 +92,8 @@ impl<'a> Writer<'a> {
         }
     }
 
-    /// 「（『ポケモンex』をふくむ）」で指すカードも書けるようにする。
-    pub(crate) fn with_ex_cards(mut self, ex_cards: &'a [Option<CardId>]) -> Self {
+    /// 「（『ポケモンex』をふくむ）」などで指すカードも書けるようにする。
+    pub(crate) fn with_ex_cards(mut self, ex_cards: &'a [[Option<CardId>; 3]]) -> Self {
         self.ex_cards = ex_cards;
         self
     }
@@ -133,7 +137,15 @@ impl<'a> Writer<'a> {
             activated_as_prize,
             activated_in_discard,
             activated_when_drawn,
+            before_evolving,
         } = ability;
+        if let Some(BeforeEvolving { into, effect }) = before_evolving {
+            let (into, effect) = (self.card(*into)?, self.effect(effect)?);
+            return Ok(format!(
+                "{}({into}, {effect})",
+                self.registry("before_evolving")
+            ));
+        }
         for (part, usage) in [
             ("activated_in_discard", activated_in_discard),
             ("activated_when_drawn", activated_when_drawn),
@@ -295,6 +307,11 @@ impl<'a> Writer<'a> {
                 "{}::ReplacingStadium {{ replaces: {}, passives: {} }}",
                 self.registry("TrainerText"),
                 self.card(*replaces)?,
+                self.passives(passives)?
+            ),
+            TrainerText::SidedStadium(passives) => format!(
+                "{}::SidedStadium({})",
+                self.registry("TrainerText"),
                 self.passives(passives)?
             ),
             TrainerText::Fossil(passives) => format!(
@@ -640,12 +657,15 @@ impl<'a> Writer<'a> {
 
     /// カード `card` を、登録の鍵の `{card_name}` から引く式。ID はデータごとに決まるので書かない。
     fn card(&mut self, card: CardId) -> Code {
-        let position = |cards: &[Option<CardId>]| cards.iter().position(|c| *c == Some(card));
-        if let Some(position) = position(self.cards) {
+        if let Some(position) = self.cards.iter().position(|c| *c == Some(card)) {
             return Ok(format!("p.card({position})?"));
         }
-        let position = position(self.ex_cards).ok_or(CodeError::UnnamedCard)?;
-        Ok(format!("p.ex_card({position})?"))
+        let found = self.ex_cards.iter().enumerate().find_map(|(index, cards)| {
+            let suffix = cards.iter().position(|c| *c == Some(card))?;
+            Some((index, EX_METHODS.get(suffix)?))
+        });
+        let (position, method) = found.ok_or(CodeError::UnnamedCard)?;
+        Ok(format!("p.{method}({position})?"))
     }
 
     fn part(&mut self, part: TextPart<'_>) -> Code {
@@ -671,6 +691,14 @@ impl<'a> Writer<'a> {
                 format!("{}({cond}, {damage})", self.registry("become_damage"))
             }
             TextPart::AlsoDamage(spec) => {
+                if let Expr::Const(amount) = spec.base
+                    && spec.weakness == WeaknessRule::NoWeakness
+                    && !spec.ignores_effects
+                {
+                    let target = self.target(spec.target);
+                    let part = self.registry("also_damage_without_weakness");
+                    return Ok(format!("{part}({target}, {amount})"));
+                }
                 if *spec != DamageSpec::new(spec.target, spec.base.clone()) {
                     return Err(unsupported(spec));
                 }
@@ -700,6 +728,7 @@ impl<'a> Writer<'a> {
                 format!("{}({})", self.registry("usable_when"), self.cond(cond)?)
             }
             TextPart::UsableFromBench => format!("{}()", self.registry("usable_from_bench")),
+            TextPart::UsableAsleep => format!("{}()", self.registry("usable_asleep")),
             TextPart::UsableOnFirstTurn => format!("{}()", self.registry("usable_on_first_turn")),
             TextPart::AlternateCost(cond, cost) => {
                 let types = cost.iter().map(|energy| self.name("EnergyType", energy));
@@ -977,6 +1006,10 @@ impl<'a> Writer<'a> {
                 "Effect::PutInPlaceOf {{ card: {}, pokemon: {} }}",
                 self.var(*card),
                 self.target(*pokemon)
+            ),
+            Effect::EndAttackEffects { player } => format!(
+                "Effect::EndAttackEffects {{ player: {} }}",
+                self.name("PlayerSpec", player)
             ),
             Effect::RecoverConditions { target } => format!(
                 "Effect::RecoverConditions {{ target: {} }}",
@@ -1769,6 +1802,13 @@ impl<'a> Writer<'a> {
                     AbilityHolder::ExceptSkill(skill) => {
                         format!("ExceptSkill({})", self.skill(skill)?)
                     }
+                    AbilityHolder::TaggedExceptSkill { tag, except } => format!(
+                        "TaggedExceptSkill {{ tag: {}, except: {} }}",
+                        self.tag(tag)?,
+                        self.skill(except)?
+                    ),
+                    AbilityHolder::Any => "Any".to_owned(),
+                    AbilityHolder::AnyInDiscard => "AnyInDiscard".to_owned(),
                 };
                 format!("ContinuousEffect::NegateAbilitiesOutOfPlay(AbilityHolder::{holder})")
             }
@@ -1808,6 +1848,18 @@ impl<'a> Writer<'a> {
             ContinuousEffect::NoRetreatCost => "ContinuousEffect::NoRetreatCost".to_owned(),
             ContinuousEffect::AddType(energy) => format!(
                 "ContinuousEffect::AddType({})",
+                self.name("EnergyType", &energy)
+            ),
+            ContinuousEffect::AttackCostLessOf { energy_type, count } => format!(
+                "ContinuousEffect::AttackCostLessOf {{ energy_type: {}, count: {count} }}",
+                self.name("EnergyType", &energy_type)
+            ),
+            ContinuousEffect::TypeIs(energy) => format!(
+                "ContinuousEffect::TypeIs({})",
+                self.name("EnergyType", &energy)
+            ),
+            ContinuousEffect::EnergiesAre(energy) => format!(
+                "ContinuousEffect::EnergiesAre({})",
                 self.name("EnergyType", &energy)
             ),
             ContinuousEffect::EvolveOnEnteredTurn(energy) => format!(
@@ -1944,6 +1996,10 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::DamageToOpponentsActiveWithAbility(_)
             | ContinuousEffect::DamageToOpponentsBench(_)
             | ContinuousEffect::IgnoresResistance
+            | ContinuousEffect::IgnoresWeakness
+            | ContinuousEffect::NoDamageFromOwnAttacks
+            | ContinuousEffect::KeepsBasicEnergies
+            | ContinuousEffect::MaxHpIs(_)
             | ContinuousEffect::HealsDouble
             | ContinuousEffect::HealsOnEvolving
             | ContinuousEffect::EvolvesFromHandAnyTurn
@@ -2124,8 +2180,9 @@ impl<'a> Writer<'a> {
                 .collect::<Result<Vec<_>, _>>()?;
             fields.push(format!("triggers: vec![{}]", triggers.join(", ")));
         }
-        if *discarded_at_end_of_turn {
-            fields.push("discarded_at_end_of_turn: true".to_owned());
+        if let Some(turn) = discarded_at_end_of_turn {
+            let turn = self.name("DiscardTurn", turn);
+            fields.push(format!("discarded_at_end_of_turn: Some({turn})"));
         }
         if *hand_cost > 0 {
             fields.push(format!("hand_cost: {hand_cost}"));
@@ -2540,6 +2597,9 @@ impl<'a> Writer<'a> {
             | CardFilter::DifferentTypeFromPicked
             | CardFilter::SkipsStage1
             | CardFilter::SkipsStage1AnyTime => format!("CardFilter::{filter:?}"),
+            CardFilter::DifferentTypeFrom(cards) => {
+                format!("CardFilter::DifferentTypeFrom({})", self.var(*cards))
+            }
             CardFilter::PokemonOfTypeAmong(energies) => {
                 format!("CardFilter::PokemonOfTypeAmong({})", self.var(*energies))
             }

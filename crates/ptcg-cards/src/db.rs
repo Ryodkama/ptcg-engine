@@ -424,6 +424,11 @@ impl CardCatalog for CardDb {
         self.card_effects(id)?.stadium_replaces()
     }
 
+    fn stadium_has_sides(&self, id: CardId) -> bool {
+        self.card_effects(id)
+            .is_some_and(CardEffects::stadium_has_sides)
+    }
+
     fn stadium_partner(&self, id: CardId) -> Option<CardId> {
         CardDb::stadium_partner(self, id)
     }

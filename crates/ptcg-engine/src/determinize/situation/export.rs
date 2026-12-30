@@ -280,6 +280,11 @@ impl InformationSet {
                     .iter()
                     .filter_map(|&id| self.field_number(player, id))
                     .collect(),
+                sheltered: recorded
+                    .sheltered
+                    .iter()
+                    .filter_map(|&id| self.field_number(player, id))
+                    .collect(),
             })
         });
         let listeners = base.recorded_listeners(player);
@@ -321,6 +326,7 @@ impl InformationSet {
             discard: self.ids_of(zones.discard()),
             lost_zone: self.ids_of(zones.lost_zone()),
             stadium: zones.stadium().and_then(id),
+            stadium_turned: zones.stadium_turned(),
             effects: effects.collect(),
             listeners: listeners.collect(),
             knock_outs: knock_outs.collect(),

@@ -24,13 +24,13 @@ use crate::ids::{
     SkillNameId,
 };
 
-pub use energy::{AttachTo, Provides, ProvidesWhen, Provision, SpecialEnergyDef};
+pub use energy::{AttachTo, DiscardTurn, Provides, ProvidesWhen, Provision, SpecialEnergyDef};
 pub use passive::{
-    Ability, AbilityHolder, AttackLender, AttackerKind, BaseDamageChange, ConditionImmunity,
-    ContinuousEffect, CounterChange, CounterCondition, DamageCondition, DamageReceiver, DamageSize,
-    EnergyFilter, FieldFilter, FieldState, HandCondition, KnockOutCondition, Passive,
-    PassiveCondition, PassiveCount, PokemonAction, Position, PrizeCondition, PrizeSource,
-    Recipients, Stacking, TagFilter, Whose,
+    Ability, AbilityHolder, AttackLender, AttackerKind, BaseDamageChange, BeforeEvolving,
+    ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, DamageCondition,
+    DamageReceiver, DamageSize, EnergyFilter, FieldFilter, FieldState, HandCondition,
+    KnockOutCondition, Passive, PassiveCondition, PassiveCount, PokemonAction, Position,
+    PrizeCondition, PrizeSource, Recipients, Stacking, TagFilter, Whose,
 };
 pub(crate) use passive::{AttackerTraits, Reads};
 pub use pokemon::{
@@ -228,6 +228,13 @@ pub trait CardCatalog: Send + Sync {
         None
     }
 
+    /// `id` のスタジアムを、上下の向きを選んで場に出すか。知らない ID なら `false`。
+    ///
+    /// 継続効果の「自分」は、上側に書かれた効果が向いているプレイヤー。
+    fn stadium_has_sides(&self, _id: CardId) -> bool {
+        false
+    }
+
     /// 2 枚を組み合わせて 1 枚のスタジアムとして場に出すカードの、`id` と組み合わせるカード。1 枚で出せるか、
     /// 知らない ID なら `None`。
     ///
@@ -319,6 +326,11 @@ pub struct RareTraits {
     pub returned_when_discarded: bool,
     /// BREAK進化ポケモン（[`Stage::Break`]、[`CardTag::Break`]）。
     pub break_evolution: bool,
+    /// ついているエネルギーのタイプを変える（[`ContinuousEffect::EnergiesAre`]）。
+    /// 効果で受けるものは数えない。
+    pub changes_energy_types: bool,
+    /// 場のポケモンに広く、ワザの効果を受けなくする（[`ContinuousEffect::NoAttackEffects`]）。
+    pub shelters_field: bool,
 }
 
 impl RareTraits {
@@ -347,7 +359,15 @@ impl RareTraits {
     }
 
     /// 出どころの種類によらない性質を足す。
-    fn add(&mut self, Passive { effect, .. }: &Passive) {
+    fn add(
+        &mut self,
+        Passive {
+            effect, recipients, ..
+        }: &Passive,
+    ) {
+        self.changes_energy_types |= matches!(effect, ContinuousEffect::EnergiesAre(_));
+        self.shelters_field |= matches!(effect, ContinuousEffect::NoAttackEffects(_))
+            && matches!(recipients, Recipients::Field(_));
         self.makes_coins_tails |= *effect == ContinuousEffect::CoinsAreTails;
         self.changes_supporters |= matches!(effect, ContinuousEffect::SupportersOnlyDraw(_));
         self.shields_player |= *effect == ContinuousEffect::NoSupporterEffectsOnPlayer;
@@ -402,6 +422,8 @@ impl RareTraits {
             ancient_trait: self.ancient_trait || other.ancient_trait,
             returned_when_discarded: self.returned_when_discarded || other.returned_when_discarded,
             break_evolution: self.break_evolution || other.break_evolution,
+            changes_energy_types: self.changes_energy_types || other.changes_energy_types,
+            shelters_field: self.shelters_field || other.shelters_field,
         }
     }
 }
@@ -722,6 +744,11 @@ impl Catalog {
     /// `id` のスタジアムを出すときにトラッシュする、決まった名前のスタジアム。無ければ `None`。
     pub(crate) fn stadium_replaces(&self, id: CardId) -> Option<CardId> {
         self.0.stadium_replaces(id)
+    }
+
+    /// `id` のスタジアムを、上下の向きを選んで場に出すか。
+    pub(crate) fn stadium_has_sides(&self, id: CardId) -> bool {
+        self.0.stadium_has_sides(id)
     }
 
     /// `id` と組み合わせて 1 枚のスタジアムになるカード。1 枚で出せるなら `None`。

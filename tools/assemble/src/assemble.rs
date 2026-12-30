@@ -428,6 +428,7 @@ impl Assembler {
                 whole::sword_shield_records::ATTACKS,
                 whole::black_white::ATTACKS,
                 whole::xy::ATTACKS,
+                whole::xy_mechanisms::ATTACKS,
             ])
             .map_err(table_error)?,
             whole_abilities: Matcher::of_tables(&[
@@ -451,6 +452,7 @@ impl Assembler {
                 whole::sword_shield_records::ABILITIES,
                 whole::black_white::ABILITIES,
                 whole::xy::ABILITIES,
+                whole::xy_mechanisms::ABILITIES,
             ])
             .map_err(table_error)?,
             whole_trainers: Matcher::of_tables(&[
@@ -475,6 +477,7 @@ impl Assembler {
                 whole::sword_shield_records::TRAINERS,
                 whole::black_white::TRAINERS,
                 whole::xy_trainers::TRAINERS,
+                whole::xy_mechanisms::TRAINERS,
             ])
             .map_err(table_error)?,
             phrases: Matcher::of_tables(phrase::TABLES).map_err(table_error)?,
@@ -2214,6 +2217,7 @@ pub(crate) fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -
         | Effect::ApplyContinuous { .. }
         | Effect::GrantAbility { .. }
         | Effect::ApplyContinuousToPlayer { .. }
+        | Effect::EndAttackEffects { .. }
         | Effect::ApplyCondition { .. }
         | Effect::RecoverConditions { .. }
         | Effect::RecoverCondition { .. }

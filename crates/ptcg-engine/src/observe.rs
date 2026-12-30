@@ -123,6 +123,8 @@ pub struct PlayerView {
     stadium: Option<CardView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stadium_partner: Option<CardView>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    stadium_turned: bool,
     playing: Vec<CardView>,
     lost_zone: Vec<CardView>,
     setup: SetupReport,
@@ -198,6 +200,12 @@ impl PlayerView {
     #[must_use]
     pub fn stadium_partner(&self) -> Option<CardView> {
         self.stadium_partner
+    }
+
+    /// 場のスタジアムを、上側に書かれた効果を相手に向けて出したか。公開の情報。
+    #[must_use]
+    pub fn stadium_turned(&self) -> bool {
+        self.stadium_turned
     }
 
     /// 使っている途中のグッズとサポート。公開の情報。
@@ -520,6 +528,8 @@ pub struct PlayerEffectView {
     source: Option<EffectSource>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     except: Vec<CardIdx>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    sheltered: Vec<CardIdx>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     while_user_active: bool,
 }
@@ -535,6 +545,12 @@ impl PlayerEffectView {
     #[must_use]
     pub fn except(&self) -> &[CardIdx] {
         &self.except
+    }
+
+    /// [`Self::except`] のうち、場のポケモンに広く働く効果に守られているだけで、守られなくなったら効果を受けるもの。
+    #[must_use]
+    pub fn sheltered(&self) -> &[CardIdx] {
+        &self.sheltered
     }
 
     /// 受けるものと効果。「自分」は、効果を受けているプレイヤー。
@@ -776,6 +792,7 @@ impl GameState {
             stadium_partner: zones
                 .stadium_partner()
                 .and_then(|card| self.card_view(card)),
+            stadium_turned: zones.stadium_turned(),
             playing: self.card_views(zones.playing()),
             lost_zone: self.card_views(zones.lost_zone()),
             setup: self.setup_report(owner),
@@ -788,6 +805,11 @@ impl GameState {
                     while_user_active: recorded.while_user_active,
                     except: recorded
                         .except
+                        .iter()
+                        .filter_map(|&id| Some(field_pokemon(self, id)?.card()))
+                        .collect(),
+                    sheltered: recorded
+                        .sheltered
                         .iter()
                         .filter_map(|&id| Some(field_pokemon(self, id)?.card()))
                         .collect(),
@@ -1684,6 +1706,7 @@ mod tests {
             period: EffectPeriod::DuringTurn(turn + 1),
             source: Some(EffectSource::Trainer(ITEM)),
             except: Vec::new(),
+            sheltered: Vec::new(),
             while_user_active: false,
         };
         let all = (vec![retreat, listener.clone()], vec![on_player]);

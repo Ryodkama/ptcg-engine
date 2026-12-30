@@ -32,6 +32,7 @@ use crate::phrase::passive::{
 use crate::phrase::{
     self, AFTER, AFTER_THEN, Bound, BuildError, Condition, Keyed, Phrase, ability, any_kind,
     black_white, fossils, lost_zone, not, older, sun_moon_energy, sun_moon_passive, usage, xy,
+    xy_energy, xy_mechanisms,
 };
 use crate::sentence::{Unit, split};
 use crate::{Assembler, CardContext, PhraseUse, Rejection, Rule, Scope, Step, slot, whole};
@@ -107,6 +108,7 @@ impl UsageTables {
                 sun_moon_passive::PASSIVES,
                 black_white::PASSIVES,
                 xy::PASSIVES,
+                xy_mechanisms::PASSIVES,
             ])?,
             tool_passives: Matcher::of_tables(&[
                 TOOL_PASSIVES,
@@ -114,14 +116,21 @@ impl UsageTables {
                 sun_moon_passive::TOOL_PASSIVES,
                 black_white::TOOL_PASSIVES,
                 xy::TOOL_PASSIVES,
+                xy_mechanisms::TOOL_PASSIVES,
             ])?,
-            energies: Matcher::of_tables(&[ENERGIES, sun_moon_energy::ENERGIES])?,
+            energies: Matcher::of_tables(&[
+                ENERGIES,
+                sun_moon_energy::ENERGIES,
+                xy_energy::ENERGIES,
+            ])?,
             energy_passives: Matcher::of_tables(&[
                 TOOL_PASSIVES,
                 older::TOOL_PASSIVES,
                 black_white::TOOL_PASSIVES,
                 xy::TOOL_PASSIVES,
+                xy_mechanisms::TOOL_PASSIVES,
                 ENERGY_PASSIVES,
+                xy_energy::ENERGY_PASSIVES,
             ])?,
             energy_phrases: Matcher::of_tables(&[ENERGY_PHRASES, sun_moon_energy::ENERGY_PHRASES])?,
             whiles: Matcher::of_tables(&[
@@ -617,6 +626,12 @@ const ONCE_PER_GAME: (&str, &str) = ("対戦中、自分の「", "」のこの�
 /// 前の句の効果が、同じポケモンに何枚ついていても 1 枚ぶんだけ働くとする文。間はこのカードの名前。
 const NOT_STACKED: (&str, &str) = ("この効果は、「", "」が何枚ついていても、重ならない。");
 
+/// ポケモンだけが手札にもどることの注記。
+const ONLY_POKEMON_NOTE: &str = "（ポケモン以外のカードは、すべてトラッシュする。）";
+
+/// つけられるポケモンの注記の始まり。
+const ATTACH_NOTE: &str = "（このカードが";
+
 /// 読んでいる途中の特殊エネルギー。
 #[derive(Default)]
 struct EnergyReading {
@@ -635,7 +650,8 @@ impl EnergyReading {
             returned_when_discarded,
         } = parts;
         self.def.provisions.extend(provisions);
-        self.def.discarded_at_end_of_turn |= discarded_at_end_of_turn;
+        self.def.discarded_at_end_of_turn =
+            (self.def.discarded_at_end_of_turn).or(discarded_at_end_of_turn);
         self.def.hand_cost += hand_cost;
         self.def.attachable_as_prize |= attachable_as_prize;
         self.def.returned_when_discarded |= returned_when_discarded;
@@ -1049,9 +1065,21 @@ impl Assembler {
                 rest = tail;
                 continue;
             }
-            // 出来事の文は、残りの文まで含めて 1 つの効果にする
+            // 出来事の文は、残りの文まで含めて 1 つの効果にする。つけられるポケモンの注記は、出来事の文では
+            // ないので先に読む
+            let before_notes = made.steps.len();
+            let mut tail = tail;
+            while let Some((Unit::Sentence(note), before)) = tail.split_last()
+                && note.starts_with(ATTACH_NOTE)
+                && self.energy_sentence(&mut made, note, name, card)?
+            {
+                tail = before;
+            }
             let (steps, trigger) = self.energy_trigger(sentence, tail, card)?;
+            // 登録の鍵は、文に現れた順に並べる。
+            let notes = made.steps.split_off(before_notes);
             made.steps.extend(steps);
+            made.steps.extend(notes.into_iter().rev());
             made.def.triggers.push(trigger);
             rest = &[];
         }
@@ -1078,6 +1106,15 @@ impl Assembler {
             if !last.is_some_and(|p| matches!(p.effect, ContinuousEffect::NoAttackEffects(_))) {
                 return Err(rule(sentence, "前の句に付けられない注記"));
             }
+            let note = vec![Rule::Note(sentence.to_owned())];
+            made.steps.push(framed(sentence, note));
+            return Ok(true);
+        }
+        if sentence == ONLY_POKEMON_NOTE
+            && last
+                .as_ref()
+                .is_some_and(|p| matches!(p.effect, ContinuousEffect::KnockedOutToHand(_)))
+        {
             let note = vec![Rule::Note(sentence.to_owned())];
             made.steps.push(framed(sentence, note));
             return Ok(true);
@@ -1180,7 +1217,17 @@ impl Assembler {
                         "このカードをつけている{pokemon}が、バトル場で相手のポケモンからワザのダメージを受けたとき、"
                     ),
                     TriggerWhen::DamagedInActiveByOpponent,
-                    PokemonFilter::OfType(of_type),
+                    Cond::Matches(Target::This, PokemonFilter::OfType(of_type)),
+                ));
+                holders.push((
+                    format!(
+                        "このカードをつけている{pokemon}が、バトル場で相手の「ポケモンEX」からワザのダメージを受けるたび、"
+                    ),
+                    TriggerWhen::DamagedInActiveByOpponent,
+                    Cond::And(vec![
+                        Cond::Matches(Target::This, PokemonFilter::OfType(of_type)),
+                        Cond::Matches(Target::AttackUser, PokemonFilter::WithTag(CardTag::OldEx)),
+                    ]),
                 ));
             }
             occasions.push((
@@ -1200,7 +1247,7 @@ impl Assembler {
             "このカードをつけている「ポケモンV」を、手札から出したポケモンに進化させるたび、"
                 .to_owned(),
             TriggerWhen::EvolvedFromHand(TriggerPokemon::This),
-            PokemonFilter::WithTag(CardTag::V),
+            Cond::Matches(Target::This, PokemonFilter::WithTag(CardTag::V)),
         ));
         let mut readings = Vec::new();
         occasions.extend(holders.iter().map(|(text, when, _)| (text.clone(), *when)));
@@ -1217,9 +1264,8 @@ impl Assembler {
             let more = [&self.usage.on_holder, &self.usage.energy_phrases];
             let read = self.trigger_on(&occasion, tail, rest, &more, card);
             readings.push(read.map(|(mut steps, mut trigger)| {
-                if let Some((.., filter)) = holder {
-                    let holder = Cond::Matches(Target::This, *filter);
-                    trigger.effect = Effect::when(holder, trigger.effect);
+                if let Some((.., holds)) = holder {
+                    trigger.effect = Effect::when(holds.clone(), trigger.effect);
                 }
                 let note = vec![Rule::Note(text.clone())];
                 steps.insert(0, framed(&text, note));

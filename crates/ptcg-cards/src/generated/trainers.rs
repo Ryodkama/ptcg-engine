@@ -711,6 +711,22 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 おたがいのプレイヤーと、おたがいのポケモンにかかっているワザの効果は、すべてなくなる。
+    Entry {
+        key: "おたがいのプレイヤーと、おたがいのポケモンにかかっているワザの効果は、\
+              すべてなくなる。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::EndAttackEffects {
+                    player: PlayerSpec::You,
+                },
+                Effect::EndAttackEffects {
+                    player: PlayerSpec::Opponent,
+                },
+            ]))
+            .into())
+        },
+    },
     // 全体 おたがいのプレイヤーは、それぞれ、手札からたねポケモンをベンチに出すたび、そのポケモンにダメカンを{n}個のせる。（値 2）
     Entry {
         key: "おたがいのプレイヤーは、それぞれ、\
@@ -3846,6 +3862,17 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 このカードの持ち主と、自分のポケモン全員にかかっているワザの効果は、すべてなくなる。
+    Entry {
+        key: "このカードの持ち主と、自分のポケモン全員にかかっているワザの効果は、\
+              すべてなくなる。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::EndAttackEffects {
+                player: PlayerSpec::You,
+            })
+            .into())
+        },
+    },
     // 全体 このカードは、2つの効果から1つを選んで使う。◆自分のバトルポケモンをベンチポケモンと入れ替える。◆この番、自分のポケモンが使うワザの、相手のバトル場の「ポケモンex・V」へのダメージは「+{n}」される。（値 30）
     Entry {
         key: "このカードは、2つの効果から1つを選んで使う。\
@@ -4490,6 +4517,134 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     Var(0),
                 ),
             ))))
+        },
+    },
+    // 全体 このカードは、上下の向きを選んでから場に出す。こちら側のプレイヤーがベンチに出せるポケモンの数は、{n}匹になる。（このカードが場に出たとき、ベンチに{n}匹以上いる場合は、こちら側のプレイヤーが、ベンチが{n}匹になるまでポケモンをトラッシュする。）このカードは、上下の向きを選んでから場に出す。こちら側のプレイヤーの場の、草炎水ポケモンが使うワザのダメージは、すべて「-{n}」される。（値 3、4、3、20）
+    Entry {
+        key: "このカードは、上下の向きを選んでから場に出す。\
+              こちら側のプレイヤーがベンチに出せるポケモンの数は、3匹になる。\
+              （このカードが場に出たとき、ベンチに4匹以上いる場合は、\
+              こちら側のプレイヤーが、ベンチが3匹になるまでポケモンをトラッシュする。\
+              ）このカードは、上下の向きを選んでから場に出す。\
+              こちら側のプレイヤーの場の、草炎水ポケモンが使うワザのダメージは、\
+              すべて「-20」される。",
+        build: |_| {
+            Ok(TrainerText::SidedStadium(vec![
+                Passive::new(
+                    Recipients::Players(Whose::Own),
+                    ContinuousEffect::BenchCapacity(3),
+                ),
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Opponent, Position::Any).of_type(EnergyType::Grass),
+                    ),
+                    ContinuousEffect::DamageDealt {
+                        amount: -20,
+                        when: DamageCondition::Always,
+                    },
+                ),
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Opponent, Position::Any)
+                            .of_either_type(EnergyType::Fire, EnergyType::Water)
+                            .except_type(EnergyType::Grass),
+                    ),
+                    ContinuousEffect::DamageDealt {
+                        amount: -20,
+                        when: DamageCondition::Always,
+                    },
+                ),
+            ]))
+        },
+    },
+    // 全体 このカードは、上下の向きを選んでから場に出す。こちら側のプレイヤーの場にいるポケモンは{condition}と{condition}にならない。（受けている{condition}と{condition}は、すべて回復する。）このカードは、上下の向きを選んでから場に出す。こちら側のプレイヤーの場にいるポケモンは{condition}と{condition}にならない。（受けている{condition}と{condition}は、すべて回復する。）（値 どく、こんらん、どく、こんらん、ねむり、マヒ、ねむり、マヒ）
+    Entry {
+        key: "このカードは、上下の向きを選んでから場に出す。\
+              こちら側のプレイヤーの場にいるポケモンはどくとこんらんにならない。\
+              （受けているどくとこんらんは、すべて回復する。\
+              ）このカードは、上下の向きを選んでから場に出す。\
+              こちら側のプレイヤーの場にいるポケモンはねむりとマヒにならない。\
+              （受けているねむりとマヒは、すべて回復する。）",
+        build: |_| {
+            Ok(TrainerText::SidedStadium(vec![
+                Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                    ContinuousEffect::NoCondition(ConditionImmunity::Only(
+                        SpecialCondition::Poisoned,
+                    )),
+                ),
+                Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                    ContinuousEffect::RecoversFrom(ConditionImmunity::Only(
+                        SpecialCondition::Poisoned,
+                    )),
+                ),
+                Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                    ContinuousEffect::NoCondition(ConditionImmunity::Only(
+                        SpecialCondition::Confused,
+                    )),
+                ),
+                Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                    ContinuousEffect::RecoversFrom(ConditionImmunity::Only(
+                        SpecialCondition::Confused,
+                    )),
+                ),
+                Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Opponent, Position::Any)),
+                    ContinuousEffect::NoCondition(ConditionImmunity::Only(
+                        SpecialCondition::Asleep,
+                    )),
+                ),
+                Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Opponent, Position::Any)),
+                    ContinuousEffect::RecoversFrom(ConditionImmunity::Only(
+                        SpecialCondition::Asleep,
+                    )),
+                ),
+                Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Opponent, Position::Any)),
+                    ContinuousEffect::NoCondition(ConditionImmunity::Only(
+                        SpecialCondition::Paralyzed,
+                    )),
+                ),
+                Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Opponent, Position::Any)),
+                    ContinuousEffect::RecoversFrom(ConditionImmunity::Only(
+                        SpecialCondition::Paralyzed,
+                    )),
+                ),
+            ]))
+        },
+    },
+    // 全体 このカードは、上下の向きを選んでから場に出す。こちら側のプレイヤーの場にいる{type}ポケモンが、相手のポケモンから受けるワザのダメージは「-{n}」される。このカードは、上下の向きを選んでから場に出す。こちら側のプレイヤーの場にいる{type}ポケモンが使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 鋼、10、悪、10）
+    Entry {
+        key: "このカードは、上下の向きを選んでから場に出す。\
+              こちら側のプレイヤーの場にいる鋼ポケモンが、\
+              相手のポケモンから受けるワザのダメージは「-10」される。\
+              このカードは、上下の向きを選んでから場に出す。\
+              こちら側のプレイヤーの場にいる悪ポケモンが使うワザの、\
+              相手のバトルポケモンへのダメージは「+10」される。",
+        build: |_| {
+            Ok(TrainerText::SidedStadium(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Metal),
+                    ),
+                    ContinuousEffect::DamageTaken {
+                        amount: -10,
+                        when: DamageCondition::OpponentsPokemon,
+                    },
+                ),
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Opponent, Position::Any)
+                            .of_type(EnergyType::Darkness),
+                    ),
+                    ContinuousEffect::DamageToOpponentsActive(10),
+                ),
+            ]))
         },
     },
     // 規則 このカードは、先攻プレイヤーの最初の番でも使える。
@@ -8173,6 +8328,21 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 このカードをつけている「{card_name}」の最大HPは「{n}」になる。（値 300）
+    Entry {
+        key: "このカードをつけている「{card_name}」の最大HPは「300」に\
+              なる。",
+        build: |p| {
+            Ok(vec![
+                Passive::new(Recipients::This, ContinuousEffect::MaxHpIs(300)).only_while(
+                    PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any).named(p.card(0)?),
+                    ),
+                ),
+            ]
+            .into())
+        },
+    },
     // 全体 このカードをつけている「{card_name}」の最大HPは「＋{n}」される。（値 70）
     Entry {
         key: "このカードをつけている「{card_name}」の最大HPは「70」大き\
@@ -10146,6 +10316,18 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 )],
                 discarded_at_end_of_turn: true,
             })
+        },
+    },
+    // 句 このカードをつけているポケモンは、そのポケモン自身が使うワザのダメージを受けない。
+    Entry {
+        key: "このカードをつけているポケモンは、\
+              そのポケモン自身が使うワザのダメージを受けない。",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::NoDamageFromOwnAttacks,
+            )]
+            .into())
         },
     },
     // 全体 このカードをつけているポケモンは、にげるためのエネルギーが1個ぶん少なくなる。そのポケモンの残りHPが「{n}」以下なら、にげるためのエネルギーは、すべてなくなる。（値 30）
@@ -12923,6 +13105,53 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             ]))
         },
     },
+    // 全体 ポケモンチェックのたび、おたがいの「ポケモンGX・EX」全員に、それぞれダメカンを{n}個のせる。（値 1）
+    Entry {
+        key: "ポケモンチェックのたび、おたがいの「ポケモンGX・EX」全員に、\
+              それぞれダメカンを1個のせる。",
+        build: |_| {
+            Ok(Trigger {
+                when: TriggerWhen::Checkup,
+                effect: Effect::seq([
+                    Effect::CollectPokemonMatching {
+                        from: PokemonGroup::BothFields,
+                        filter: PokemonFilter::WithTag(CardTag::GxOrOldEx),
+                        store: Var(0),
+                    },
+                    Effect::PlaceDamageCounters {
+                        target: Target::Chosen(Var(0)),
+                        count: n(1),
+                    },
+                ]),
+            }
+            .into())
+        },
+    },
+    // 全体 ポケモンチェックのたび、おたがいのM進化ポケモン全員に、それぞれダメカンを{n}個のせる。（値 2）
+    Entry {
+        key: "ポケモンチェックのたび、おたがいのＭ進化ポケモン全員に、\
+              ダメカンをそれぞれ2個ずつのせる。",
+        build: |_| {
+            Ok(Trigger {
+                when: TriggerWhen::Checkup,
+                effect: Effect::seq([
+                    Effect::CollectPokemonMatching {
+                        from: PokemonGroup::BothFields,
+                        filter: PokemonFilter::AllOf(PokemonTraits {
+                            stage: Some(Stage::Mega),
+                            ..PokemonTraits::default()
+                        }),
+                        store: Var(0),
+                    },
+                    Effect::PlaceDamageCounters {
+                        target: Target::Chosen(Var(0)),
+                        count: n(2),
+                    },
+                ]),
+            }
+            .into())
+        },
+    },
     // 全体 場にある「ポケモンのどうぐ」または「スタジアム」を、2枚までトラッシュする。
     Entry {
         key: "場にある「ポケモンのどうぐ」または「スタジアム」を、\
@@ -13216,6 +13445,45 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 duration: Duration::OpponentsNextTurn,
                 per: None,
             })
+            .into())
+        },
+    },
+    // 全体 次の相手の番の終わりまで、おたがいの場・手札・トラッシュのカードに書かれている特性は、すべてなくなる。（新しく場に出したカードもふくむ。）
+    Entry {
+        key: "次の相手の番の終わりまで、\
+              おたがいの場・手札・トラッシュのカードに書かれている特性は、\
+              すべてなくなる。（新しく場に出したカードもふくむ。）",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::ApplyContinuousToPlayer {
+                    player: PlayerSpec::You,
+                    recipients: Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                    effect: ContinuousEffect::NegateAbilities,
+                    duration: Duration::UntilEndOfOpponentsNextTurn,
+                    per: None,
+                },
+                Effect::ApplyContinuousToPlayer {
+                    player: PlayerSpec::You,
+                    recipients: Recipients::Players(Whose::Own),
+                    effect: ContinuousEffect::NegateAbilitiesOutOfPlay(AbilityHolder::Any),
+                    duration: Duration::UntilEndOfOpponentsNextTurn,
+                    per: None,
+                },
+                Effect::ApplyContinuousToPlayer {
+                    player: PlayerSpec::Opponent,
+                    recipients: Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                    effect: ContinuousEffect::NegateAbilities,
+                    duration: Duration::UntilEndOfOpponentsNextTurn,
+                    per: None,
+                },
+                Effect::ApplyContinuousToPlayer {
+                    player: PlayerSpec::Opponent,
+                    recipients: Recipients::Players(Whose::Own),
+                    effect: ContinuousEffect::NegateAbilitiesOutOfPlay(AbilityHolder::Any),
+                    duration: Duration::UntilEndOfOpponentsNextTurn,
+                    per: None,
+                },
+            ]))
             .into())
         },
     },
@@ -15674,6 +15942,25 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             Ok(vec![
                 Passive::new(Recipients::This, ContinuousEffect::AttackCost(-1))
                     .only_while(PassiveCondition::MorePrizesRemaining),
+            ]
+            .into())
+        },
+    },
+    // 規則 〜なら、：自分のサイドの残り枚数が、相手のサイドの残り枚数より多い ＋ 句 このカードをつけている{holder}がワザを使うためのエネルギーは、闘エネルギー{n}個ぶん少なくなる。（値 1、ポケモン）
+    Entry {
+        key: "自分のサイドの残り枚数が、相手より多いなら、\
+              このカードをつけているポケモンが使うワザに必要なエネルギーは、\
+              闘エネルギー1個ぶん少なくなる。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::AttackCostLessOf {
+                        energy_type: EnergyType::Fighting,
+                        count: 1,
+                    },
+                )
+                .only_while(PassiveCondition::MorePrizesRemaining),
             ]
             .into())
         },
@@ -20556,6 +20843,26 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Var(0),
             ))
             .when(Cond::SameNameMayRemain(PlayerSpec::You))
+            .into())
+        },
+    },
+    // 全体 自分の山札から「{card_name}」または「{card_name}」を{n}枚まで選び、ベンチに出す。そして山札を切る。（値 2）
+    Entry {
+        key: "自分の山札から「{card_name}」または「{card_name}」\
+              を、合計2枚まで選び、ベンチに出す。そして山札を切る。",
+        build: |p| {
+            Ok(UseEffect::new(Effect::search_deck(
+                CardFilter::AllOf(vec![
+                    CardFilter::AnyOf(vec![
+                        CardFilter::SameName(p.card(0)?),
+                        CardFilter::SameName(p.card(1)?),
+                    ]),
+                    CardFilter::CanBeBenched,
+                ]),
+                Selection::UpTo(n(2)),
+                Destination::Bench,
+                Var(0),
+            ))
             .into())
         },
     },

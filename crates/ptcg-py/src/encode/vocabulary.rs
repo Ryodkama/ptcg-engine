@@ -419,6 +419,7 @@ names! {
         UseInDiscard "UseInDiscard" = Choice::UseInDiscard { .. },
         HandSign "HandSign" = Choice::HandSign(_),
         PlayTogether "PlayTogether" = Choice::PlayTogether { .. },
+        PlayTurned "PlayTurned" = Choice::PlayTurned { .. },
     }
 }
 
@@ -571,6 +572,13 @@ names! {
             ContinuousEffect::EvolvesFromHandAnyTurn,
         HealsOnEvolving "HealsOnEvolving" = ContinuousEffect::HealsOnEvolving,
         TwoEnergiesFromHand "TwoEnergiesFromHand" = ContinuousEffect::TwoEnergiesFromHand,
+        MaxHpIs "MaxHpIs" = ContinuousEffect::MaxHpIs(_),
+        AttackCostLessOf "AttackCostLessOf" = ContinuousEffect::AttackCostLessOf { .. },
+        EnergiesAre "EnergiesAre" = ContinuousEffect::EnergiesAre(_),
+        TypeIs "TypeIs" = ContinuousEffect::TypeIs(_),
+        IgnoresWeakness "IgnoresWeakness" = ContinuousEffect::IgnoresWeakness,
+        NoDamageFromOwnAttacks "NoDamageFromOwnAttacks" = ContinuousEffect::NoDamageFromOwnAttacks,
+        KeepsBasicEnergies "KeepsBasicEnergies" = ContinuousEffect::KeepsBasicEnergies,
     }
 }
 

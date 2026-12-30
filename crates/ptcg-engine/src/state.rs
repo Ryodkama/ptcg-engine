@@ -711,6 +711,11 @@ impl GameState {
     /// 「みきわめ」）。
     fn clear_attack_effects(&mut self, pokemon: PokemonId, card: CardIdx) {
         self.clear_conditions(pokemon, card, &[]);
+        self.end_attack_effects_on(pokemon, card);
+    }
+
+    /// 場のポケモン `pokemon`（いちばん上のカード `card`）が受けているワザの効果をなくす。特殊状態は残る。
+    pub(crate) fn end_attack_effects_on(&mut self, pokemon: PokemonId, card: CardIdx) {
         let cleared = self.core.board.effects.remove_attack_effects(pokemon);
         self.report_cleared(cleared, pokemon, card);
     }
@@ -1094,7 +1099,9 @@ impl GameState {
             Removed::Card(moved) => {
                 if is_field(to.zone) {
                     let pokemon = self.issue_pokemon_id(moved, turn_number);
+                    let id = pokemon.id();
                     self.zones_mut(to.player).insert_pokemon(to.zone, pokemon);
+                    self.shelter_entered(to.player, id);
                 } else {
                     let to_zones = self.zones_mut(to.player);
                     for &(moved, to, _) in &moving {
@@ -1670,6 +1677,8 @@ impl GameState {
                 facing,
             });
         }
+        // 守る特性を持つポケモンが下がったら、出たポケモンの特性を使えるかを決める前に、効果を受ける。
+        self.update_sheltered();
         trigger::open_move_opportunities(self, player, bench_card, benched);
         Ok(())
     }
@@ -2094,7 +2103,9 @@ impl GameState {
         self.zones_mut(player).pop_deck_top();
         if is_field(to.zone) {
             let pokemon = self.issue_pokemon_id(top, self.turn_number());
+            let id = pokemon.id();
             self.zones_mut(to.player).insert_pokemon(to.zone, pokemon);
+            self.shelter_entered(to.player, id);
         } else {
             self.zones_mut(to.player).insert(to.zone, top);
         }
@@ -2860,6 +2871,11 @@ impl GameState {
             if partner_id != self.wanted_partner(player) {
                 violations.push(InvariantViolation::WrongStadiumPartner { player, partner });
             }
+            let stadium = zones.stadium().and_then(|card| self.card(card));
+            let has_sides = |stadium: &CardInstance| self.catalog.stadium_has_sides(stadium.id());
+            if zones.stadium_turned() && !stadium.is_some_and(has_sides) {
+                violations.push(InvariantViolation::StadiumWithoutSides(player));
+            }
             let capacity = zones.bench_capacity();
             if usize::from(capacity) > MAX_BENCH {
                 violations.push(InvariantViolation::InvalidBenchCapacity { player, capacity });
@@ -3372,6 +3388,8 @@ pub enum InvariantViolation {
     NotStadium(CardIdx),
     /// 場にスタジアムが 2 枚以上ある。
     TwoStadiums,
+    /// 上下の向きの無いスタジアムか、スタジアムの無い置き場が、相手に向けて出したことになっている。
+    StadiumWithoutSides(PlayerId),
     /// 2 枚を組み合わせるスタジアムが 1 枚だけで場にあるか、組み合わせるカードでないカードと一緒にある。
     WrongStadiumPartner {
         /// スタジアムを出したプレイヤー。

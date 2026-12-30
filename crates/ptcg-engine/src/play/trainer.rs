@@ -58,9 +58,16 @@ pub(crate) fn hand_choices(
                     .is_some_and(|usage| usable_from_hand(state, player, card, &usage))
         }
         TrainerKind::Stadium => {
-            stadium_may_enter(state, turn, card)
+            let playable = stadium_may_enter(state, turn, card)
                 && !same_name_in_play(state, card)
-                && played_together(state, player, card, false).is_some()
+                && played_together(state, player, card, false).is_some();
+            if playable
+                && (state.card(card))
+                    .is_some_and(|card| state.catalog().stadium_has_sides(card.id()))
+            {
+                return vec![Choice::Play { card }, Choice::PlayTurned { card }];
+            }
+            playable
         }
         TrainerKind::Tool => {
             // フレア団ハイパーギアは、相手のポケモンにつける。
@@ -307,15 +314,26 @@ pub(crate) fn has_room_for_tool(state: &GameState, pokemon: &FieldPokemon) -> bo
     values.is_some_and(|values| pokemon.tools().len() < values.tool_capacity())
 }
 
+/// 手札のトレーナーズの使い方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlayWay {
+    /// ふつうに使う。
+    Plain,
+    /// 1 枚でも使えるグッズを、何枚か同時に使う。
+    Together,
+    /// 上側の効果を相手に向けて、スタジアムを出す。
+    Turned,
+}
+
 /// 手札の `card` を使う。グッズとサポートは使っている途中の置き場に移して効果を解決し、
-/// スタジアムは場に出す。行動を選ぶところにもどるフレームまで積む。`together` は、1 枚でも使えるグッズを
-/// 何枚か同時に使うか。
+/// スタジアムは場に出す。行動を選ぶところにもどるフレームまで積む。
 pub(crate) fn play(
     state: &mut GameState,
     player: PlayerId,
     card: CardIdx,
-    together: bool,
+    way: PlayWay,
 ) -> Result<(), InternalError> {
+    let together = way == PlayWay::Together;
     let id = state
         .card(card)
         .ok_or(crate::state::ZoneError::UnknownCard(card))?
@@ -337,6 +355,9 @@ pub(crate) fn play(
             }
             for &card in &cards {
                 state.move_card(card, hand, Location::new(player, Zone::Stadium))?;
+            }
+            if way == PlayWay::Turned {
+                state.zones_mut(player).turn_stadium();
             }
             state.mark_used(OncePerTurn::PlayStadium)?;
             let turn = state.turn();

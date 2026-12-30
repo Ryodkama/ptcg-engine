@@ -554,6 +554,7 @@ impl<'a> Tracer<'a> {
                 }
             }
             Effect::ApplyContinuousToPlayer { .. }
+            | Effect::EndAttackEffects { .. }
             | Effect::ListenForYou { .. }
             | Effect::EndTurn
             | Effect::ExtraTurn

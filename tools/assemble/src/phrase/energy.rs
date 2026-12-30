@@ -2,9 +2,9 @@
 
 use ptcg_engine::{
     AttachTo, CardFilter, CardSource, ConditionImmunity, ContinuousEffect, DamageCondition,
-    Destination, Effect, EnergyType, FieldFilter, Passive, PassiveCondition, PlayerSpec, Position,
-    Provides, ProvidesWhen, Provision, Recipients, SpecialCondition, Stage, SwitchReceiver,
-    TagFilter, Target, Whose,
+    Destination, DiscardTurn, Effect, EnergyType, FieldFilter, Passive, PassiveCondition,
+    PlayerSpec, Position, Provides, ProvidesWhen, Provision, Recipients, SpecialCondition, Stage,
+    SwitchReceiver, TagFilter, Target, Whose,
 };
 
 use super::passive::{PassivePhrase, holder};
@@ -32,7 +32,7 @@ pub(crate) struct EnergyParts {
     /// 条件のあるものは、いつも働くもののあとに並べる。
     pub(crate) provisions: Vec<Provision>,
     pub(crate) attach_to: Option<AttachTo>,
-    pub(crate) discarded_at_end_of_turn: bool,
+    pub(crate) discarded_at_end_of_turn: Option<DiscardTurn>,
     pub(crate) hand_cost: u8,
     pub(crate) attachable_as_prize: bool,
     pub(crate) returned_when_discarded: bool,
@@ -182,7 +182,7 @@ pub(crate) const ENERGIES: &[EnergyPhrase] = &[
         build: |_| {
             Ok(EnergyParts {
                 attach_to: Some(AttachTo::Evolved),
-                discarded_at_end_of_turn: true,
+                discarded_at_end_of_turn: Some(DiscardTurn::Attached),
                 ..EnergyParts::default()
             })
         },
@@ -231,7 +231,7 @@ pub(crate) const ENERGIES: &[EnergyPhrase] = &[
         key: "ポケモンについているこのカードは、自分の番の終わりにトラッシュする。",
         build: |_| {
             Ok(EnergyParts {
-                discarded_at_end_of_turn: true,
+                discarded_at_end_of_turn: Some(DiscardTurn::Own),
                 ..EnergyParts::default()
             })
         },

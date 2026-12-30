@@ -286,6 +286,7 @@ M3 の 4 デッキ（ドラパルトex、メガルカリオex、メガフシギ�
 - 版 34 で、継続効果の語彙 `EvolveOnEnteredTurnToAny`、`EvolvesFromHandHealingAs`、`EvolvesFromHandInto` を足しました（#344）。
 - 版 35 で、カードの表に 2 つ目のタイプ `second_type` と古代能力の有無 `ancient_trait` の列を、継続効果に `EvolvesFromHandAnyTurn`、`HealsOnEvolving`、`TwoEnergiesFromHand` を足しました（#330）。
 - 版 36 で、進化段階の語彙 `break` を足しました（#331）。行動の `source`（`AttackOf` と `UseAbility`）は、BREAK進化ポケモンが引きついだワザと特性では、下に重なっているカードを指します。
+- 版 37 で、行動 `PlayTurned`、`globals` の `stadium_turned`（場のスタジアムを、上側を相手に向けて出したか）、継続効果の語彙 `MaxHpIs`、`EnergiesAre`、`TypeIs`、`IgnoresWeakness`、`NoDamageFromOwnAttacks`、`KeepsBasicEnergies`、`AttackCostLessOf` を足しました（#346）。
 - 場のカードのために手札から出せないもの（観測の `hand_limits`、#266）は、選べる行動の一覧から分かるので、配列には入れていません。
 - 列の名前、意味、語彙は `encoding_schema` で読めます。並びか意味を変えたら `ENCODING_VERSION` を上げます。並びだけを変えて上げ忘れると、テストが失敗します。
 - カードは、ID の昇順の番号（0 は「無し」か「見えない」）で表し、性質の表を `CardDb.features` で渡します。

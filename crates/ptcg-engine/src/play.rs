@@ -37,7 +37,7 @@ pub(crate) use outside::{
     use_prize,
 };
 pub(crate) use trainer::{
-    attach_tool, hand_choices, has_room_for_tool, play, played_together, stadium_choice,
+    PlayWay, attach_tool, hand_choices, has_room_for_tool, play, played_together, stadium_choice,
     trainer_effect_usable, trainer_usage, use_stadium,
 };
 

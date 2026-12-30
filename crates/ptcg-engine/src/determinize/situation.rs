@@ -100,9 +100,8 @@ pub struct DeclarableAbility {
     pub pokemon: u8,
     /// 特性の並び順。
     pub ability: AbilityIndex,
-    /// 特性の効果が使う、つけたエネルギーの、そのポケモンについているエネルギーの中での番号
-    /// （[`BasicEnergyAttached`](crate::DeclaredWhen::BasicEnergyAttached) と
-    /// [`EnergyOfAttached`](crate::DeclaredWhen::EnergyOfAttached)）。2 枚なら、1 枚ずつ分けて並べる。
+    /// エネルギーをつけて使えるようになったなら、そのエネルギーの、そのポケモンについているエネルギーの中での番号。
+    /// 2 枚なら、1 枚ずつ分けて並べる。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub energy: Option<u8>,
     /// BREAK進化ポケモンが引きついだ特性か。並び順は、引きつぐカードの中で数える。
@@ -309,6 +308,9 @@ pub struct PublicSide {
     /// 場にあるものとして数える。
     #[serde(default)]
     pub stadium: Option<CardId>,
+    /// `stadium` を、上側に書かれた効果を相手に向けて出したか。上下の向きを選んで出すスタジアムだけ。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stadium_turned: bool,
     /// このプレイヤーが受けている、期間つきの効果。受けた順。
     #[serde(default)]
     pub effects: Vec<PlayerEffectSituation>,
@@ -356,6 +358,7 @@ impl PublicSide {
             discard: Vec::new(),
             lost_zone: Vec::new(),
             stadium: None,
+            stadium_turned: false,
             effects: Vec::new(),
             listeners: Vec::new(),
             knock_outs: Vec::new(),
@@ -501,6 +504,9 @@ pub struct PlayerEffectSituation {
     /// 受けたときに場にいて、効果を受けなかったポケモンの番号。
     #[serde(default)]
     pub except: Vec<u8>,
+    /// `except` のうち、場のポケモンに広く働く効果に守られているだけで、守られなくなったら効果を受けるポケモンの番号。
+    #[serde(default)]
+    pub sheltered: Vec<u8>,
     /// 効果を使ったポケモンが、バトル場をはなれたら消えるか。使ったポケモンは、`source` の持ち主の今の
     /// バトルポケモン。退化などで、`source` のカードがそのポケモンに重なっていないこともある。
     #[serde(default)]

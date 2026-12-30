@@ -12792,6 +12792,20 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 句 自分の山札から「{card_name}」を{n}枚選び、相手に見せて、手札に加える。（値 1）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "自分の山札から「{card_name}」を1枚選び、相手に見せてから、\
+              手札に加える。そして山札を切る。",
+        build: |p| {
+            Ok(effects(Effect::search_deck_revealed(
+                CardFilter::SameName(p.card(0)?),
+                Selection::Exactly(n(1)),
+                Destination::Hand,
+                Var(0),
+            )))
+        },
+    },
     // 句 自分の山札から「{card_name}」を{n}枚まで選び、ベンチに出す。（値 2）
     // 規則 そして山札を切る。
     Entry {
@@ -16545,6 +16559,38 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(effects(Effect::search_deck(
                 CardFilter::SameName(p.card(0)?),
                 Selection::UpTo(n(3)),
+                Destination::Bench,
+                Var(0),
+            )))
+        },
+    },
+    // 全体 自分の山札にある「{card_name}（GXをふくむ）」を{n}枚、相手に見せてから、手札に加える。そして山札を切る。（値 1）
+    Entry {
+        key: "自分の山札にある「{card_name}（GXをふくむ）」を1枚、\
+              相手に見せてから、手札に加える。そして山札を切る。",
+        build: |p| {
+            Ok(effects(Effect::search_deck_revealed(
+                CardFilter::AnyOf(vec![
+                    CardFilter::SameName(p.card(0)?),
+                    CardFilter::SameName(p.gx_card(0)?),
+                ]),
+                Selection::UpTo(n(1)),
+                Destination::Hand,
+                Var(0),
+            )))
+        },
+    },
+    // 全体 自分の山札にある「{card_name}（GXをふくむ）」を好きなだけ、ベンチに出す。そして山札を切る。
+    Entry {
+        key: "自分の山札にある「{card_name}（GXをふくむ）」を好きなだけ、\
+              ベンチに出す。そして山札を切る。",
+        build: |p| {
+            Ok(effects(Effect::search_deck(
+                CardFilter::AnyOf(vec![
+                    CardFilter::SameName(p.card(0)?),
+                    CardFilter::SameName(p.gx_card(0)?),
+                ]),
+                Selection::AnyNumber,
                 Destination::Bench,
                 Var(0),
             )))

@@ -9,7 +9,7 @@ use crate::event::Event;
 use crate::ids::{AbilityIndex, CardId, CardIdx, PlayerId, PokemonId};
 use crate::state::{GameState, ZoneError};
 use crate::turn::TurnInfo;
-use crate::zones::FieldPokemon;
+use crate::zones::{FieldPokemon, Zone};
 
 use super::outside::{can_bench_itself, moves_itself, use_from};
 use super::{UsedAbilities, User, start, usable};
@@ -77,7 +77,7 @@ pub(crate) fn hand_ability_choices(
 ) -> Vec<Choice> {
     let negated = || {
         let derived = state.derived();
-        derived.negates_out_of_play(state.catalog(), player, id)
+        derived.negates_out_of_play(state.catalog(), player, id, Zone::Hand)
     };
     // 手札から出せないカードで、ベンチに出したあとの効果だけを使わせない（公式 Q&A のロケット団のアーボック）。
     let stuck = |usage: &UseEffect| {
@@ -314,5 +314,5 @@ pub(crate) fn benched_from_hand(state: &GameState, player: PlayerId, id: CardId)
     abilities.any(|ability| {
         let condition = ability.benched_from_hand.as_ref();
         condition.is_some_and(|condition| holds_now(state, condition, player, None))
-    }) && !(state.derived()).negates_out_of_play(state.catalog(), player, id)
+    }) && !(state.derived()).negates_out_of_play(state.catalog(), player, id, Zone::Hand)
 }

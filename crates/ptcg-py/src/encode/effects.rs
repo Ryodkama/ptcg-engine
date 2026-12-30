@@ -177,6 +177,9 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::AttackNeedsHeads
         | E::IgnoresOpponentsActiveEffects
         | E::IgnoresResistance
+        | E::IgnoresWeakness
+        | E::NoDamageFromOwnAttacks
+        | E::KeepsBasicEnergies
         | E::AddTypesOfOwnBench
         | E::HealsDouble
         | E::HealsOnEvolving
@@ -220,6 +223,8 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::NoSupporterEffectsOnPlayer
         | E::RetreatNeedsHeads => NOTHING,
         E::AddType(energy_type)
+        | E::TypeIs(energy_type)
+        | E::EnergiesAre(energy_type)
         | E::EvolveOnEnteredTurn(energy_type)
         | E::WeaknessType(energy_type)
         | E::OnlyTypeInPlay(energy_type) => argument(Argument::Type(energy_type)),
@@ -227,6 +232,10 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::DamageToOpponentsActive(change)
         | E::DamageToOpponentsBench(change) => amount(change),
         E::NegateSpecialEnergy(units) => amount(units),
+        E::AttackCostLessOf { energy_type, count } => Detail {
+            argument: Argument::Type(energy_type),
+            ..amount(count)
+        },
         // `AttackCostBecomes` がどのワザかは `signature` で見分ける。
         E::BenchCapacity(count)
         | E::ToolCapacity(count)
@@ -358,6 +367,10 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         E::WeaknessTimes(times) => Detail {
             sets_amount: true,
             ..amount(times)
+        },
+        E::MaxHpIs(hp) => Detail {
+            sets_amount: true,
+            ..amount(hp)
         },
         E::CannotPlayWithTag(tag) => argument(Argument::Tag(tag)),
         E::ConditionCounters { condition, change } => {

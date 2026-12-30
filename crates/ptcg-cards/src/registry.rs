@@ -13,19 +13,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ptcg_engine::{
-    Ability, AbilityLimit, Activated, CardId, Cond, Declared, Effect, Passive, SpecialEnergyDef,
-    Trigger, UseEffect,
+    Ability, AbilityLimit, Activated, BeforeEvolving, CardId, Cond, Declared, Effect, Passive,
+    SpecialEnergyDef, Trigger, UseEffect,
 };
 
 use crate::generated::GeneratedEntries;
 
 pub use attack_text::{
-    AttackText, AttackTextError, TextPart, also_damage, also_damage_by, alternate_cost,
-    become_damage, before_damage, bonus_damage, damage_weakness, effects, gx_attack,
-    ignoring_effects, minus_damage, times_damage, unprinted, usable_from_bench,
-    usable_on_first_turn, usable_when, vstar_power, without_weakness,
+    AttackText, AttackTextError, TextPart, also_damage, also_damage_by,
+    also_damage_without_weakness, alternate_cost, become_damage, before_damage, bonus_damage,
+    damage_weakness, effects, gx_attack, ignoring_effects, minus_damage, times_damage, unprinted,
+    usable_asleep, usable_from_bench, usable_on_first_turn, usable_when, vstar_power,
+    without_weakness,
 };
-pub use text::{NAME_QUOTES, ParamError, Params, Placeholder, Template, TemplateError, normalize};
+pub use text::{
+    EX_SUFFIXES, NAME_QUOTES, ParamError, Params, Placeholder, Template, TemplateError, normalize,
+};
 
 /// 鍵の空間。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -69,6 +72,9 @@ pub enum TrainerText {
         /// 場にあるかぎり働く効果。
         passives: Vec<Passive>,
     },
+    /// スタジアム：上下の向きを選んで場に出し、場にあるかぎり働く効果。「自分」は、上側に書かれた効果が向いている
+    /// プレイヤー。
+    SidedStadium(Vec<Passive>),
     /// グッズとサポート：使うときの定義と、トラッシュにあるかぎり働く効果（「トラッシュにあるかぎり、手札に
     /// 加えられず、山札にもどせない」）。
     UseWithPassives(Box<UseEffect>, Vec<Passive>),
@@ -206,6 +212,15 @@ pub fn activated_in_discard(usage: UseEffect) -> Ability {
 pub fn activated_when_drawn(usage: UseEffect) -> Ability {
     Ability {
         activated_when_drawn: Some(usage),
+        ..Ability::default()
+    }
+}
+
+/// 「手札から「`into`」を出して、このポケモンが進化するとき、1回使える。進化する前に、〜」特性。
+#[must_use]
+pub fn before_evolving(into: CardId, effect: Effect) -> Ability {
+    Ability {
+        before_evolving: Some(BeforeEvolving { into, effect }),
         ..Ability::default()
     }
 }

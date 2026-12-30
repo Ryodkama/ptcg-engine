@@ -26,8 +26,9 @@ use super::{Game, Mismatch, Replay, ReplayError, ReplayStep, Waiting};
 /// 10 で [`Event::UsedOutsidePlay`](ptcg_engine::event::Event::UsedOutsidePlay) と
 /// [`Event::HandSignsShown`](ptcg_engine::event::Event::HandSignsShown) を、11 でとったサイドを使う判断を、
 /// 12 で [`Choice::PlayTogether`](ptcg_engine::Choice::PlayTogether) と、ポケモンの前の番の記録を、
-/// 13 でバトル場でワザのダメージを受けたかを足した。
-pub const TIMELINE_FORMAT: u32 = 13;
+/// 13 でバトル場でワザのダメージを受けたかを、
+/// 14 でスタジアムの向きと [`Choice::PlayTurned`](ptcg_engine::Choice::PlayTurned) を足した。
+pub const TIMELINE_FORMAT: u32 = 14;
 
 /// 画面に出す、カードの名前。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]

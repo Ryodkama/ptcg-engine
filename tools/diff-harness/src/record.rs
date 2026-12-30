@@ -988,6 +988,7 @@ fn action(state: &GameState, player: PlayerId, choice: Choice) -> Option<Action>
         | Choice::Number(_)
         | Choice::UseInDiscard { .. }
         | Choice::PlayTogether { .. }
+        | Choice::PlayTurned { .. }
         | Choice::OtherNumber
         | Choice::HandSign(_) => return None,
     })

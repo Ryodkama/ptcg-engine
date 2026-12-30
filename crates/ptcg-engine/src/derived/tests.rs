@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::applied::{AppliedKind, Duration, Origin};
+use crate::applied::{AppliedKind, Duration, Exempt, Origin};
 use crate::catalog::{CardCatalog, Passive, Provides};
 use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{Choice, DecisionKind};
@@ -382,7 +382,14 @@ fn every_input_change_is_noticed() {
             let origin = Origin::Attack(active);
             let weaker = Passive::new(own(Position::Any), ContinuousEffect::MaxHp(-10));
             state
-                .apply_player_effect(YOU, weaker, Duration::ThisTurn, origin, YOU, Vec::new())
+                .apply_player_effect(
+                    YOU,
+                    weaker,
+                    Duration::ThisTurn,
+                    origin,
+                    YOU,
+                    Exempt::default(),
+                )
                 .unwrap();
         },
     ];
@@ -410,7 +417,7 @@ fn derived_values_follow_effects_on_a_player() {
         Duration::ThisTurn,
         Origin::Attack(active),
         YOU,
-        Vec::new(),
+        Exempt::default(),
     );
     assert_eq!(applied, Ok(true));
     assert_eq!(max_hp(&state), Hp(printed.0 + 20));

@@ -255,6 +255,11 @@ impl<'a> Visible<'a> {
                 vec![("card", card(idx))],
                 format!("{} を何枚か同時に使う", label(idx)),
             ),
+            Choice::PlayTurned { card: idx } => (
+                "PlayTurned",
+                vec![("card", card(idx))],
+                format!("{} を、上側を相手に向けて出す", label(idx)),
+            ),
             Choice::UseInDiscard { card: idx } => (
                 "UseInDiscard",
                 vec![("card", card(idx))],

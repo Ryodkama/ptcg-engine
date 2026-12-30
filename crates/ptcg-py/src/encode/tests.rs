@@ -147,6 +147,7 @@ fn choices(card: CardIdx, target: CardIdx) -> Vec<Choice> {
         Choice::UseInDiscard { card },
         Choice::HandSign(HandSign::Paper),
         Choice::PlayTogether { card },
+        Choice::PlayTurned { card },
     ]
 }
 
@@ -418,6 +419,16 @@ fn vocabulary_names_match_the_dictionary() {
             E::EvolvesFromHandAnyTurn,
             E::HealsOnEvolving,
             E::TwoEnergiesFromHand,
+            E::MaxHpIs(200),
+            E::AttackCostLessOf {
+                energy_type: T::Fairy,
+                count: 1,
+            },
+            E::EnergiesAre(T::Fire),
+            E::TypeIs(T::Grass),
+            E::IgnoresWeakness,
+            E::NoDamageFromOwnAttacks,
+            E::KeepsBasicEnergies,
         ],
     );
     check_names(
@@ -599,6 +610,7 @@ fn every_decision_and_action_is_encoded() {
             | Choice::PlayBasic { .. }
             | Choice::Play { .. }
             | Choice::PlayTogether { .. }
+            | Choice::PlayTurned { .. }
             | Choice::UseInDiscard { .. } => [hand_row, NO_ROW, hand_card, 0, -1],
             Choice::Evolve { .. } | Choice::Attach { .. } | Choice::AttachTool { .. } => {
                 [hand_row, 0, hand_card, active_card, -1]

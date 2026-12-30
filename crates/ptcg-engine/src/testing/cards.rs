@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use crate::attack::{AttackDef, AttackOrder};
 use crate::catalog::{
-    Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, CardTag, CardTags,
-    ContinuousEffect, Damage, DamageMark, Declared, DeclaredWhen, EnergyType, FirstTurn, Hp,
-    NamedPokemon, Passive, PokemonStats, PokemonTypes, PrizeCount, Provides, Recipients,
+    Ability, AbilityLimit, Activated, Attack, BeforeEvolving, CardCatalog, CardKind, CardTag,
+    CardTags, ContinuousEffect, Damage, DamageMark, Declared, DeclaredWhen, EnergyType, FirstTurn,
+    Hp, NamedPokemon, Passive, PokemonStats, PokemonTypes, PrizeCount, Provides, Recipients,
     Resistance, RetreatCost, SpecialEnergyDef, Stage, TrainerKind, Trigger, TriggerWhen, UseCost,
     UseEffect, UseFrom, Weakness, WeaknessModifier,
 };
@@ -32,6 +32,8 @@ pub struct TestCatalog {
     name_parts: Vec<(CardId, NamePartId)>,
     /// 2 枚を組み合わせて出すスタジアムの、組み合わせるカード。
     stadium_partners: BTreeMap<CardId, CardId>,
+    /// 上下の向きを選んで出すスタジアム。
+    sided_stadiums: Vec<CardId>,
     /// ポケモンの名前ごとの、カードに書かれている HP。
     hps: BTreeMap<CardId, Vec<Hp>>,
     /// 場にも手札にも無いときに使う、トレーナーズの効果。
@@ -220,6 +222,21 @@ impl TestCatalog {
             .add_stadium(b, passives)
     }
 
+    /// `id` に、上下の向きを選んで出し、場にあるかぎり `passives` が働くスタジアムを登録する。
+    ///
+    /// # Panics
+    ///
+    /// `id` をもう登録しているとき。
+    #[must_use]
+    pub fn add_sided_stadium(
+        mut self,
+        id: CardId,
+        passives: impl IntoIterator<Item = Passive>,
+    ) -> Self {
+        self.sided_stadiums.push(id);
+        self.add_stadium(id, passives)
+    }
+
     /// `card` の名前に、言葉 `part` がつくようにする。
     #[must_use]
     pub fn name_part(mut self, card: CardId, part: NamePartId) -> Self {
@@ -396,6 +413,10 @@ impl CardCatalog for TestCatalog {
 
     fn stadium_partner(&self, id: CardId) -> Option<CardId> {
         self.stadium_partners.get(&id).copied()
+    }
+
+    fn stadium_has_sides(&self, id: CardId) -> bool {
+        self.sided_stadiums.contains(&id)
     }
 
     fn trainer_triggers(&self, id: CardId) -> &[Trigger] {
@@ -793,6 +814,17 @@ impl TestPokemon {
         self
     }
 
+    /// 最後に足したワザを、ねむりでも使えるようにする。
+    ///
+    /// # Panics
+    ///
+    /// まだワザを足していないとき。
+    #[must_use]
+    pub fn usable_asleep(mut self) -> Self {
+        self.last_def().usable_asleep = true;
+        self
+    }
+
     /// 最後に足したワザの定義。表記だけで決まらないワザ（「×」）は、何もしない定義から始める。
     fn last_def(&mut self) -> &mut AttackDef {
         self.defs
@@ -938,6 +970,17 @@ impl TestPokemon {
         self.abilities.push(Ability {
             name: name.to_owned(),
             ..ability
+        });
+        self
+    }
+
+    /// 名前が `name` で、手札の `into` に進化する前に `effect` を使える特性を、特性の並びの最後に足す。
+    #[must_use]
+    pub fn before_evolving(mut self, name: &str, into: CardId, effect: Effect) -> Self {
+        self.abilities.push(Ability {
+            name: name.to_owned(),
+            before_evolving: Some(BeforeEvolving { into, effect }),
+            ..Ability::default()
         });
         self
     }

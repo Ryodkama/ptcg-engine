@@ -74,6 +74,7 @@ impl HandEffect {
             | ContinuousEffect::AttackCostOf { .. }
             | ContinuousEffect::AttackCostBecomes { .. }
             | ContinuousEffect::AttackCostLess(..)
+            | ContinuousEffect::AttackCostLessOf { .. }
             | ContinuousEffect::NoAttackCost
             | ContinuousEffect::NoColorlessAttackCost
             | ContinuousEffect::RetreatCost(..)
@@ -158,7 +159,13 @@ impl HandEffect {
             | ContinuousEffect::AttackCostNamed { .. }
             | ContinuousEffect::HealsDouble
             | ContinuousEffect::DamageToOpponentsBench(..)
-            | ContinuousEffect::IgnoresResistance => Self::Other,
+            | ContinuousEffect::IgnoresResistance
+            | ContinuousEffect::IgnoresWeakness
+            | ContinuousEffect::NoDamageFromOwnAttacks
+            | ContinuousEffect::KeepsBasicEnergies
+            | ContinuousEffect::EnergiesAre(..)
+            | ContinuousEffect::TypeIs(..)
+            | ContinuousEffect::MaxHpIs(..) => Self::Other,
         }
     }
 

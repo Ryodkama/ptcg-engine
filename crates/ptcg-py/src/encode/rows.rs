@@ -20,6 +20,7 @@ row! {
         stadium_played: Flag, "この番に、スタジアムを出したか";
         stadium_effect_used: Flag, "この番に、スタジアムの番ごとに 1 回の効果を使ったか";
         stadium_effect_card: Card, "そのスタジアム。今見えなければ 0";
+        stadium_turned: Flag, "場のスタジアムを、上側に書かれた効果を相手に向けて出したか。どちらが出したかは entities の行で分かる";
         tiebreaks: Number, "始めたタイブレークの数";
         own_hand: Number, "自分の手札の枚数";
         own_deck: Number, "自分の山札の枚数";

@@ -14,7 +14,7 @@ use super::{
     SourceCard,
 };
 use crate::applied::{
-    AppliedEffects, AppliedKind, Origin, PlayerEffects, PlayerListeners, Recorded,
+    AppliedEffects, AppliedKind, Exempt, Origin, PlayerEffects, PlayerListeners, Recorded,
 };
 use crate::card::CardInstance;
 use crate::catalog::{Ability, CardCatalog, CardTag, stadium_cards};
@@ -458,6 +458,9 @@ impl<'a> Table<'a> {
         for idx in self.open_cards(player, &stadium.unwrap_or_default())? {
             of_mut(&mut self.zones, player).insert(Zone::Stadium, idx);
         }
+        if side.stadium_turned {
+            of_mut(&mut self.zones, player).turn_stadium();
+        }
         Ok(())
     }
 
@@ -758,11 +761,14 @@ impl<'a> Table<'a> {
         }
         for effect in &side.effects {
             let origin = self.origin(effect.source)?;
-            let mut except = Vec::new();
-            for &number in &effect.except {
+            let mut except = Exempt::default();
+            for &number in effect.except.iter().chain(&effect.sheltered) {
                 let (id, _) = *self.user(player, number)?;
-                if !except.contains(&id) {
-                    except.push(id);
+                if !except.all.contains(&id) {
+                    except.all.push(id);
+                }
+                if effect.sheltered.contains(&number) && !except.sheltered.contains(&id) {
+                    except.sheltered.push(id);
                 }
             }
             let while_active = if effect.while_user_active {

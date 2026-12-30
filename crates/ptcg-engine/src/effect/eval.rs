@@ -10,7 +10,7 @@ use crate::attachment::can_attach;
 use crate::attack::{AttackDef, attack_def, cabt_allows, limited_use_left};
 use crate::card::CardInstance;
 use crate::catalog::{
-    CardKind, CardTag, CardTags, EnergyFilter, EnergyType, Hp, Stage, TrainerKind,
+    CardKind, CardTag, CardTags, EnergyFilter, EnergyType, Hp, Provides, Stage, TrainerKind,
 };
 use crate::config::RuleSet;
 use crate::damage::DamageCounters;
@@ -658,9 +658,7 @@ impl<'a> Scope<'a> {
                     values(&|values| values.energy().count_of(energy_type) >= u32::from(count))
                 }
                 EnergyFilter::BasicOf(energy_type) => pokemon.energies().iter().any(|&energy| {
-                    let id = state.card(energy).map(CardInstance::id);
-                    id.and_then(|id| state.catalog().kind(id))
-                        == Some(CardKind::BasicEnergy { energy_type })
+                    self.matches(energy, &CardFilter::BasicEnergyOf(energy_type), &[])
                 }),
                 EnergyFilter::OfEither(first, second) => values(&|values| {
                     let energy = values.energy();
@@ -1263,6 +1261,19 @@ pub(crate) fn attached_unit(state: &GameState, card: CardIdx) -> Option<EnergyUn
     state.derived().pokemon(holder)?.energy().unit(card)
 }
 
+/// `printed` タイプの基本エネルギー `card` の、今のタイプ。ポケモンについている間は、タイプを変える特性に従う
+/// （公式 Q&A のサザンドラ「ダークオーラ」とフレフワン「フェアリートランス」、ダークライLV.X「ダークシャドー」）。
+fn basic_energy_type(state: &GameState, card: CardIdx, printed: EnergyType) -> EnergyType {
+    // ついているポケモンを探すのは重いので、変える特性があるときだけにする。
+    if !state.catalog().traits_in_game().changes_energy_types {
+        return printed;
+    }
+    match attached_unit(state, card).map(|unit| unit.provides) {
+        Some(Provides::Type(energy_type)) => energy_type,
+        _ => printed,
+    }
+}
+
 impl Scope<'_> {
     /// [`Cond::AttackedLastTurn`] の判定。今の番に使ったワザは、手順の終わりに記録するので、解決の間は
     /// 最後の記録が前の番のもの。
@@ -1516,11 +1527,15 @@ impl Scope<'_> {
                 .is_some_and(|name| catalog.name_id(*named) == Some(name)),
             CardFilter::BasicEnergy => kind.is_basic_energy(),
             CardFilter::BasicEnergyOf(wanted) => match kind {
-                CardKind::BasicEnergy { energy_type } => energy_type == *wanted,
+                CardKind::BasicEnergy { energy_type } => {
+                    basic_energy_type(state, card, energy_type) == *wanted
+                }
                 CardKind::Pokemon { .. } | CardKind::SpecialEnergy | CardKind::Trainer(_) => false,
             },
             CardFilter::EnergyOf(wanted) => match kind {
-                CardKind::BasicEnergy { energy_type } => energy_type == *wanted,
+                CardKind::BasicEnergy { energy_type } => {
+                    basic_energy_type(state, card, energy_type) == *wanted
+                }
                 CardKind::SpecialEnergy => {
                     attached_unit(state, card).is_some_and(|unit| unit.provides.includes(*wanted))
                 }
@@ -1570,15 +1585,9 @@ impl Scope<'_> {
             }
             CardFilter::Trainer(wanted) => kind.trainer() == Some(*wanted),
             CardFilter::AnyTrainer => kind.trainer().is_some(),
-            // 2 つのタイプを持つポケモンは、どちらのタイプも、選んだカードと重ならないものにする（公式 Q&A の
-            // サニーゴ「みんなあつまれ」）。
-            CardFilter::DifferentTypeFromPicked => {
-                let own = card_types(state, id);
-                let mut others = picked.iter().filter_map(|&other| state.card(other));
-                !others.any(|other| {
-                    let mut others = card_types(state, other.id()).into_iter();
-                    others.any(|other| own.contains(&other))
-                })
+            CardFilter::DifferentTypeFromPicked => differs_in_type(state, id, picked),
+            CardFilter::DifferentTypeFrom(cards) => {
+                differs_in_type(state, id, self.vars.cards(*cards))
             }
             CardFilter::AllOf(filters) => filters
                 .iter()
@@ -1657,8 +1666,10 @@ fn ability_negated_out_of_play(state: &GameState, card: CardIdx) -> bool {
         let owner = instance.owner();
         let zones = state.zones(owner);
         let derived = state.derived();
-        derived.negates_out_of_play(state.catalog(), owner, instance.id())
-            && (zones.hand().contains(&card) || zones.discard().contains(&card))
+        let negated =
+            |zone| derived.negates_out_of_play(state.catalog(), owner, instance.id(), zone);
+        (zones.hand().contains(&card) && negated(Zone::Hand))
+            || (zones.discard().contains(&card) && negated(Zone::Discard))
     })
 }
 
@@ -1691,6 +1702,17 @@ fn enters_by(state: &GameState, card: CardIdx, source: Option<Origin>) -> bool {
     id(card)
         .zip(id(by))
         .is_some_and(|(id, by)| state.catalog().benched_by_ability_of(id, by))
+}
+
+/// `id` のタイプが、`others` のどれとも違うか。2 つのタイプを持つポケモンは、どちらのタイプも重ならないとき（公式
+/// Q&A のサニーゴ「みんなあつまれ」）。タイプの無いカードは、どのカードとも違うとする。
+fn differs_in_type(state: &GameState, id: CardId, others: &[CardIdx]) -> bool {
+    let own = card_types(state, id);
+    let mut others = others.iter().filter_map(|&other| state.card(other));
+    !others.any(|other| {
+        let mut types = card_types(state, other.id()).into_iter();
+        types.any(|other| own.contains(&other))
+    })
 }
 
 /// カードのタイプ。ポケモンのタイプか、基本エネルギーのタイプ。ほかのカードには無い。

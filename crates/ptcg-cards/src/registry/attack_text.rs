@@ -31,6 +31,7 @@ pub struct AttackText {
     first_turn: FirstTurn,
     /// ベンチにいても使えるか。
     from_bench: bool,
+    asleep: bool,
     /// 条件を満たすときに、もとの数のほかに使える、必要なエネルギー。
     alternate_cost: Option<(Cond, Vec<EnergyType>)>,
     /// VSTAR パワーのワザか。
@@ -88,6 +89,8 @@ pub enum TextPart<'a> {
     UsableOnFirstTurn,
     /// [`usable_from_bench`]
     UsableFromBench,
+    /// [`usable_asleep`]
+    UsableAsleep,
     /// [`alternate_cost`]
     AlternateCost(&'a Cond, &'a [EnergyType]),
     /// [`vstar_power`]
@@ -120,9 +123,11 @@ impl AttackText {
         let cost = self.alternate_cost.iter();
         let cost = cost.map(|(cond, cost)| TextPart::AlternateCost(cond, cost));
         let from_bench = self.from_bench.then_some(TextPart::UsableFromBench);
+        let asleep = self.asleep.then_some(TextPart::UsableAsleep);
         first_turn
             .into_iter()
             .chain(from_bench)
+            .chain(asleep)
             .chain(conditions)
             .chain(cost)
             .chain(before)
@@ -150,6 +155,7 @@ impl AttackText {
         self.vstar_power |= other.vstar_power;
         self.gx_attack |= other.gx_attack;
         self.from_bench |= other.from_bench;
+        self.asleep |= other.asleep;
         self.conditions.extend(other.conditions);
         self.alternate_cost = other.alternate_cost.or(self.alternate_cost);
         self.first_turn = match self.first_turn {
@@ -236,6 +242,7 @@ impl AttackText {
             vstar_power: self.vstar_power,
             gx_attack: self.gx_attack,
             usable_from_bench: self.from_bench,
+            usable_asleep: self.asleep,
             ..AttackDef::default()
         })
     }
@@ -330,6 +337,17 @@ pub fn also_damage_by(target: Target, amount: Expr) -> AttackText {
     }
 }
 
+/// [`also_damage`] と同じだが、弱点を計算しない（「弱点の計算をせずに、このポケモンにも20ダメージ」）。相手のバトル
+/// ポケモンへのダメージでは、弱点を計算する（公式 Q&A のニドクイン「ダイナマイトパンチ」）。
+#[must_use]
+pub fn also_damage_without_weakness(target: Target, amount: u16) -> AttackText {
+    let damage = DamageSpec::new(target, Expr::Const(amount));
+    AttackText {
+        extra_damage: vec![damage.weakness(WeaknessRule::NoWeakness)],
+        ..AttackText::default()
+    }
+}
+
 /// 相手のバトルポケモンにもダメージを与えうる文（「相手のポケモン1匹に、{n}ダメージ。」）に付ける。
 /// 表記のダメージと二重にならないよう、ダメージの表記の無いワザにだけ使える。
 #[must_use]
@@ -363,6 +381,15 @@ pub fn usable_on_first_turn() -> AttackText {
 pub fn usable_from_bench() -> AttackText {
     AttackText {
         from_bench: true,
+        ..AttackText::default()
+    }
+}
+
+/// 「このワザは、このポケモンがねむりでも使える。」
+#[must_use]
+pub fn usable_asleep() -> AttackText {
+    AttackText {
+        asleep: true,
         ..AttackText::default()
     }
 }

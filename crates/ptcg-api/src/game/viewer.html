@@ -155,6 +155,7 @@ const CHOICES = {
   Attach: (c) => `${idxName(c.to)}に${idxName(c.energy)}をつける`,
   Play: (c) => `${idxName(c.card)}を使う`,
   PlayTogether: (c) => `${idxName(c.card)}を何枚か同時に使う`,
+  PlayTurned: (c) => `${idxName(c.card)}を、上側を相手に向けて出す`,
   UseInDiscard: (c) => `トラッシュの${idxName(c.card)}を使う`,
   AttachTool: (c) => `${idxName(c.to)}に${idxName(c.tool)}をつける`,
   Retreat: () => "にげる",
@@ -243,7 +244,10 @@ function playerNode(frame, player) {
   box.append(zoneNode("バトル場", seen.active ? [pokemonNode(seen.active)] : ["なし"]));
   box.append(zoneNode("ベンチ", seen.bench.length ? seen.bench.map(pokemonNode) : ["なし"]));
   const stadium = [seen.stadium, seen.stadium_partner].filter(Boolean);
-  if (stadium.length) box.append(zoneNode("スタジアム", stadium.map(cardNode)));
+  if (stadium.length) {
+    const turned = seen.stadium_turned ? "（上側は相手向き）" : "";
+    box.append(zoneNode(`スタジアム${turned}`, stadium.map(cardNode)));
+  }
   if (seen.playing.length) box.append(zoneNode("使用中", seen.playing.map(cardNode)));
   box.append(hiddenNode("手札", seen.hand));
   box.append(hiddenNode("サイド", seen.prizes, hidden.prizes));

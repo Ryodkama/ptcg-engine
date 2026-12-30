@@ -89,13 +89,16 @@ pub struct Params {
     card: Context,
 }
 
+/// 「ポケモンex」「ポケモンEX」「ポケモンGX」の名前の終わり。
+pub const EX_SUFFIXES: [&str; 3] = ["ex", "EX", "GX"];
+
 /// 効果文を持つカードの文脈。読み込みのときに [`Params::locate`] で入れる。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Context {
     /// `{card_name}` ごとの、その名前を持つカード。決まらない名前は `None`。
     named: Vec<Option<CardId>>,
-    /// `{card_name}` ごとの、その名前の「ポケモンex」。無ければ `None`。
-    named_ex: Vec<Option<CardId>>,
+    /// `{card_name}` ごとの、その名前に [`EX_SUFFIXES`] をつけた名前のカード。無ければ `None`。
+    named_ex: Vec<[Option<CardId>; 3]>,
     /// 効果文を持つカードのワザの名前。正規化して、並び順どおり。
     attacks: Vec<String>,
 }
@@ -182,8 +185,34 @@ impl Params {
     ///
     /// [`Params::card`] と同じ。
     pub fn ex_card(&self, index: usize) -> Result<CardId, ParamError> {
+        self.card_with_suffix(index, 0)
+    }
+
+    /// `index` 番目の `{card_name}` の名前に「EX」をつけた名前のカード。「「●●（EXをふくむ）」」に使う。
+    /// 無ければ、[`Params::card`] と同じカード。
+    ///
+    /// # Errors
+    ///
+    /// [`Params::card`] と同じ。
+    pub fn old_ex_card(&self, index: usize) -> Result<CardId, ParamError> {
+        self.card_with_suffix(index, 1)
+    }
+
+    /// `index` 番目の `{card_name}` の名前に「GX」をつけた名前のカード。「「●●（GXをふくむ）」」に使う。
+    /// 無ければ、[`Params::card`] と同じカード。
+    ///
+    /// # Errors
+    ///
+    /// [`Params::card`] と同じ。
+    pub fn gx_card(&self, index: usize) -> Result<CardId, ParamError> {
+        self.card_with_suffix(index, 2)
+    }
+
+    /// `index` 番目の `{card_name}` の名前に、[`EX_SUFFIXES`] の `suffix` 番目をつけた名前のカード。
+    fn card_with_suffix(&self, index: usize, suffix: usize) -> Result<CardId, ParamError> {
         let plain = self.card(index)?;
-        let ex = self.card.named_ex.get(index).copied().flatten();
+        let named = self.card.named_ex.get(index);
+        let ex = named.and_then(|named| named.get(suffix).copied().flatten());
         Ok(ex.unwrap_or(plain))
     }
 
@@ -215,7 +244,10 @@ impl Params {
             Value::Number(_) | Value::Type(_) | Value::Condition(_) => None,
         });
         let (named, named_ex) = names
-            .map(|name| (card_of(name), card_of(&format!("{name}ex"))))
+            .map(|name| {
+                let ex = EX_SUFFIXES.map(|suffix| card_of(&format!("{name}{suffix}")));
+                (card_of(name), ex)
+            })
             .unzip();
         self.card = Context {
             named,
@@ -296,21 +328,32 @@ impl fmt::Display for ParamError {
 }
 
 /// 効果文が「」で書く、カードの種類の言葉。カードの名前ではない。
-const KIND_WORDS: [&str; 7] = [
+const KIND_WORDS: [&str; 9] = [
     "ポケモンのどうぐ",
+    "サポート",
     "スタジアム",
     "特殊エネルギー",
     "ポケモンVMAX",
     "ポケモンV・GX",
+    "ポケモンEX",
     "ポケモンGX",
     "ポケモンGX・EX",
 ];
 
 /// 「「●●（『ポケモンex』をふくむ）」」の、名前のあと。
 const WITH_EX: &str = "（『ポケモンex』をふくむ）」";
+/// 「「●●（EXをふくむ）」」と「「●●（GXをふくむ）」」の、名前のあと。
+const WITH_OLD_EX: &str = "（EXをふくむ）」";
+const WITH_GX: &str = "（GXをふくむ）」";
 
 /// `{card_name}` の前と後の書き方。
-pub const NAME_QUOTES: [(&str, &str); 3] = [("「", "」"), ("「", WITH_EX), ("『", "』")];
+pub const NAME_QUOTES: [(&str, &str); 5] = [
+    ("「", "」"),
+    ("「", WITH_EX),
+    ("「", WITH_OLD_EX),
+    ("「", WITH_GX),
+    ("『", "』"),
+];
 
 /// 型の区切り。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -459,7 +502,7 @@ fn candidates(kind: Placeholder, text: &str) -> Vec<(Value, usize)> {
             .skip(1)
             .map(|(end, _)| end)
             .chain(std::iter::once(text.len()))
-            // 「（『ポケモンex』をふくむ）」は、1 つの名前ではなく 2 つの名前を指す。
+            // 「（『ポケモンex』をふくむ）」などは、1 つの名前ではなく 2 つの名前を指す。
             .take_while(|&end| {
                 text.get(..end)
                     .is_some_and(|name| !name.contains(['「', '」', '『', '』']))
@@ -468,6 +511,7 @@ fn candidates(kind: Placeholder, text: &str) -> Vec<(Value, usize)> {
             .filter_map(|end| Some((text.get(..end)?, end)))
             // 「エリカのポケモン」は、カードの名前ではなく、名前のまとまりを指す。
             .filter(|(name, _)| !name.ends_with("のポケモン") && !KIND_WORDS.contains(name))
+            .filter(|(name, _)| !name.ends_with("をふくむ）"))
             .map(|(name, end)| (Value::CardName(name.to_owned()), end))
             .collect(),
     }
@@ -624,6 +668,28 @@ mod tests {
         assert_eq!(locate("ピカチュウ"), (Some(CardId(1)), Some(CardId(2))));
         assert_eq!(locate("ヨワシ"), (Some(CardId(3)), Some(CardId(3))));
         assert_eq!(locate("ピチュー"), (None, None));
+        let old = template("相手の場に「{card_name}（EXをふくむ）」がいる。");
+        let mut p = old
+            .matches("相手の場に「ゼルネアス（EXをふくむ）」がいる。")
+            .unwrap();
+        p.locate(
+            |name| match name {
+                "ゼルネアス" => Some(CardId(4)),
+                "ゼルネアスEX" => Some(CardId(5)),
+                "ゼルネアスGX" => Some(CardId(6)),
+                _ => None,
+            },
+            [],
+        );
+        assert_eq!(p.ex_card(0), Ok(CardId(4)));
+        assert_eq!(p.old_ex_card(0), Ok(CardId(5)));
+        assert_eq!(p.gx_card(0), Ok(CardId(6)));
+        let plain = template("相手の場に「{card_name}」がいる。");
+        assert!(
+            plain
+                .matches("相手の場に「ゼルネアス（EXをふくむ）」がいる。")
+                .is_none()
+        );
         assert!(
             t.matches("自分の場の「ピカチュウ」の数×40ダメージ。")
                 .is_none()
@@ -642,6 +708,8 @@ mod tests {
         assert_eq!(read("ピカチュウ").as_deref(), Some("ピカチュウ"));
         assert_eq!(read("ピカチュウ』と『ピチュー"), None);
         assert_eq!(read("ポケモンVMAX"), None);
+        assert_eq!(read("ポケモンEX"), None);
+        assert_eq!(read("サポート"), None);
         assert_eq!(
             Template::parse("『{card_name}」"),
             Err(TemplateError::BareCardName)

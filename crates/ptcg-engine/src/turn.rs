@@ -280,6 +280,9 @@ pub(crate) enum TurnFrame {
     /// 手番のプレイヤーが手札の `energy` を `to` につける前に、コインを投げる。オモテならつけ、ウラなら
     /// トラッシュする。
     AttachCoin { energy: CardIdx, to: CardIdx },
+    /// 進化する前の効果のあと、手番のプレイヤーが、手札の `card` を出して `target` を進化させる。カードは手札に
+    /// あるまま、相手に見せてある。
+    Evolve { card: CardIdx, target: CardIdx },
     /// 手番のプレイヤーがにげるために、バトルポケモンのエネルギーを 1 つずつ選んでトラッシュする。
     ///
     /// にげるプレイヤーは手番から導く。必要な数は、エネルギーをトラッシュすると変わりうるので、にげると
@@ -382,6 +385,7 @@ impl TurnFrame {
             | TurnFrame::RetreatCoin { .. }
             | TurnFrame::TrainerCoin { .. }
             | TurnFrame::AttachCoin { .. }
+            | TurnFrame::Evolve { .. }
             | TurnFrame::End
             | TurnFrame::Ended => None,
         }
@@ -394,6 +398,7 @@ impl TurnFrame {
                 // 準備で裏向きに置いたポケモンは、公開してから継続効果が働くので、
                 // 最初の番の山札を引く前に残り HP を確かめ、きぜつの処理を終えてからもう一度ここに来る。
                 // 準備で表にしたポケモンや、番の終わりに切れた効果で働き始めた特性の順も、ここで決める。
+                state.update_sheltered();
                 state.update_ability_order();
                 if knockout::any_knocked_out(state)? {
                     state.push_frame(Frame::Turn(TurnFrame::Draw));
@@ -420,6 +425,10 @@ impl TurnFrame {
             TurnFrame::TrainerCoin { choice } => return actions::flip_to_play(state, choice),
             TurnFrame::AttachCoin { energy, to } => {
                 return actions::flip_to_attach(state, energy, to);
+            }
+            TurnFrame::Evolve { card, target } => {
+                actions::evolve_from_hand(state, turn.player(), card, target)?;
+                trigger::queue_moves(state);
             }
             // 選び終えて判断が自動で終わった。エネルギーが足りずに終わったのなら、
             // にげられるかの判定と食い違っている。
@@ -484,6 +493,7 @@ impl TurnFrame {
             | TurnFrame::RetreatCoin { .. }
             | TurnFrame::TrainerCoin { .. }
             | TurnFrame::AttachCoin { .. }
+            | TurnFrame::Evolve { .. }
             | TurnFrame::RetreatSwitch
             | TurnFrame::KnockedOutNewActive { .. }
             | TurnFrame::DeclaredAbilities
@@ -525,6 +535,7 @@ impl TurnFrame {
             | TurnFrame::RetreatCoin { .. }
             | TurnFrame::TrainerCoin { .. }
             | TurnFrame::AttachCoin { .. }
+            | TurnFrame::Evolve { .. }
             | TurnFrame::End
             | TurnFrame::Ended => Err(InternalError::UnexpectedChoice(choice)),
         }
@@ -582,6 +593,10 @@ impl TurnFrame {
             TurnFrame::AttachCoin { energy, to } => state.turn().is_some_and(|turn| {
                 let zones = state.zones(turn.player());
                 zones.hand().contains(&energy) && zones.find_pokemon(to).is_some()
+            }),
+            TurnFrame::Evolve { card, target } => state.turn().is_some_and(|turn| {
+                let zones = state.zones(turn.player());
+                zones.hand().contains(&card) && zones.find_pokemon(target).is_some()
             }),
             TurnFrame::Drawn { card } => state
                 .turn()
