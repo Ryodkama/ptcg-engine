@@ -324,6 +324,17 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
               （このカードは、対戦準備でも場に出せない。）",
         build: |_| Ok(benched_only_by("からぬけ")),
     },
+    // 句 このカードは、最初の自分の番や出したばかりのポケモンからでも、手札から進化できる。
+    Entry {
+        key: "このカードは、最初の自分の番や出したばかりのポケモンからでも、\
+              手札から進化できる。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::EvolvesFromHandAnyTurn,
+            )]))
+        },
+    },
     // 全体 このポケモンが、バトル場できぜつしたとき、自分はコインを1回投げる。オモテなら、とられるサイドは{n}枚少なくなる。（値 1）
     Entry {
         key: "このポケモンが、バトル場できぜつしたとき、自分はコインを1回投げる。\
@@ -1065,6 +1076,20 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             }))
         },
     },
+    // 句 このポケモンが、ワザのダメージで相手のポケモンをきぜつさせたなら、サイドを{n}枚多くとる。（値 1）
+    Entry {
+        key: "このポケモンが、ワザのダメージで相手のポケモンをきぜつさせたなら、\
+              サイドを1枚多くとる。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::MorePrizes {
+                    count: 1,
+                    from: PrizeSource::Any,
+                },
+            )]))
+        },
+    },
     // 全体 このポケモンが、ワザのダメージを受けてきぜつするとき、自分はコインを1回投げる。オモテなら、このポケモンはきぜつせず、残りHPが「10」の状態で場に残る。
     Entry {
         key: "このポケモンが、ワザのダメージを受けてきぜつするとき、\
@@ -1405,6 +1430,25 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         Some(EnergyType::Water),
                         None,
                         None,
+                    ]),
+                },
+            )]))
+        },
+    },
+    // 句 このポケモンが、相手の草炎水雷ポケモンから受けるワザのダメージは「-{n}」される。（値 20）
+    Entry {
+        key: "このポケモンが、相手の草炎水雷ポケモンから受けるワザのダメージは、\
+              「-20」される。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::DamageTakenFromOpponents {
+                    amount: -20,
+                    from: AttackerKind::OfAnyType([
+                        Some(EnergyType::Grass),
+                        Some(EnergyType::Fire),
+                        Some(EnergyType::Water),
+                        Some(EnergyType::Lightning),
                     ]),
                 },
             )]))
@@ -3669,6 +3713,19 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     ContinuousEffect::DamageToOpponentsActive(10),
                 ),
             ]))
+        },
+    },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 {field}の弱点は、すべてなくなる。（値 自分の無色ポケモン全員）
+    Entry {
+        key: "このポケモンがいるかぎり、自分の無色ポケモン全員の弱点は、\
+              すべてなくなる。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(
+                    FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Colorless),
+                ),
+                ContinuousEffect::NoWeakness,
+            )]))
         },
     },
     // 規則 このポケモンがいるかぎり、 ＋ 句 自分の番に、自分が使える「サポート」の枚数は{n}枚になる。（値 2）
@@ -7668,6 +7725,18 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 句 自分の番の行動でこのポケモンに手札からエネルギーをつけるとき、同時に{n}枚までつけられる。（値 2）
+    Entry {
+        key: "このポケモンに、手札からエネルギーをつけるとき、\
+              同時に2枚までつけられる。\
+              （ワザ・特性・トレーナーズでつける場合はのぞく。）",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::TwoEnergiesFromHand,
+            )]))
+        },
+    },
     // 句 このポケモンに「{card_name}」がついているかぎり、このポケモンは{type}と{type}の2つのタイプになる。（値 闘、鋼）
     Entry {
         key: "このポケモンに「{card_name}」がついているかぎり、\
@@ -7984,6 +8053,16 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 Passive::new(Recipients::This, ContinuousEffect::MaxHp(40))
                     .per(PassiveCount::EnergiesOnThis(EnergyType::Fighting)),
             ]))
+        },
+    },
+    // 句 このポケモンになったとき、このポケモンのHPをすべて回復する。
+    Entry {
+        key: "このポケモンになったとき、このポケモンのHPをすべて回復する。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::HealsOnEvolving,
+            )]))
         },
     },
     // 規則 〜なら、：このポケモンにエネルギーがついていない ＋ 句 このポケモンのにげるためのエネルギーは、すべてなくなる。
@@ -8787,6 +8866,16 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 句 このポケモンのHPが回復するとき、その回復する量は{n}倍になる。（値 2）
+    Entry {
+        key: "このポケモンのHPが回復するとき、その回復する量は2倍になる。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::HealsDouble,
+            )]))
+        },
+    },
     // 句 このポケモンについている{type}エネルギー1個につき、このポケモンの最大HPは「＋{n}」される。（値 鋼、20）
     Entry {
         key: "このポケモンの最大HPは、\
@@ -8898,6 +8987,16 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     name: p.card(0)?,
                     into: CardTag::Ex,
                 },
+            )]))
+        },
+    },
+    // 句 このポケモンは、「ポケモンのどうぐ」を{n}枚までつけられる。（値 2）
+    Entry {
+        key: "このポケモンは、「ポケモンのどうぐ」を2枚までつけられる。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::ToolCapacity(2),
             )]))
         },
     },
@@ -9017,6 +9116,19 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     Position::Bench,
                 ))),
             ]))
+        },
+    },
+    // 句 このポケモンは、ワザを2回連続で使える。
+    // 規則 注記 （1回目のワザで相手のバトルポケモンがきぜつしたなら、次のバトルポケモンが出たあと、2回目のワザを使う。）
+    Entry {
+        key: "このポケモンは、ワザを2回連続で使える。\
+              （1回目で相手のバトルポケモンがきぜつしたなら、次のポケモンが出た後、\
+              2回目を使う。）",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::AttackTwice { own_only: false },
+            )]))
         },
     },
     // 句 このポケモンは、ワザを2回連続で使える。
@@ -9237,6 +9349,23 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 Recipients::This,
                 ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::WithSpecialEnergy),
             )]))
+        },
+    },
+    // 句 このポケモンは、相手が手札からグッズまたはサポートを出して使ったとき、その効果を受けない。
+    Entry {
+        key: "このポケモンは、相手が使うトレーナーズの効果を受けない。\
+              （ポケモンのどうぐ・スタジアムはのぞく。）",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoTrainerEffects(TrainerKind::Item),
+                ),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoTrainerEffects(TrainerKind::Supporter),
+                ),
+            ]))
         },
     },
     // 句 このポケモンは、相手が手札からグッズまたはサポートを出して使ったとき、その効果を受けない。
@@ -9546,6 +9675,16 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     size: DamageSize::AtLeast(200),
                     when: DamageCondition::OpponentsPokemon,
                 },
+            )]))
+        },
+    },
+    // 句 このポケモンは、相手のポケモンから特性の効果を受けない。
+    Entry {
+        key: "このポケモンは、相手のポケモンからの特性の効果を受けない。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::NoOpponentsAbilityEffects,
             )]))
         },
     },
@@ -10519,6 +10658,43 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     player: PlayerSpec::You,
                     count: n(2),
                 },
+            )))
+        },
+    },
+    // 規則 自分の番に、このカードを手札から出して進化させたとき、1回使える。
+    // 句 自分の山札を上から{n}枚見て、その中から{cards}を好きなだけ選び、自分のポケモンに好きなようにつける。（値 8、基本エネルギー）
+    // 規則 注記 残りのカードは山札にもどして切る。
+    Entry {
+        key: "この特性は、このカードを手札から出して進化させたとき、1回使える。\
+              自分の山札を上から8枚見て、その中の基本エネルギーを好きなだけ選び、\
+              自分のポケモンに好きなようにつける。\
+              残りのカードは山札にもどし、山札を切る。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::Evolved,
+                Effect::seq([
+                    Effect::LookAtDeckTop {
+                        player: PlayerSpec::You,
+                        count: n(8),
+                        store: Var(0),
+                    },
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Looked(Var(0)),
+                        filter: CardFilter::BasicEnergy,
+                        selection: Selection::AnyNumber,
+                        store: Var(1),
+                    },
+                    Effect::attach_freely(
+                        Var(1),
+                        PokemonGroup::Field(PlayerSpec::You),
+                        Var(2),
+                        Var(3),
+                    ),
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
+                ]),
             )))
         },
     },
@@ -13904,6 +14080,38 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     Destination::Hand,
                     Var(0),
                 )),
+            ))
+        },
+    },
+    // 規則 自分の番に1回使える。
+    // 句 自分の山札から好きなカードを1枚選ぶ。
+    // 規則 注記 残りの山札を切り、選んだカードを山札の上にもどす。
+    Entry {
+        key: "自分の山札から好きなカードを1枚選ぶ。\
+              残りの山札を切り、選んだカードを山札の上にもどす。\
+              この特性は、自分の番に1回使える。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Deck,
+                        },
+                        filter: CardFilter::Any,
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::DeckTop,
+                    },
+                ])),
             ))
         },
     },

@@ -179,6 +179,9 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::IgnoresResistance
         | E::AddTypesOfOwnBench
         | E::HealsDouble
+        | E::HealsOnEvolving
+        | E::EvolvesFromHandAnyTurn
+        | E::TwoEnergiesFromHand
         | E::NoColorlessAttackCost
         | E::NoHeal
         | E::RetreatEnergyToHand
@@ -387,6 +390,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::PrizesTakenDiscarded(condition) => when(knock_out_condition(condition)),
         E::MorePrizes { count, from } => Detail {
             argument: match from {
+                PrizeSource::Any => Argument::None,
                 PrizeSource::Active => Argument::Active,
                 // もう 1 つのタグは `signature` で見分ける。
                 PrizeSource::ActiveWithEitherTag(tag, _) => Argument::Tag(tag),

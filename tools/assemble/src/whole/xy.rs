@@ -1,28 +1,28 @@
 //! XY 期のカードの、効果文の全体の型（[`super`]、#329）。
 
 use ptcg_cards::parts::{
-    AttackText, activated_when, also_damage, also_damage_by, before_damage, bonus_damage, declared,
-    effects, passives, times_damage, unprinted,
+    AttackText, activated_when, also_damage, also_damage_by, before_damage, bonus_damage,
+    damage_weakness, declared, effects, passives, times_damage, unprinted,
 };
 use ptcg_engine::{
-    Ability, AbilityLimit, AttackerKind, CardFilter, CardSource, CardTag, Cond, ContinuousEffect,
-    DamageCondition, Declared, DeclaredWhen, Destination, Duration, Effect, EnergyType, Expr,
-    FieldFilter, Flips, Hp, KnockOutCondition, Passive, PassiveCondition, PlayerSpec,
-    PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits, Position, Recipients, Selection,
-    SpecialCondition, Stage, TagFilter, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen,
-    UseCost, UseEffect, Var, Whose,
+    Ability, AbilityLimit, AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cond,
+    ContinuousEffect, DamageCondition, Declared, DeclaredWhen, Destination, Duration, Effect,
+    EnergyType, Expr, FieldFilter, Flips, Hp, KnockOutCondition, Passive, PassiveCondition,
+    PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits, Position, Recipients,
+    Selection, SpecialCondition, Stage, TagFilter, Target, TrainerKind, Trigger, TriggerPokemon,
+    TriggerWhen, UseCost, UseEffect, Var, WeaknessRule, Whose,
 };
 
 use super::Whole;
 use super::black_white::{collect, flip, hand_to, has_bench, reveal_until};
 use super::pool_attacks::{attach, choose, choose_by, move_to, when_heads};
-use super::sword_shield::immune_next_turn;
+use super::sword_shield::{charge_and_heal, immune_next_turn};
 use crate::phrase::field::{own_discard, place};
 use crate::phrase::usage::draw;
 use crate::phrase::{
-    Bound, BuildError, Vars, all_cards, at_least_one, choose_pokemon, continuous, discard_all,
-    energy_filter, exactly, hand_of, indicator, look_at_hand, move_chosen, mul, only_one, own_deck,
-    return_and_shuffle, units, up_to,
+    Bound, BuildError, Vars, all_cards, at_least_one, attachable, choose_pokemon, continuous,
+    discard_all, energy_filter, exactly, hand_of, indicator, look_at_hand, move_chosen, mul,
+    only_one, own_deck, return_and_shuffle, units, up_to,
 };
 use crate::slot::{any_energy, special_energy, traits};
 
@@ -197,6 +197,51 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
                 ignore(ContinuousEffect::IgnoresOpponentsActiveEffects),
             ]);
             Ok(bonus_when(&stadium, p.n(0)?).and(before_damage(Effect::when(stadium, ignore))))
+        },
+    },
+    Whole {
+        key: "のぞむなら、自分の手札から{type}エネルギーを{n}枚まで選び、\
+              ベンチポケモンに好きなようにつけてよい。その後、つけたポケモンのHPをすべて回復する。",
+        build: |p, v| {
+            let energy = CardFilter::EnergyOf(p.params.energy_type(0)?);
+            charge_and_heal(attachable(CardZone::Hand, energy), p.n(0)?, v)
+        },
+    },
+    // ベンチへのダメージは、表記のダメージと同時に与える。エネルギーは、そのあとにつけ替える。
+    Whole {
+        key: "このポケモンについているエネルギーを{n}個選び、自分のベンチポケモン1匹につけ替える。\
+              相手のベンチの「ポケモンEX」全員にも、それぞれ{n}ダメージ。\
+              ［ベンチは弱点・抵抗力の計算をしない。］",
+        build: |p, v| {
+            let (hit, energy, to) = (v.fresh()?, v.fresh()?, v.fresh()?);
+            let bench = PokemonGroup::Bench(YOU);
+            let collect = Effect::CollectPokemonMatching {
+                from: PokemonGroup::Bench(OPPONENT),
+                filter: PokemonFilter::WithTag(CardTag::OldEx),
+                store: hit,
+            };
+            let attached = CardSource::Attached(Target::This);
+            let give = Effect::seq([
+                choose(attached, any_energy(), units(p.n(0)?), energy),
+                choose_pokemon(bench, PokemonFilter::Any, 1, to),
+                attach(energy, Target::Chosen(to)),
+            ]);
+            Ok(before_damage(collect)
+                .and(also_damage(Target::Chosen(hit), p.n(1)?))
+                .and(effects(Effect::when(has_bench(YOU), give))))
+        },
+    },
+    Whole {
+        key: "相手のベンチポケモンを{n}匹選び、それぞれに{n}ダメージ。\
+              このワザのダメージは、ベンチポケモンに与えても、弱点・抵抗力の計算をする。",
+        build: |p, v| {
+            let chosen = v.fresh()?;
+            let bench = PokemonGroup::Bench(OPPONENT);
+            let choose = choose_pokemon(bench, PokemonFilter::Any, p.n(0)?, chosen);
+            Ok(before_damage(choose)
+                .and(also_damage(Target::Chosen(chosen), p.n(1)?))
+                .and(unprinted())
+                .and(damage_weakness(WeaknessRule::Always)))
         },
     },
     Whole {

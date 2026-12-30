@@ -2942,6 +2942,20 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 句 次の自分の番、このポケモンが使うワザのダメージは「+{n}」される。（値 80）
+    Entry {
+        key: "次の自分の番、このポケモンが使うワザのダメージは「+80」される。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::This,
+                ContinuousEffect::DamageDealt {
+                    amount: 80,
+                    when: DamageCondition::Always,
+                },
+                Duration::OwnNextTurn,
+            )))
+        },
+    },
     // 句 次の自分の番、このポケモンの「{card_name}」のダメージは「+{n}」される。（値 100）
     Entry {
         key: "次の自分の番、\

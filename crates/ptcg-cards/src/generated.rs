@@ -8,6 +8,8 @@ mod abilities;
 #[cfg(test)]
 mod ability_tests;
 #[cfg(test)]
+mod ancient_trait_tests;
+#[cfg(test)]
 mod attack_tests;
 #[cfg(test)]
 mod black_white_tests;

@@ -5,8 +5,8 @@ use ptcg_engine::{
     AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cond, ConditionImmunity,
     ContinuousEffect, DamageCondition, DeckEnd, Destination, Duration, Effect, EnergyFilter,
     EnergyType, Expr, FieldFilter, Flips, KnockOutCondition, Passive, PassiveCondition, PlayerSpec,
-    PokemonFilter, PokemonGroup, PokemonTraits, Position, Recipients, Selection, TagFilter, Target,
-    TrainerKind, Whose,
+    PokemonFilter, PokemonGroup, PokemonTraits, Position, PrizeSource, Recipients, Selection,
+    TagFilter, Target, TrainerKind, Whose,
 };
 
 use super::field::{attach_one_to_chosen, on_all, own_discard, place, place_until};
@@ -131,6 +131,31 @@ pub(crate) const PHRASES: &[Phrase] = &[
                     place(Target::Chosen(to), Expr::Count(removed)),
                 ]),
             ))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "{coins}オモテの数ぶん、自分のトラッシュから{cards}を選び、ベンチの{kind}に好きなようにつける。",
+        build: |p, v| {
+            let filter = energy_filter(p, 1)?;
+            let to = single_kind(p, 2)?;
+            by_heads(p, v, |heads, v| {
+                let (cards, one, pokemon) = (v.fresh()?, v.fresh()?, v.fresh()?);
+                let bench = PokemonGroup::Bench(YOU);
+                Ok(Effect::when(
+                    Cond::has_pokemon(bench, to),
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: YOU,
+                            from: own_discard(),
+                            filter,
+                            selection: Selection::Exactly(heads),
+                            store: cards,
+                        },
+                        Effect::attach_freely_among(cards, bench, to, one, pokemon),
+                    ]),
+                ))
+            })
         },
         follow: Follow::Nothing,
     },
@@ -938,6 +963,63 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
             Ok(vec![Passive::new(Recipients::This, less)])
         },
     },
+    // 古代能力。特性と同じ型で読む。
+    PassivePhrase {
+        key: "このカードは、最初の自分の番や出したばかりのポケモンからでも、手札から進化できる。",
+        build: |_| Ok(this(ContinuousEffect::EvolvesFromHandAnyTurn)),
+    },
+    PassivePhrase {
+        key: "このポケモンが、ワザのダメージで相手のポケモンをきぜつさせたなら、サイドを{n}枚多くとる。",
+        build: |p| {
+            Ok(this(ContinuousEffect::MorePrizes {
+                count: few(p)?,
+                from: PrizeSource::Any,
+            }))
+        },
+    },
+    PassivePhrase {
+        key: "このポケモンが、相手の草炎水雷ポケモンから受けるワザのダメージは「-{n}」される。",
+        build: |p| {
+            let four = [
+                EnergyType::Grass,
+                EnergyType::Fire,
+                EnergyType::Water,
+                EnergyType::Lightning,
+            ];
+            Ok(this(ContinuousEffect::DamageTakenFromOpponents {
+                amount: -p.params.signed(0)?,
+                from: AttackerKind::OfAnyType(four.map(Some)),
+            }))
+        },
+    },
+    PassivePhrase {
+        key: "このポケモンは、「ポケモンのどうぐ」を{n}枚までつけられる。",
+        build: |p| Ok(this(ContinuousEffect::ToolCapacity(few(p)?))),
+    },
+    PassivePhrase {
+        key: "このポケモンになったとき、このポケモンのHPをすべて回復する。",
+        build: |_| Ok(this(ContinuousEffect::HealsOnEvolving)),
+    },
+    PassivePhrase {
+        key: "自分の番の行動でこのポケモンに手札からエネルギーをつけるとき、同時に{n}枚までつけられる。",
+        build: |p| {
+            if p.n(0)? == 2 {
+                Ok(this(ContinuousEffect::TwoEnergiesFromHand))
+            } else {
+                Err(BuildError::Unsupported("同時につけられるのは 2 枚まで"))
+            }
+        },
+    },
+    PassivePhrase {
+        key: "このポケモンのHPが回復するとき、その回復する量は{n}倍になる。",
+        build: |p| {
+            if p.n(0)? == 2 {
+                Ok(this(ContinuousEffect::HealsDouble))
+            } else {
+                Err(BuildError::Unsupported("回復する量は 2 倍だけ"))
+            }
+        },
+    },
     PassivePhrase {
         key: "{type}エネルギーがついている自分の{type}ポケモン全員が、相手のポケモンから受けるワザのダメージは「-{n}」される。",
         build: |p| {
@@ -999,6 +1081,16 @@ fn both_with_energy(p: &Bound) -> Result<FieldFilter, BuildError> {
         count: 1,
     };
     Ok(FieldFilter::new(Whose::Both, Position::Any).with_energy(energy))
+}
+
+/// `{n}` の枚数。
+fn few(p: &Bound) -> Result<u8, BuildError> {
+    u8::try_from(p.n(0)?).map_err(|_| BuildError::Unsupported("数が大きすぎる"))
+}
+
+/// このポケモンが受ける。
+fn this(effect: ContinuousEffect) -> Vec<Passive> {
+    vec![Passive::new(Recipients::This, effect)]
 }
 
 /// 特殊状態にならず、受けている特殊状態は回復する。

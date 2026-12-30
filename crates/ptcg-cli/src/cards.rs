@@ -370,7 +370,11 @@ fn explain(out: &mut impl Write, db: &CardDb, id: CardId) -> Result<()> {
     }
     // カードの表記と同じく、特性をワザより先に
     let mut sources: Vec<_> = db.effect_sources(id).unwrap_or_default().iter().collect();
-    sources.sort_by_key(|(slot, _)| !matches!(slot, EffectSlot::Ability(_)));
+    sources.sort_by_key(|(slot, _)| match slot {
+        EffectSlot::AncientTrait => 0,
+        EffectSlot::Ability(_) => 1,
+        EffectSlot::Attack(_) | EffectSlot::Trainer | EffectSlot::SpecialEnergy => 2,
+    });
     for (slot, source) in sources {
         write_effect(out, db, card, *slot, source)?;
     }
@@ -400,11 +404,16 @@ fn write_pokemon(out: &mut impl Write, p: &Pokemon) -> io::Result<()> {
         .evolves_from
         .as_ref()
         .map_or_else(String::new, |name| format!("、{name}から進化"));
+    let mut types = type_name(p.pokemon_type).to_owned();
+    if let Some(second) = p.second_type {
+        types.push('と');
+        types.push_str(type_name(second));
+    }
     writeln!(
         out,
         "  {}{evolves_from}、{}タイプ、HP {}、弱点 {weakness}、抵抗力 {resistance}、にげる {}、とられるサイド {}",
         stage_name(p.stage),
-        type_name(p.pokemon_type),
+        types,
         p.hp.0,
         p.retreat.0,
         p.prizes.0
@@ -461,6 +470,13 @@ fn write_effect(
                 ability_tree(db, id, i, source),
             )
         }
+        (CardData::Pokemon(p), EffectSlot::AncientTrait) => {
+            let printed = p.ancient_trait.as_ref().context("古代能力が無い")?;
+            (
+                format!("古代能力 {}", printed.name),
+                has_tree(source).then(|| format!("{:#?}", db.ancient_trait(id))),
+            )
+        }
         (CardData::Trainer(_), EffectSlot::Trainer) => {
             let tree = match db.trainer_effect(id) {
                 Some(usage) => Some(format!("{usage:#?}")),
@@ -475,9 +491,12 @@ fn write_effect(
                 .map(|def| format!("{def:#?}")),
         ),
         (CardData::Pokemon(_), EffectSlot::Trainer | EffectSlot::SpecialEnergy)
-        | (CardData::BasicEnergy(_), EffectSlot::Trainer | EffectSlot::SpecialEnergy)
-        | (CardData::Trainer(_), EffectSlot::SpecialEnergy)
-        | (CardData::SpecialEnergy(_), EffectSlot::Trainer) => {
+        | (
+            CardData::BasicEnergy(_),
+            EffectSlot::Trainer | EffectSlot::SpecialEnergy | EffectSlot::AncientTrait,
+        )
+        | (CardData::Trainer(_), EffectSlot::SpecialEnergy | EffectSlot::AncientTrait)
+        | (CardData::SpecialEnergy(_), EffectSlot::Trainer | EffectSlot::AncientTrait) => {
             bail!("カード ID {} に {slot} が無い", id.0)
         }
     };

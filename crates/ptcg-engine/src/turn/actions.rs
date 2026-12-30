@@ -8,7 +8,7 @@
 use crate::attachment;
 use crate::attack;
 use crate::card::CardInstance;
-use crate::catalog::{CardKind, DeclaredWhen, PokemonAction};
+use crate::catalog::{CardKind, ContinuousEffect, DeclaredWhen, PokemonAction};
 use crate::decision::{Choice, InternalError, NewActiveReason, Picks};
 use crate::derived::{Derived, PokemonDerived, Source, most_more_cards};
 use crate::effect::{Purpose, attached_unit, enters_only_by_replacing};
@@ -17,7 +17,7 @@ use crate::history::Happening;
 use crate::ids::CardIdx;
 use crate::ids::PlayerId;
 use crate::knockout::KnockOutFrame;
-use crate::play::{self, PlayFrame};
+use crate::play;
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
@@ -168,11 +168,15 @@ fn can_evolve(
         || derived
             .pokemon(pokemon.card())
             .is_some_and(PokemonDerived::may_evolve_any_turn)
+        || catalog
+            .ancient_trait(evolution)
+            .iter()
+            .any(|passive| passive.effect == ContinuousEffect::EvolvesFromHandAnyTurn)
         || (is_past_first_turns(turn)
             && catalog.pokemon(evolution).is_some_and(|stats| {
                 derived
                     .pokemon(pokemon.card())
-                    .is_some_and(|d| d.may_evolve_on_entered_turn(stats.pokemon_type))
+                    .is_some_and(|d| stats.types.iter().any(|t| d.may_evolve_on_entered_turn(t)))
             }))
 }
 
@@ -260,14 +264,16 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
     perform(state, player, choice)
 }
 
-/// 番の中の行動で、手札のエネルギーをつける。
+/// 番の中の行動で、手札のエネルギーを同時につける。
 pub(crate) fn attach_from_hand(
     state: &mut GameState,
     player: PlayerId,
-    energy: CardIdx,
+    energies: impl IntoIterator<Item = CardIdx>,
     to: CardIdx,
 ) -> Result<(), InternalError> {
-    state.attach_energy(energy, Location::new(player, Zone::Hand), to)?;
+    for energy in energies {
+        state.attach_energy(energy, Location::new(player, Zone::Hand), to)?;
+    }
     state.mark_used(OncePerTurn::AttachEnergy)
 }
 
@@ -293,18 +299,20 @@ fn perform(state: &mut GameState, player: PlayerId, choice: Choice) -> Result<()
                 state.heal(target, counters)?;
             }
             state.evolve(card, hand, target)?;
-            state.end_turn_by_mega_evolution(card)?;
+            state.apply_rules_on_evolving(card)?;
             trigger::evolved_from_hand(state, card, player);
         }
-        Choice::Attach { energy, to } if attachment::hand_cost(state, energy) > 0 => {
+        Choice::Attach { energy, to }
+            if attachment::hand_cost(state, energy) > 0
+                || !attachment::second_energies(state, player, energy, to).is_empty() =>
+        {
             state.reveal(energy, player.opponent())?;
             state.push_frame(Frame::Turn(TurnFrame::Main));
             state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
-            state.push_frame(Frame::Play(PlayFrame::AttachEnergy { energy, to }));
-            state.push_frame(play::attachment_cost(state, player, energy));
+            play::start_attaching(state, player, energy, to);
             return Ok(());
         }
-        Choice::Attach { energy, to } => attach_from_hand(state, player, energy, to)?,
+        Choice::Attach { energy, to } => attach_from_hand(state, player, [energy], to)?,
         // 起動の特性と宣言して使う特性は、カードの定義で分ける。
         Choice::UseAbility { pokemon, ability } if !play::is_declared(state, pokemon, ability) => {
             return play::use_ability(state, player, pokemon, ability);

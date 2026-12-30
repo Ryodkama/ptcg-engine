@@ -68,7 +68,7 @@ impl CardCatalog for TestCards {
         };
         Some(PokemonStats {
             hp: Hp(hp),
-            pokemon_type: EnergyType::Fire,
+            types: EnergyType::Fire.into(),
             weakness: None,
             resistance: None,
             attacks: &self.attacks,

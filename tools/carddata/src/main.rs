@@ -187,6 +187,13 @@ fn print_report(report: &Report) {
     for (reason, count) in &report.skipped {
         eprintln!("対象外: {reason} {count} 枚");
     }
+    eprintln!(
+        "名前、HP、ワザが同じ刷りとの違い: {} 件（画像で確かめて corrections に足す）",
+        report.differing_prints.len()
+    );
+    for print in &report.differing_prints {
+        eprintln!("  {print}");
+    }
     eprintln!("エラー: {} 枚", report.errors.len());
     for error in &report.errors {
         eprintln!("  {error}");

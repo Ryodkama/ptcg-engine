@@ -394,6 +394,20 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 規則 このポケモンについている{energy}を{n}個トラッシュし、（値 1、エネルギー） ＋ 句 {who}を{condition}にする。（値 どく、相手のバトルポケモン）
+    Entry {
+        key: "このポケモンについているエネルギーを1個トラッシュし、\
+              相手のバトルポケモンをどくにする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::discard_energy(Target::This, Selection::Units(n(1)), Var(0)),
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Poisoned,
+                ),
+            ])))
+        },
+    },
     // 規則 このポケモンについている{energy}を{n}個トラッシュし、（値 2、エネルギー） ＋ 句 ダメカン{n}個を、相手のポケモンに好きなようにのせる。（値 8）
     Entry {
         key: "このポケモンについているエネルギーを2個トラッシュし、ダメカン8個を、\
@@ -3144,6 +3158,16 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             }))
         },
     },
+    // 句 相手のバトルポケモンにダメカンを{n}個のせる。（値 5）
+    Entry {
+        key: "相手のバトルポケモンにダメカンを5個のせる。",
+        build: |_| {
+            Ok(effects(Effect::PlaceDamageCounters {
+                target: Target::Active(PlayerSpec::Opponent),
+                count: n(5),
+            }))
+        },
+    },
     // 規則 〜なら、：相手のバトルポケモンに{type}エネルギーがついている（値 水） ＋ 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
     Entry {
         key: "相手のバトルポケモンに水エネルギーがついているなら、\
@@ -5025,6 +5049,16 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         },
     },
     // 句 {who}に、それぞれダメカンを{n}個のせる。（値 1、相手のポケモン全員）
+    Entry {
+        key: "相手のポケモン全員に、ダメカンをそれぞれ1個ずつのせる。",
+        build: |_| {
+            Ok(effects(Effect::PlaceDamageCounters {
+                target: Target::Field(PlayerSpec::Opponent),
+                count: n(1),
+            }))
+        },
+    },
+    // 句 {who}に、それぞれダメカンを{n}個のせる。（値 1、相手のポケモン全員）
     // 句 このポケモンをベンチポケモンと入れ替える。
     Entry {
         key: "相手のポケモン全員に、ダメカンをそれぞれ1個ずつのせる。\
@@ -6308,6 +6342,30 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     count: Expr::Count(Var(0)),
                 },
             ])))
+        },
+    },
+    // 規則 〜なら、：自分の手札と相手の手札が同じ枚数 ＋ 句 {who}を{condition}にする。（値 こんらん、相手のバトルポケモン）
+    Entry {
+        key: "自分の手札と相手の手札が同じ枚数なら、\
+              相手のバトルポケモンをこんらんにする。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::Compare(
+                    Expr::CardsIn {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    Cmp::Eq,
+                    Expr::CardsIn {
+                        player: PlayerSpec::Opponent,
+                        zone: CardZone::Hand,
+                    },
+                ),
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Confused,
+                ),
+            )))
         },
     },
     // 句 {count}×{n}個ぶんのダメカンを、相手のバトルポケモンにのせる。（値 2、自分の手札の枚数）

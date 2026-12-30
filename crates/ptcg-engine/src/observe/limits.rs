@@ -70,7 +70,7 @@ impl GameState {
                 let card = self.card_view(limit.source.printed_on())?;
                 let source = match limit.source {
                     Source::Ability { .. } => EffectSource::Ability(card.id()),
-                    Source::Fossil { .. } | Source::Stadium { .. } => {
+                    Source::Rule { .. } | Source::Stadium { .. } => {
                         EffectSource::Trainer(card.id())
                     }
                     Source::Tool { .. } => EffectSource::Tool(card.id()),

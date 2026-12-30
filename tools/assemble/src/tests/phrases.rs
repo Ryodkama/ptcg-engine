@@ -16,6 +16,10 @@ const MINUS: Option<Damage> = printed(90, Some(DamageMark::Minus));
 /// 足した句の型、条件、「〜し、」の型のすべてを使う効果文とダメージの表記。
 pub(super) const EXAMPLES: &[(&str, Option<Damage>)] = &[
     (
+        "コインを3回投げ、オモテの数ぶん、自分のトラッシュから基本エネルギーを選び、ベンチの「ポケモンEX」に好きなようにつける。",
+        None,
+    ),
+    (
         "次の相手の番、相手は手札から特殊エネルギーを出してつけられず、スタジアムも出せない。",
         None,
     ),

@@ -1791,6 +1791,7 @@ impl<'a> Writer<'a> {
             ContinuousEffect::MorePrizes { count, from } => {
                 self.engine("PrizeSource");
                 let from = match from {
+                    PrizeSource::Any => "PrizeSource::Any".to_owned(),
                     PrizeSource::Active => "PrizeSource::Active".to_owned(),
                     PrizeSource::ActiveWithEitherTag(first, second) => format!(
                         "PrizeSource::ActiveWithEitherTag({}, {})",
@@ -1944,6 +1945,9 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::DamageToOpponentsBench(_)
             | ContinuousEffect::IgnoresResistance
             | ContinuousEffect::HealsDouble
+            | ContinuousEffect::HealsOnEvolving
+            | ContinuousEffect::EvolvesFromHandAnyTurn
+            | ContinuousEffect::TwoEnergiesFromHand
             | ContinuousEffect::AddTypesOfOwnBench
             | ContinuousEffect::TypesOfOwnBasicEnergy
             | ContinuousEffect::AttackAsleepOrParalyzed

@@ -5,10 +5,11 @@ use std::sync::Arc;
 
 use crate::attack::{AttackDef, AttackOrder};
 use crate::catalog::{
-    Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, CardTag, CardTags, Damage,
-    DamageMark, Declared, DeclaredWhen, EnergyType, FirstTurn, Hp, NamedPokemon, Passive,
-    PokemonStats, PrizeCount, Provides, Resistance, RetreatCost, SpecialEnergyDef, Stage,
-    TrainerKind, Trigger, TriggerWhen, UseCost, UseEffect, UseFrom, Weakness, WeaknessModifier,
+    Ability, AbilityLimit, Activated, Attack, CardCatalog, CardKind, CardTag, CardTags,
+    ContinuousEffect, Damage, DamageMark, Declared, DeclaredWhen, EnergyType, FirstTurn, Hp,
+    NamedPokemon, Passive, PokemonStats, PokemonTypes, PrizeCount, Provides, Recipients,
+    Resistance, RetreatCost, SpecialEnergyDef, Stage, TrainerKind, Trigger, TriggerWhen, UseCost,
+    UseEffect, UseFrom, Weakness, WeaknessModifier,
 };
 use crate::damage::DamageSpec;
 use crate::effect::{Cond, CustomFn, CustomId, Effect};
@@ -347,7 +348,7 @@ impl CardCatalog for TestCatalog {
         let pokemon = self.pokemon_def(id)?;
         Some(PokemonStats {
             hp: pokemon.hp,
-            pokemon_type: pokemon.pokemon_type,
+            types: pokemon.types,
             weakness: pokemon.weakness,
             resistance: pokemon.resistance,
             attacks: &pokemon.attacks,
@@ -386,6 +387,11 @@ impl CardCatalog for TestCatalog {
             Some(TestCard::Pokemon(_) | TestCard::Energy(_) | TestCard::SpecialEnergy(_))
             | None => &[],
         }
+    }
+
+    fn ancient_trait(&self, id: CardId) -> &[Passive] {
+        self.pokemon_def(id)
+            .map_or(&[], |pokemon| pokemon.ancient_trait.as_slice())
     }
 
     fn stadium_partner(&self, id: CardId) -> Option<CardId> {
@@ -486,7 +492,7 @@ pub struct TestPokemon {
     evolves_from: Option<CardId>,
     named_as: Option<CardId>,
     hp: Hp,
-    pokemon_type: EnergyType,
+    types: PokemonTypes,
     weakness: Option<Weakness>,
     resistance: Option<Resistance>,
     retreat: RetreatCost,
@@ -496,6 +502,7 @@ pub struct TestPokemon {
     /// ワザごとの、名前の ID。並びは `attacks` と同じ。
     attack_names: Vec<Option<SkillNameId>>,
     abilities: Vec<Ability>,
+    ancient_trait: Vec<Passive>,
     prizes: PrizeCount,
     tags: CardTags,
 }
@@ -510,7 +517,8 @@ impl TestPokemon {
             evolves_from: None,
             named_as: None,
             hp: Hp(hp),
-            pokemon_type,
+            types: pokemon_type.into(),
+            ancient_trait: Vec::new(),
             weakness: None,
             resistance: None,
             retreat: RetreatCost(1),
@@ -545,6 +553,33 @@ impl TestPokemon {
         Self {
             named_as: Some(other),
             ..self
+        }
+    }
+
+    /// 2 つ目のタイプを足す。
+    #[must_use]
+    pub fn also_type(self, second: EnergyType) -> Self {
+        let first = self.types.iter().next();
+        Self {
+            types: PokemonTypes::new(first.unwrap_or(second), Some(second)),
+            ..self
+        }
+    }
+
+    /// 自身が受ける効果 `effects` の古代能力を持たせる。[`TestPokemon::tags`] の後に呼ぶ。
+    ///
+    /// # Panics
+    ///
+    /// タグの組が正しくないとき（[`CardTags::new`]）。
+    #[must_use]
+    pub fn ancient_trait(self, effects: impl IntoIterator<Item = ContinuousEffect>) -> Self {
+        let passives = effects.into_iter();
+        let this = |effect| Passive::new(Recipients::This, effect);
+        Self {
+            ancient_trait: passives.map(this).collect(),
+            ..self
+                .clone()
+                .tags(self.tags.iter().chain([CardTag::AncientTrait]))
         }
     }
 

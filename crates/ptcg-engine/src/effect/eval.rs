@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use smallvec::SmallVec;
 
 use crate::applied::Origin;
 use crate::attachment::can_attach;
@@ -908,10 +909,10 @@ impl<'a> Scope<'a> {
                 let mut types = Vec::new();
                 for &card in self.vars.cards(var) {
                     let id = self.state.card(card).map(CardInstance::id);
-                    if let Some(found) = id.and_then(|id| card_type(self.state, id))
-                        && !types.contains(&found)
-                    {
-                        types.push(found);
+                    for found in id.into_iter().flat_map(|id| card_types(self.state, id)) {
+                        if !types.contains(&found) {
+                            types.push(found);
+                        }
                     }
                 }
                 len(types.len())
@@ -1491,7 +1492,7 @@ impl Scope<'_> {
             CardFilter::BasicPokemon => kind.is_basic_pokemon(),
             CardFilter::PokemonOfType(wanted) => {
                 let stats = catalog.pokemon(id).filter(|_| kind.is_pokemon());
-                stats.is_some_and(|stats| stats.pokemon_type == *wanted)
+                stats.is_some_and(|stats| stats.types.contains(*wanted))
             }
             CardFilter::PokemonWithTag(tag) => kind.is_pokemon() && catalog.tags(id).contains(*tag),
             CardFilter::WithTag(tag) => catalog.tags(id).contains(*tag),
@@ -1531,11 +1532,15 @@ impl Scope<'_> {
             CardFilter::PokemonOfBasicEnergyOn(target) => {
                 let stats = catalog.pokemon(id).filter(|_| kind.is_pokemon());
                 stats.is_some_and(|stats| {
-                    let of_type = CardFilter::BasicEnergyOf(stats.pokemon_type);
+                    let of_types = stats.types.iter().map(CardFilter::BasicEnergyOf);
+                    let of_types: SmallVec<[CardFilter; 2]> = of_types.collect();
                     let mut holders = self.targets(*target).into_iter();
                     holders.any(|holder| {
                         let mut energies = holder.energies().iter();
-                        energies.any(|&energy| self.matches(energy, &of_type, &[]))
+                        energies.any(|&energy| {
+                            let mut of_types = of_types.iter();
+                            of_types.any(|of_type| self.matches(energy, of_type, &[]))
+                        })
                     })
                 })
             }
@@ -1551,14 +1556,16 @@ impl Scope<'_> {
             }
             CardFilter::Trainer(wanted) => kind.trainer() == Some(*wanted),
             CardFilter::AnyTrainer => kind.trainer().is_some(),
-            CardFilter::DifferentTypeFromPicked => card_type(state, id).is_none_or(|wanted| {
-                picked.iter().all(|&other| {
-                    state
-                        .card(other)
-                        .and_then(|other| card_type(state, other.id()))
-                        != Some(wanted)
+            // 2 つのタイプを持つポケモンは、どちらのタイプも、選んだカードと重ならないものにする（公式 Q&A の
+            // サニーゴ「みんなあつまれ」）。
+            CardFilter::DifferentTypeFromPicked => {
+                let own = card_types(state, id);
+                let mut others = picked.iter().filter_map(|&other| state.card(other));
+                !others.any(|other| {
+                    let mut others = card_types(state, other.id()).into_iter();
+                    others.any(|other| own.contains(&other))
                 })
-            }),
+            }
             CardFilter::AllOf(filters) => filters
                 .iter()
                 .all(|filter| self.matches(card, filter, picked)),
@@ -1619,9 +1626,11 @@ impl Scope<'_> {
             CardFilter::PokemonOfTypeAmong(energies) => {
                 let stats = catalog.pokemon(id).filter(|_| kind.is_pokemon());
                 stats.is_some_and(|stats| {
-                    let of_type = CardFilter::BasicEnergyOf(stats.pokemon_type);
-                    let mut energies = self.vars.cards(*energies).iter();
-                    energies.any(|&energy| self.matches(energy, &of_type, &[]))
+                    stats.types.iter().any(|energy_type| {
+                        let of_type = CardFilter::BasicEnergyOf(energy_type);
+                        let mut energies = self.vars.cards(*energies).iter();
+                        energies.any(|&energy| self.matches(energy, &of_type, &[]))
+                    })
                 })
             }
         }
@@ -1671,11 +1680,14 @@ fn enters_by(state: &GameState, card: CardIdx, source: Option<Origin>) -> bool {
 }
 
 /// カードのタイプ。ポケモンのタイプか、基本エネルギーのタイプ。ほかのカードには無い。
-fn card_type(state: &GameState, id: CardId) -> Option<EnergyType> {
+fn card_types(state: &GameState, id: CardId) -> SmallVec<[EnergyType; 2]> {
     let catalog = state.catalog();
-    match catalog.kind(id)? {
-        CardKind::Pokemon { .. } => catalog.pokemon(id).map(|stats| stats.pokemon_type),
-        CardKind::BasicEnergy { energy_type } => Some(energy_type),
-        CardKind::SpecialEnergy | CardKind::Trainer(_) => None,
+    match catalog.kind(id) {
+        Some(CardKind::Pokemon { .. }) => {
+            let stats = catalog.pokemon(id).into_iter();
+            stats.flat_map(|stats| stats.types.iter()).collect()
+        }
+        Some(CardKind::BasicEnergy { energy_type }) => [energy_type].into_iter().collect(),
+        Some(CardKind::SpecialEnergy | CardKind::Trainer(_)) | None => SmallVec::new(),
     }
 }

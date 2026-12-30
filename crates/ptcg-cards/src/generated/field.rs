@@ -373,6 +373,18 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 句 このポケモンについている{type}エネルギーと{type}エネルギーを、それぞれ{n}個ずつ選び、トラッシュする。（値 水、雷、1）
+    Entry {
+        key: "このポケモンについている水エネルギーと雷エネルギーを、\
+              それぞれ1個ずつ選び、トラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::discard_energy(
+                Target::This,
+                Selection::OneOfEach(vec![EnergyType::Water, EnergyType::Lightning]),
+                Var(0),
+            )))
+        },
+    },
     // 全体 このポケモンについている{type}エネルギーを{n}個選び、手札にもどす。（値 水、2）
     Entry {
         key: "このポケモンについている水エネルギーを2個選び、手札にもどす。",

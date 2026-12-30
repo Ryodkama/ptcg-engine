@@ -3033,7 +3033,7 @@ impl EffectFrame {
             return Ok(false);
         };
         state.evolve(card, Location::new(owner, from), target)?;
-        state.end_turn_by_mega_evolution(card)?;
+        state.apply_rules_on_evolving(card)?;
         if from == Zone::Hand {
             trigger::evolved_from_hand(state, card, owner);
         }

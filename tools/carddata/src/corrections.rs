@@ -2,12 +2,12 @@
 //!
 //! 直す前の値と違っていれば使わない。公式データが直ったときに、古い直しが残らないようにするため。
 
-use ptcg_cards::{CardTag, TrainerKind};
+use ptcg_cards::{CardTag, EnergyType, TrainerKind};
 
-use crate::input::TextAttack;
+use crate::input::{CardText, TextAttack, TypeValue};
 
 /// 一覧に載っていない、カード検索の区分。
-const MISSING_GROUPS: [(u32, CardTag); 14] = [
+const MISSING_GROUPS: [(u32, CardTag); 19] = [
     // ザルードV、デンリュウV、マホイップV、セキタンザンV、ハガネールV、トゲキッスV
     (38493, CardTag::V),
     (38599, CardTag::V),
@@ -26,15 +26,72 @@ const MISSING_GROUPS: [(u32, CardTag); 14] = [
     (41128, CardTag::RapidStrike),
     // フライゴンEX
     (30961, CardTag::OldEx),
-    // フリーザー。別の刷り（30871）では「Δ（デルタ）プラス」の効果文が、特別なルールの欄に入っている
+    // フリーザー（[`ANCIENT_TRAITS`]）
     (37396, CardTag::AncientTrait),
+    // ホルビー（同じ表）
+    (49623, CardTag::AncientTrait),
+    // ボルケニオンEX、MサーナイトEX（[`SECOND_TYPES`]）
+    (33567, CardTag::DualType),
+    (37393, CardTag::DualType),
+    (33644, CardTag::DualType),
+    (37406, CardTag::DualType),
 ];
 
 /// 詳細で空になっている進化段階。ヒードラン。
 const MISSING_STAGES: [(u32, &str); 1] = [(38073, "たね")];
 
+/// 2 つのタイプを持つポケモンの、2 つ目のタイプ。公式データにはタイプが 1 つしか無い。カードの ID、公式データの値、
+/// 公式のカードの画像で、その右に並ぶタイプ。
+const SECOND_TYPES: [(u32, &str, EnergyType); 15] = [
+    // ダーテング
+    (32015, "grass", EnergyType::Darkness),
+    // ボルケニオンEX
+    (32024, "fire", EnergyType::Water),
+    (35850, "fire", EnergyType::Water),
+    (33567, "fire", EnergyType::Water),
+    (37393, "fire", EnergyType::Water),
+    // デンチュラ
+    (32034, "electric", EnergyType::Grass),
+    // MハガネールEX
+    (32045, "steel", EnergyType::Fighting),
+    (35852, "steel", EnergyType::Fighting),
+    // ウルガモス
+    (32076, "grass", EnergyType::Fire),
+    // キリキザン
+    (32098, "dark", EnergyType::Metal),
+    // マリルリ
+    (32103, "fairy", EnergyType::Water),
+    // MサーナイトEX
+    (32105, "fairy", EnergyType::Psychic),
+    (35856, "fairy", EnergyType::Psychic),
+    (33644, "fairy", EnergyType::Psychic),
+    (37406, "fairy", EnergyType::Psychic),
+];
+
+/// 特性の欄に無い古代能力の、名前と効果文。どちらも、カードの画像と別の刷りにある。
+const ANCIENT_TRAITS: [(u32, &str, &str); 3] = [
+    // フリーザー。効果文だけが、特別なルールの欄に入っている
+    (
+        37396,
+        "Δプラス",
+        "このポケモンが、ワザのダメージで相手のポケモンをきぜつさせたなら、サイドを1枚多くとる。",
+    ),
+    // MレックウザEX
+    (
+        37410,
+        "Δ進化",
+        "このカードは、最初の自分の番や出したばかりのポケモンからでも、手札から進化できる。",
+    ),
+    // ホルビー。ワザの欄に入っている（別の刷りの 30721 では古代能力）
+    (
+        49623,
+        "Ω連打",
+        "このポケモンは、ワザを2回連続で使える。（1回目で相手のバトルポケモンがきぜつしたなら、次のポケモンが出た後、2回目を使う。）",
+    ),
+];
+
 /// ダメージの表記。カードの ID、ワザの名前、公式データの値、カードの値。
-const DAMAGES: [(u32, &str, &str, &str); 10] = [
+const DAMAGES: [(u32, &str, &str, &str); 11] = [
     // コータスV、ダダリンV、ヤミラミV
     (37876, "かえんばしら", "", "90＋"),
     (37868, "イカリのいかり", "", "30＋"),
@@ -50,13 +107,41 @@ const DAMAGES: [(u32, &str, &str, &str); 10] = [
     // メガミミロップ&プリンGX。同じカードの別の版（37137）には「60＋」がある
     (37385, "ジャンピングバルーン", "", "60＋"),
     (37386, "ジャンピングバルーン", "", "60＋"),
+    // フリーザー
+    (37396, "トライエッジ", "", "20＋"),
 ];
 
-/// 抵抗力の誤り。カードの ID と、カードのタイプと値。ジバコイルEX、サーナイトEX、カイリューEX。
-const RESISTANCES: [(u32, &str, &str); 3] = [
+/// 抵抗力の誤り。カードの ID と、カードのタイプと値。ジバコイルEX、サーナイトEX、カイリューEX、
+/// フリーザー。
+const RESISTANCES: [(u32, &str, &str); 4] = [
     (35765, "steel", "－20"),
     (37405, "dark", "－20"),
     (44843, "fighting", "－20"),
+    (37396, "fighting", "－20"),
+];
+
+/// [`WRONG_STATS`] の 1 枚。
+type WrongStats = (u32, Option<(&'static str, &'static str)>, u8);
+
+/// 弱点、抵抗力、にげるエネルギーが、別のポケモンの値になっているカード。カードの ID、カードの弱点のタイプと値、
+/// にげるエネルギーの数。どちらも、公式データの弱点は悪、抵抗力は闘で、カードに抵抗力は無い。
+const WRONG_STATS: [WrongStats; 2] = [
+    // カプ・テテフGX
+    (44842, None, 1),
+    // クレッフィ
+    (45397, Some(("steel", "×2")), 1),
+];
+
+/// 名前、HP、ワザが同じ刷りと、タイプや弱点などが違うカード。どれも、カードの画像のとおり。
+const DIFFERENT_PRINTS: [(&str, &[u32]); 8] = [
+    ("エモンガ", &[27924, 28323, 28833, 28915]),
+    ("クサイハナ", &[36322]),
+    ("ピカチュウ", &[32239]),
+    ("ディアルガGX", &[34598, 35696]),
+    ("パルキアGX", &[34573, 35693]),
+    ("フカマル、ガバイト、ガブリアス", &[34589, 34590, 34591]),
+    ("アローラ ガラガラ", &[35500]),
+    ("アローラ ナッシー", &[35556]),
 ];
 
 /// 効果文の誤り。カードの ID、公式データの言葉、カードの言葉。
@@ -292,6 +377,22 @@ pub(crate) fn missing_attack(id: u32) -> Option<TextAttack> {
         })
 }
 
+/// `id` のポケモンの、公式データに無い 2 つ目のタイプ。`listed` は公式データのタイプ。
+pub(crate) fn second_type(id: u32, listed: &str) -> Option<EnergyType> {
+    SECOND_TYPES
+        .iter()
+        .find(|&&(card, first, _)| (card, first) == (id, listed))
+        .map(|&(_, _, second)| second)
+}
+
+/// `id` のポケモンの、特性の欄に無い古代能力の名前と効果文。
+pub(crate) fn ancient_trait(id: u32) -> Option<(&'static str, &'static str)> {
+    ANCIENT_TRAITS
+        .iter()
+        .find(|&&(card, ..)| card == id)
+        .map(|&(_, name, text)| (name, text))
+}
+
 /// `id` のカードの、特別なルールの欄に入っている特性の名前。
 pub(crate) fn ability_name(id: u32) -> Option<&'static str> {
     ABILITY_NAMES
@@ -312,6 +413,32 @@ pub(crate) fn missing_groups(id: u32) -> impl Iterator<Item = CardTag> {
 pub(crate) fn resistance(id: u32) -> Option<(&'static str, &'static str)> {
     let found = RESISTANCES.iter().find(|&&(card, _, _)| card == id);
     found.map(|&(_, energy_type, value)| (energy_type, value))
+}
+
+/// `id` のカードの、別のポケモンの値になっている弱点、抵抗力、にげるエネルギーを直す。
+pub(crate) fn fix_stats(id: u32, text: &mut CardText) {
+    let is_of = |value: &Option<Option<TypeValue>>, code: &str| {
+        let value = value.as_ref().and_then(Option::as_ref);
+        value.is_some_and(|value| value.energy_type == code)
+    };
+    let found = WRONG_STATS.iter().find(|&&(card, ..)| card == id);
+    if let Some(&(_, weakness, retreat)) = found
+        && is_of(&text.weakness, "dark")
+        && is_of(&text.resistance, "fighting")
+    {
+        text.weakness = Some(weakness.map(|(energy_type, value)| TypeValue {
+            energy_type: energy_type.to_owned(),
+            value: value.to_owned(),
+        }));
+        text.resistance = Some(None);
+        text.retreat = Some(retreat);
+    }
+}
+
+/// `id` のカードが、ほかの刷りとタイプや弱点などが違うことを、画像で確かめてあるか。
+pub(crate) fn is_different_print(id: u32) -> bool {
+    let mut prints = DIFFERENT_PRINTS.iter();
+    prints.any(|(_, ids)| ids.contains(&id))
 }
 
 /// `id` のカードの進化段階。詳細にあれば、その値。
@@ -394,6 +521,23 @@ mod tests {
         assert_eq!(text(1, "/20"), "/20");
         assert_eq!(resistance(35765), Some(("steel", "－20")));
         assert_eq!(resistance(1), None);
+        let stats = |id, weakness: &str| {
+            let mut text: CardText = serde_json::from_value(serde_json::json!({
+                "weakness": {"type": weakness, "value": "×2"},
+                "resistance": {"type": "fighting", "value": "－30"},
+                "retreat": 2,
+            }))
+            .unwrap();
+            fix_stats(id, &mut text);
+            let weakness = text.weakness.flatten().map(|weakness| weakness.energy_type);
+            (weakness, text.resistance.flatten().is_some(), text.retreat)
+        };
+        assert_eq!(stats(44842, "dark"), (None, false, Some(1)));
+        let fixed = (Some("steel".to_owned()), false, Some(1));
+        assert_eq!(stats(45397, "dark"), fixed);
+        let listed = |code: &str| (Some(code.to_owned()), true, Some(2));
+        assert_eq!(stats(45397, "steel"), listed("steel"));
+        assert_eq!(stats(1, "dark"), listed("dark"));
         assert_eq!(text(37610, "0"), "");
         assert_eq!(text(37610, "30ダメージ。"), "30ダメージ。");
         let fixed = "自分の山札からたねポケモンを1枚選び、";

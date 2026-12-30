@@ -414,6 +414,9 @@ fn vocabulary_names_match_the_dictionary() {
             E::EvolveOnEnteredTurnToAny,
             E::EvolvesFromHandHealingAs(CardId(1)),
             E::EvolvesFromHandInto(Stage::Stage1),
+            E::EvolvesFromHandAnyTurn,
+            E::HealsOnEvolving,
+            E::TwoEnergiesFromHand,
         ],
     );
     check_names(

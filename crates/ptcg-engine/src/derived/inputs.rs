@@ -324,7 +324,11 @@ impl Inputs {
         for pokemon in &self.field {
             let player = pokemon.player;
             let abilities = catalog.abilities(pokemon.top.id).iter();
+            let ancient_trait = catalog.ancient_trait(pokemon.top.id);
             for passive in abilities.flat_map(|ability| &ability.passives) {
+                add(player, passive);
+            }
+            for passive in ancient_trait {
                 add(player, passive);
             }
             for tool in &pokemon.tools {

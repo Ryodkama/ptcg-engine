@@ -161,13 +161,18 @@ impl UsageCases {
         let mut cases = Vec::new();
         for card in db.cards() {
             let attacks: Vec<String> = card.attacks().iter().map(|a| a.name.clone()).collect();
-            for (index, ability) in (0..=u8::MAX).map(AbilityIndex).zip(card.abilities()) {
+            let slots = (0..=u8::MAX).map(|i| EffectSlot::Ability(AbilityIndex(i)));
+            let abilities = slots.zip(card.abilities().iter().map(|a| (&a.name, &a.text)));
+            // 古代能力の文は、特性と同じ登録で読む。
+            let ancient = card.ancient_trait().map(|t| (&t.name, &t.text));
+            let ancient = ancient.map(|t| (EffectSlot::AncientTrait, t));
+            for (slot, (name, text)) in abilities.chain(ancient) {
                 cases.push(UsageCase {
                     card: card.id(),
-                    slot: EffectSlot::Ability(index),
-                    text: normalize(&ability.text),
+                    slot,
+                    text: normalize(text),
                     holder: UsageHolder::Ability {
-                        name: ability.name.clone(),
+                        name: name.clone(),
                         attacks: attacks.clone(),
                     },
                 });

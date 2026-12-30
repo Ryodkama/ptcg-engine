@@ -12,10 +12,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::Origin;
 use crate::attachment;
+use crate::card::CardInstance;
 use crate::catalog::{EffectSlot, UseCost, UseEffect, UseFrom};
 use crate::config::RuleSet;
 use crate::decision::{
-    AbortReason, Choice, DecisionKind, InternalError, Outcome, PendingDecision, Picks,
+    AbortReason, Choice, DecisionKind, EffectPrompt, InternalError, Outcome, PendingDecision, Picks,
 };
 use crate::effect::{
     CardFilter, ChoicePurpose, EffectFrame, Purpose, cabt_condition_holds, cabt_skips_check,
@@ -59,10 +60,20 @@ pub(crate) enum PlayFrame {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         lose: bool,
     },
+    /// `energy` を番の中の行動でポケモンにつけるとき、同時につけるもう 1 枚を選ぶ。選ばなくてもよい。
+    ChooseSecondEnergy {
+        /// つけるエネルギー。
+        energy: CardIdx,
+        /// つけるポケモンのいちばん上のカード。
+        to: CardIdx,
+    },
     /// 手札からトラッシュするコストを払ったエネルギーを、番の中の行動でポケモンにつける。
     AttachEnergy {
         /// つけるエネルギー。
         energy: CardIdx,
+        /// 同時につけるもう 1 枚。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        second: Option<CardIdx>,
         /// つけるポケモンのいちばん上のカード。
         to: CardIdx,
     },
@@ -83,7 +94,8 @@ impl PlayFrame {
     pub(crate) fn card(&self) -> CardIdx {
         match *self {
             PlayFrame::PayCost { source, .. } => source,
-            PlayFrame::AttachEnergy { energy, .. } => energy,
+            PlayFrame::ChooseSecondEnergy { energy, .. }
+            | PlayFrame::AttachEnergy { energy, .. } => energy,
             PlayFrame::Discard { card } | PlayFrame::AddToHand { card } => card,
         }
     }
@@ -94,6 +106,13 @@ impl PlayFrame {
             PlayFrame::PayCost { player, .. } => {
                 let hand = state.zones(player).hand();
                 hand.iter().any(|&card| !state.is_known(card, viewer))
+            }
+            PlayFrame::ChooseSecondEnergy { energy, .. } => {
+                let owner = state.card(energy).map(CardInstance::owner);
+                let mut hands = owner
+                    .into_iter()
+                    .flat_map(|owner| state.zones(owner).hand());
+                hands.any(|&card| !state.is_known(card, viewer))
             }
             PlayFrame::AttachEnergy { .. }
             | PlayFrame::Discard { .. }
@@ -112,7 +131,8 @@ impl PlayFrame {
                 ..
             } => {
                 let picks = Picks::exactly(count).with_picked(paid)?;
-                let cards = cost_cards(state, player, filter, Some(source));
+                let mut cards = cost_cards(state, player, filter, Some(source));
+                cards.retain(|&card| !is_being_attached(state, card));
                 let choices = picks.choices(
                     state
                         .distinct_cards(&cards, |_| true)
@@ -126,6 +146,18 @@ impl PlayFrame {
                     choices,
                     picks,
                 )
+            }
+            PlayFrame::ChooseSecondEnergy { energy, to } => {
+                let player = state.card(energy)?.owner();
+                let cards = attachment::second_energies(state, player, energy, to);
+                let cards = state.distinct_cards(&cards, |_| true).into_iter();
+                let picks = Picks::up_to(1);
+                let choices = picks.choices(cards.map(Choice::Card).collect())?;
+                let kind = DecisionKind::EffectChoice {
+                    source: to,
+                    prompt: EffectPrompt::Cards,
+                };
+                PendingDecision::new(player, kind, choices, picks)
             }
             PlayFrame::AttachEnergy { .. }
             | PlayFrame::Discard { .. }
@@ -141,6 +173,7 @@ impl PlayFrame {
             } else {
                 Purpose::Discard
             })),
+            PlayFrame::ChooseSecondEnergy { .. } => Some(ChoicePurpose::only(Purpose::Attach)),
             PlayFrame::AttachEnergy { .. }
             | PlayFrame::Discard { .. }
             | PlayFrame::AddToHand { .. } => None,
@@ -155,9 +188,12 @@ impl PlayFrame {
                     return Ok(Progress::Finished(Outcome::Aborted(AbortReason::NoChoices)));
                 }
             }
-            PlayFrame::AttachEnergy { energy, to } => {
+            // もう 1 枚を選べなくなっていれば、1 枚だけをつける。
+            PlayFrame::ChooseSecondEnergy { energy, to } => attach(state, energy, None, to)?,
+            PlayFrame::AttachEnergy { energy, second, to } => {
                 let turn = state.turn().ok_or(InternalError::NotInTurn)?;
-                crate::turn::attach_from_hand(state, turn.player(), energy, to)?;
+                let energies = std::iter::once(energy).chain(second);
+                crate::turn::attach_from_hand(state, turn.player(), energies, to)?;
                 trigger::queue_moves(state);
             }
             PlayFrame::Discard { card } => finish_using(state, card, Zone::Discard)?,
@@ -167,6 +203,16 @@ impl PlayFrame {
     }
 
     pub(crate) fn answer(self, state: &mut GameState, choice: Choice) -> Result<(), InternalError> {
+        if let PlayFrame::ChooseSecondEnergy { energy, to } = self {
+            let second = if let Choice::Card(card) = choice {
+                Some(card)
+            } else if choice == Choice::Done {
+                None
+            } else {
+                return Err(InternalError::UnexpectedChoice(choice));
+            };
+            return attach(state, energy, second, to);
+        }
         let PlayFrame::PayCost {
             source,
             player,
@@ -225,13 +271,77 @@ impl PlayFrame {
                         || state.turn().is_some_and(|turn| turn.player() == player)
                             && source_costs(state, player, source).contains(&cost))
             }
-            PlayFrame::AttachEnergy { energy, to } => state.turn().is_some_and(|turn| {
-                let zones = state.zones(turn.player());
-                zones.hand().contains(&energy) && zones.field().any(|pokemon| pokemon.card() == to)
-            }),
+            PlayFrame::ChooseSecondEnergy { energy, to } => can_be_attached(state, energy, to),
+            PlayFrame::AttachEnergy { energy, second, to } => {
+                let second = second
+                    .is_none_or(|second| second != energy && can_be_attached(state, second, to));
+                second && can_be_attached(state, energy, to)
+            }
             PlayFrame::Discard { card } | PlayFrame::AddToHand { card } => {
                 state.card(card).is_some()
             }
+        }
+    }
+}
+
+/// 手番のプレイヤーが、手札の `energy` を自分の場の `to` につけようとしているとして、食い違っていないか。
+fn can_be_attached(state: &GameState, energy: CardIdx, to: CardIdx) -> bool {
+    state.turn().is_some_and(|turn| {
+        let zones = state.zones(turn.player());
+        zones.hand().contains(&energy) && zones.field().any(|pokemon| pokemon.card() == to)
+    })
+}
+
+/// 手札の `card` が、コストを払ったあとでつけるエネルギーか。コストには選べない。
+fn is_being_attached(state: &GameState, card: CardIdx) -> bool {
+    state.has_frame(|frame| {
+        matches!(frame, Frame::Play(PlayFrame::AttachEnergy { energy, second, .. })
+            if *energy == card || *second == Some(card))
+    })
+}
+
+/// 番の中の行動で、`player` の手札の `energy` を `to` につけ始める。同時にもう 1 枚つけられるなら、先に選ぶ。
+pub(crate) fn start_attaching(
+    state: &mut GameState,
+    player: PlayerId,
+    energy: CardIdx,
+    to: CardIdx,
+) {
+    if attachment::second_energies(state, player, energy, to).is_empty() {
+        push_attaching(state, player, energy, None, to);
+    } else {
+        state.push_frame(Frame::Play(PlayFrame::ChooseSecondEnergy { energy, to }));
+    }
+}
+
+/// 選んだエネルギーをつける。
+fn attach(
+    state: &mut GameState,
+    energy: CardIdx,
+    second: Option<CardIdx>,
+    to: CardIdx,
+) -> Result<(), InternalError> {
+    let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
+    if let Some(second) = second {
+        state.reveal(second, player.opponent())?;
+    }
+    push_attaching(state, player, energy, second, to);
+    Ok(())
+}
+
+/// `energy` と `second` をつけるためのコストを払ってから、同時につける。
+fn push_attaching(
+    state: &mut GameState,
+    player: PlayerId,
+    energy: CardIdx,
+    second: Option<CardIdx>,
+    to: CardIdx,
+) {
+    state.push_frame(Frame::Play(PlayFrame::AttachEnergy { energy, second, to }));
+    // あとに積むものを先に行う。
+    for card in second.into_iter().chain([energy]) {
+        if attachment::hand_cost(state, card) > 0 {
+            state.push_frame(attachment_cost(state, player, card));
         }
     }
 }

@@ -13,7 +13,7 @@ pub struct PokemonStats<'a> {
     /// 最大 HP。
     pub hp: Hp,
     /// ポケモンのタイプ。
-    pub pokemon_type: EnergyType,
+    pub types: PokemonTypes,
     /// 弱点。無ければ `None`。
     pub weakness: Option<Weakness>,
     /// 抵抗力。無ければ `None`。
@@ -24,6 +24,44 @@ pub struct PokemonStats<'a> {
     pub prizes: PrizeCount,
     /// ポケモンex、テラスタル、持ち主などのタグ。
     pub tags: CardTags,
+}
+
+/// カードに書かれている、ポケモンの 1 つか 2 つのタイプ。
+///
+/// 2 つあるポケモンは、どちらのタイプのポケモンとしてもあつかう（公式 Q&A の、デュアルタイプのボルケニオンEX と
+/// シャンデラ「ソウルバーナー」、ダーテングとロイヤルマスク）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PokemonTypes {
+    first: EnergyType,
+    second: Option<EnergyType>,
+}
+
+impl PokemonTypes {
+    /// `first` と、あれば `second`。同じタイプなら 1 つにする。
+    #[must_use]
+    pub fn new(first: EnergyType, second: Option<EnergyType>) -> Self {
+        Self {
+            first,
+            second: second.filter(|&second| second != first),
+        }
+    }
+
+    /// `wanted` のタイプのポケモンか。
+    #[must_use]
+    pub fn contains(self, wanted: EnergyType) -> bool {
+        self.first == wanted || self.second == Some(wanted)
+    }
+
+    /// カードに並んでいる順。
+    pub fn iter(self) -> impl Iterator<Item = EnergyType> {
+        std::iter::once(self.first).chain(self.second)
+    }
+}
+
+impl From<EnergyType> for PokemonTypes {
+    fn from(only: EnergyType) -> Self {
+        Self::new(only, None)
+    }
 }
 
 /// 弱点。カードの表記は `×2` か `＋20`。

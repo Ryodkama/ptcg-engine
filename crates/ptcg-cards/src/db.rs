@@ -14,8 +14,8 @@ use std::io;
 use ptcg_engine::{
     Ability, Attack, AttackDef, AttackIndex, AttackRef, CardCatalog, CardId, CardKind, CardName,
     CardTag, CardTags, Cond, DefId, Hp, NameId, NamePartId, NamedPokemon, OwnerId, Passive,
-    PokemonStats, PrizeCount, RareTraits, Skill, SkillNameId, SpecialEnergyDef, Stage, TrainerKind,
-    Trigger, UseEffect, UseFrom,
+    PokemonStats, PokemonTypes, PrizeCount, RareTraits, Skill, SkillNameId, SpecialEnergyDef,
+    Stage, TrainerKind, Trigger, UseEffect, UseFrom,
 };
 use serde::Deserialize;
 
@@ -382,7 +382,7 @@ impl CardCatalog for CardDb {
         match self.cards.get(index)? {
             CardData::Pokemon(p) => Some(PokemonStats {
                 hp: p.hp,
-                pokemon_type: p.pokemon_type,
+                types: PokemonTypes::new(p.pokemon_type, p.second_type),
                 weakness: p.weakness,
                 resistance: p.resistance,
                 attacks: &self.effects.get(index)?.attacks,
@@ -391,7 +391,7 @@ impl CardCatalog for CardDb {
             }),
             CardData::Trainer(t) => t.fossil.as_ref().map(|fossil| PokemonStats {
                 hp: fossil.hp,
-                pokemon_type: fossil.pokemon_type,
+                types: fossil.pokemon_type.into(),
                 weakness: None,
                 resistance: None,
                 attacks: &[],
@@ -471,6 +471,10 @@ impl CardCatalog for CardDb {
 
     fn abilities(&self, id: CardId) -> &[Ability] {
         self.card_effects(id).map_or(&[], |e| &e.abilities)
+    }
+
+    fn ancient_trait(&self, id: CardId) -> &[Passive] {
+        self.card_effects(id).map_or(&[], |e| &e.ancient_trait)
     }
 
     fn trainer_passives(&self, id: CardId) -> &[Passive] {
@@ -719,7 +723,7 @@ fn pokemon_names(cards: &[CardData], groups: &[Groups]) -> BTreeMap<NameId, Poke
     names
 }
 
-/// 名前が同じ 2 枚が、同じ効果を持つか。効果は、ポケモンではワザ（効果文を含む）と特性、
+/// 名前が同じ 2 枚が、同じ効果を持つか。効果は、ポケモンではワザ（効果文を含む）と特性と古代能力、
 /// 基本エネルギーでは出すタイプ、特殊エネルギーでは効果文、トレーナーズでは種類、効果文、化石の値、ワザと特性。
 ///
 /// HP などの数値とタグはカード ID ごとに引き、エキスパンションとレギュレーションは効果の実装に関わらないので
@@ -738,16 +742,18 @@ fn same_effects(a: &CardData, b: &CardData) -> bool {
                 stage: _,
                 hp: _,
                 pokemon_type: _,
+                second_type: _,
                 weakness: _,
                 resistance: _,
                 retreat: _,
+                ancient_trait,
                 abilities,
                 attacks,
                 evolves_from: _,
                 prizes: _,
                 tags: _,
             } = a;
-            *attacks == b.attacks && *abilities == b.abilities
+            *attacks == b.attacks && *abilities == b.abilities && *ancient_trait == b.ancient_trait
         }
         (CardData::BasicEnergy(a), CardData::BasicEnergy(b)) => {
             let BasicEnergy {
@@ -859,7 +865,10 @@ impl fmt::Display for CardDbError {
         match self {
             CardDbError::Parse(e) => write!(f, "基本データの JSON の形が違う: {e}"),
             CardDbError::UnsupportedVersion(v) => {
-                write!(f, "基本データの版 {v} は読めない（{FORMAT_VERSION} だけ）")
+                write!(
+                    f,
+                    "基本データの版 {v} は読めない（{FORMAT_VERSION} だけ）。carddata で作り直す"
+                )
             }
             CardDbError::DuplicateCardId(id) => write!(f, "カード ID {} が重複している", id.0),
             CardDbError::ZeroHp(id) => write!(f, "カード ID {} の HP が 0", id.0),
@@ -933,7 +942,7 @@ mod tests {
 
     /// 架空のたね「アカネズミ」（ID 10）、その 1 進化「アカラット」（ID 20）、基本エネルギー（ID 30）。
     fn file() -> Value {
-        json!({"v": 13, "cards": [
+        json!({"v": 14, "cards": [
             {
                 "kind": "pokemon", "id": 20, "name": "アカラット", "expansion": "M1L",
                 "regulations": ["standard", "extra"], "stage": "stage1", "hp": 90,
@@ -1049,7 +1058,7 @@ mod tests {
         let db = load(&file()).unwrap();
         let stage1 = CardCatalog::pokemon(&db, CardId(20)).unwrap();
         assert_eq!(stage1.hp, Hp(90));
-        assert_eq!(stage1.pokemon_type, EnergyType::Fire);
+        assert_eq!(stage1.types, EnergyType::Fire.into());
         assert_eq!(
             stage1.weakness,
             Some(Weakness {

@@ -565,6 +565,10 @@ names! {
         EvolvesFromHandHealingAs "EvolvesFromHandHealingAs" =
             ContinuousEffect::EvolvesFromHandHealingAs(_),
         EvolvesFromHandInto "EvolvesFromHandInto" = ContinuousEffect::EvolvesFromHandInto(_),
+        EvolvesFromHandAnyTurn "EvolvesFromHandAnyTurn" =
+            ContinuousEffect::EvolvesFromHandAnyTurn,
+        HealsOnEvolving "HealsOnEvolving" = ContinuousEffect::HealsOnEvolving,
+        TwoEnergiesFromHand "TwoEnergiesFromHand" = ContinuousEffect::TwoEnergiesFromHand,
     }
 }
 
