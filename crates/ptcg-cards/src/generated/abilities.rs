@@ -10443,22 +10443,19 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     Effect::ChoosePokemon {
                         chooser: PlayerSpec::You,
                         from: PokemonGroup::Field(PlayerSpec::You),
-                        filter: PokemonFilter::SameName(p.card(0)?),
+                        filter: PokemonFilter::AllOf(PokemonTraits {
+                            name: Some(p.card(0)?),
+                            damaged: true,
+                            ..PokemonTraits::default()
+                        }),
                         selection: Selection::Exactly(n(1)),
                         store: Var(0),
                     },
                     Effect::when(
-                        Cond::And(vec![
-                            Cond::Compare(
-                                Expr::DamageCounters(Target::Chosen(Var(0))),
-                                Cmp::Ge,
-                                n(1),
-                            ),
-                            Cond::has_pokemon(
-                                PokemonGroup::Field(PlayerSpec::You),
-                                PokemonFilter::Other(Var(0)),
-                            ),
-                        ]),
+                        Cond::has_pokemon(
+                            PokemonGroup::Field(PlayerSpec::You),
+                            PokemonFilter::Other(Var(0)),
+                        ),
                         Effect::seq([
                             Effect::RemoveDamageCounters {
                                 target: Target::Chosen(Var(0)),
@@ -12747,16 +12744,28 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         build: |_| {
             Ok(activated_when(
                 AbilityLimit::OncePerTurn,
-                UseEffect::new(Effect::DiscardDeckTop {
-                    player: PlayerSpec::Opponent,
-                    count: n(1),
-                    store: Var(0),
-                })
-                .when(Cond::IsActive(Target::This))
-                .cost(UseCost::DiscardFromHand {
-                    filter: CardFilter::Any,
-                    count: 1,
-                }),
+                UseEffect::new(Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::Any,
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                    Effect::DiscardDeckTop {
+                        player: PlayerSpec::Opponent,
+                        count: n(1),
+                        store: Var(1),
+                    },
+                ]))
+                .when(Cond::IsActive(Target::This)),
             ))
         },
     },
@@ -12802,27 +12811,14 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         to: Destination::Hand,
                     },
                 ]))
-                .when(Cond::And(vec![
-                    Cond::Compare(
-                        Expr::CardsIn {
-                            player: PlayerSpec::You,
-                            zone: CardZone::Hand,
-                        },
-                        Cmp::Ge,
-                        n(1),
-                    ),
-                    Cond::Compare(
-                        Expr::CardsMatching {
-                            from: CardSource::Zone {
-                                player: PlayerSpec::You,
-                                zone: CardZone::Discard,
-                            },
-                            filter: CardFilter::BasicEnergy,
-                        },
-                        Cmp::Ge,
-                        n(1),
-                    ),
-                ])),
+                .when(Cond::Compare(
+                    Expr::CardsIn {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    Cmp::Ge,
+                    n(1),
+                )),
             ))
         },
     },

@@ -522,6 +522,12 @@ impl<'a> Scope<'a> {
                     timing_allows(self.state, pokemon)
                         && self.matches(pokemon.card(), &CardFilter::PokemonOfStage(wanted), &[])
                 }
+                PokemonFilter::Evolvable => {
+                    let stage = (self.state.card(pokemon.card()))
+                        .and_then(|instance| self.state.catalog().stage(instance.id()));
+                    timing_allows(self.state, pokemon)
+                        && matches!(stage, Some(Stage::Basic | Stage::Restored | Stage::Stage1))
+                }
                 PokemonFilter::DamagedWithTag(tag) => {
                     pokemon.damage_counters().0 > 0 && has_tag(self.state, pokemon.card(), tag)
                 }
@@ -748,6 +754,7 @@ impl<'a> Scope<'a> {
             | PokemonFilter::SkipsStage1Into(_)
             | PokemonFilter::EvolvesInto(..)
             | PokemonFilter::EvolvableOfStage(_)
+            | PokemonFilter::Evolvable
             | PokemonFilter::Evolved
             | PokemonFilter::EvolvedOfType(_)
             | PokemonFilter::WithDamageCounters(_)
@@ -896,6 +903,15 @@ impl<'a> Scope<'a> {
                     }
                 }
                 len(types.len())
+            }
+            &Expr::EnergiesAmong(var, energy_type) => {
+                let cards = self.vars.cards(var);
+                let count = |player| {
+                    self.energies(Target::Field(player), |values| {
+                        values.energy().count_among(cards, energy_type)
+                    })
+                };
+                count(PlayerSpec::You).saturating_add(count(PlayerSpec::Opponent))
             }
             &Expr::CardsIn { player, zone } => {
                 let zones = self.state.zones(self.player(player));

@@ -584,7 +584,12 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
                 zone: ptcg_engine::CardZone::Discard,
             };
             let put = Effect::seq([
-                choose(discard, CardFilter::BasicPokemon, exactly(1), card),
+                choose(
+                    discard,
+                    CardFilter::BasicPokemon.and(CardFilter::CanBeBenched),
+                    exactly(1),
+                    card,
+                ),
                 move_to(card, Destination::Bench),
             ]);
             let counters = place(Target::Chosen(card), Expr::Const(p.n(0)?));
@@ -742,6 +747,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
               その後、山札から基本エネルギーを{n}枚まで選び、出したポケモンにつける。そして山札を切る。",
         build: |p, v| {
             let (pokemon, energies) = (v.fresh()?, v.fresh()?);
+            let basic = CardFilter::BasicPokemon.and(CardFilter::CanBeBenched);
             let charge = Effect::seq([
                 choose(
                     own_deck(),
@@ -754,7 +760,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             Ok(effects(Effect::when(
                 at_least_one(Expr::BenchRoom(YOU)),
                 Effect::seq([
-                    choose(own_deck(), CardFilter::BasicPokemon, exactly(1), pokemon),
+                    choose(own_deck(), basic, exactly(1), pokemon),
                     move_to(pokemon, Destination::Bench),
                     Effect::when(at_least_one(Expr::Count(pokemon)), charge),
                     Effect::ShuffleDeck { player: YOU },
@@ -834,13 +840,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
                 choose(own_discard(), others, exactly(p.n(0)?), taken),
                 move_to(taken, Destination::Hand),
             ]);
-            let possible = Cond::And(vec![
-                at_least_one(crate::phrase::hand(YOU)),
-                at_least_one(Expr::CardsMatching {
-                    from: own_discard(),
-                    filter: CardFilter::BasicEnergy,
-                }),
-            ]);
+            let possible = at_least_one(crate::phrase::hand(YOU));
             Ok(activated(UseEffect::new(trade).when(possible)))
         },
     },
@@ -968,13 +968,19 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             Ok(activated(UseEffect::new(stronger).cost(cost)))
         },
     },
+    // 手札や相手の山札が無くても使える（公式 Q&A のテッカニン「ウイングバズ」）ので、コストにしない。
     Whole {
         key: "自分の手札を1枚トラッシュし、相手の山札を上から{n}枚トラッシュする。\
               この特性は、このポケモンがバトル場にいるなら、自分の番に1回使える。",
         build: |p, v| {
-            let discard = mill(OPPONENT, Expr::Const(p.n(0)?), v.fresh()?);
-            let usage = UseEffect::new(discard).cost(UseCost::discard_from_hand(1));
-            Ok(activated(usage.when(Cond::IsActive(Target::This))))
+            let (card, discarded) = (v.fresh()?, v.fresh()?);
+            let discard = Effect::seq([
+                choose(hand_of(YOU), CardFilter::Any, exactly(1), card),
+                move_to(card, Destination::Discard),
+                mill(OPPONENT, Expr::Const(p.n(0)?), discarded),
+            ]);
+            let usage = UseEffect::new(discard).when(Cond::IsActive(Target::This));
+            Ok(activated(usage))
         },
     },
     Whole {

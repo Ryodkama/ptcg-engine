@@ -1032,7 +1032,7 @@ fn both_active_pokemon_but_grass_are_poisoned() {
     assert!(!game.offers(choice));
 }
 
-/// 払ったエネルギーは選べない。トラッシュに 1 枚しか無ければ、1 枚だけ加える。
+/// 払ったエネルギーは選べない。手札が無ければ使えない（公式 Q&A のスターミー「うちゅうビーコン」）。
 #[effect_test(
     "自分の手札を1枚選び、トラッシュする。その後、自分のトラッシュから基本エネルギーを2枚選び、相手に見せてから、手札に加える。（このカードの効果でトラッシュしたエネルギーは選べない。）この特性は、自分の番に1回使える。"
 )]
@@ -1055,11 +1055,18 @@ fn a_card_is_traded_for_two_energies() {
     assert_eq!(hand, [ITEM, FIRE, WATER]);
     assert!(!two.offers(choice));
 
-    for (hand, discard) in [(vec![], vec![FIRE]), (vec![ITEM], vec![MIST])] {
-        let mut none = game(hand, discard);
-        let choice = active_ability(&none);
-        assert!(!none.offers(choice));
-    }
+    // トラッシュに基本エネルギーが無くても使える。トラッシュしたばかりのエネルギーは選べない。
+    let mut nothing = game(vec![FIRE, ITEM], vec![MIST]);
+    let choice = active_ability(&nothing);
+    nothing.apply(choice);
+    choose(&mut nothing, FIRE);
+    assert_main(&mut nothing, YOU);
+    assert_eq!(nothing.ids(YOU, Zone::Hand), [ITEM]);
+    assert_eq!(count(&nothing, YOU, Zone::Discard), 2);
+
+    let mut empty = game(vec![], vec![FIRE]);
+    let choice = active_ability(&empty);
+    assert!(!empty.offers(choice));
 }
 
 /// ベンチにいるときだけ使える。きぜつではないので、サイドはとられない。
@@ -1147,7 +1154,7 @@ fn a_discarded_energy_strengthens_basic_fire_pokemon() {
     assert!(!none.offers(choice));
 }
 
-/// バトル場にいて、手札があるときだけ使える。
+/// バトル場にいるときだけ使える（公式 Q&A のテッカニン「ウイングバズ」）。
 #[effect_test(
     "自分の手札を1枚トラッシュし、相手の山札を上から1枚トラッシュする。この特性は、このポケモンがバトル場にいるなら、自分の番に1回使える。"
 )]
@@ -1160,9 +1167,16 @@ fn a_card_is_discarded_to_discard_the_opponents_deck() {
     let discarded = [YOU, OPPONENT].map(|p| count(&game, p, Zone::Discard));
     assert_eq!(discarded, [1, 1]);
 
-    let mut empty = with_ability(text, side().active(USER), foe()).build();
-    let choice = active_ability(&empty);
-    assert!(!empty.offers(choice));
+    // 手札が無くても、相手の山札が無くても使える。
+    let theirs = side().active(FIGHTER);
+    for (hand, foe, expected) in [(vec![], foe(), [0, 1]), (vec![ITEM], theirs, [1, 0])] {
+        let mut game = with_ability(text, side().active(USER).hand(hand), foe).build();
+        let choice = active_ability(&game);
+        game.apply(choice);
+        finish(&mut game);
+        let discarded = [YOU, OPPONENT].map(|p| count(&game, p, Zone::Discard));
+        assert_eq!(discarded, expected);
+    }
     let you = side().active(FIGHTER).bench(USER).hand([ITEM]);
     let mut benched = with_ability(text, you, foe()).build();
     let choice = ability_of(benched.bench(YOU, 0).card());

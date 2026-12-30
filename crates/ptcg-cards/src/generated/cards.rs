@@ -4033,7 +4033,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                             player: PlayerSpec::Opponent,
                             zone: CardZone::Discard,
                         },
-                        filter: CardFilter::BasicPokemon,
+                        filter: CardFilter::AllOf(vec![
+                            CardFilter::BasicPokemon,
+                            CardFilter::CanBeBenched,
+                        ]),
                         selection: Selection::Exactly(n(1)),
                         store: Var(0),
                     },
@@ -10705,7 +10708,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                             player: PlayerSpec::You,
                             zone: CardZone::Deck,
                         },
-                        filter: CardFilter::BasicPokemon,
+                        filter: CardFilter::AllOf(vec![
+                            CardFilter::BasicPokemon,
+                            CardFilter::CanBeBenched,
+                        ]),
                         selection: Selection::Exactly(n(1)),
                         store: Var(0),
                     },

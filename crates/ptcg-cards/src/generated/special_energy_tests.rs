@@ -1325,3 +1325,86 @@ fn an_energy_taken_as_a_prize_is_attached_before_it_is_added_to_the_hand() {
         assert_eq!(game.ids(YOU, Zone::Hand).len(), usize::from(!attaches));
     }
 }
+
+// --- 1 枚で 2 個ぶんのエネルギーをトラッシュする ---
+
+/// 2 進化ポケモンについていると、すべてのタイプの 2 個ぶん。
+const TWO_ON_STAGE2: &str = "このカードは、ポケモンについているかぎり、無色エネルギー1個ぶんとしてはたらく。2進化ポケモンについているなら、すべてのタイプのエネルギー2個ぶんとしてはたらく。";
+
+/// 特殊エネルギー `special` と、ワザ `text` を持つ 2 進化ポケモン。
+fn on_stage2(special: &str, damage: (u16, Option<DamageMark>), text: &str) -> Table {
+    let mut table = Table::new(special).holder(Fire, Stage::Stage2);
+    table.holder.attacks.push(attack(Some(damage), text));
+    table
+}
+
+/// 「エネルギーの数」は個数（公式 Q&A のボスゴドラ「ロックスタンプ」とダブルマグマエネルギー）、「枚数」はカードの数。
+#[effect_test(
+    "自分の場のポケモンについている闘エネルギーを好きなだけトラッシュし、トラッシュした闘エネルギーの数×40ダメージ。"
+)]
+fn a_card_worth_two_energies_is_counted_as_two() {
+    let units = "自分の場のポケモンについている闘エネルギーを好きなだけトラッシュし、トラッシュした闘エネルギーの数×40ダメージ。";
+    let added = "このポケモンについている鋼エネルギーを好きなだけトラッシュし、トラッシュした鋼エネルギーの数×20ダメージを追加。";
+    let times = |damage| (damage, Some(DamageMark::Times));
+    for (damage, text, counters) in [
+        (times(40), units, 8),
+        ((50, Some(DamageMark::Plus)), added, 9),
+        (times(120), TIMES_120, 12),
+    ] {
+        let mut game = on_stage2(TWO_ON_STAGE2, damage, text).attached([SPECIAL, FIRE]);
+        game.use_attack(0);
+        spend(&mut game, &[SPECIAL]);
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(counters));
+        assert_eq!(game.ids(YOU, Zone::Discard), [SPECIAL]);
+        assert_eq!(energies(&game, YOU), [FIRE]);
+    }
+}
+
+/// 2 個ぶんの 1 枚は、両方のタイプのぶんになる（公式 Q&A のカイリュー「ドラゴンウェーブ」）。1 個ぶんなら片方だけ。
+#[effect_test(
+    "このポケモンについている炎エネルギーと雷エネルギーを、それぞれ1個ずつ選び、トラッシュする。"
+)]
+fn one_card_pays_for_both_types_only_when_worth_two() {
+    let text = "このポケモンについている炎エネルギーと雷エネルギーを、それぞれ1個ずつ選び、トラッシュする。";
+    let discarded = |special: &str, picks: &[CardId]| {
+        let table = on_stage2(special, (120, None), text);
+        let mut game = table.attached([SPECIAL, FIRE]);
+        game.use_attack(0);
+        spend(&mut game, picks);
+        game.ids(YOU, Zone::Discard).len()
+    };
+    assert_eq!(discarded(LUMINOUS, &[SPECIAL, FIRE]), 2);
+    assert_eq!(discarded(LUMINOUS, &[FIRE, SPECIAL]), 2);
+
+    for special in [TWO_ON_STAGE2, LUMINOUS] {
+        let mut game = on_stage2(special, (120, None), text).attached([SPECIAL]);
+        game.use_attack(0);
+        spend(&mut game, &[SPECIAL]);
+        assert_eq!(game.ids(YOU, Zone::Discard), [SPECIAL]);
+    }
+}
+
+/// 両方のぶんがそろわなければ、トラッシュできず、マヒにもならない。
+#[effect_test(
+    "のぞむなら、このポケモンについている草エネルギーと闘エネルギーを、それぞれ1個ずつ選び、トラッシュしてよい。その場合、相手のバトルポケモンをマヒにする。"
+)]
+fn both_types_are_needed_to_paralyze() {
+    let text = "のぞむなら、このポケモンについている草エネルギーと闘エネルギーを、それぞれ1個ずつ選び、トラッシュしてよい。その場合、相手のバトルポケモンをマヒにする。";
+    for (special, paid) in [(TWO_ON_STAGE2, true), (LUMINOUS, false)] {
+        let mut game = on_stage2(special, (80, None), text).attached([SPECIAL]);
+        game.use_attack(0);
+        if paid {
+            game.yes();
+            spend(&mut game, &[SPECIAL]);
+        }
+        assert_eq!(game.waiting().0, OPPONENT);
+        assert_eq!(energies(&game, YOU).is_empty(), paid);
+        let conditions = game.active(OPPONENT).conditions();
+        assert_eq!(conditions.has(SpecialCondition::Paralyzed), paid);
+    }
+    let mut declined = on_stage2(TWO_ON_STAGE2, (80, None), text).attached([SPECIAL]);
+    declined.use_attack(0);
+    declined.apply(Choice::No);
+    assert_eq!(declined.waiting().0, OPPONENT);
+    assert_eq!(energies(&declined, YOU), [SPECIAL]);
+}

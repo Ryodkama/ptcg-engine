@@ -11,8 +11,8 @@ use crate::catalog::{
 };
 use crate::decision::{Choice, DecisionKind};
 use crate::effect::{
-    CardFilter, CardSource, CardZone, Effect, Expr, PlayerSpec, PokemonFilter, PokemonGroup,
-    Selection, Var,
+    CardFilter, CardSource, CardZone, Destination, Effect, Expr, PlayerSpec, PokemonFilter,
+    PokemonGroup, Selection, Var,
 };
 use crate::ids::{CardId, PlayerId};
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
@@ -177,4 +177,28 @@ fn a_mega_pokemon_of_the_other_player_does_not_end_the_turn() {
     let state = game.state_mut();
     state.end_turn_by_mega_evolution(evolved).unwrap();
     assert_eq!(turn_player(&mut game), YOU);
+}
+
+/// 進化させずに、効果でトラッシュから直接ベンチに出しても、番は終わらない（海外の裁定。docs/design-cards.md）。
+#[test]
+fn a_mega_pokemon_put_on_the_bench_does_not_end_the_turn() {
+    let card = Var(0);
+    let you = Side::new().active(EX).discard([MEGA]);
+    let mut game = scenario(you).build();
+    game.resolve(Effect::seq([
+        Effect::CollectCards {
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Discard,
+            },
+            filter: CardFilter::Any,
+            store: card,
+        },
+        Effect::MoveCards {
+            cards: card,
+            to: Destination::Bench,
+        },
+    ]));
+    assert_eq!(turn_player(&mut game), YOU);
+    assert_eq!(game.id_of(game.bench(YOU, 0).card()), MEGA);
 }

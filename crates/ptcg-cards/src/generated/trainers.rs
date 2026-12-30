@@ -15314,16 +15314,10 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     player: PlayerSpec::You,
                 },
             ]))
-            .when(Cond::Or(vec![
-                Cond::has_pokemon(
-                    PokemonGroup::Field(PlayerSpec::You),
-                    PokemonFilter::EvolvableOfStage(Stage::Basic),
-                ),
-                Cond::has_pokemon(
-                    PokemonGroup::Field(PlayerSpec::You),
-                    PokemonFilter::EvolvableOfStage(Stage::Stage1),
-                ),
-            ]))
+            .when(Cond::has_pokemon(
+                PokemonGroup::Field(PlayerSpec::You),
+                PokemonFilter::Evolvable,
+            ))
             .into())
         },
     },
@@ -15643,33 +15637,13 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Effect::ChoosePokemon {
                     chooser: PlayerSpec::You,
                     from: PokemonGroup::Field(PlayerSpec::You),
-                    filter: PokemonFilter::EvolvableOfStage(Stage::Basic),
-                    selection: Selection::Between(
-                        Expr::Holds(Box::new(Cond::Not(Box::new(Cond::has_pokemon(
-                            PokemonGroup::Field(PlayerSpec::You),
-                            PokemonFilter::EvolvableOfStage(Stage::Stage1),
-                        ))))),
-                        n(2),
-                    ),
+                    filter: PokemonFilter::Evolvable,
+                    selection: Selection::Between(n(1), n(2)),
                     store: Var(0),
-                },
-                Effect::ChoosePokemon {
-                    chooser: PlayerSpec::You,
-                    from: PokemonGroup::Field(PlayerSpec::You),
-                    filter: PokemonFilter::EvolvableOfStage(Stage::Stage1),
-                    selection: Selection::Between(
-                        Expr::Holds(Box::new(Cond::Not(Box::new(Cond::Compare(
-                            Expr::Count(Var(0)),
-                            Cmp::Ge,
-                            n(1),
-                        ))))),
-                        sub(n(2), Expr::Count(Var(0))),
-                    ),
-                    store: Var(1),
                 },
                 Effect::ForEachPokemon {
                     pokemon: Var(0),
-                    each: Var(2),
+                    each: Var(1),
                     body: Box::new(Effect::seq([
                         Effect::ChooseCards {
                             chooser: PlayerSpec::You,
@@ -15678,38 +15652,15 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                                 zone: CardZone::Deck,
                             },
                             filter: CardFilter::EvolvesFrom(
-                                Target::Chosen(Var(2)),
+                                Target::Chosen(Var(1)),
                                 EvolveTiming::ByRule,
                             ),
                             selection: Selection::Exactly(n(1)),
-                            store: Var(3),
+                            store: Var(2),
                         },
                         Effect::Evolve {
-                            card: Var(3),
-                            pokemon: Var(2),
-                        },
-                    ])),
-                },
-                Effect::ForEachPokemon {
-                    pokemon: Var(1),
-                    each: Var(4),
-                    body: Box::new(Effect::seq([
-                        Effect::ChooseCards {
-                            chooser: PlayerSpec::You,
-                            from: CardSource::Zone {
-                                player: PlayerSpec::You,
-                                zone: CardZone::Deck,
-                            },
-                            filter: CardFilter::EvolvesFrom(
-                                Target::Chosen(Var(4)),
-                                EvolveTiming::ByRule,
-                            ),
-                            selection: Selection::Exactly(n(1)),
-                            store: Var(5),
-                        },
-                        Effect::Evolve {
-                            card: Var(5),
-                            pokemon: Var(4),
+                            card: Var(2),
+                            pokemon: Var(1),
                         },
                     ])),
                 },
@@ -15717,19 +15668,9 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     player: PlayerSpec::You,
                 },
             ]))
-            .when(Cond::Compare(
-                add(
-                    Expr::PokemonMatching {
-                        from: PokemonGroup::Field(PlayerSpec::You),
-                        filter: PokemonFilter::EvolvableOfStage(Stage::Basic),
-                    },
-                    Expr::PokemonMatching {
-                        from: PokemonGroup::Field(PlayerSpec::You),
-                        filter: PokemonFilter::EvolvableOfStage(Stage::Stage1),
-                    },
-                ),
-                Cmp::Ge,
-                n(1),
+            .when(Cond::has_pokemon(
+                PokemonGroup::Field(PlayerSpec::You),
+                PokemonFilter::Evolvable,
             ))
             .into())
         },

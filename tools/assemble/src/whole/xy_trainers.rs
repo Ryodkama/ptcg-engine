@@ -193,9 +193,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                 Effect::Evolve { card, pokemon },
                 Effect::ShuffleDeck { player: YOU },
             ]);
-            let evolvable =
-                |stage| Cond::has_pokemon(field, PokemonFilter::EvolvableOfStage(stage));
-            let any = Cond::Or([Stage::Basic, Stage::Stage1].map(evolvable).to_vec());
+            let any = Cond::has_pokemon(field, PokemonFilter::Evolvable);
             Ok(UseEffect::new(evolve).when(any).into())
         },
     },

@@ -1286,6 +1286,48 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             }))
         },
     },
+    // 全体 のぞむなら、このポケモンについている{type}エネルギーと{type}エネルギーを、それぞれ{n}個ずつ選び、トラッシュしてよい。その場合、相手のバトルポケモンを{condition}にする。（値 草、闘、1、マヒ）
+    Entry {
+        key: "のぞむなら、このポケモンについている草エネルギーと闘エネルギーを、\
+              それぞれ1個ずつ選び、トラッシュしてよい。\
+              その場合、相手のバトルポケモンをマヒにする。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::And(vec![
+                    Cond::Compare(
+                        Expr::EnergiesOf(Target::This, EnergyType::Grass),
+                        Cmp::Ge,
+                        n(1),
+                    ),
+                    Cond::Compare(
+                        Expr::EnergiesOf(Target::This, EnergyType::Fighting),
+                        Cmp::Ge,
+                        n(1),
+                    ),
+                    Cond::Compare(
+                        Expr::EnergiesOfEither(
+                            Target::This,
+                            EnergyType::Grass,
+                            EnergyType::Fighting,
+                        ),
+                        Cmp::Ge,
+                        n(2),
+                    ),
+                ]),
+                optional(
+                    Effect::discard_energy(
+                        Target::This,
+                        Selection::OneOfEach(vec![EnergyType::Grass, EnergyType::Fighting]),
+                        Var(0),
+                    )
+                    .and_then(Effect::apply_condition(
+                        Target::Active(PlayerSpec::Opponent),
+                        SpecialCondition::Paralyzed,
+                    )),
+                ),
+            )))
+        },
+    },
     // 規則 のぞむなら、 ＋ 規則 このポケモンについている{energy}を{n}個トラッシュし、（値 2、雷エネルギー） ＋ 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
     Entry {
         key: "のぞむなら、このポケモンについている雷エネルギーを2個トラッシュし、\

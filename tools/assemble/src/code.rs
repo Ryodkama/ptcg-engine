@@ -1461,6 +1461,11 @@ impl<'a> Writer<'a> {
             ),
             Expr::Count(var) => format!("Expr::Count({})", self.var(*var)),
             Expr::TypesOf(var) => format!("Expr::TypesOf({})", self.var(*var)),
+            Expr::EnergiesAmong(var, energy) => format!(
+                "Expr::EnergiesAmong({}, {})",
+                self.var(*var),
+                self.name("EnergyType", energy)
+            ),
             Expr::CountOf(var, filter) => format!(
                 "Expr::CountOf({}, {})",
                 self.var(*var),
@@ -2616,6 +2621,7 @@ impl<'a> Writer<'a> {
                 "PokemonFilter::OfStage({})",
                 self.name("Stage", &stage)
             )),
+            PokemonFilter::Evolvable => Ok("PokemonFilter::Evolvable".to_owned()),
             PokemonFilter::EvolvableOfStage(stage) => Ok(format!(
                 "PokemonFilter::EvolvableOfStage({})",
                 self.name("Stage", &stage)

@@ -267,6 +267,7 @@ impl<'a> Tracer<'a> {
             Expr::Count(_)
             | Expr::CountOf(..)
             | Expr::TypesOf(_)
+            | Expr::EnergiesAmong(..)
             | Expr::CardsIn { .. }
             | Expr::CardsMatching { .. }
             | Expr::SelectableCards { .. }

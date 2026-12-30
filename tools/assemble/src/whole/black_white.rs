@@ -328,6 +328,31 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             Ok(before_damage(optional).and(bonus_damage(mul(Expr::Heads(coin), p.n(0)?))))
         },
     },
+    // 1 枚を両方のぶんにできるのは、2 個ぶんとして働くときだけ。そろわないなら、トラッシュしない。
+    Whole {
+        key: "のぞむなら、このポケモンについている{type}エネルギーと{type}エネルギーを、\
+              それぞれ{n}個ずつ選び、トラッシュしてよい。\
+              その場合、相手のバトルポケモンを{condition}にする。",
+        build: |p, v| {
+            only_one(p.n(0)?)?;
+            let (first, second) = (p.params.energy_type(0)?, p.params.energy_type(1)?);
+            let either = Expr::EnergiesOfEither(Target::This, first, second);
+            let both = Cond::And(vec![
+                at_least_one(Expr::EnergiesOf(Target::This, first)),
+                at_least_one(Expr::EnergiesOf(Target::This, second)),
+                Cond::Compare(either, Cmp::Ge, Expr::Const(2)),
+            ]);
+            let each = Selection::OneOfEach(vec![first, second]);
+            let discard = Effect::discard_energy(Target::This, each, v.fresh()?);
+            let active = Target::Active(OPPONENT);
+            let condition = Effect::apply_condition(active, p.params.condition(0)?);
+            let optional = Effect::Optional {
+                chooser: YOU,
+                effect: Box::new(discard.and_then(condition)),
+            };
+            Ok(effects(Effect::when(both, optional)))
+        },
+    },
     Whole {
         key: "前の相手の番に、このポケモンが受けたワザのダメージと同じダメージを、\
               相手のバトルポケモンに与える。",

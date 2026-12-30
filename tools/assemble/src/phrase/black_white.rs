@@ -134,37 +134,18 @@ pub(crate) const PHRASES: &[Phrase] = &[
         },
         follow: Follow::Nothing,
     },
-    // 両方を選べたときだけトラッシュする。1 枚で両方のタイプとして働くエネルギーは、どちらか片方のぶん。
+    // 1 個ぶんのエネルギーは、両方のタイプとして働いても片方のぶん。2 個ぶんなら、1 枚で両方のぶんになる
+    // （公式 Q&A のカイリュー「ドラゴンウェーブ」）。
     Phrase {
         key: "このポケモンについている{type}エネルギーと{type}エネルギーを、それぞれ{n}個ずつ選び、トラッシュする。",
         build: |p, v| {
             only_one(p.n(0)?)?;
-            let (first, second) = (v.fresh()?, v.fresh()?);
-            let choose = |index, store, except: Option<CardFilter>| -> Result<_, BuildError> {
-                let of_type = CardFilter::EnergyOf(p.params.energy_type(index)?);
-                Ok(Effect::ChooseCards {
-                    chooser: YOU,
-                    from: CardSource::Attached(Target::This),
-                    filter: except.map_or(of_type.clone(), |except| of_type.and(except)),
-                    selection: exactly(1),
-                    store,
-                })
-            };
-            let discard = |cards| Effect::MoveCards {
-                cards,
-                to: Destination::Discard,
-            };
-            effect(Effect::seq([
-                choose(0, first, None)?,
-                choose(1, second, Some(CardFilter::NotChosen(first)))?,
-                Effect::when(
-                    Cond::And(vec![
-                        at_least_one(Expr::Count(first)),
-                        at_least_one(Expr::Count(second)),
-                    ]),
-                    Effect::seq([discard(first), discard(second)]),
-                ),
-            ]))
+            let types = vec![p.params.energy_type(0)?, p.params.energy_type(1)?];
+            effect(Effect::discard_energy(
+                Target::This,
+                Selection::OneOfEach(types),
+                v.fresh()?,
+            ))
         },
         follow: Follow::Nothing,
     },

@@ -3,10 +3,10 @@
 use ptcg_cards::parts::{bonus_damage, times_damage};
 use ptcg_engine::{
     AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cond, ConditionImmunity,
-    ContinuousEffect, DamageCondition, DeckEnd, Destination, Duration, Effect, EnergyFilter, Expr,
-    FieldFilter, Flips, KnockOutCondition, Passive, PassiveCondition, PlayerSpec, PokemonFilter,
-    PokemonGroup, PokemonTraits, Position, Recipients, Selection, TagFilter, Target, TrainerKind,
-    Whose,
+    ContinuousEffect, DamageCondition, DeckEnd, Destination, Duration, Effect, EnergyFilter,
+    EnergyType, Expr, FieldFilter, Flips, KnockOutCondition, Passive, PassiveCondition, PlayerSpec,
+    PokemonFilter, PokemonGroup, PokemonTraits, Position, Recipients, Selection, TagFilter, Target,
+    TrainerKind, Whose,
 };
 
 use super::field::{attach_one_to_chosen, on_all, own_discard, place, place_until};
@@ -69,8 +69,49 @@ fn gather(p: &Bound, selection: Selection, vars: &mut super::Vars) -> Result<Pie
     ]))
 }
 
+/// `{held}` を好きなだけトラッシュする。ダメージは、トラッシュするカードが `counted` のエネルギーの何個ぶんかで決まる。
+fn discard_units(
+    p: &Bound,
+    counted: EnergyType,
+    vars: &mut super::Vars,
+) -> Result<super::Discarded, BuildError> {
+    let discarded = super::discard_held(p, Selection::AnyNumber, vars)?;
+    Ok(super::Discarded {
+        count: Expr::EnergiesAmong(discarded.store, counted),
+        ..discarded
+    })
+}
+
 /// 句の型。
 pub(crate) const PHRASES: &[Phrase] = &[
+    // 「枚数」と書く文と違い、1 枚で 2 個ぶんのエネルギーは 2 個と数える（公式 Q&A のボスゴドラ「ロックスタンプ」）。
+    Phrase {
+        key: "{held}を好きなだけトラッシュし、トラッシュした{type}エネルギーの数×{n}ダメージ。",
+        build: |p, v| {
+            let unit = p.n(0)?;
+            let discarded = discard_units(p, p.params.energy_type(0)?, v)?;
+            Ok(discarded.piece(|count| times_damage(count, unit), false))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "{held}を好きなだけトラッシュし、トラッシュした{type}エネルギーの数×{n}ダメージ追加。",
+        build: |p, v| {
+            let unit = p.n(0)?;
+            let discarded = discard_units(p, p.params.energy_type(0)?, v)?;
+            Ok(discarded.piece(|count| bonus_damage(mul(count, unit)), true))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "{held}を好きなだけトラッシュし、トラッシュした基本{type}エネルギーの数×{n}ダメージ追加。",
+        build: |p, v| {
+            let unit = p.n(0)?;
+            let discarded = discard_units(p, p.params.energy_type(0)?, v)?;
+            Ok(discarded.piece(|count| bonus_damage(mul(count, unit)), true))
+        },
+        follow: Follow::Nothing,
+    },
     Phrase {
         key: "相手のベンチの{kind}全員にも、それぞれ{n}ダメージ。",
         build: |p, v| {
@@ -733,14 +774,15 @@ pub(crate) const NAMED: &[Phrase] = &[
             only_one(p.n(0)?)?;
             let (from, removed, to) = (v.fresh()?, v.fresh()?, v.fresh()?);
             let field = PokemonGroup::Field(YOU);
-            let named = PokemonFilter::SameName(p.params.card(0)?);
+            let damaged = traits(PokemonTraits {
+                name: Some(p.params.card(0)?),
+                damaged: true,
+                ..PokemonTraits::default()
+            });
             effect(Effect::seq([
-                choose_pokemon(field, named, 1, from),
+                choose_pokemon(field, damaged, 1, from),
                 Effect::when(
-                    Cond::And(vec![
-                        at_least_one(Expr::DamageCounters(Target::Chosen(from))),
-                        Cond::has_pokemon(field, PokemonFilter::Other(from)),
-                    ]),
+                    Cond::has_pokemon(field, PokemonFilter::Other(from)),
                     Effect::seq([
                         Effect::RemoveDamageCounters {
                             target: Target::Chosen(from),

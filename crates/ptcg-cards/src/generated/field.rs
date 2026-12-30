@@ -213,41 +213,11 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "このポケモンについている炎エネルギーと雷エネルギーを、\
               それぞれ1個ずつ選び、トラッシュする。",
         build: |_| {
-            Ok(effects(Effect::seq([
-                Effect::ChooseCards {
-                    chooser: PlayerSpec::You,
-                    from: CardSource::Attached(Target::This),
-                    filter: CardFilter::EnergyOf(EnergyType::Fire),
-                    selection: Selection::Exactly(n(1)),
-                    store: Var(0),
-                },
-                Effect::ChooseCards {
-                    chooser: PlayerSpec::You,
-                    from: CardSource::Attached(Target::This),
-                    filter: CardFilter::AllOf(vec![
-                        CardFilter::EnergyOf(EnergyType::Lightning),
-                        CardFilter::NotChosen(Var(0)),
-                    ]),
-                    selection: Selection::Exactly(n(1)),
-                    store: Var(1),
-                },
-                Effect::when(
-                    Cond::And(vec![
-                        Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
-                        Cond::Compare(Expr::Count(Var(1)), Cmp::Ge, n(1)),
-                    ]),
-                    Effect::seq([
-                        Effect::MoveCards {
-                            cards: Var(0),
-                            to: Destination::Discard,
-                        },
-                        Effect::MoveCards {
-                            cards: Var(1),
-                            to: Destination::Discard,
-                        },
-                    ]),
-                ),
-            ])))
+            Ok(effects(Effect::discard_energy(
+                Target::This,
+                Selection::OneOfEach(vec![EnergyType::Fire, EnergyType::Lightning]),
+                Var(0),
+            )))
         },
     },
     // 全体 このポケモンについている{type}エネルギーを{n}個選び、手札にもどす。（値 炎、2）
@@ -1167,56 +1137,6 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     to: Destination::Hand,
                 },
             ]))))
-        },
-    },
-    // 規則 のぞむなら、 ＋ 句 このポケモンについている{type}エネルギーと{type}エネルギーを、それぞれ{n}個ずつ選び、トラッシュする。（値 草、闘、1）
-    // 規則 その場合、 ＋ 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
-    Entry {
-        key: "のぞむなら、このポケモンについている草エネルギーと闘エネルギーを、\
-              それぞれ1個ずつ選び、トラッシュしてよい。\
-              その場合、相手のバトルポケモンをマヒにする。",
-        build: |_| {
-            Ok(effects(
-                optional(Effect::seq([
-                    Effect::ChooseCards {
-                        chooser: PlayerSpec::You,
-                        from: CardSource::Attached(Target::This),
-                        filter: CardFilter::EnergyOf(EnergyType::Grass),
-                        selection: Selection::Exactly(n(1)),
-                        store: Var(0),
-                    },
-                    Effect::ChooseCards {
-                        chooser: PlayerSpec::You,
-                        from: CardSource::Attached(Target::This),
-                        filter: CardFilter::AllOf(vec![
-                            CardFilter::EnergyOf(EnergyType::Fighting),
-                            CardFilter::NotChosen(Var(0)),
-                        ]),
-                        selection: Selection::Exactly(n(1)),
-                        store: Var(1),
-                    },
-                    Effect::when(
-                        Cond::And(vec![
-                            Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
-                            Cond::Compare(Expr::Count(Var(1)), Cmp::Ge, n(1)),
-                        ]),
-                        Effect::seq([
-                            Effect::MoveCards {
-                                cards: Var(0),
-                                to: Destination::Discard,
-                            },
-                            Effect::MoveCards {
-                                cards: Var(1),
-                                to: Destination::Discard,
-                            },
-                        ]),
-                    ),
-                ]))
-                .and_then(Effect::apply_condition(
-                    Target::Active(PlayerSpec::Opponent),
-                    SpecialCondition::Paralyzed,
-                )),
-            ))
         },
     },
     // 規則 のぞむなら、 ＋ 句 このポケモンをベンチの「{card_name}」と入れ替える。

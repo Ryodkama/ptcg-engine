@@ -2876,7 +2876,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             })))
         },
     },
-    // 句 {held}を好きなだけトラッシュし、その枚数×{n}ダメージ追加。（値 40、このポケモンについている基本炎エネルギー）
+    // 句 {held}を好きなだけトラッシュし、トラッシュした基本{type}エネルギーの数×{n}ダメージ追加。（値 炎、40、このポケモンについている基本炎エネルギー）
     Entry {
         key: "このポケモンについている基本炎エネルギーを好きなだけトラッシュし、\
               トラッシュした基本炎エネルギーの数×40ダメージを追加。",
@@ -2888,7 +2888,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 selection: Selection::AnyNumber,
                 store: Var(0),
             })
-            .and(bonus_damage(mul(Expr::Count(Var(0)), n(40))))
+            .and(bonus_damage(mul(
+                Expr::EnergiesAmong(Var(0), EnergyType::Fire),
+                n(40),
+            )))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
                 to: Destination::Discard,
@@ -3990,7 +3993,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             })))
         },
     },
-    // 句 {held}を好きなだけトラッシュし、その枚数×{n}ダメージ追加。（値 20、このポケモンについている鋼エネルギー）
+    // 句 {held}を好きなだけトラッシュし、トラッシュした{type}エネルギーの数×{n}ダメージ追加。（値 鋼、20、このポケモンについている鋼エネルギー）
     Entry {
         key: "このポケモンについている鋼エネルギーを好きなだけトラッシュし、\
               トラッシュした鋼エネルギーの数×20ダメージを追加。",
@@ -4002,7 +4005,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 selection: Selection::AnyNumber,
                 store: Var(0),
             })
-            .and(bonus_damage(mul(Expr::Count(Var(0)), n(20))))
+            .and(bonus_damage(mul(
+                Expr::EnergiesAmong(Var(0), EnergyType::Metal),
+                n(20),
+            )))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
                 to: Destination::Discard,
@@ -25746,7 +25752,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
-    // 句 {held}を好きなだけトラッシュし、その枚数×{n}ダメージ。（値 50、自分の場のポケモンについている悪エネルギー）
+    // 句 {held}を好きなだけトラッシュし、トラッシュした{type}エネルギーの数×{n}ダメージ。（値 悪、50、自分の場のポケモンについている悪エネルギー）
     Entry {
         key: "自分の場のポケモンについている悪エネルギーを好きなだけトラッシュし、\
               トラッシュした悪エネルギーの数×50ダメージ。",
@@ -25758,7 +25764,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 selection: Selection::AnyNumber,
                 store: Var(0),
             })
-            .and(times_damage(Expr::Count(Var(0)), 50))
+            .and(times_damage(
+                Expr::EnergiesAmong(Var(0), EnergyType::Darkness),
+                50,
+            ))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
                 to: Destination::Discard,
@@ -25986,7 +25995,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             })))
         },
     },
-    // 句 {held}を好きなだけトラッシュし、その枚数×{n}ダメージ。（値 40、自分の場のポケモンについている闘エネルギー）
+    // 句 {held}を好きなだけトラッシュし、トラッシュした{type}エネルギーの数×{n}ダメージ。（値 闘、40、自分の場のポケモンについている闘エネルギー）
     Entry {
         key: "自分の場のポケモンについている闘エネルギーを好きなだけトラッシュし、\
               トラッシュした闘エネルギーの数×40ダメージ。",
@@ -25998,7 +26007,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 selection: Selection::AnyNumber,
                 store: Var(0),
             })
-            .and(times_damage(Expr::Count(Var(0)), 40))
+            .and(times_damage(
+                Expr::EnergiesAmong(Var(0), EnergyType::Fighting),
+                40,
+            ))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
                 to: Destination::Discard,
