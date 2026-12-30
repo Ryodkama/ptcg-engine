@@ -92,6 +92,19 @@ pub struct Params {
 /// 「ポケモンex」「ポケモンEX」「ポケモンGX」の名前の終わり。
 pub const EX_SUFFIXES: [&str; 3] = ["ex", "EX", "GX"];
 
+/// 効果文の中での書き方が、基本データのカード名と違う名前と、そのカード名。
+const NAMES_IN_DATA: [(&str, &str); 1] = [(
+    "ユニットエネルギー闘悪妖",
+    "ユニットエネルギー闘悪フェアリー",
+)];
+
+/// 効果文に書かれた `name` のカードの、基本データでの名前。
+#[must_use]
+pub fn name_in_data(name: &str) -> &str {
+    let known = NAMES_IN_DATA.iter().find(|(written, _)| *written == name);
+    known.map_or(name, |&(_, in_data)| in_data)
+}
+
 /// 効果文を持つカードの文脈。読み込みのときに [`Params::locate`] で入れる。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Context {
@@ -245,6 +258,7 @@ impl Params {
         });
         let (named, named_ex) = names
             .map(|name| {
+                let name = name_in_data(name);
                 let ex = EX_SUFFIXES.map(|suffix| card_of(&format!("{name}{suffix}")));
                 (card_of(name), ex)
             })

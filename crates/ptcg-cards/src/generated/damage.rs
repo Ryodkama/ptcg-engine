@@ -6,8 +6,8 @@ use ptcg_engine::{
     AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect,
     DamageCondition, DamageSpec, Destination, Duration, Effect, EnergyFilter, EnergyType, Expr,
     FieldFilter, Flips, Hp, KnockOutCondition, LastAttacker, PlayerSpec, PokemonAction,
-    PokemonFilter, PokemonGroup, PokemonTraits, Position, Recipients, RetreatCost, Selection,
-    SpecialCondition, Stage, TagFilter, Target, TrainerKind, Trigger, TriggerWhen, Var,
+    PokemonFilter, PokemonGroup, PokemonTraits, Position, PrizeSource, Recipients, RetreatCost,
+    Selection, SpecialCondition, Stage, TagFilter, Target, TrainerKind, Trigger, TriggerWhen, Var,
     WeaknessRule, Whose,
 };
 
@@ -6645,22 +6645,6 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［対戦中、自分はGXワザを1回しか使えない。］",
         build: |_| Ok(damage_weakness(WeaknessRule::NoResistance).and(gx_attack())),
     },
-    // 全体 このワザは、前の自分の番に「{card_name}」が「{card_name}」を使っていなければ使えない。相手のポケモン全員に、それぞれ{n}ダメージ。［ベンチは弱点・抵抗力を計算しない。］（値 60）
-    Entry {
-        key: "このワザは、\
-              前の自分の番に「{card_name}」が「{card_name}」を使\
-              っていなければ使えない。相手のポケモン全員に、それぞれ60ダメージ。\
-              ［ベンチは弱点・抵抗力を計算しない。］",
-        build: |p| {
-            Ok(usable_when(Cond::AttackedLastTurn {
-                player: PlayerSpec::You,
-                user: LastAttacker::Named(p.card(0)?),
-                attack: Some(p.card_name(1)?.to_owned()),
-            })
-            .and(also_damage(Target::Field(PlayerSpec::Opponent), 60))
-            .and(unprinted()))
-        },
-    },
     // 全体 このワザは、自分のトラッシュにサポートが1枚もないときにしか使えない。相手のポケモン1匹に、{n}ダメージ。［ベンチは弱点・抵抗力を計算しない。］（値 100）
     Entry {
         key: "このワザは、自分のトラッシュにサポートが1枚もないときにしか使えない。\
@@ -6821,6 +6805,80 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 min(Expr::EnergiesOverCostOf(EnergyType::Metal), n(2)),
                 n(60),
             )))
+        },
+    },
+    // 全体 この対戦が終わるまで、自分のポケモン全員が使うワザの、相手のバトルポケモンへのダメージはすべて「+{n}」される。追加で{type}エネルギーが{n}個ついているなら、そのワザのダメージで相手のバトルポケモンをきぜつさせた場合、サイドを{n}枚多くとる。（値 30、水、1、1）
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "この対戦が終わるまで、自分のポケモン全員が使うワザの、\
+              相手のバトルポケモンへのダメージはすべて「+30」される。\
+              追加で水エネルギーが1個ついているなら、\
+              そのワザのダメージで相手のバトルポケモンをきぜつさせた場合、\
+              サイドを1枚多くとる。［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ApplyContinuousToPlayer {
+                    player: PlayerSpec::You,
+                    recipients: Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                    effect: ContinuousEffect::DamageToOpponentsActive(30),
+                    duration: Duration::RestOfGame,
+                    per: None,
+                },
+                Effect::when(
+                    Cond::Compare(Expr::EnergiesOverCostOf(EnergyType::Water), Cmp::Ge, n(1)),
+                    Effect::ApplyContinuousToPlayer {
+                        player: PlayerSpec::You,
+                        recipients: Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                        effect: ContinuousEffect::MorePrizes {
+                            count: 1,
+                            from: PrizeSource::ActiveUntilKnockedOut,
+                        },
+                        duration: Duration::RestOfGame,
+                        per: None,
+                    },
+                ),
+            ]))
+            .and(gx_attack()))
+        },
+    },
+    // 全体 この対戦が終わるまで、自分の{type}ポケモン全員が、相手のポケモンから受けるワザのダメージは「-{n}」される。追加でエネルギーが{n}個ついているなら、相手のバトルポケモンについているエネルギーを、すべてトラッシュする。（値 鋼、30、1）
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "この対戦が終わるまで、自分の鋼ポケモン全員が、\
+              相手のポケモンから受けるワザのダメージは、すべて「-30」される。\
+              追加でエネルギーが1個ついているなら、\
+              相手のバトルポケモンについているエネルギーを、すべてトラッシュする。\
+              ［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ApplyContinuousToPlayer {
+                    player: PlayerSpec::You,
+                    recipients: Recipients::Field(
+                        FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Metal),
+                    ),
+                    effect: ContinuousEffect::DamageTaken {
+                        amount: -30,
+                        when: DamageCondition::OpponentsPokemon,
+                    },
+                    duration: Duration::RestOfGame,
+                    per: None,
+                },
+                Effect::when(
+                    Cond::EnergiesOverCost(1),
+                    Effect::seq([
+                        Effect::CollectCards {
+                            from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
+                            filter: CardFilter::Any,
+                            store: Var(0),
+                        },
+                        Effect::MoveCards {
+                            cards: Var(0),
+                            to: Destination::Discard,
+                        },
+                    ]),
+                ),
+            ]))
+            .and(gx_attack()))
         },
     },
     // 規則 〜なら、：この番、このポケモンが「{card_name}」から進化していた ＋ 句 {n}ダメージ追加。（値 100）
@@ -8652,14 +8710,33 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                             selection: Selection::Exactly(n(1)),
                             store: Var(2),
                         },
-                        Effect::AttachEnergy {
-                            cards: Var(1),
-                            to: Target::Chosen(Var(2)),
-                        },
-                        Effect::Heal {
-                            target: Target::Chosen(Var(2)),
-                            amount: n(50),
-                        },
+                        Effect::seq([
+                            Effect::SetNumber {
+                                value: Expr::CardsMatching {
+                                    from: CardSource::Attached(Target::Chosen(Var(2))),
+                                    filter: CardFilter::Any,
+                                },
+                                store: Var(3),
+                            },
+                            Effect::AttachEnergy {
+                                cards: Var(1),
+                                to: Target::Chosen(Var(2)),
+                            },
+                            Effect::when(
+                                Cond::Compare(
+                                    Expr::CardsMatching {
+                                        from: CardSource::Attached(Target::Chosen(Var(2))),
+                                        filter: CardFilter::Any,
+                                    },
+                                    Cmp::Gt,
+                                    Expr::Count(Var(3)),
+                                ),
+                                Effect::Heal {
+                                    target: Target::Chosen(Var(2)),
+                                    amount: n(50),
+                                },
+                            ),
+                        ]),
                         Effect::Exclude {
                             cards: Var(1),
                             from: Var(0),

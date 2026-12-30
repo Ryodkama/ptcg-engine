@@ -905,6 +905,7 @@ fn damage_modifiers_are_split_by_who_has_them() {
                 used_up: None,
                 from: None,
                 source,
+                user_hurt_to: None,
             },
             DamageModifier {
                 holder: theirs,
@@ -918,6 +919,7 @@ fn damage_modifiers_are_split_by_who_has_them() {
                 used_up: None,
                 from: None,
                 source,
+                user_hurt_to: None,
             },
         ]
     );

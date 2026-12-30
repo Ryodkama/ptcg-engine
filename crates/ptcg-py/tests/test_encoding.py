@@ -160,6 +160,11 @@ EFFECTS = [
     {"LessAttackDamageOnHeads": 50},
     {"AddTag": "team_plasma"},
     {"DamageToType": {"amount": 50, "energy_type": "darkness"}},
+    {"ResistanceMinus": 40},
+    {"MaxHpAtRetreatCost": {"cost": 4, "amount": 50}},
+    "CannotUseGxAttacks",
+    "CannotPlayFromHand",
+    "AnyNumberOfEnergiesFromHand",
     {"NegateAbilitiesOutOfPlay": "Any"},
     {"NegateAbilitiesOutOfPlay": "AnyInDiscard"},
 ]

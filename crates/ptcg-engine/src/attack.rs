@@ -16,7 +16,7 @@ use crate::catalog::{
 };
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
-use crate::damage::{AttackerEnergy, DamageCounters, DamageSpec};
+use crate::damage::{AttackerEnergy, AttackerHp, DamageCounters, DamageSpec};
 use crate::decision::{Choice, InternalError, Outcome, PendingDecision};
 use crate::derived::{Cost, CostBasis, Derived, PokemonDerived, TwiceWith};
 use crate::effect::{
@@ -351,6 +351,19 @@ fn lenders(
         let field = state.zones(player).field().map(FieldPokemon::card);
         cards.extend(field.filter(is_basic));
     }
+    let discard = || state.zones(player).discard().iter().copied();
+    if derived.may_use_attacks_of(AttackLender::OwnDiscardedBasicsOfAnyKind) {
+        cards.extend(discard().filter(is_basic));
+    }
+    if derived.may_use_attacks_of(AttackLender::OwnBenchedOrDiscardedGxOrEx) {
+        let is_gx = |&card: &CardIdx| {
+            let id = state.card(card).map(CardInstance::id);
+            id.is_some_and(|id| catalog.tags(id).contains(CardTag::GxOrOldEx))
+        };
+        let bench = state.zones(player).bench().iter();
+        let bench = bench.flat_map(|pokemon| state.text_cards(pokemon));
+        cards.extend(bench.chain(discard()).filter(is_gx));
+    }
     if derived.may_use_attacks_of(AttackLender::BothFields) {
         for player in [player, player.opponent()] {
             let field = state.zones(player).field();
@@ -362,8 +375,7 @@ fn lenders(
             let id = state.card(card).map(CardInstance::id);
             !id.is_some_and(|id| catalog.tags(id).contains(CardTag::RuleBox))
         };
-        let discard = state.zones(player).discard().iter().copied();
-        cards.extend(discard.filter(is_basic).filter(without_rule));
+        cards.extend(discard().filter(is_basic).filter(without_rule));
     }
     cards
 }
@@ -411,7 +423,9 @@ impl Declaring<'_> {
             return false;
         };
         let player = self.turn.player();
-        if !limited_use_left(self.state, player, &def) {
+        if !limited_use_left(self.state, player, &def)
+            || (def.gx_attack && self.derived.cannot_use_gx_attacks())
+        {
             return false;
         }
         // ねむり・マヒのポケモンはワザを宣言できない（上級ガイド p.4）。
@@ -748,6 +762,7 @@ impl AttackFrame {
                     Some(true) => self.stage = AttackStage::KnockOut,
                     Some(false) => {
                         self.ctx.used = true;
+                        self.remember_start(state);
                         self.spend_limited_use(state)?;
                         self.enter_next_part(state)?;
                     }
@@ -1040,6 +1055,16 @@ impl AttackFrame {
         }
         self.stage = AttackStage::AfterEffects;
         Ok(())
+    }
+
+    /// ワザを使い始めたときの HP で変わる効果が対戦にあれば、使うポケモンの今の HP を覚える。
+    fn remember_start(&mut self, state: &GameState) {
+        if !state.catalog().traits_in_game().strengthens_hurt_user {
+            return;
+        }
+        let user = field_pokemon(state, self.attacker).map(FieldPokemon::card);
+        let hp = user.and_then(|card| AttackerHp::now(state, state.derived(), card));
+        self.ctx.resolver.remember_start(hp);
     }
 
     /// ワザを使っているポケモンの、今のエネルギー。

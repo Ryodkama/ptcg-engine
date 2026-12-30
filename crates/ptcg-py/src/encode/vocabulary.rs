@@ -179,6 +179,9 @@ const OTHER_ARGUMENTS: &[&str] = &[
     "mega",
     "break",
     "both_fields",
+    "own_discarded_basics_of_any_kind",
+    "own_benched_or_discarded_gx_or_ex",
+    "gx_attack",
 ];
 
 /// [`ARGUMENT`] の値。
@@ -196,6 +199,7 @@ pub(super) enum Argument {
     EnergiesAtMost,
     RemainingHpAtMost,
     OfAttackersWeakness,
+    GxAttack,
     Active,
     Stage(Stage),
     Benched,
@@ -246,6 +250,9 @@ impl Argument {
             Argument::Stage(Stage::Mega) => 26,
             Argument::Stage(Stage::Break) => 27,
             Argument::AttacksOf(AttackLender::BothFields) => 28,
+            Argument::AttacksOf(AttackLender::OwnDiscardedBasicsOfAnyKind) => 29,
+            Argument::AttacksOf(AttackLender::OwnBenchedOrDiscardedGxOrEx) => 30,
+            Argument::GxAttack => 31,
             Argument::Type(energy_type) => types + energy_type_code(energy_type),
             Argument::Condition(condition) => conditions + condition_code(condition),
             Argument::Trainer(kind) => trainers + trainer_code(kind),
@@ -587,6 +594,12 @@ names! {
         LessAttackDamageOnHeads "LessAttackDamageOnHeads" =
             ContinuousEffect::LessAttackDamageOnHeads(_),
         AddTag "AddTag" = ContinuousEffect::AddTag(_),
+        ResistanceMinus "ResistanceMinus" = ContinuousEffect::ResistanceMinus(_),
+        MaxHpAtRetreatCost "MaxHpAtRetreatCost" = ContinuousEffect::MaxHpAtRetreatCost { .. },
+        CannotUseGxAttacks "CannotUseGxAttacks" = ContinuousEffect::CannotUseGxAttacks,
+        CannotPlayFromHand "CannotPlayFromHand" = ContinuousEffect::CannotPlayFromHand,
+        AnyNumberOfEnergiesFromHand "AnyNumberOfEnergiesFromHand" =
+            ContinuousEffect::AnyNumberOfEnergiesFromHand,
     }
 }
 

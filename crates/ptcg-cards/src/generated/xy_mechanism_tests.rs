@@ -21,7 +21,7 @@ const OTHER: CardId = CardId(41);
 const DRAW: &str = "自分の番に1回使える。自分の山札を1枚引く。";
 
 /// 50 ダメージのワザを持つ、名前が `name` のポケモン。
-fn named(id: CardId, name: &str) -> Pokemon {
+pub(super) fn named(id: CardId, name: &str) -> Pokemon {
     let mut pokemon = basic(id.0, name, 200);
     pokemon.attacks.push(attack(Some((50, None)), ""));
     pokemon
@@ -39,20 +39,25 @@ fn old_ex(mut pokemon: Pokemon) -> Pokemon {
     pokemon
 }
 
-fn evolves(mut pokemon: Pokemon, stage: Stage, from: &str) -> Pokemon {
+pub(super) fn evolves(mut pokemon: Pokemon, stage: Stage, from: &str) -> Pokemon {
     pokemon.stage = stage;
     pokemon.evolves_from = Some(from.to_owned());
     pokemon
 }
 
 /// `extra` のポケモンもいる場面。
-fn with_extra<const N: usize>(user: Pokemon, extra: [Pokemon; N], you: Side, foe: Side) -> Game {
+pub(super) fn with_extra<const N: usize>(
+    user: Pokemon,
+    extra: [Pokemon; N],
+    you: Side,
+    foe: Side,
+) -> Game {
     let extra = extra.map(CardData::Pokemon).to_vec();
     scenario_with(user, plain_card(), extra, you, foe).build()
 }
 
 /// `text` のワザか特性を持つ [`USER`]。どちらも、効果の無い 50 ダメージのワザも持つ。
-fn attacker(damage: Option<u16>, text: &str) -> Pokemon {
+pub(super) fn attacker(damage: Option<u16>, text: &str) -> Pokemon {
     let mark = if text.contains("追加") {
         Some(DamageMark::Plus)
     } else if text.contains("の数×20ダメージ") {
@@ -67,18 +72,18 @@ fn attacker(damage: Option<u16>, text: &str) -> Pokemon {
     user
 }
 
-fn gifted(text: &str) -> Pokemon {
+pub(super) fn gifted(text: &str) -> Pokemon {
     let mut user = named(USER, "ためす");
     user.abilities.push(ability(text));
     user
 }
 
 /// 山札のある自分の側。
-fn mine() -> Side {
+pub(super) fn mine() -> Side {
     side().deck([FIRE; 9])
 }
 
-fn theirs() -> Side {
+pub(super) fn theirs() -> Side {
     side().deck([FIRE; 9])
 }
 
@@ -88,18 +93,18 @@ fn uses_ability(game: &mut Game, player: PlayerId) -> bool {
 }
 
 /// 次の判断まで進めたあとの、`player` のバトルポケモンのダメカンの数。
-fn counters(game: &mut Game, player: PlayerId) -> u16 {
+pub(super) fn counters(game: &mut Game, player: PlayerId) -> u16 {
     game.decision();
     game.damage_counters(player).0
 }
 
 /// 今の値を反映した、`player` のバトルポケモン。
-fn seen<T>(game: &Game, player: PlayerId, read: impl Fn(&PokemonView) -> T) -> T {
+pub(super) fn seen<T>(game: &Game, player: PlayerId, read: impl Fn(&PokemonView) -> T) -> T {
     let view = game.state().observe(YOU);
     read(view.player(player).active().unwrap())
 }
 
-fn max_hp(pokemon: &PokemonView) -> u16 {
+pub(super) fn max_hp(pokemon: &PokemonView) -> u16 {
     pokemon.stats().unwrap().max_hp().unwrap().0
 }
 

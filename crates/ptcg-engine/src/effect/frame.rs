@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, Duration, Exempt, Origin};
 use crate::attachment::{can_attach, can_pay_hand_cost, hand_cost};
-use crate::attack::{AttackPlace, restore_gx_attack};
+use crate::attack::{AttackPlace, attack_def, restore_gx_attack};
 use crate::card::CardInstance;
 use crate::catalog::{
     AttackerTraits, CardKind, ContinuousEffect, EnergyType, FieldState, Hp, Passive, Position,
@@ -19,7 +19,9 @@ use crate::catalog::{
 };
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
-use crate::damage::{self, AttackerEnergy, Attacking, DamageCounters, DamageResult, DamageSpec};
+use crate::damage::{
+    self, AttackerEnergy, AttackerHp, Attacking, DamageCounters, DamageResult, DamageSpec,
+};
 use crate::decision::{
     Choice, DecisionKind, EffectPrompt, HandSign, InternalError, Outcome, PendingDecision, Picks,
 };
@@ -150,6 +152,9 @@ struct AttackChain {
     /// コインを投げなおしたか。投げなおしたコインは、もう投げなおせない。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     reflipped: bool,
+    /// ワザを使い始めたときの、使うポケモンの HP。見る効果が対戦に無ければ覚えない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hp_at_start: Option<AttackerHp>,
 }
 
 /// ワザの最初のコインを投げる直前。投げなおすときは、ここからやり直す（公式 Q&A のレパルダス「ねこのて」と
@@ -744,6 +749,11 @@ impl EffectFrame {
     /// 変数に入っていても、[`EffectFrame::pass_damage`] でもう動かせないか。
     fn out_of_reach(&self, card: CardIdx) -> bool {
         (self.using.as_ref()).is_some_and(|using| using.lost.contains(&card))
+    }
+
+    /// ワザを使い始めたときの、使うポケモンの HP を覚える。
+    pub(crate) fn remember_start(&mut self, hp: Option<AttackerHp>) {
+        self.using.get_or_insert_default().hp_at_start = hp;
     }
 
     /// ワザを使うポケモンの、ダメージを計算するときのエネルギーを覚える。
@@ -2412,6 +2422,9 @@ impl EffectFrame {
                     return Ok(());
                 };
                 for tool in self.vars.cards(cards).to_vec() {
+                    if self.stuck_in_hand(state, tool) {
+                        continue;
+                    }
                     if !shielded.contains(&pokemon) && attach_tool(state, tool, pokemon)? {
                         self.moved(tool);
                         self.mark_performed();
@@ -2487,6 +2500,7 @@ impl EffectFrame {
                     self.vars.cards(card).first(),
                     self.target_cards(state, pokemon).first(),
                 ) && !shielded.contains(&pokemon)
+                    && !self.stuck_in_hand(state, card)
                     && put_in_place_of(state, card, pokemon, self.origin)?
                 {
                     self.mark_performed();
@@ -2666,6 +2680,7 @@ impl EffectFrame {
             Effect::PutInActive { card } => {
                 let card = self.scope(state).cards_to_move(card).first().copied();
                 if let Some(card) = card
+                    && !self.stuck_in_hand(state, card)
                     && put_in_active(state, card)?
                 {
                     self.mark_performed();
@@ -2944,14 +2959,15 @@ impl EffectFrame {
     fn exempt(&self, state: &GameState, shielded: &[CardIdx]) -> Exempt {
         let derived = state.derived();
         let attacker = self.attacker(state, derived);
+        let by_gx_attack = self.uses_gx_attack(state);
         let sheltered = shielded.iter().copied().filter(|&card| {
             let owner = state.find_pokemon(card).map(|at| at.player);
             let values = owner.zip(derived.pokemon(card));
             values.is_some_and(|(owner, values)| {
-                values.sheltered_from_attacks(self.owner, owner)
+                values.sheltered_from_attacks(self.owner, owner, by_gx_attack)
                     && !values.guards_itself_from_attacks(self.owner, owner)
                     && !attacker.is_some_and(|attacker| {
-                        values.blocks_attack_effects_from(attacker, self.owner, owner)
+                        values.guards_itself_from_attack_of(attacker, self.owner, owner)
                     })
             })
         });
@@ -2959,6 +2975,7 @@ impl EffectFrame {
         Exempt {
             sheltered: sheltered.filter_map(id).collect(),
             all: shielded.iter().copied().filter_map(id).collect(),
+            by_gx_attack,
         }
     }
 
@@ -3074,7 +3091,26 @@ impl EffectFrame {
     ) -> Option<AttackerTraits<'a>> {
         let pokemon = field_pokemon(state, self.pokemon?)?;
         let energy = self.attacker_energy();
-        damage::attacker_traits(state, derived, pokemon.card(), energy)
+        let traits = damage::attacker_traits(state, derived, pokemon.card(), energy)?;
+        Some(AttackerTraits {
+            uses_gx_attack: self.uses_gx_attack(state),
+            ..traits
+        })
+    }
+
+    /// 宣言したワザか、その効果で使っているワザに、GX ワザがあるか。
+    fn uses_gx_attack(&self, state: &GameState) -> bool {
+        let mut used = self.using.iter().flat_map(|using| &using.used);
+        used.any(|&attack| attack_def(state, attack).is_some_and(|def| def.gx_attack))
+    }
+
+    /// `card` が、手札からカードを出せないプレイヤーの手札にあるか。
+    fn stuck_in_hand(&self, state: &GameState, card: CardIdx) -> bool {
+        let owner = state.card(card).map(CardInstance::owner);
+        owner.is_some_and(|owner| {
+            state.derived().cannot_play_from_hand(owner)
+                && state.zones(owner).contains(Zone::Hand, card)
+        })
     }
 
     /// 相手のこの効果で、`player` の山札がトラッシュされないか。`player` が自分で選んだときは
@@ -3436,11 +3472,17 @@ impl EffectFrame {
         on_field: Option<CardIdx>,
         types: Option<&'a [EnergyType]>,
     ) -> Result<Option<Attacking<'a>>, InternalError> {
-        if let Some(attacker) = on_field {
-            return Ok(Some(Attacking::new(state, derived, attacker)?));
-        }
-        let energy = self.attacker_energy();
-        Ok(types.and_then(|types| Attacking::departed(state, self.origin.card(), types, energy)))
+        let attacker = if let Some(attacker) = on_field {
+            Some(Attacking::new(state, derived, attacker)?)
+        } else {
+            let (card, energy) = (self.origin.card(), self.attacker_energy());
+            types.and_then(|types| Attacking::departed(state, card, types, energy))
+        };
+        let start = self.using.as_ref().and_then(|using| using.hp_at_start);
+        Ok(attacker.map(|attacker| {
+            let attacker = attacker.using_gx_attack(self.uses_gx_attack(state));
+            attacker.starting_at(start)
+        }))
     }
 
     /// ワザのダメージを受ける `target` の持ち主が、効果 `sources` ごとに 1 回、オモテが出るまでコインを投げる。
@@ -3551,16 +3593,20 @@ impl EffectFrame {
             .and_then(|card| state.catalog().stage(card.id()));
         let tags = damage::pokemon_tags(state, derived, target);
         // 多くとるのは、相手のポケモンがきぜつしたときだけ。
-        let more_prizes = attacker
+        let attacking = attacker
             .and_then(|attacker| derived.pokemon(attacker))
-            .filter(|_| at.is_some_and(|at| at.player != self.owner))
-            .map_or(0, |attacker| {
-                attacker.more_prizes(stage, in_active.then_some(tags))
-            });
+            .filter(|_| at.is_some_and(|at| at.player != self.owner));
+        let more_prizes = attacking.map_or(0, |attacker| {
+            attacker.more_prizes(stage, in_active.then_some(tags))
+        });
+        let more_if_still_active = attacking
+            .filter(|_| in_active)
+            .map_or(0, PokemonDerived::more_prizes_if_still_active);
         AttackKnockOut {
             user: self.owner,
             in_active,
             more_prizes,
+            more_if_still_active,
             user_card: state
                 .card(attacker.unwrap_or(self.origin.card()))
                 .map(CardInstance::id),
@@ -4784,7 +4830,8 @@ fn receivers_now(state: &GameState, player: PlayerId, effect: &Effect) -> Vec<Ca
             Some(
                 FieldState::Undamaged
                 | FieldState::CountersAtLeast(_)
-                | FieldState::RemainingHpAtMost(_),
+                | FieldState::RemainingHpAtMost(_)
+                | FieldState::DamagedWithHpAtMost(_),
             )
             | None => true,
         })

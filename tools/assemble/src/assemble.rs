@@ -429,6 +429,7 @@ impl Assembler {
                 whole::black_white::ATTACKS,
                 whole::xy::ATTACKS,
                 whole::xy_mechanisms::ATTACKS,
+                whole::sun_moon_mechanisms::ATTACKS,
             ])
             .map_err(table_error)?,
             whole_abilities: Matcher::of_tables(&[
@@ -453,6 +454,7 @@ impl Assembler {
                 whole::black_white::ABILITIES,
                 whole::xy::ABILITIES,
                 whole::xy_mechanisms::ABILITIES,
+                whole::sun_moon_mechanisms::ABILITIES,
             ])
             .map_err(table_error)?,
             whole_trainers: Matcher::of_tables(&[
@@ -478,6 +480,7 @@ impl Assembler {
                 whole::black_white::TRAINERS,
                 whole::xy_trainers::TRAINERS,
                 whole::xy_mechanisms::TRAINERS,
+                whole::sun_moon_mechanisms::TRAINERS,
             ])
             .map_err(table_error)?,
             phrases: Matcher::of_tables(phrase::TABLES).map_err(table_error)?,

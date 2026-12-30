@@ -38,8 +38,9 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     let player = turn.player();
     let zones = state.zones(player);
     let can_play_basic = zones.bench_room() > 0;
-    let can_attach = !turn.has_used(OncePerTurn::AttachEnergy);
     let derived = state.derived();
+    let can_attach =
+        !turn.has_used(OncePerTurn::AttachEnergy) || derived.attaches_any_number(player);
     let mut choices = trigger::declared_choices(state, player, derived);
     for card in state.distinct_cards(zones.hand(), |_| true) {
         let catalog = state.catalog();

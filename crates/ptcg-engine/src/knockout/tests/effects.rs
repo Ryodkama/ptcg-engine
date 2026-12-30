@@ -215,6 +215,7 @@ fn knock_out(game: &mut Game, target: CardIdx, by_attack: bool) {
         user,
         in_active: true,
         more_prizes: 0,
+        more_if_still_active: 0,
         user_card: None,
         at_full_hp: false,
     };

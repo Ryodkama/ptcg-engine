@@ -9,6 +9,7 @@ use std::num::NonZeroU32;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{AbilityHolder, ContinuousEffect, Passive, Recipients, Trigger};
+use crate::damage::guards_itself_later;
 use crate::effect::Effect;
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::state::{GameState, ZoneError};
@@ -36,6 +37,9 @@ pub enum Duration {
     WhileUserActive,
     /// 場にいるかぎり。
     WhileInPlay,
+    /// 対戦が終わるまで（「この対戦が終わるまで」）。プレイヤーが受ける効果に使う。ポケモンが受けるなら
+    /// [`Duration::WhileInPlay`] と同じ。
+    RestOfGame,
 }
 
 impl Duration {
@@ -57,7 +61,9 @@ impl Duration {
             Duration::OwnNextTurn => Span::During(next_turn_of(user)?),
             Duration::UntilEndOfOpponentsNextTurn => through(next_turn_of(user.opponent())),
             Duration::UntilEndOfOwnNextTurn => through(next_turn_of(user)),
-            Duration::WhileUserActive | Duration::WhileInPlay => Span::WhileInPlay,
+            Duration::WhileUserActive | Duration::WhileInPlay | Duration::RestOfGame => {
+                Span::WhileInPlay
+            }
         })
     }
 }
@@ -69,7 +75,7 @@ enum Span {
     During(NonZeroU32),
     /// 使ったときから、その番の終わりまで。間のポケモンチェックでも働く。
     Through(NonZeroU32),
-    /// 場にいるかぎり。
+    /// 場にいるかぎり。プレイヤーが受けているなら、対戦が終わるまで。
     WhileInPlay,
 }
 
@@ -80,7 +86,7 @@ pub enum EffectPeriod {
     DuringTurn(u32),
     /// 受けたときから、その番の終わりまで。間のポケモンチェックでも働く。
     ThroughTurn(u32),
-    /// 場にいるかぎり。
+    /// 場にいるかぎり。プレイヤーが受けているなら、対戦が終わるまで。
     WhileInPlay,
 }
 
@@ -123,6 +129,8 @@ pub(crate) struct RecordedOnPlayer<'a> {
     pub(crate) except: &'a [PokemonId],
     /// `except` のうち、守られなくなったら受けるもの。
     pub(crate) sheltered: &'a [PokemonId],
+    /// GX ワザの効果か。
+    pub(crate) by_gx_attack: bool,
     /// 効果を使ったポケモンが、バトル場をはなれたら消えるか。
     pub(crate) while_user_active: bool,
 }
@@ -352,18 +360,32 @@ pub(crate) struct PlayerEffect {
     /// 両方から外れて効果を受ける。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sheltered: Vec<PokemonId>,
+    /// GX ワザの効果か。GX ワザだけを防ぐ効果（「フォースキャンセラー」）に、守られ続けているかを見る。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    by_gx_attack: bool,
     /// バトル場をはなれたら、この効果が消えるポケモン。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     while_active: Option<PokemonId>,
 }
 
-/// プレイヤーが受けている効果を受けないポケモン。
+/// プレイヤーが受けている効果を受けないポケモンと、それを決めるワザの種類。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Exempt {
     /// 受けないポケモンすべて。
     pub(crate) all: Vec<PokemonId>,
     /// `all` のうち、守られなくなったら受けるもの。
     pub(crate) sheltered: Vec<PokemonId>,
+    /// GX ワザの効果か。
+    pub(crate) by_gx_attack: bool,
+}
+
+/// ポケモンが、ワザの効果をどの効果で防ぐか。
+#[derive(Debug, Clone, Copy, Default)]
+struct Guards {
+    /// 自分だけに働く効果。
+    itself: bool,
+    /// 場のポケモンに広く働く効果。
+    spread: bool,
 }
 
 /// 両者が受けている継続効果。並びは受けた順。
@@ -397,6 +419,7 @@ impl PlayerEffects {
             origin,
             except: except.all,
             sheltered: except.sheltered,
+            by_gx_attack: except.by_gx_attack,
             while_active,
         });
         true
@@ -411,6 +434,12 @@ impl PlayerEffects {
     pub(crate) fn make_coins_tails(&self) -> bool {
         let mut effects = self.0.iter().map(|effect| effect.effect.effect);
         effects.any(|effect| effect == ContinuousEffect::CoinsAreTails)
+    }
+
+    /// ついているエネルギーのタイプを変える効果があるか。条件と期間は見ない。
+    pub(crate) fn change_energy_types(&self) -> bool {
+        let mut effects = self.0.iter().map(|effect| effect.effect.effect);
+        effects.any(|effect| matches!(effect, ContinuousEffect::EnergiesAre(_)))
     }
 
     /// `player` が受けている効果のうち、ワザによるものを消す。場の外の特性をなくす効果は、トラッシュにだけ残る
@@ -656,7 +685,7 @@ impl GameState {
         // 場にいるかぎり働く効果は、プレイヤーには終わりが無いので受け付けない。
         let Some(span) = duration
             .span(now, user)
-            .filter(|&span| span != Span::WhileInPlay)
+            .filter(|&span| span != Span::WhileInPlay || duration == Duration::RestOfGame)
         else {
             return Ok(false);
         };
@@ -676,6 +705,7 @@ impl GameState {
             origin,
             except: except.all,
             sheltered: except.sheltered,
+            by_gx_attack: except.by_gx_attack,
             while_active,
         });
         Ok(true)
@@ -695,60 +725,76 @@ impl GameState {
     fn expose_unsheltered(&mut self) {
         // 受けたことで特性がなくなると、ほかのポケモンも守られなくなることがある。
         loop {
-            let mut exposed: Vec<(usize, PokemonId)> = Vec::new();
+            let mut exposed: Vec<(usize, PokemonId, Guards)> = Vec::new();
             for (index, effect) in self.player_effects().0.iter().enumerate() {
-                let lost = effect.sheltered.iter().copied();
-                let lost = lost.filter(|&pokemon| !self.is_sheltered(pokemon, effect.origin));
-                exposed.extend(lost.map(|pokemon| (index, pokemon)));
+                for &pokemon in &effect.sheltered {
+                    let guards = self.guards_against(pokemon, effect);
+                    if !guards.spread {
+                        exposed.push((index, pokemon, guards));
+                    }
+                }
             }
             if exposed.is_empty() {
                 return;
             }
-            for (index, pokemon) in exposed {
+            for (index, pokemon, guards) in exposed {
                 if let Some(effect) = self.player_effects_mut().0.get_mut(index) {
                     effect.sheltered.retain(|&other| other != pokemon);
-                    effect.except.retain(|&other| other != pokemon);
+                    if !guards.itself {
+                        effect.except.retain(|&other| other != pokemon);
+                    }
                 }
             }
         }
     }
 
-    /// 場に出た `pokemon` も、場のポケモンに広く働く効果に守られていれば、`player` が受けているワザの効果を
-    /// 受けないようにする。
+    /// 場に出た `pokemon` が、`player` のポケモン全員が受けているワザの効果を防ぐなら、受けないようにする。場のポケモンに
+    /// 広く働く効果で防ぐなら、守られなくなったときに受ける。
+    #[inline]
     pub(crate) fn shelter_entered(&mut self, player: PlayerId, pokemon: PokemonId) {
-        if !self.catalog().traits_in_game().shelters_field {
-            return;
+        if !self.player_effects().0.is_empty() {
+            self.shelter_from_lasting(player, pokemon);
         }
-        let effects = self.player_effects().0.iter().enumerate();
-        let safe = effects.filter(|(_, effect)| {
-            effect.player == player
-                && matches!(effect.effect.recipients, Recipients::Field(_))
-                && self.is_sheltered(pokemon, effect.origin)
-        });
-        let safe: Vec<usize> = safe.map(|(index, _)| index).collect();
-        for index in safe {
-            if let Some(effect) = self.player_effects_mut().0.get_mut(index) {
-                effect.sheltered.push(pokemon);
+    }
+
+    #[cold]
+    fn shelter_from_lasting(&mut self, player: PlayerId, pokemon: PokemonId) {
+        let mut guarded: Vec<(usize, Guards)> = Vec::new();
+        for (index, effect) in self.player_effects().0.iter().enumerate() {
+            if effect.player == player && matches!(effect.effect.recipients, Recipients::Field(_)) {
+                guarded.push((index, self.guards_against(pokemon, effect)));
+            }
+        }
+        for (index, guards) in guarded {
+            let effect = self.player_effects_mut().0.get_mut(index);
+            if let Some(effect) = effect.filter(|_| guards.itself || guards.spread) {
                 effect.except.push(pokemon);
+                if !guards.itself {
+                    effect.sheltered.push(pokemon);
+                }
             }
         }
     }
 
-    /// 場のポケモン `pokemon` が、ワザ `origin` の効果を、場のポケモンに広く働く効果で受けないか。
-    fn is_sheltered(&self, pokemon: PokemonId, origin: Origin) -> bool {
-        let Origin::Attack(attacker) = origin else {
-            return false;
-        };
-        let Some(user) = self.card(attacker).map(|card| card.owner()) else {
-            return false;
-        };
-        PlayerId::ALL.into_iter().any(|owner| {
-            let mut field = self.zones(owner).field();
-            field.find(|on| on.id() == pokemon).is_some_and(|on| {
-                let values = self.derived().pokemon(on.card());
-                values.is_some_and(|values| values.sheltered_from_attacks(user, owner))
+    /// 場のポケモン `pokemon` が、今の盤面で、ワザの効果 `effect` をどの効果で防ぐか。
+    fn guards_against(&self, pokemon: PokemonId, effect: &PlayerEffect) -> Guards {
+        let guards = || {
+            let Origin::Attack(attacker) = effect.origin else {
+                return None;
+            };
+            let user = self.card(attacker)?.owner();
+            let (owner, on_field) = PlayerId::ALL.into_iter().find_map(|owner| {
+                let mut field = self.zones(owner).field();
+                Some((owner, field.find(|on| on.id() == pokemon)?))
+            })?;
+            let values = self.derived().pokemon(on_field.card())?;
+            let by_gx = effect.by_gx_attack;
+            Some(Guards {
+                itself: guards_itself_later(self, values, owner, attacker, by_gx),
+                spread: values.sheltered_from_attacks(user, owner, by_gx),
             })
-        })
+        };
+        guards().unwrap_or_default()
     }
 
     /// ワザか特性の効果 `origin` を使ったポケモン。バトル場にいなければ `None`。
@@ -900,6 +946,7 @@ impl GameState {
                 origin: effect.origin,
                 except: &effect.except,
                 sheltered: &effect.sheltered,
+                by_gx_attack: effect.by_gx_attack,
                 while_user_active: effect.while_active.is_some(),
             })
     }
