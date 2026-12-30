@@ -16,9 +16,14 @@ impl GameState {
     /// なければ、カードの定義を引かない。
     #[inline]
     pub(crate) fn inherited_card(&self, pokemon: &FieldPokemon) -> Option<CardIdx> {
-        if !self.catalog().traits_in_game().break_evolution {
+        if !self.catalog().has_break_evolution() {
             return None;
         }
+        self.card_below_break(pokemon)
+    }
+
+    #[cold]
+    fn card_below_break(&self, pokemon: &FieldPokemon) -> Option<CardIdx> {
         let &below = pokemon.evolved_from().last()?;
         let id = self.card(pokemon.card())?.id();
         (self.catalog().stage(id) == Some(Stage::Break)).then_some(below)

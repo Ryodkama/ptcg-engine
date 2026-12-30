@@ -623,6 +623,12 @@ impl Catalog {
         self.1
     }
 
+    /// 対戦のどれかのカードがBREAK進化ポケモンか。盤面を調べるたびに見るので、ほかの性質を写さない。
+    #[inline]
+    pub(crate) fn has_break_evolution(&self) -> bool {
+        self.1.break_evolution
+    }
+
     /// `id` のカードの種類。
     pub(crate) fn kind(&self, id: CardId) -> Option<CardKind> {
         self.0.kind(id)

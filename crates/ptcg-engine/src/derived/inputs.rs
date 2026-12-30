@@ -31,8 +31,6 @@ pub(super) struct Placed {
 pub(super) struct FieldInput {
     pub(super) player: PlayerId,
     pub(super) top: Placed,
-    /// BREAK進化ポケモンなら、ワザや特性などを引きつぐカード。
-    pub(super) inherited: Option<Placed>,
     pub(super) zone: Zone,
     /// つけた順。
     pub(super) energies: SmallVec<[Placed; 2]>,
@@ -166,6 +164,8 @@ pub(crate) struct Inputs {
     /// 効果でポケモンが持つようになった特性。`field` の順に、持った順。ほとんどの盤面には無いので、場所を取らない形で
     /// 持つ。
     granted: Option<Box<[(CardIdx, Passive)]>>,
+    /// BREAK進化ポケモンと、それが引きつぐカード。BREAK進化ポケモンが対戦に無ければ、場所を取らない形で持つ。
+    inherited: Option<Box<[(CardIdx, Placed)]>>,
     /// プレイヤーが受けて働いている継続効果。プレイヤー 0、1 の順に、受けた順。
     pub(super) on_players: Vec<OnPlayer>,
     /// サイドの残り枚数が、相手より多いプレイヤー。
@@ -209,7 +209,6 @@ impl Inputs {
                 inputs.field.push(FieldInput {
                     player,
                     top,
-                    inherited: state.inherited_card(pokemon).and_then(placed),
                     zone,
                     energies: energies.filter_map(placed).collect(),
                     tools: tools.filter_map(placed).collect(),
@@ -254,6 +253,14 @@ impl Inputs {
         if state.effects().has_abilities() {
             inputs.granted = Some(granted(state, phase));
         }
+        if state.catalog().has_break_evolution() {
+            let field = PlayerId::ALL.into_iter();
+            let field = field.flat_map(|player| state.zones(player).field());
+            let below = field.filter_map(|pokemon| {
+                Some((pokemon.card(), placed(state.inherited_card(pokemon)?)?))
+            });
+            inputs.inherited = Some(below.collect());
+        }
         if state.catalog().traits_in_game().ability_order_matters {
             inputs.order = Some(Box::new(Order {
                 started: state.ability_order().into(),
@@ -269,6 +276,11 @@ impl Inputs {
         self.order.as_deref()
     }
 
+    /// BREAK進化ポケモンと、それが引きつぐカード。
+    pub(super) fn inherited(&self) -> &[(CardIdx, Placed)] {
+        self.inherited.as_deref().unwrap_or_default()
+    }
+
     /// 効果でポケモンが持つようになった特性。
     pub(super) fn granted(&self) -> &[(CardIdx, Passive)] {
         self.granted.as_deref().unwrap_or_default()
@@ -280,18 +292,17 @@ impl Inputs {
         // ほとんどの盤面には無いので、先に確かめる。
         let any = |placed: &[Placed]| placed.iter().any(|card| catalog.reads_counts(card.id));
         let on_field = self.field.iter().any(|pokemon| {
-            catalog.reads_counts(pokemon.top.id)
-                || any(pokemon.inherited.as_slice())
-                || any(&pokemon.energies)
-                || any(&pokemon.tools)
+            catalog.reads_counts(pokemon.top.id) || any(&pokemon.energies) || any(&pokemon.tools)
         });
         let stadium = |(_, card): &(_, Placed)| catalog.reads_counts(card.id);
         let on_player = |on_player: &OnPlayer| on_player.passive.reads_counts();
         let granted = |(_, passive): &(_, Passive)| passive.reads_counts();
+        let inherited = |(_, below): &(_, Placed)| catalog.reads_counts(below.id);
         if !on_field
             && !self.stadiums.iter().any(stadium)
             && !self.on_players.iter().any(on_player)
             && !self.granted().iter().any(granted)
+            && !self.inherited().iter().any(inherited)
         {
             return;
         }
@@ -329,14 +340,20 @@ impl Inputs {
         };
         for pokemon in &self.field {
             let player = pokemon.player;
-            let of = std::iter::once(pokemon.top).chain(pokemon.inherited);
-            let abilities = of.flat_map(|placed| catalog.abilities(placed.id));
+            let abilities = catalog.abilities(pokemon.top.id).iter();
             let ancient_trait = catalog.ancient_trait(pokemon.top.id);
             for passive in abilities.flat_map(|ability| &ability.passives) {
                 add(player, passive);
             }
             for passive in ancient_trait {
                 add(player, passive);
+            }
+            for (_, below) in (self.inherited().iter()).filter(|(top, _)| *top == pokemon.top.card)
+            {
+                let abilities = catalog.abilities(below.id).iter();
+                abilities
+                    .flat_map(|ability| &ability.passives)
+                    .for_each(|passive| add(player, passive));
             }
             for tool in &pokemon.tools {
                 let passives = catalog.trainer_passives(tool.id).iter();
@@ -433,7 +450,6 @@ mod tests {
             field: smallvec![FieldInput {
                 player: PlayerId::P0,
                 top,
-                inherited: None,
                 zone: Zone::Active,
                 energies: smallvec![energy],
                 tools: smallvec![],

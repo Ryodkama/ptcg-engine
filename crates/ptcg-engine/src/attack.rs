@@ -148,13 +148,14 @@ fn own_attack(state: &GameState, pokemon: &FieldPokemon, attack: AttackRef) -> O
     if own == attack.card {
         return Some(attack.attack);
     }
-    let attacks = state.catalog().attacks(own);
     let inherited = state.inherited_card(pokemon).and_then(id);
     if inherited == Some(attack.card) {
+        let attacks = state.catalog().attacks(own);
         let index = attacks.len().saturating_add(attack.attack.0.into());
         return u8::try_from(index).ok().map(AttackIndex);
     }
     let name = &printed_attack(state, attack)?.name;
+    let attacks = state.catalog().attacks(own);
     let inherited = inherited.map_or(&[][..], |card| state.catalog().attacks(card));
     let mut all = attacks.iter().chain(inherited);
     let index = all.position(|attack| attack.name == *name)?;
