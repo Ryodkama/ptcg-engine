@@ -657,16 +657,6 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
             Ok(vec![on_field(Whose::Both, Position::Any, poison)])
         },
     },
-    PassivePhrase {
-        key: "自分の{type}ポケモン全員は、相手の「ポケモンEX」からワザのダメージを受けない。",
-        build: |p| {
-            let own = FieldFilter::new(Whose::Own, Position::Any);
-            let typed = own.of_type(p.params.energy_type(0)?);
-            let from = AttackerKind::WithTag(CardTag::OldEx);
-            let block = ContinuousEffect::NoAttackDamageFromOpponents(from);
-            Ok(vec![Passive::new(Recipients::Field(typed), block)])
-        },
-    },
     // --- プレイヤー ---
     PassivePhrase {
         key: "おたがいのプレイヤーは、手札から「ACE SPEC」のカードを出して使えない。",

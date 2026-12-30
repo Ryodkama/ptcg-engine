@@ -3165,7 +3165,8 @@ impl EffectFrame {
                 if result.received && by_opponent {
                     let turn = state.turn();
                     let history = state.history_mut();
-                    history.record_attack_damage(turn, pokemon, result.amount);
+                    let in_active = to_opponents_active;
+                    history.record_attack_damage(turn, pokemon, result.amount, in_active);
                 }
                 let mut known = self.knocked_out_by_damage.iter();
                 if result.received && lethal && !known.any(|&(known, _)| known == pokemon) {

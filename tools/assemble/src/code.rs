@@ -1533,6 +1533,9 @@ impl<'a> Writer<'a> {
             Cond::MovedFromBenchLastTurn(target) => {
                 format!("Cond::MovedFromBenchLastTurn({})", self.target(*target))
             }
+            Cond::DamagedInActive(target) => {
+                format!("Cond::DamagedInActive({})", self.target(*target))
+            }
             Cond::RetreatedLastTurn(target) => {
                 format!("Cond::RetreatedLastTurn({})", self.target(*target))
             }
@@ -1576,6 +1579,9 @@ impl<'a> Writer<'a> {
             Cond::HandsShareName => "Cond::HandsShareName".to_owned(),
             Cond::VstarPowerUsed(player) => {
                 format!("Cond::VstarPowerUsed({})", self.name("PlayerSpec", player))
+            }
+            Cond::GxAttackUsed(player) => {
+                format!("Cond::GxAttackUsed({})", self.name("PlayerSpec", player))
             }
             Cond::UsedAbilityNamed(player, name) => {
                 let position = self.names.iter().position(|n| n == name);
@@ -1847,6 +1853,9 @@ impl<'a> Writer<'a> {
             ContinuousEffect::RetreatNeedsHeads => "ContinuousEffect::RetreatNeedsHeads".to_owned(),
             ContinuousEffect::NoHeal => "ContinuousEffect::NoHeal".to_owned(),
             ContinuousEffect::ReflipAttackCoins => "ContinuousEffect::ReflipAttackCoins".to_owned(),
+            ContinuousEffect::RetreatEnergyToHand => {
+                "ContinuousEffect::RetreatEnergyToHand".to_owned()
+            }
             ContinuousEffect::BasicRetreatEnergyToHand => {
                 "ContinuousEffect::BasicRetreatEnergyToHand".to_owned()
             }
@@ -2000,8 +2009,7 @@ impl<'a> Writer<'a> {
             // ほかのカードのワザの形は、かけるときにエンジンが作る。
             ContinuousEffect::CannotUseAttackOf(_)
             | ContinuousEffect::AttackDamageOf { .. }
-            | ContinuousEffect::Can(_)
-            | ContinuousEffect::RetreatEnergyToHand => return Err(unsupported(&effect)),
+            | ContinuousEffect::Can(_) => return Err(unsupported(&effect)),
         })
     }
 

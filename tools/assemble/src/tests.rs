@@ -515,6 +515,7 @@ fn every_phrase_type_has_an_example() {
         .chain(whole::shown::ATTACKS.iter().map(|w| w.key))
         .chain(whole::sv::ATTACKS.iter().map(|w| w.key))
         .chain(whole::older::ATTACKS.iter().map(|w| w.key))
+        .chain(whole::sun_moon::ATTACKS.iter().map(|w| w.key))
         .chain(whole::promo::ATTACKS.iter().map(|w| w.key))
         .chain(whole::obsidian::ATTACKS.iter().map(|w| w.key))
         .chain(whole::violet::ATTACKS.iter().map(|w| w.key))
@@ -1746,8 +1747,9 @@ fn stage_3_parts_written_after_an_effect_are_not_assembled() {
 fn committed_registrations_match_the_phrases() {
     let assembler = assembler();
     let attacks = attack_names();
-    // BW 期の効果文は、トレーナーズの種類にも「」を付ける。カードの名前ではない
-    let any_card = |name: &str| (!["サポート", "グッズ"].contains(&name)).then_some(FLAMIGO);
+    // 「」に書かれる、カードの名前でない言葉。BW 期の効果文は、トレーナーズの種類にも「」を付ける
+    let kinds = ["サポート", "グッズ", "TAGTEAM"];
+    let any_card = |name: &str| (!kinds.contains(&name)).then_some(FLAMIGO);
     let mut count = 0;
     let mut wholes = Vec::new();
     for registered in generated_attacks() {
@@ -1782,6 +1784,7 @@ fn committed_registrations_match_the_phrases() {
         .chain(whole::shown::ATTACKS)
         .chain(whole::sv::ATTACKS)
         .chain(whole::older::ATTACKS)
+        .chain(whole::sun_moon::ATTACKS)
         .chain(whole::promo::ATTACKS)
         .chain(whole::obsidian::ATTACKS)
         .chain(whole::violet::ATTACKS)

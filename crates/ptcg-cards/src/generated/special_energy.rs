@@ -944,6 +944,42 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
             })
         },
     },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    Entry {
+        key: "このカードは、無色エネルギー1個ぶんとしてはたらく。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 1)],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    // 句 {holder}についているなら、すべてのタイプのエネルギー{n}個ぶんとしてはたらく。（値 1、たねポケモン）
+    Entry {
+        key: "このカードは、無色エネルギー1個ぶんとしてはたらく。\
+              たねポケモンについているかぎり、\
+              すべてのタイプのエネルギー1個ぶんとしてはたらく。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![
+                    Provision::new(Provides::Type(EnergyType::Colorless), 1),
+                    Provision::new(Provides::AllTypes, 1).only_when([ProvidesWhen::OnBasic]),
+                ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、2）
+    Entry {
+        key: "このカードは、無色エネルギー2個ぶんとしてはたらく。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 2)],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
     // 句 このカードは、進化ポケモンにしかつけられず、つけた番の終わりにトラッシュする。
     // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、3）
     // 句 （このカードが進化ポケモン以外についているなら、トラッシュする。）
@@ -1118,6 +1154,39 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
             Ok(SpecialEnergyDef {
                 provisions: vec![Provision::new(Provides::AllTypes, 2)],
                 attach_to: Some(AttachTo::OfType(EnergyType::Dragon)),
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    // 句 このカードをつけている{holder}の弱点は、すべてなくなる。（値 ポケモン）
+    Entry {
+        key: "このカードは無色エネルギー1個ぶんとしてはたらく。\
+              このカードをつけているポケモンの弱点は、すべてなくなる。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 1)],
+                passives: vec![Passive::new(Recipients::This, ContinuousEffect::NoWeakness)],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    // 規則 注記 このカードを手札からポケモンにつけたとき、
+    // 句 自分の山札を{n}枚引く。（値 1）
+    Entry {
+        key: "このカードは無色エネルギー1個ぶんとしてはたらく。\
+              このカードを手札からポケモンにつけたとき、自分の山札を1枚引く。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 1)],
+                triggers: vec![Trigger {
+                    when: TriggerWhen::AttachedFromHand(AttachedTo::Any),
+                    effect: Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: n(1),
+                    },
+                }],
                 ..SpecialEnergyDef::default()
             })
         },

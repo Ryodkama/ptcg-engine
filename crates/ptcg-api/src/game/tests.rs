@@ -540,9 +540,9 @@ fn saves_in_earlier_formats_can_be_read() {
     let mut game = new_game(9, GameConfig::default());
     Player(9).play(&mut game, 10);
     let saved = String::from_utf8(game.save().unwrap()).unwrap();
-    assert!(saved.starts_with(r#"{"format":14"#) && !saved.contains("solo"));
-    for format in 1..=13 {
-        let old = saved.replacen(r#""format":14"#, &format!(r#""format":{format}"#), 1);
+    assert!(saved.starts_with(r#"{"format":15"#) && !saved.contains("solo"));
+    for format in 1..=14 {
+        let old = saved.replacen(r#""format":15"#, &format!(r#""format":{format}"#), 1);
         assert_eq!(Game::restore(catalog(), old.as_bytes()).unwrap(), game);
     }
 }
@@ -562,7 +562,7 @@ fn a_save_with_abilities_that_negated_each_other_can_be_read() {
     let pokemon = attached.unwrap().clone();
     kept.push(json!({"AbilitiesNegatedEachOther": {"pokemon": [pokemon, pokemon]}}));
     session["reported_negations"] = json!([[0, 60]]);
-    lines[0] = lines[0].replacen(r#""format":14"#, r#""format":8"#, 1);
+    lines[0] = lines[0].replacen(r#""format":15"#, r#""format":8"#, 1);
     lines[1] = session.to_string();
     let restored = Game::restore(catalog(), lines.join("\n").as_bytes()).unwrap();
     let view = restored.view(PlayerId::P0, 0);
@@ -577,8 +577,8 @@ fn a_save_that_does_not_fit_is_an_error() {
     let version = format!(r#""version":"{}""#, env!("CARGO_PKG_VERSION"));
     for (from, to) in [
         (version.as_str(), r#""version":"0.0.0""#),
-        (r#""format":14"#, r#""format":0"#),
-        (r#""format":14"#, r#""format":15"#),
+        (r#""format":15"#, r#""format":0"#),
+        (r#""format":15"#, r#""format":16"#),
     ] {
         assert!(text.contains(from));
         let error = Game::restore(catalog(), text.replacen(from, to, 1).as_bytes()).unwrap_err();

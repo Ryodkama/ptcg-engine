@@ -30,7 +30,7 @@ fn collect_this(card: Var) -> Effect {
 }
 
 /// このカードを `card` に入れて、自分のベンチに出し、`then` を行う。ベンチに空きが無ければ使えない。
-fn bench_this(card: Var, then: impl IntoIterator<Item = Effect>) -> UseEffect {
+pub(super) fn bench_this(card: Var, then: impl IntoIterator<Item = Effect>) -> UseEffect {
     let bench = [collect_this(card), move_to(card, Destination::Bench)];
     UseEffect::new(Effect::seq(bench.into_iter().chain(then)))
         .when(at_least_one(Expr::BenchRoom(YOU)))

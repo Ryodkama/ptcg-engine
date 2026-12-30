@@ -197,7 +197,7 @@ fn named_target(p: &Bound, index: usize) -> Result<PokemonFilter, BuildError> {
 }
 
 /// `group` の `filter` のポケモン全員にダメージを与える。
-fn hit_all(
+pub(super) fn hit_all(
     group: PokemonGroup,
     filter: PokemonFilter,
     amount: u16,
@@ -217,7 +217,7 @@ fn hit_all(
 }
 
 /// 場のポケモンについている基本エネルギーのタイプの数を、`make` のダメージにする。
-fn basic_types(
+pub(super) fn basic_types(
     from: CardSource,
     vars: &mut Vars,
     make: impl FnOnce(Expr) -> Result<ptcg_cards::parts::AttackText, BuildError>,

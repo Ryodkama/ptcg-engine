@@ -422,6 +422,7 @@ pub(super) fn in_cond(cond: &Cond, var: Var) -> bool {
         | Cond::MovedFromBench(target)
         | Cond::MovedFromBenchLastTurn(target)
         | Cond::RetreatedLastTurn(target)
+        | Cond::DamagedInActive(target)
         | Cond::AttackCoinTails(target)
         | Cond::Healed(target)
         | Cond::InCondition(target, _)
@@ -440,7 +441,8 @@ pub(super) fn in_cond(cond: &Cond, var: Var) -> bool {
         | Cond::EnergiesOverCostOfEach(_)
         | Cond::UsedAbilityNamed(..)
         | Cond::HandsShareName
-        | Cond::VstarPowerUsed(_) => false,
+        | Cond::VstarPowerUsed(_)
+        | Cond::GxAttackUsed(_) => false,
     }
 }
 

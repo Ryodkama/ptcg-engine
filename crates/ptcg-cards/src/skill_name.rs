@@ -3,7 +3,7 @@
 use ptcg_engine::{Skill, SkillNameId};
 
 /// 効果文が指すワザと特性の名前。並び順が [`SkillNameId`] で、保存した対戦にも残るので、足すときは最後に足す。
-pub const SKILL_NAMES: [&str; 15] = [
+pub const SKILL_NAMES: [&str; 18] = [
     "だんけつのつばさ",
     "りんしょう",
     "おまつりおんど",
@@ -19,6 +19,9 @@ pub const SKILL_NAMES: [&str; 15] = [
     "かがくへんかガス",
     "ダストオキシン",
     "なまけがお",
+    "ほっぺすりすり",
+    "うたう",
+    "ねこびより",
 ];
 
 /// 名前 `name` の ID。[`SKILL_NAMES`] に無ければ `None`。

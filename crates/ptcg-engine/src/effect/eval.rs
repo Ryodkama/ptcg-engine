@@ -1123,6 +1123,13 @@ impl<'a> Scope<'a> {
             &Cond::RetreatedLastTurn(target) => {
                 any_happened_last_turn(target, Happening::Retreated)
             }
+            &Cond::DamagedInActive(target) => self.targets(target).iter().any(|pokemon| {
+                let owner = self.state.find_pokemon(pokemon.card());
+                owner.is_some_and(|at| {
+                    let history = self.state.history();
+                    history.damaged_in_active(turn, at.player, pokemon.id())
+                })
+            }),
             &Cond::AttackCoinTails(target) => any_happened(target, Happening::AttackCoinTails),
             &Cond::Healed(target) => any_happened(target, Happening::Healed),
             &Cond::InCondition(target, condition) => {
@@ -1200,6 +1207,7 @@ impl<'a> Scope<'a> {
             &Cond::VstarPowerUsed(player) => {
                 self.state.history().vstar_power_used(self.player(player))
             }
+            &Cond::GxAttackUsed(player) => self.state.history().gx_attack_used(self.player(player)),
         }
     }
 }

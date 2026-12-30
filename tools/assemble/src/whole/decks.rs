@@ -101,6 +101,50 @@ pub(super) fn forbid_chosen_attack(v: &mut Vars) -> Result<AttackText, BuildErro
     ])))
 }
 
+/// 相手の場のポケモンにのっているダメカンを、好きなだけのせ替える。ダメカンを 1 個ずつ、選ぶのをやめるまで
+/// のせ替える。同じダメカンを 2 度のせ替えなくても、どの置き方にもできるので、のっている数だけくり返す。
+pub(super) fn spread_counters(v: &mut Vars) -> Result<[Effect; 2], BuildError> {
+    let (from, to, moved) = (v.fresh()?, v.fresh()?, v.fresh()?);
+    let field = PokemonGroup::Field(OPPONENT);
+    let choose = |filter, selection, store| Effect::ChoosePokemon {
+        chooser: YOU,
+        from: field,
+        filter,
+        selection,
+        store,
+    };
+    let more = || at_least_one(Expr::Count(from));
+    let move_one = Effect::seq([
+        choose(PokemonFilter::Other(from), exactly(1), to),
+        Effect::RemoveDamageCounters {
+            target: Target::Chosen(from),
+            count: Expr::Const(1),
+            store: moved,
+        },
+        place(Target::Chosen(to), Expr::Count(moved)),
+    ]);
+    let pick = choose(PokemonFilter::Damaged, up_to(1), from);
+    let step = Effect::when(more(), Effect::seq([pick, Effect::when(more(), move_one)]));
+    let several = Cond::Compare(
+        Expr::PokemonCount(Target::Field(OPPONENT)),
+        Cmp::Ge,
+        Expr::Const(2),
+    );
+    Ok([
+        Effect::CollectPokemon {
+            target: Target::Field(OPPONENT),
+            store: from,
+        },
+        Effect::when(
+            several,
+            Effect::Repeat {
+                times: Expr::DamageCounters(Target::Field(OPPONENT)),
+                body: Box::new(step),
+            },
+        ),
+    ])
+}
+
 /// ワザの効果文の全体の型。
 pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
     Whole {
@@ -219,52 +263,16 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
                 .and(unprinted()))
         },
     },
-    // ダメカンを 1 個ずつ、選ぶのをやめるまでのせ替える。同じダメカンを 2 度のせ替えなくても、どの置き方にも
-    // できるので、のっている数だけくり返す。
     Whole {
         key: "相手のバトルポケモンを{condition}にする。\
               相手の場のポケモンにのっているダメカンを好きなだけ選び、相手の場のポケモンに好きなようにのせ替える。",
         build: |p, v| {
-            let (from, to, moved) = (v.fresh()?, v.fresh()?, v.fresh()?);
-            let field = PokemonGroup::Field(OPPONENT);
-            let choose = |filter, selection, store| Effect::ChoosePokemon {
-                chooser: YOU,
-                from: field,
-                filter,
-                selection,
-                store,
-            };
-            let more = || at_least_one(Expr::Count(from));
-            let move_one = Effect::seq([
-                choose(PokemonFilter::Other(from), exactly(1), to),
-                Effect::RemoveDamageCounters {
-                    target: Target::Chosen(from),
-                    count: Expr::Const(1),
-                    store: moved,
-                },
-                place(Target::Chosen(to), Expr::Count(moved)),
-            ]);
-            let pick = choose(PokemonFilter::Damaged, up_to(1), from);
-            let step = Effect::when(more(), Effect::seq([pick, Effect::when(more(), move_one)]));
             let condition = p.params.condition(0)?;
-            let several = Cond::Compare(
-                Expr::PokemonCount(Target::Field(OPPONENT)),
-                Cmp::Ge,
-                Expr::Const(2),
-            );
+            let [gather, spread] = spread_counters(v)?;
             Ok(effects(Effect::seq([
                 Effect::apply_condition(Target::Active(OPPONENT), condition),
-                Effect::CollectPokemon {
-                    target: Target::Field(OPPONENT),
-                    store: from,
-                },
-                Effect::when(
-                    several,
-                    Effect::Repeat {
-                        times: Expr::DamageCounters(Target::Field(OPPONENT)),
-                        body: Box::new(step),
-                    },
-                ),
+                gather,
+                spread,
             ])))
         },
     },

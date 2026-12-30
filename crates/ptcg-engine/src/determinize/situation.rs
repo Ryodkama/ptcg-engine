@@ -417,6 +417,9 @@ pub struct PokemonSituation {
     /// 最後の相手の番（今が相手の番なら今の番）に、相手のワザで受けたダメージぶんのダメカン。回復しても減らない。
     #[serde(default)]
     pub attack_damage_taken: DamageCounters,
+    /// 最後の相手の番に、バトル場で相手のワザのダメージを受けたか。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub damaged_in_active: bool,
 }
 
 impl PokemonSituation {
@@ -439,6 +442,7 @@ impl PokemonSituation {
             healed: false,
             tool_attached_from_hand: false,
             attack_damage_taken: DamageCounters::default(),
+            damaged_in_active: false,
         }
     }
 }

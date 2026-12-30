@@ -649,6 +649,9 @@ fn later_pokemon() -> [(CardId, TestPokemon); 6] {
         Box::new(Expr::AttackDamageTaken(Target::This)),
         Box::new(Expr::Const(10)),
     );
+    let hit = Expr::Holds(Box::new(Cond::DamagedInActive(Target::This)));
+    let more = Expr::Mul(Box::new(hit), Box::new(Expr::Const(10)));
+    let damage = Expr::Add(Box::new(damage), Box::new(more));
     let fewer_prizes = Passive::new(
         Recipients::This,
         ContinuousEffect::PrizesTaken {
