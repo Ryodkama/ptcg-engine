@@ -39,7 +39,7 @@ pub use ptcg_engine::EffectSlot;
 pub struct CardDb {
     /// ID の昇順で、重複は無い。
     cards: Vec<CardData>,
-    /// ID から `cards` の位置を引く表。ID がまばらで表が大きくなりすぎるなら `None` で、二分探索する。
+    /// ID から `cards` の位置を引く表。極端に大きい ID があって表が大きくなりすぎるなら `None` で、二分探索する。
     positions: Option<Positions>,
     /// `cards` と同じ並びの、名前の ID など。
     groups: Vec<Groups>,
@@ -47,8 +47,8 @@ pub struct CardDb {
     effects: Vec<CardEffects>,
     /// 1 進化ポケモンの名前ごとの、進化元の名前。1 進化をとばす進化に使う。
     stage1_bases: BTreeMap<NameId, BTreeSet<NameId>>,
-    /// BREAK進化ポケモンの、進化元の名前。
-    break_bases: BTreeSet<NameId>,
+    /// 進化元の名前ごとの、そこから進化するカードのどれかが持つタグ。
+    evolution_tags: BTreeMap<NameId, CardTags>,
     /// ポケモンの名前ごとの、名前だけから分かること。
     pokemon_names: BTreeMap<NameId, PokemonName>,
 }
@@ -87,7 +87,9 @@ struct Positions {
 }
 
 impl Positions {
-    /// カード 1 枚あたりの、表の大きさの上限。
+    /// カードが少なくても表を作る大きさ。今の ID は 12 万より小さいので、どの一覧でも表になる。大きさは 2 MB まで。
+    const ALWAYS_ALLOWED_SLOTS: usize = 1 << 18;
+    /// それより大きい表の、カード 1 枚あたりの上限。
     const MAX_SLOTS_PER_CARD: usize = 16;
 
     /// `cards` は ID の昇順。
@@ -95,7 +97,8 @@ impl Positions {
         let first = cards.first()?.id();
         let slot = |id: CardId| usize::try_from(id.0.checked_sub(first.0)?).ok();
         let len = slot(cards.last()?.id())?.checked_add(1)?;
-        if len > cards.len().saturating_mul(Self::MAX_SLOTS_PER_CARD) {
+        let by_cards = cards.len().saturating_mul(Self::MAX_SLOTS_PER_CARD);
+        if len > by_cards.max(Self::ALWAYS_ALLOWED_SLOTS) {
             return None;
         }
         let mut table = vec![None; len];
@@ -165,7 +168,7 @@ impl CardDb {
         let groups = group(&cards)?;
         let effects = effects::resolve(&cards, registry)?;
         let stage1_bases = stage1_bases(&cards, &groups);
-        let break_bases = break_bases(&cards, &groups);
+        let evolution_tags = evolution_tags(&cards, &groups);
         let pokemon_names = pokemon_names(&cards, &groups);
         Ok(Self {
             positions: Positions::new(&cards),
@@ -173,7 +176,7 @@ impl CardDb {
             groups,
             effects,
             stage1_bases,
-            break_bases,
+            evolution_tags,
             pokemon_names,
         })
     }
@@ -467,8 +470,9 @@ impl CardCatalog for CardDb {
         CardDb::can_evolve_skipping_stage1(self, evolution, base)
     }
 
-    fn evolves_into_break(&self, base: CardId) -> bool {
-        (self.name_id(base)).is_some_and(|name| self.break_bases.contains(&name))
+    fn evolution_tags(&self, base: CardId) -> Option<CardTags> {
+        self.stage_in_play(base)?;
+        self.evolution_tags.get(&self.name_id(base)?).copied()
     }
 
     fn attack_def(&self, id: CardId, attack: AttackIndex) -> Option<&AttackDef> {
@@ -732,14 +736,16 @@ fn stage1_bases(cards: &[CardData], groups: &[Groups]) -> BTreeMap<NameId, BTree
     bases
 }
 
-/// BREAK進化ポケモンの、進化元の名前。`groups` は `cards` と同じ並び。
-fn break_bases(cards: &[CardData], groups: &[Groups]) -> BTreeSet<NameId> {
-    let is_break =
-        |card: &CardData| matches!(card, CardData::Pokemon(p) if p.stage == Stage::Break);
-    let evolutions = cards.iter().zip(groups).filter(|(card, _)| is_break(card));
-    evolutions
-        .filter_map(|(_, group)| group.evolves_from)
-        .collect()
+/// 進化元の名前ごとの、そこから進化するカードのどれかが持つタグ。`groups` は `cards` と同じ並び。
+fn evolution_tags(cards: &[CardData], groups: &[Groups]) -> BTreeMap<NameId, CardTags> {
+    let mut bases: BTreeMap<NameId, CardTags> = BTreeMap::new();
+    for (card, group) in cards.iter().zip(groups) {
+        if let (CardData::Pokemon(pokemon), Some(from)) = (card, group.evolves_from) {
+            let tags = bases.entry(from).or_default();
+            *tags = tags.printed_in_either(pokemon.tags);
+        }
+    }
+    bases
 }
 
 /// ポケモンの名前ごとの、名前だけから分かること。`cards` は ID の昇順で、`groups` は同じ並び。
@@ -1528,16 +1534,21 @@ mod tests {
             CardDb::from_json(&format!(r#"{{"v": {FORMAT_VERSION}, "cards": [{cards}]}}"#)).unwrap()
         };
         let dense = [7, 9, 10];
+        // 少ないカードで、表にできるいちばん広い並びと、それより 1 つ広い並び。
+        let widest = [1, 500, 1 << 18];
+        let too_wide = [1, 500, (1 << 18) + 1];
         // 表にすると大きすぎる並び。
         let sparse = [0, 5, u32::MAX];
         assert!(load(dense).positions.is_some());
+        assert!(load(widest).positions.is_some());
+        assert!(load(too_wide).positions.is_none());
         assert!(load(sparse).positions.is_none());
-        for ids in [dense, sparse] {
+        for ids in [dense, widest, too_wide, sparse] {
             let db = load(ids);
             for id in ids {
                 assert_eq!(db.get(CardId(id)).map(CardData::id), Some(CardId(id)));
             }
-            for id in [1, 8, 11, u32::MAX - 1] {
+            for id in [2, 8, 11, u32::MAX - 1] {
                 assert_eq!(db.get(CardId(id)), None);
             }
         }

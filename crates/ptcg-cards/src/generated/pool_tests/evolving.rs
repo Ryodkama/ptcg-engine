@@ -516,6 +516,31 @@ fn a_gx_from_the_deck_gets_energies_for_two_cards() {
     assert!(!can_play(&mut scene(1)));
 }
 
+/// 進化先の「ポケモンGX」がカードの一覧に無いポケモンしかいなければ使えない（公式 Q&A のレッド&グリーンとイーブイGX
+/// 「かくせいDNA」）。山札に無いだけなら使える。
+#[test]
+fn a_gx_evolution_must_exist_to_use_the_trainer() {
+    const TEXT: &str = "自分の場のポケモン1匹から進化する「ポケモンGX」を、自分の山札から1枚選び、そのポケモンにのせて進化させる。そして山札を切る。（最初の自分の番や、出したばかりのポケモンには使えない。） 追加で、このカードを使うときに、自分の手札を2枚トラッシュしてよい。その場合、進化させたポケモンに、自分の山札にある基本エネルギーを2枚までつける。";
+    for (from, tags, usable) in [
+        (
+            "ふつうのポケモン",
+            vec![CardTag::Gx, CardTag::RuleBox],
+            true,
+        ),
+        // 「ポケモンGX」でない進化先だけがある。
+        ("ふつうのポケモン", Vec::new(), false),
+        // ほかのポケモンの進化先だけがある。
+        ("ためすポケモン", vec![CardTag::Gx, CardTag::RuleBox], false),
+    ] {
+        let after = next(FIRST, "しんかさきGX", from, Stage::Stage1, EnergyType::Fire);
+        let more = vec![CardData::Pokemon(tagged(after, tags))];
+        let you = plain().hand([CARD]).deck([FIRE; 4]);
+        let card = trainer(CARD.0, TrainerKind::Supporter, TEXT);
+        let mut game = place(more, holder(), card, you, plain()).build();
+        assert_eq!(can_play(&mut game), usable, "{from}");
+    }
+}
+
 /// 山札からの進化では、のせない。
 #[effect_test(
     "おたがいのプレイヤーが、それぞれ手札からポケモンを出して進化させるたび、そのポケモンにダメカンを3個のせる。"

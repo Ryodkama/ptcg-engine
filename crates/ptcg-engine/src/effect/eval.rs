@@ -10,7 +10,7 @@ use crate::attachment::can_attach;
 use crate::attack::{AttackDef, attack_def, cabt_allows, limited_use_left};
 use crate::card::CardInstance;
 use crate::catalog::{
-    CardKind, CardTag, EnergyFilter, EnergyType, Hp, Provides, Stage, TrainerKind,
+    CardKind, CardTag, CardTags, EnergyFilter, EnergyType, Hp, Provides, Stage, TrainerKind,
 };
 use crate::config::RuleSet;
 use crate::damage::DamageCounters;
@@ -534,15 +534,11 @@ impl<'a> Scope<'a> {
                         && self.matches(pokemon.card(), &CardFilter::PokemonOfStage(wanted), &[])
                 }
                 PokemonFilter::Evolvable => {
-                    let catalog = self.state.catalog();
-                    let evolves = |id| {
-                        let stage = catalog.stage(id);
-                        matches!(stage, Some(Stage::Basic | Stage::Restored | Stage::Stage1))
-                            || catalog.evolves_into_break(id)
-                    };
-                    let card = self.state.card(pokemon.card());
+                    timing_allows(self.state, pokemon) && self.evolution_tags(pokemon).is_some()
+                }
+                PokemonFilter::EvolvableIntoTag(tag) => {
                     timing_allows(self.state, pokemon)
-                        && card.is_some_and(|card| evolves(card.id()))
+                        && (self.evolution_tags(pokemon)).is_some_and(|tags| tags.contains(tag))
                 }
                 PokemonFilter::DamagedWithTag(tag) => {
                     pokemon.damage_counters().0 > 0 && has_tag(self.state, pokemon.card(), tag)
@@ -628,6 +624,12 @@ impl<'a> Scope<'a> {
             }
         }
         pokemon
+    }
+
+    /// 場の `pokemon` から進化するカードの、どれかが持つタグ。進化するカードが無ければ `None`。
+    fn evolution_tags(&self, pokemon: &FieldPokemon) -> Option<CardTags> {
+        let card = self.state.card(pokemon.card())?;
+        self.state.catalog().evolution_tags(card.id())
     }
 
     /// 場のポケモンが、`traits` の条件をすべて満たすか。
@@ -776,6 +778,7 @@ impl<'a> Scope<'a> {
             | PokemonFilter::EvolvesInto(..)
             | PokemonFilter::EvolvableOfStage(_)
             | PokemonFilter::Evolvable
+            | PokemonFilter::EvolvableIntoTag(_)
             | PokemonFilter::EvolvesIntoCard(_)
             | PokemonFilter::Evolved
             | PokemonFilter::EvolvedOfType(_)
