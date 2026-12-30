@@ -445,6 +445,13 @@ impl CardCatalog for TestCatalog {
         self.pokemon_def(base).is_some() && self.name_id(from) == self.name_id(base)
     }
 
+    fn evolves_into_break(&self, base: CardId) -> bool {
+        self.cards.iter().any(|(&id, card)| match card {
+            TestCard::Pokemon(p) => p.stage == Stage::Break && self.can_evolve_from(id, base),
+            TestCard::Energy(_) | TestCard::SpecialEnergy(_) | TestCard::Trainer { .. } => false,
+        })
+    }
+
     fn can_evolve_skipping_stage1(&self, evolution: CardId, base: CardId) -> bool {
         let def = |id| self.pokemon_def(id);
         let Some(stage1_name) = def(evolution)

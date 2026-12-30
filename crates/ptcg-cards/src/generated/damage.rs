@@ -3512,6 +3512,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     selection: Selection::AnyNumber,
                     store: Var(0),
                 },
+                Effect::SetNumber {
+                    value: Expr::Count(Var(0)),
+                    store: Var(1),
+                },
                 Effect::MoveCards {
                     cards: Var(0),
                     to: Destination::Discard,
@@ -3520,24 +3524,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     chooser: PlayerSpec::You,
                     from: PokemonGroup::Field(PlayerSpec::Opponent),
                     filter: PokemonFilter::Any,
-                    selection: Selection::Repeated(Expr::Count(Var(0))),
-                    store: Var(1),
-                },
-                Effect::CollectPokemon {
-                    target: Target::Chosen(Var(1)),
+                    selection: Selection::Repeated(Expr::Count(Var(1))),
                     store: Var(2),
                 },
+                Effect::CollectPokemon {
+                    target: Target::Chosen(Var(2)),
+                    store: Var(3),
+                },
                 Effect::ForEachPokemon {
-                    pokemon: Var(2),
-                    each: Var(3),
+                    pokemon: Var(3),
+                    each: Var(4),
                     body: Box::new(Effect::Damage(DamageSpec {
                         weakness: WeaknessRule::Never,
                         ..DamageSpec::new(
-                            Target::Chosen(Var(3)),
+                            Target::Chosen(Var(4)),
                             mul(
                                 Expr::TimesPicked {
-                                    picked: Var(1),
-                                    pokemon: Var(3),
+                                    picked: Var(2),
+                                    pokemon: Var(4),
                                 },
                                 n(30),
                             ),
@@ -4271,7 +4275,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             })))
         },
     },
-    // 全体 このポケモンについている{type}エネルギーを好きなだけトラッシュし、その枚数ぶん、相手のポケモンを選ぶ（1匹を2回以上選べる）。その後、選んだポケモン全員に、弱点・抵抗力を計算せず、選んだ回数×{n}ダメージ。（値 鋼、30）
+    // 全体 このポケモンについている{type}エネルギーを好きなだけトラッシュし、その数ぶん、相手のポケモンを選ぶ（1匹を2回以上選べる）。その後、選んだポケモン全員に、弱点・抵抗力を計算せず、選んだ回数×{n}ダメージ。（値 鋼、30）
     Entry {
         key: "このポケモンについている鋼エネルギーを好きなだけトラッシュし、\
               トラッシュした数ぶん、\
@@ -4287,6 +4291,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     selection: Selection::AnyNumber,
                     store: Var(0),
                 },
+                Effect::SetNumber {
+                    value: Expr::EnergiesAmong(Var(0), EnergyType::Metal),
+                    store: Var(1),
+                },
                 Effect::MoveCards {
                     cards: Var(0),
                     to: Destination::Discard,
@@ -4295,24 +4303,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     chooser: PlayerSpec::You,
                     from: PokemonGroup::Field(PlayerSpec::Opponent),
                     filter: PokemonFilter::Any,
-                    selection: Selection::Repeated(Expr::Count(Var(0))),
-                    store: Var(1),
-                },
-                Effect::CollectPokemon {
-                    target: Target::Chosen(Var(1)),
+                    selection: Selection::Repeated(Expr::Count(Var(1))),
                     store: Var(2),
                 },
+                Effect::CollectPokemon {
+                    target: Target::Chosen(Var(2)),
+                    store: Var(3),
+                },
                 Effect::ForEachPokemon {
-                    pokemon: Var(2),
-                    each: Var(3),
+                    pokemon: Var(3),
+                    each: Var(4),
                     body: Box::new(Effect::Damage(DamageSpec {
                         weakness: WeaknessRule::Never,
                         ..DamageSpec::new(
-                            Target::Chosen(Var(3)),
+                            Target::Chosen(Var(4)),
                             mul(
                                 Expr::TimesPicked {
-                                    picked: Var(1),
-                                    pokemon: Var(3),
+                                    picked: Var(2),
+                                    pokemon: Var(4),
                                 },
                                 n(30),
                             ),
@@ -4781,6 +4789,60 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     to: Destination::Discard,
                 },
             ]))))
+        },
+    },
+    // 全体 このポケモンについている{type}エネルギーを好きなだけトラッシュし、その数ぶん、相手のポケモンを選ぶ（1匹を2回以上選べる）。その後、選んだポケモン全員に、弱点・抵抗力を計算せず、選んだ回数×{n}ダメージ。（値 雷、30）
+    Entry {
+        key: "このポケモンについている雷エネルギーを好きなだけトラッシュし、\
+              その数ぶん、相手のポケモンを選ぶ（1匹を2回以上選べる）。\
+              その後、選んだポケモン全員に、弱点・抵抗力を計算せず、\
+              選んだ回数×30ダメージ。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::EnergyOf(EnergyType::Lightning),
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::SetNumber {
+                    value: Expr::EnergiesAmong(Var(0), EnergyType::Lightning),
+                    store: Var(1),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::Opponent),
+                    filter: PokemonFilter::Any,
+                    selection: Selection::Repeated(Expr::Count(Var(1))),
+                    store: Var(2),
+                },
+                Effect::CollectPokemon {
+                    target: Target::Chosen(Var(2)),
+                    store: Var(3),
+                },
+                Effect::ForEachPokemon {
+                    pokemon: Var(3),
+                    each: Var(4),
+                    body: Box::new(Effect::Damage(DamageSpec {
+                        weakness: WeaknessRule::Never,
+                        ..DamageSpec::new(
+                            Target::Chosen(Var(4)),
+                            mul(
+                                Expr::TimesPicked {
+                                    picked: Var(2),
+                                    pokemon: Var(4),
+                                },
+                                n(30),
+                            ),
+                        )
+                    })),
+                },
+            ])))
         },
     },
     // 句 {count}×{n}ダメージ。（値 10、このポケモンにのっているダメカンの数）

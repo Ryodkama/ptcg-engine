@@ -3,13 +3,17 @@
 
 use std::sync::Arc;
 
+use crate::attack::{AttackOrder, AttackPart};
 use crate::catalog::{
-    AbilityLimit, CardCatalog, CardTag, ContinuousEffect, DeclaredWhen, EnergyType, FieldFilter,
-    Hp, Passive, Position, Recipients, RetreatCost, Stage, TriggerPokemon, TriggerWhen, UseEffect,
-    Whose,
+    AbilityLimit, AttackerKind, CardCatalog, CardTag, ContinuousEffect, DeclaredWhen, EnergyType,
+    FieldFilter, Hp, Passive, Position, Recipients, RetreatCost, Stage, TriggerPokemon,
+    TriggerWhen, UseEffect, Whose,
 };
+use crate::damage::DamageSpec;
 use crate::decision::{Choice, DecisionKind};
-use crate::effect::{Destination, Effect, Expr, PlayerSpec, Target};
+use crate::effect::{
+    CardFilter, CardZone, Destination, Effect, Expr, PlayerSpec, Selection, Target, Var,
+};
 use crate::event::Event;
 use crate::ids::{AbilityIndex, AttackIndex, CardId, CardIdx};
 use crate::testing::{Game, OPPONENT, Scenario, Side, TestCatalog, TestPokemon, YOU, pokemon};
@@ -321,4 +325,103 @@ fn the_event_names_the_lower_card() {
         }
     });
     assert_eq!(used, Some((BREAK, Some(LOWER))));
+}
+
+/// 効果でベンチに出すポケモンに、BREAK進化ポケモンは選べない（公式 Q&A のアオギリの切り札、カイリューGX）。M進化
+/// ポケモンは選べる。
+#[test]
+fn a_break_cannot_be_put_onto_the_bench() {
+    const MEGA: CardId = CardId(7);
+    let grass = || TestPokemon::basic(EnergyType::Grass, 60);
+    let cards = TestCatalog::new()
+        .add_pokemon(BASIC, grass())
+        .add_pokemon(BREAK, grass().evolves_from(Stage::Break, BASIC))
+        .add_pokemon(MEGA, grass().evolves_from(Stage::Mega, BASIC))
+        .build();
+    let side = || Side::new().active(BASIC).prizes([BASIC; 3]);
+    for (zone, you) in [
+        (CardZone::Deck, side().deck([BREAK, MEGA])),
+        (
+            CardZone::Discard,
+            side().deck([BASIC]).discard([BREAK, MEGA]),
+        ),
+    ] {
+        let mut game = Scenario::new(Arc::clone(&cards))
+            .turn(3)
+            .you(you)
+            .opponent(side().deck([BASIC; 3]))
+            .build();
+        game.resolve(Effect::take_cards(
+            zone,
+            CardFilter::Pokemon,
+            Selection::AnyNumber,
+            Destination::Bench,
+            Var(0),
+        ));
+        while game.waiting().1 != DecisionKind::MainAction {
+            let first = game.decision().choices()[0];
+            game.apply(first);
+        }
+        let zones = game.state().zones(YOU);
+        let bench: Vec<CardId> = zones.bench().iter().map(|p| game.id_of(p.card())).collect();
+        assert_eq!(bench, [MEGA]);
+    }
+}
+
+/// ワザの効果で場を離れてからダメージを与えても、引きついだ特性を持つポケモンとして計算する。
+#[test]
+fn a_departed_break_still_counts_as_having_the_inherited_ability() {
+    let user = Var(0);
+    let leave = Effect::seq([
+        Effect::CollectPokemon {
+            target: Target::This,
+            store: user,
+        },
+        Effect::MoveCards {
+            cards: user,
+            to: Destination::DeckTop,
+        },
+    ]);
+    let hit = DamageSpec::new(Target::Active(PlayerSpec::Opponent), Expr::Const(60));
+    let parts = vec![AttackPart::Effects, AttackPart::Damage];
+    let top = TestPokemon::basic(EnergyType::Psychic, 150)
+        .evolves_from(Stage::Break, LOWER)
+        .tags([CardTag::RuleBox, CardTag::Break])
+        .attack_without_damage(&[])
+        .effect(leave)
+        .damage([hit])
+        .order(AttackOrder::Explicit(parts));
+    let guard = ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::WithAbility);
+    let foe = TestPokemon::basic(EnergyType::Fire, 300);
+    for (lower, expected) in [
+        (once(draw(1))(lower()), 0),
+        (TestPokemon::basic(EnergyType::Grass, 90), 6),
+    ] {
+        let cards = TestCatalog::new()
+            .add_pokemon(BASIC, TestPokemon::basic(EnergyType::Grass, 60))
+            .add_pokemon(LOWER, lower)
+            .add_pokemon(BREAK, top.clone())
+            .add_pokemon(
+                FOE,
+                foe.clone().ability([Passive::new(Recipients::This, guard)]),
+            )
+            .build();
+        let side = || Side::new().deck([BASIC; 5]).prizes([BASIC; 3]);
+        let mut game = Scenario::new(cards)
+            .turn(3)
+            .you(
+                side()
+                    .active(pokemon(BREAK).evolved_from([LOWER]))
+                    .bench(BASIC),
+            )
+            .opponent(side().active(FOE))
+            .build();
+        game.use_attack(0);
+        while game.waiting().1 != DecisionKind::MainAction {
+            let first = game.decision().choices()[0];
+            game.apply(first);
+        }
+        assert_eq!(game.damage_counters(OPPONENT).0, expected);
+        assert!(game.ids(YOU, Zone::Deck).contains(&BREAK));
+    }
 }

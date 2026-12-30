@@ -133,6 +133,11 @@ pub trait CardCatalog: Send + Sync {
         false
     }
 
+    /// `base` の名前のポケモンから進化する、BREAK進化のカードがあるか。デッキに入っているかは見ない。既定では、無い。
+    fn evolves_into_break(&self, _base: CardId) -> bool {
+        false
+    }
+
     /// `id` のポケモンの `attack` 番目のワザの、効果文を反映した定義（docs/design-effects.md 2.2）。
     /// `None` なら、ダメージの表記だけから定義を作る（[`AttackDef::printed`]）。既定では、どのワザも
     /// ダメージの表記だけで決まる。
@@ -669,10 +674,11 @@ impl Catalog {
     }
 
     /// `id` が、効果でベンチに出せるポケモンか化石か。化石を出せるのは、化石を選べる効果だけ。場への出し方を限る特性は
-    /// 見ない（[`enters_only_by_replacing`](crate::effect::enters_only_by_replacing)）。
+    /// 見ない（[`enters_only_by_replacing`](crate::effect::enters_only_by_replacing)）。BREAK進化ポケモンは出せない
+    /// （公式 Q&A のアオギリの切り札、カイリューGX）。
     pub(crate) fn can_be_benched(&self, id: CardId) -> bool {
         let pokemon = self.kind(id).is_some_and(CardKind::is_pokemon) || self.is_fossil(id);
-        pokemon && !self.enters_only_in_setup(id)
+        pokemon && !self.enters_only_in_setup(id) && self.stage(id) != Some(Stage::Break)
     }
 
     /// `id` が、たねポケモンとして場に出せるトレーナーズ（化石）か。場に出ていないときは、トレーナーズとして
@@ -862,6 +868,11 @@ impl Catalog {
     /// `evolution` を `base` に重ねて、1 進化をとばして進化できるか。場への出し方を限る特性は見ない。
     pub(crate) fn can_evolve_skipping_stage1(&self, evolution: CardId, base: CardId) -> bool {
         self.0.can_evolve_skipping_stage1(evolution, base)
+    }
+
+    /// `base` の名前のポケモンから進化する、BREAK進化のカードがあるか。
+    pub(crate) fn evolves_into_break(&self, base: CardId) -> bool {
+        self.0.evolves_into_break(base)
     }
 
     /// `id` のポケモンの `attack` 番目のワザの、カードの定義が持つ定義。

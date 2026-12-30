@@ -532,10 +532,15 @@ impl<'a> Scope<'a> {
                         && self.matches(pokemon.card(), &CardFilter::PokemonOfStage(wanted), &[])
                 }
                 PokemonFilter::Evolvable => {
-                    let stage = (self.state.card(pokemon.card()))
-                        .and_then(|instance| self.state.catalog().stage(instance.id()));
+                    let catalog = self.state.catalog();
+                    let evolves = |id| {
+                        let stage = catalog.stage(id);
+                        matches!(stage, Some(Stage::Basic | Stage::Restored | Stage::Stage1))
+                            || catalog.evolves_into_break(id)
+                    };
+                    let card = self.state.card(pokemon.card());
                     timing_allows(self.state, pokemon)
-                        && matches!(stage, Some(Stage::Basic | Stage::Restored | Stage::Stage1))
+                        && card.is_some_and(|card| evolves(card.id()))
                 }
                 PokemonFilter::DamagedWithTag(tag) => {
                     pokemon.damage_counters().0 > 0 && has_tag(self.state, pokemon.card(), tag)

@@ -1364,6 +1364,32 @@ fn a_card_worth_two_energies_is_counted_as_two() {
     }
 }
 
+/// 「数ぶん」は個数なので、2 個ぶんの 1 枚で 2 回選ぶ（公式 Q&A のアローラ ライチュウ「エレキレイン」と
+/// カウンターエネルギー）。
+#[effect_test(
+    "このポケモンについている雷エネルギーを好きなだけトラッシュし、その数ぶん、相手のポケモンを選ぶ（1匹を2回以上選べる）。その後、選んだポケモン全員に、弱点・抵抗力を計算せず、選んだ回数×30ダメージ。"
+)]
+fn a_card_worth_two_energies_picks_twice() {
+    let bolt = "このポケモンについている雷エネルギーを好きなだけトラッシュし、その数ぶん、相手のポケモンを選ぶ（1匹を2回以上選べる）。その後、選んだポケモン全員に、弱点・抵抗力を計算せず、選んだ回数×30ダメージ。";
+    let gold = "このポケモンについている鋼エネルギーを好きなだけトラッシュし、トラッシュした数ぶん、相手のポケモンを選ぶ（同じポケモンを2回以上選んでもよい）。その後、選んだポケモン全員に、弱点・抵抗力の計算をせず、選んだ回数×30ダメージ。";
+    for text in [bolt, gold] {
+        let mut table = Table::new(TWO_ON_STAGE2).holder(Fire, Stage::Stage2);
+        table.holder.attacks.push(attack(None, text));
+        let you = Side::new().active(pokemon(HOLDER).energies([SPECIAL, FIRE]));
+        let foe = Side::new().active(FIGHTER).bench(FIGHTER);
+        let mut game = table.game(you, foe);
+        game.use_attack(0);
+        spend(&mut game, &[SPECIAL]);
+        for target in [game.active(OPPONENT).card(), game.bench(OPPONENT, 0).card()] {
+            game.choose(target);
+        }
+        game.decision();
+        assert_eq!(game.damage_counters(OPPONENT), DamageCounters(3), "{text}");
+        assert_eq!(game.bench(OPPONENT, 0).damage_counters(), DamageCounters(3));
+        assert_eq!(energies(&game, YOU), [FIRE]);
+    }
+}
+
 /// 2 個ぶんの 1 枚は、両方のタイプのぶんになる（公式 Q&A のカイリュー「ドラゴンウェーブ」）。1 個ぶんなら片方だけ。
 #[effect_test(
     "このポケモンについている炎エネルギーと雷エネルギーを、それぞれ1個ずつ選び、トラッシュする。"

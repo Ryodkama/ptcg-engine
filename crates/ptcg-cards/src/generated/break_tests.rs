@@ -10,7 +10,7 @@ use ptcg_engine::{
 
 use super::more_tests::{
     CARD, FIGHTER, FIRE, PLAIN, USER, WATER, active, active_ability, assert_main, basic_energy,
-    bench_counters, choose, count, energies, foe, plain_card, scenario_with, side, user,
+    bench_counters, can_play, choose, count, energies, foe, plain_card, scenario_with, side, user,
     with_ability, with_attack,
 };
 use crate::data::{CardData, Pokemon};
@@ -147,6 +147,37 @@ fn break_star_hits_only_break_pokemon() {
     assert_eq!(counters(&mut game, OPPONENT), 0);
     assert_eq!(bench_counters(&game, OPPONENT, 0), 10);
     assert_eq!(bench_counters(&game, OPPONENT, 1), 0);
+}
+
+/// 2 進化のポケモンも、山札のカードで BREAK進化できる（公式 Q&A のシンカソーダ、ポケモンブリーダーの育成）。その名前から
+/// 進化する BREAK進化のカードが無い 2 進化ポケモンだけなら使えない。
+#[test]
+fn trainers_evolve_a_stage_2_pokemon_into_a_break() {
+    let soda = "自分の場のポケモン1匹から進化するカードを、自分の山札から1枚選び、そのポケモンにのせて進化させる。そして山札を切る。（最初の自分の番と、この番出したばかりのポケモンには使えない。）";
+    let breeder = "自分の場のポケモンを2匹まで選び、そのポケモンから進化するカードを、自分の山札からそれぞれ1枚選び、それぞれにのせて進化させる。そして山札を切る。（最初の自分の番や、出したばかりのポケモンには使えない。）";
+    let stage2 = |mut pokemon: Pokemon| {
+        pokemon.stage = Stage::Stage2;
+        pokemon.evolves_from = Some("しんか".to_owned());
+        pokemon
+    };
+    for (kind, text) in [(TrainerKind::Item, soda), (TrainerKind::Supporter, breeder)] {
+        let start = |active: CardId| {
+            let mut cards = line(None);
+            cards[0] = CardData::Pokemon(stage2(basic(LOWER.0, "メレシー", 80)));
+            let you = side().active(active).hand([CARD]);
+            let you = you.deck([FIRE, BREAK, FIRE]);
+            let trainer = trainer(CARD.0, kind, text);
+            scenario_with(stage2(user()), trainer, cards, you, foe()).build()
+        };
+        let mut game = start(LOWER);
+        game.play(CARD);
+        while game.waiting().1 != DecisionKind::MainAction {
+            let first = game.decision().choices()[0];
+            game.apply(first);
+        }
+        assert_eq!(active(&game, YOU), BREAK, "{text}");
+        assert!(!can_play(&mut start(USER)), "{text}");
+    }
 }
 
 /// 同じポケモンを選んだ回数を 1 回のダメージにまとめ、弱点は計算しない（公式 Q&A のドータクンBREAK）。
