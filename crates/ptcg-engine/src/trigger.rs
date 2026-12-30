@@ -1002,6 +1002,7 @@ impl Listener<'_> {
                     && match to {
                         AttachedTo::Any => true,
                         AttachedTo::Bench => attached.benched,
+                        AttachedTo::Active => !attached.benched,
                         AttachedTo::OfType(wanted) => is_of_type(state, pokemon, wanted),
                     }
             }

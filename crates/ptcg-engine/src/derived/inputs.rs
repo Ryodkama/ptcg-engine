@@ -43,7 +43,7 @@ pub(super) struct FieldInput {
 /// 効果が数えるもの。並びはプレイヤー 0、1 の順。読む効果があるときだけ写し、無ければ 0。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Counts {
-    prizes_taken: [usize; 2],
+    prizes_left: [usize; 2],
     hands: [usize; 2],
     lost_zones: [usize; 2],
     /// トラッシュにある、この名前のカードの枚数。
@@ -68,14 +68,14 @@ impl Counts {
         }
     }
 
-    /// `player` がとったサイドの枚数。
+    /// `player` がとったサイドの枚数。サイドが 6 枚より多いなら 0（公式 Q&A のウツロイドGX「パラサイトGX」）。
     pub(super) fn prizes_taken(&self, player: PlayerId) -> usize {
-        Self::of(self.prizes_taken, player)
+        PRIZE_COUNT.saturating_sub(self.prizes_left(player))
     }
 
     /// `player` のサイドの残り枚数。
     pub(super) fn prizes_left(&self, player: PlayerId) -> usize {
-        PRIZE_COUNT.saturating_sub(self.prizes_taken(player))
+        Self::of(self.prizes_left, player)
     }
 
     /// `player` のトラッシュにある、`kind` のトレーナーズの枚数。
@@ -360,8 +360,8 @@ impl Inputs {
             }
         }
         if reads.prizes {
-            self.counts.prizes_taken = PlayerId::ALL
-                .map(|player| PRIZE_COUNT.saturating_sub(state.zones(player).prizes().len()));
+            self.counts.prizes_left =
+                PlayerId::ALL.map(|player| state.zones(player).prizes().len());
         }
         if reads.hands {
             self.counts.hands = PlayerId::ALL.map(|player| state.zones(player).hand().len());

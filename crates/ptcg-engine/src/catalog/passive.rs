@@ -716,6 +716,9 @@ pub enum ContinuousEffect {
     HealsOnEvolving,
     /// 層 4：番の中の行動で手札からエネルギーをつけるとき、同時に 2 枚までつけられる（「αグロウ」）。
     TwoEnergiesFromHand,
+    /// 層 4：場に出したか進化したその番でも、進化できる（「出したばかりでも進化できる」）。おたがいの最初の番の制限は
+    /// 外さない。
+    EvolveOnEnteredTurnToAny,
     /// 層 4：先攻プレイヤーの最初の番でも、ワザが使える。ねむりとマヒの制限は外さない。
     AttackOnFirstTurn,
     /// 層 4：ねむりまたはマヒでも、ワザが使える。ほかの制限は外さない（公式 Q&A のからくりアーム）。
@@ -794,6 +797,14 @@ pub enum ContinuousEffect {
         /// 進化先のタグ。
         into: CardTag,
     },
+    /// 層 4：この名前のポケモンとしても、手札のポケモンに進化できる。その前に、HP をすべて回復する。進化の時期の制限と、
+    /// 効果での進化に働かないことは、[`ContinuousEffect::EvolvesFromHandAs`] と同じ（公式 Q&A のイーブイGX
+    /// 「かくせいDNA」とレッド&グリーン、ポータウン）。
+    EvolvesFromHandHealingAs(CardId),
+    /// 層 4：手札のこの進化段階のポケモンなら、どれにも進化できる（「1進化ポケモンを手札から出して、このポケモンに
+    /// 重ねて進化できる」）。進化の時期の制限と、効果での進化に働かないことは、
+    /// [`ContinuousEffect::EvolvesFromHandAs`] と同じ（公式 Q&A のメタモン◇とやみのいし、メガニウム）。
+    EvolvesFromHandInto(Stage),
     /// 層 4：HP が回復しない。
     NoHeal,
     /// 層 4：回復する HP が 2 倍になる。ダメカンをのせ替えることは回復ではないので、変わらない（公式 Q&A の

@@ -37,7 +37,7 @@ const YOU: PlayerSpec = PlayerSpec::You;
 const OPPONENT: PlayerSpec = PlayerSpec::Opponent;
 
 /// バトル場で、相手のポケモンからワザのダメージを受けてきぜつしたとき。
-const KNOCKED_OUT_IN_ACTIVE: TriggerWhen = TriggerWhen::KnockedOut {
+pub(super) const KNOCKED_OUT_IN_ACTIVE: TriggerWhen = TriggerWhen::KnockedOut {
     pokemon: TriggerPokemon::This,
     when: KnockOutCondition::AttackDamageInActive(DamageCondition::OpponentsPokemon),
 };
@@ -49,7 +49,7 @@ fn deck_of(player: PlayerSpec) -> CardSource {
     }
 }
 
-fn anything(from: CardSource) -> Cond {
+pub(super) fn anything(from: CardSource) -> Cond {
     at_least_one(all_cards(from))
 }
 
@@ -79,7 +79,7 @@ fn put_from_hand(count: u16, to: Destination, v: &mut Vars) -> Result<Effect, Bu
 }
 
 /// 使うために払う `count` 枚。手札に無いことにして減らせない。
-fn all_of(count: u16) -> Selection {
+pub(super) fn all_of(count: u16) -> Selection {
     Selection::Between(Expr::Const(count), Expr::Const(count))
 }
 
@@ -152,7 +152,7 @@ fn move_energies_and_switch(
 }
 
 /// 相手の場のどうぐと特殊エネルギー、場のスタジアムから 1 枚を選び、`to` に動かす。
-fn remove_from_play(to: Destination, v: &mut Vars) -> Result<UseEffect, BuildError> {
+pub(super) fn remove_from_play(to: Destination, v: &mut Vars) -> Result<UseEffect, BuildError> {
     let field = Target::Field(OPPONENT);
     let (tools, energies) = (CardSource::Tools(field), CardSource::Attached(field));
     let mut options = Vec::new();
@@ -239,7 +239,7 @@ fn extra_of_type(p: &Bound, index: usize) -> Result<Cond, BuildError> {
 }
 
 /// `least`。`cond` を満たせば `most`。
-fn grown(least: u16, most: u16, cond: &Cond) -> Result<Expr, BuildError> {
+pub(super) fn grown(least: u16, most: u16, cond: &Cond) -> Result<Expr, BuildError> {
     let more = most.checked_sub(least);
     let more = more.ok_or(BuildError::Unsupported("数が減る"))?;
     let more = mul(indicator(cond), more);

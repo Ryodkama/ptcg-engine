@@ -29,23 +29,25 @@ impl Keyed for EnergyPhrase {
 /// 1 つの文が決めること。
 #[derive(Debug, Default)]
 pub(crate) struct EnergyParts {
-    pub(crate) provision: Option<Provision>,
+    /// 条件のあるものは、いつも働くもののあとに並べる。
+    pub(crate) provisions: Vec<Provision>,
     pub(crate) attach_to: Option<AttachTo>,
     pub(crate) discarded_at_end_of_turn: bool,
     pub(crate) hand_cost: u8,
     pub(crate) attachable_as_prize: bool,
+    pub(crate) returned_when_discarded: bool,
 }
 
 impl From<Provision> for EnergyParts {
     fn from(provision: Provision) -> Self {
         Self {
-            provision: Some(provision),
+            provisions: vec![provision],
             ..Self::default()
         }
     }
 }
 
-fn units(p: &Bound, index: usize) -> Result<u8, BuildError> {
+pub(super) fn units(p: &Bound, index: usize) -> Result<u8, BuildError> {
     u8::try_from(p.n(index)?).map_err(|_| BuildError::Unsupported("個数が大きすぎる"))
 }
 
@@ -55,9 +57,9 @@ fn typed(p: &Bound) -> Result<Provision, BuildError> {
     Ok(Provision::new(provides, units(p, 0)?))
 }
 
-/// `すべてのタイプのエネルギー{n}個ぶん`。
-fn every_type(p: &Bound) -> Result<Provision, BuildError> {
-    Ok(Provision::new(Provides::AllTypes, units(p, 0)?))
+/// `すべてのタイプのエネルギー{n}個ぶん`。`index` は個数の番号。
+pub(super) fn every_type(p: &Bound, index: usize) -> Result<Provision, BuildError> {
+    Ok(Provision::new(Provides::AllTypes, units(p, index)?))
 }
 
 /// `{holder}についているなら`。
@@ -99,7 +101,7 @@ pub(crate) const ENERGIES: &[EnergyPhrase] = &[
     },
     EnergyPhrase {
         key: "このカードは、ポケモンについているかぎり、すべてのタイプのエネルギー{n}個ぶんとしてはたらく。",
-        build: |p| Ok(every_type(p)?.into()),
+        build: |p| Ok(every_type(p, 0)?.into()),
     },
     // 続けて並ぶタイプは型の変数にできないので、今ある組だけを書く。
     EnergyPhrase {
@@ -139,7 +141,7 @@ pub(crate) const ENERGIES: &[EnergyPhrase] = &[
     },
     EnergyPhrase {
         key: "{holder}についているなら、すべてのタイプのエネルギー{n}個ぶんとしてはたらく。",
-        build: |p| Ok(every_type(p)?.only_when([on_holder(p)?]).into()),
+        build: |p| Ok(every_type(p, 0)?.only_when([on_holder(p)?]).into()),
     },
     EnergyPhrase {
         key: "進化ポケモンについているなら、{type}エネルギー{n}個ぶんとしてはたらく。",
@@ -162,7 +164,7 @@ pub(crate) const ENERGIES: &[EnergyPhrase] = &[
                 ProvidesWhen::OnEvolved,
                 ProvidesWhen::OnPokemonWithout(ptcg_engine::CardTag::RuleBox),
             ];
-            Ok(every_type(p)?.only_when(when).into())
+            Ok(every_type(p, 0)?.only_when(when).into())
         },
     },
     // ほかのポケモンについているときのトラッシュは、つけられるポケモンの制限に含まれる（上級ガイド p.30）。
@@ -171,7 +173,7 @@ pub(crate) const ENERGIES: &[EnergyPhrase] = &[
         build: |p| {
             Ok(EnergyParts {
                 attach_to: Some(AttachTo::OfType(p.params.energy_type(0)?)),
-                ..every_type(p)?.into()
+                ..every_type(p, 0)?.into()
             })
         },
     },

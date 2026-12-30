@@ -738,6 +738,26 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
             })
         },
     },
+    // 句 このカードは、ポケモンについているかぎり、草炎水の3つのタイプのエネルギー{n}個ぶんとしてはたらく。（値 1）
+    Entry {
+        key: "このカードは、ポケモンについているかぎり、\
+              草炎水の3つのタイプのエネルギー1個ぶんとしてはたらく。\
+              ポケモンについていないなら、無色エネルギー1個ぶんとしてはたらく。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(
+                    Provides::OfAnyType([
+                        Some(EnergyType::Grass),
+                        Some(EnergyType::Fire),
+                        Some(EnergyType::Water),
+                        None,
+                    ]),
+                    1,
+                )],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
     // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 超、1）
     // 規則 注記 このカードをつけている超ポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、
     // 句 ワザを使ったポケモンにダメカンを{n}個のせる。（値 2）
@@ -885,6 +905,26 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
             })
         },
     },
+    // 句 このカードは、ポケモンについているかぎり、闘悪フェアリーの3つのタイプのエネルギー{n}個ぶんとしてはたらく。（値 1）
+    Entry {
+        key: "このカードは、ポケモンについているかぎり、\
+              闘悪フェアリーの3つのタイプのエネルギー1個ぶんとしてはたらく。\
+              ポケモンについていないなら、無色エネルギー1個ぶんとしてはたらく。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(
+                    Provides::OfAnyType([
+                        Some(EnergyType::Fighting),
+                        Some(EnergyType::Darkness),
+                        Some(EnergyType::Fairy),
+                        None,
+                    ]),
+                    1,
+                )],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
     // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 雷、1）
     // 句 このカードをつけている{holder}が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 20、雷ポケモン）
     Entry {
@@ -929,6 +969,26 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
             })
         },
     },
+    // 句 このカードは、ポケモンについているかぎり、雷超鋼の3つのタイプのエネルギー{n}個ぶんとしてはたらく。（値 1）
+    Entry {
+        key: "このカードは、ポケモンについているかぎり、\
+              雷超鋼の3つのタイプのエネルギー1個ぶんとしてはたらく。\
+              ポケモンについていないなら、無色エネルギー1個ぶんとしてはたらく。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(
+                    Provides::OfAnyType([
+                        Some(EnergyType::Lightning),
+                        Some(EnergyType::Psychic),
+                        Some(EnergyType::Metal),
+                        None,
+                    ]),
+                    1,
+                )],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
     // 句 このカードは、手札からポケモンにつけるとき、自分の手札を{n}枚トラッシュしなければつけられない。（値 1）
     // 句 このカードは、ポケモンについているかぎり、すべてのタイプのエネルギー{n}個ぶんとしてはたらく。（値 1）
     Entry {
@@ -955,6 +1015,24 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
         },
     },
     // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    // 規則 注記 このカードを手札からバトルポケモンにつけたとき、
+    // 句 このカードをつけたポケモンをベンチポケモンと入れ替える。
+    Entry {
+        key: "このカードは、無色エネルギー1個ぶんとしてはたらく。\
+              このカードを手札からバトルポケモンにつけたとき、\
+              このカードをつけたポケモンをベンチポケモンと入れ替える。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 1)],
+                triggers: vec![Trigger {
+                    when: TriggerWhen::AttachedFromHand(AttachedTo::Active),
+                    effect: Effect::switch_own_active(Var(0)),
+                }],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
     // 句 {holder}についているなら、すべてのタイプのエネルギー{n}個ぶんとしてはたらく。（値 1、たねポケモン）
     Entry {
         key: "このカードは、無色エネルギー1個ぶんとしてはたらく。\
@@ -966,6 +1044,46 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
                     Provision::new(Provides::Type(EnergyType::Colorless), 1),
                     Provision::new(Provides::AllTypes, 1).only_when([ProvidesWhen::OnBasic]),
                 ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、水雷闘鋼の4つのタイプのエネルギー{n}個ぶんとしてはたらく。（値 1）
+    Entry {
+        key: "このカードは、無色エネルギー1個ぶんとしてはたらく。\
+              ポケモンについているかぎり、\
+              水雷闘鋼の4つのタイプのエネルギー1個ぶんとしてはたらく。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(
+                    Provides::OfAnyType([
+                        Some(EnergyType::Water),
+                        Some(EnergyType::Lightning),
+                        Some(EnergyType::Fighting),
+                        Some(EnergyType::Metal),
+                    ]),
+                    1,
+                )],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、草炎超悪の4つのタイプのエネルギー{n}個ぶんとしてはたらく。（値 1）
+    Entry {
+        key: "このカードは、無色エネルギー1個ぶんとしてはたらく。\
+              ポケモンについているかぎり、\
+              草炎超悪の4つのタイプのエネルギー1個ぶんとしてはたらく。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(
+                    Provides::OfAnyType([
+                        Some(EnergyType::Grass),
+                        Some(EnergyType::Fire),
+                        Some(EnergyType::Psychic),
+                        Some(EnergyType::Darkness),
+                    ]),
+                    1,
+                )],
                 ..SpecialEnergyDef::default()
             })
         },
@@ -1188,6 +1306,60 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
         },
     },
     // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    // 句 このカードは、2進化ポケモンについているかぎり、すべてのタイプのエネルギー{n}個ぶんとしてはたらき、自分の場に2進化ポケモンが{n}匹以上いるなら、すべてのタイプのエネルギー{n}個ぶんとしてはたらく。（値 1、3、4）
+    Entry {
+        key: "このカードは無色エネルギー1個ぶんとしてはたらく。\
+              このカードは、2進化ポケモンについているかぎり、\
+              すべてのタイプのエネルギー1個ぶんとしてはたらき、\
+              自分の場に2進化ポケモンが3匹以上いるなら、\
+              すべてのタイプのエネルギー4個ぶんとしてはたらく。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![
+                    Provision::new(Provides::Type(EnergyType::Colorless), 1),
+                    Provision::new(Provides::AllTypes, 1).only_when([ProvidesWhen::OnStage2]),
+                    Provision::new(Provides::AllTypes, 4)
+                        .only_when([ProvidesWhen::OnStage2, ProvidesWhen::Stage2InPlay(3)]),
+                ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    // 句 このカードは、場からトラッシュされるとき、トラッシュせず、手札にもどす。
+    Entry {
+        key: "このカードは無色エネルギー1個ぶんとしてはたらく。\
+              このカードは、場からトラッシュされるとき、トラッシュせず、手札にもどす。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 1)],
+                returned_when_discarded: true,
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    // 句 このカードは、自分のポケモン（「ポケモンGX・EX」をのぞく）についているとき、自分のサイドの残り枚数が相手のサイドの残り枚数より多いなら、すべてのタイプのエネルギー{n}個ぶんとしてはたらく。（値 2）
+    Entry {
+        key: "このカードは無色エネルギー1個ぶんとしてはたらく。\
+              このカードは、\
+              自分のポケモン（「ポケモンGX・EX」をのぞく）についているとき、\
+              自分のサイドの残り枚数が相手のサイドの残り枚数より多いなら、\
+              すべてのタイプのエネルギー2個ぶんとしてはたらく。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![
+                    Provision::new(Provides::Type(EnergyType::Colorless), 1),
+                    Provision::new(Provides::AllTypes, 2).only_when([
+                        ProvidesWhen::MorePrizesRemaining,
+                        ProvidesWhen::OnPokemonWithout(CardTag::GxOrOldEx),
+                    ]),
+                ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
     // 句 このカードをつけている{holder}の弱点は、すべてなくなる。（値 ポケモン）
     Entry {
         key: "このカードは無色エネルギー1個ぶんとしてはたらく。\
@@ -1216,6 +1388,31 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
                         count: n(1),
                     },
                 }],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは{type}ポケモンにしかつけられず、ついているかぎり{type}エネルギー{n}個ぶんとしてはたらく。（値 超、超、1）
+    // 句 このカードをつけている{holder}は、にげるためのエネルギーが{n}個ぶん少なくなる。（値 2、超ポケモン）
+    // 句 （このカードが{type}ポケモン以外についているなら、トラッシュする。）（値 超）
+    Entry {
+        key: "このカードは超ポケモンにしかつけられず、\
+              ついているかぎり超エネルギー1個ぶんとしてはたらく。\
+              このカードをつけている超ポケモンのにげるために必要なエネルギーは、\
+              2個ぶん少なくなる。\
+              （このカードが超ポケモン以外についているなら、トラッシュする。）",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Psychic), 1)],
+                attach_to: Some(AttachTo::OfType(EnergyType::Psychic)),
+                passives: vec![
+                    Passive::new(Recipients::This, ContinuousEffect::RetreatCost(-2)).only_while(
+                        PassiveCondition::Holder(
+                            FieldFilter::new(Whose::Own, Position::Any)
+                                .of_type(EnergyType::Psychic),
+                        ),
+                    ),
+                ],
                 ..SpecialEnergyDef::default()
             })
         },
@@ -1295,6 +1492,29 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
                         ),
                     ),
                 ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、すべてのタイプのエネルギー{n}個ぶんとしてはたらく。（値 1）
+    // 規則 注記 このカードを手札からポケモンにつけたとき、
+    // 句 そのポケモンにダメカンを{n}個のせる。（値 1）
+    Entry {
+        key: "このカードを手札からポケモンにつけたとき、\
+              そのポケモンにダメカンを1個のせる。\
+              このカードは、ポケモンについているかぎり、\
+              すべてのタイプのエネルギー1個ぶんとしてはたらく。\
+              ポケモンについていないなら、無色エネルギー1個ぶんとしてはたらく。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::AllTypes, 1)],
+                triggers: vec![Trigger {
+                    when: TriggerWhen::AttachedFromHand(AttachedTo::Any),
+                    effect: Effect::PlaceDamageCounters {
+                        target: Target::This,
+                        count: n(1),
+                    },
+                }],
                 ..SpecialEnergyDef::default()
             })
         },

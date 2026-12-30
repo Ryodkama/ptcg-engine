@@ -27,6 +27,9 @@ pub struct SpecialEnergyDef {
     /// ポケモンにつけてよい」か。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub attachable_as_prize: bool,
+    /// 「場からトラッシュされるとき、トラッシュせず、手札にもどす」か。必ずもどす（公式 Q&A のリサイクルエネルギー）。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub returned_when_discarded: bool,
 }
 
 impl SpecialEnergyDef {
@@ -83,6 +86,8 @@ pub enum Provides {
     /// 2 つのタイプ（「超悪の2つのタイプのエネルギー」）。どちらのタイプのエネルギーとしても数え、ワザを使う
     /// ときは、1 個ごとにどちらかとして使う。
     TwoTypes(EnergyType, EnergyType),
+    /// 並べたタイプのどれか（「草炎水の3つのタイプのエネルギー」）。数え方と使い方は [`Provides::TwoTypes`] と同じ。
+    OfAnyType([Option<EnergyType>; 4]),
 }
 
 impl Provides {
@@ -93,6 +98,7 @@ impl Provides {
             Provides::Type(own) => own == energy_type,
             Provides::AllTypes => true,
             Provides::TwoTypes(a, b) => a == energy_type || b == energy_type,
+            Provides::OfAnyType(types) => types.contains(&Some(energy_type)),
         }
     }
 }
@@ -114,6 +120,8 @@ pub enum ProvidesWhen {
     MorePrizesRemaining,
     /// ついているポケモンに、このカード以外の特殊エネルギーもついている。
     WithOtherSpecialEnergy,
+    /// ついているポケモンの持ち主の場に、2 進化ポケモンがこの数以上いる。
+    Stage2InPlay(u8),
 }
 
 /// 特殊エネルギーをつけられるポケモン。

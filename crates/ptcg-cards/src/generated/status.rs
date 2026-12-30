@@ -2517,6 +2517,39 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 ダメカン{n}個を、相手のポケモンに好きなようにのせる。相手のサイドの残り枚数が{n}枚なら、のせるダメカンの数は{n}個になる。（値 4、3、12）
+    Entry {
+        key: "ダメカン4個を、相手のポケモンに好きなようにのせる。\
+              相手のサイドの残り枚数が3枚なら、のせるダメカンの数は12個になる。",
+        build: |_| {
+            Ok(effects(Effect::distribute_damage_counters(
+                PokemonGroup::Field(PlayerSpec::Opponent),
+                add(
+                    n(4),
+                    mul(
+                        sub(
+                            n(1),
+                            min(
+                                add(
+                                    min(
+                                        sub(Expr::PrizesRemaining(PlayerSpec::Opponent), n(3)),
+                                        n(1),
+                                    ),
+                                    min(
+                                        sub(n(3), Expr::PrizesRemaining(PlayerSpec::Opponent)),
+                                        n(1),
+                                    ),
+                                ),
+                                n(1),
+                            ),
+                        ),
+                        n(8),
+                    ),
+                ),
+                Var(0),
+            )))
+        },
+    },
     // 句 ダメカン{n}個を、相手のベンチポケモンに好きなようにのせる。（値 5）
     Entry {
         key: "ダメカン5個を、相手のベンチポケモンに好きなようにのせる。",
@@ -2915,6 +2948,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::Heal {
                     target: Target::This,
                     amount: n(60),
+                },
+            )))
+        },
+    },
+    // 全体 相手のバトルポケモンがどくなら、そのどくでのせるダメカンの数は{n}個になる。（値 10）
+    Entry {
+        key: "相手のバトルポケモンがどくなら、\
+              そのどくでのせるダメカンの数は10個になる。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::InCondition(
+                    Target::Active(PlayerSpec::Opponent),
+                    Some(SpecialCondition::Poisoned),
+                ),
+                Effect::ApplyCondition {
+                    target: Target::Active(PlayerSpec::Opponent),
+                    condition: SpecialCondition::Poisoned,
+                    counters: Some(10),
                 },
             )))
         },
@@ -3470,6 +3521,32 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "相手のバトルポケモンをどくとねむりにする。",
         build: |_| {
             Ok(effects(Effect::seq([
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Poisoned,
+                ),
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Asleep,
+                ),
+            ])))
+        },
+    },
+    // 全体 相手のバトルポケモンを{condition}と{condition}にする。のぞむなら、効果を与える前に、相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。（新しく出てきたポケモンを{condition}と{condition}にする。）（値 どく、ねむり、どく、ねむり）
+    Entry {
+        key: "相手のバトルポケモンをどくとねむりにする。\
+              のぞむなら、効果を与える前に、相手のベンチポケモンを1匹選び、\
+              バトルポケモンと入れ替える。\
+              （新しく出てきたポケモンをどくとねむりにする。）",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::when(
+                    Cond::has_pokemon(
+                        PokemonGroup::Bench(PlayerSpec::Opponent),
+                        PokemonFilter::Any,
+                    ),
+                    optional(Effect::gust_opponent(Var(0))),
+                ),
                 Effect::apply_condition(
                     Target::Active(PlayerSpec::Opponent),
                     SpecialCondition::Poisoned,

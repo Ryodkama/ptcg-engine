@@ -100,6 +100,11 @@ pub struct DeclarableAbility {
     pub pokemon: u8,
     /// 特性の並び順。
     pub ability: AbilityIndex,
+    /// 特性の効果が使う、つけたエネルギーの、そのポケモンについているエネルギーの中での番号
+    /// （[`BasicEnergyAttached`](crate::DeclaredWhen::BasicEnergyAttached) と
+    /// [`EnergyOfAttached`](crate::DeclaredWhen::EnergyOfAttached)）。2 枚なら、1 枚ずつ分けて並べる。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub energy: Option<u8>,
 }
 
 /// 前に見えたことのあるカード 1 枚。今は見えない領域にあってもよい。

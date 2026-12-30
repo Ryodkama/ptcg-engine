@@ -938,7 +938,19 @@ impl<'a> Table<'a> {
             if let Some((_, made)) = made {
                 self.check_ability(made.id(), open.ability)?;
             }
-            opportunities.push((id, card, open.ability));
+            let energy = match open.energy {
+                Some(slot) => {
+                    let pokemon = of(&self.zones, player).field().find(|p| p.id() == id);
+                    let energies = pokemon.map_or(&[][..], FieldPokemon::energies);
+                    let energy = energies.get(usize::from(slot)).copied();
+                    Some(energy.ok_or(SituationError::NoSuchPokemon {
+                        player,
+                        pokemon: open.pokemon,
+                    })?)
+                }
+                None => None,
+            };
+            opportunities.push((id, card, open.ability, energy));
         }
         Ok(Triggers::with_opportunities(opportunities))
     }

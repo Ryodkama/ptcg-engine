@@ -281,6 +281,7 @@ pub trait CardCatalog: Send + Sync {
             self.trainer_effect_from(id, from).is_some()
         })
         .with_tags(self.tags(id))
+        .with_energy(self.special_energy(id))
     }
 }
 
@@ -310,6 +311,8 @@ pub struct RareTraits {
     pub attached_to_opponent: bool,
     /// 古代能力（[`CardCatalog::ancient_trait`]）。
     pub ancient_trait: bool,
+    /// 場からトラッシュに行く代わりに、手札にもどる（[`SpecialEnergyDef::returned_when_discarded`]）。
+    pub returned_when_discarded: bool,
 }
 
 impl RareTraits {
@@ -367,6 +370,15 @@ impl RareTraits {
         }
     }
 
+    /// 特殊エネルギーの定義 `energy` で決まる性質を足す。
+    #[must_use]
+    pub fn with_energy(self, energy: Option<&SpecialEnergyDef>) -> Self {
+        Self {
+            returned_when_discarded: energy.is_some_and(|def| def.returned_when_discarded),
+            ..self
+        }
+    }
+
     /// どちらかが持つ性質。
     #[must_use]
     fn or(self, other: Self) -> Self {
@@ -381,6 +393,7 @@ impl RareTraits {
             never_discarded: self.never_discarded || other.never_discarded,
             attached_to_opponent: self.attached_to_opponent || other.attached_to_opponent,
             ancient_trait: self.ancient_trait || other.ancient_trait,
+            returned_when_discarded: self.returned_when_discarded || other.returned_when_discarded,
         }
     }
 }

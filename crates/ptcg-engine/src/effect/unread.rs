@@ -168,9 +168,9 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
             }
         }
         Effect::Clear(cleared) => Use::storing(false, *cleared, var),
-        Effect::Draw { count, .. } | Effect::DrawFromBottom { count, .. } => {
-            Use::reading(in_expr(count, var))
-        }
+        Effect::Draw { count, .. }
+        | Effect::DrawFromBottom { count, .. }
+        | Effect::PutDeckTopInPrizes { count, .. } => Use::reading(in_expr(count, var)),
         Effect::ForbidAttack { target, attack, .. } => {
             Use::reading(*attack == var || in_target(*target, var))
         }
@@ -210,6 +210,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         }
         Effect::ChooseFaceDownPrize { store, .. }
         | Effect::ChoosePrizes { store, .. }
+        | Effect::CollectPrizes { store, .. }
         | Effect::LookAtPrizes { store, .. } => Use::storing(false, *store, var),
         Effect::PutInPrizes { cards } => Use::reading(*cards == var),
         Effect::ShowPrize { prize, .. } | Effect::SwapPrizeWithDeckTop { prize } => {
@@ -294,7 +295,8 @@ pub(super) fn in_pokemon_filter(filter: PokemonFilter, var: Var) -> bool {
         | PokemonFilter::OtherWithTag(read, _)
         | PokemonFilter::OtherOfType(read, _)
         | PokemonFilter::EvolvesInto(read, _)
-        | PokemonFilter::SkipsStage1Into(read) => read == var,
+        | PokemonFilter::SkipsStage1Into(read)
+        | PokemonFilter::SkipsStage1AnyTimeInto(read) => read == var,
         PokemonFilter::Any
         | PokemonFilter::Evolved
         | PokemonFilter::EvolvedOfType(_)
@@ -306,6 +308,7 @@ pub(super) fn in_pokemon_filter(filter: PokemonFilter, var: Var) -> bool {
         | PokemonFilter::OfType(_)
         | PokemonFilter::EvolvableOfStage(_)
         | PokemonFilter::Evolvable
+        | PokemonFilter::EvolvesIntoCard(_)
         | PokemonFilter::WithDamageCounters(_)
         | PokemonFilter::RemainingHpAtMost(_)
         | PokemonFilter::MaxHpIs(_)
@@ -324,7 +327,7 @@ pub(super) fn in_card_filter(filter: &CardFilter, var: Var) -> bool {
         CardFilter::EvolvesFrom(target, _) | CardFilter::PokemonOfBasicEnergyOn(target) => {
             in_target(*target, var)
         }
-        CardFilter::NotChosen(read) => *read == var,
+        CardFilter::NotChosen(read) | CardFilter::PokemonOfTypeAmong(read) => *read == var,
         CardFilter::AllOf(filters) | CardFilter::AnyOf(filters) => {
             filters.iter().any(|filter| in_card_filter(filter, var))
         }
@@ -356,7 +359,8 @@ pub(super) fn in_card_filter(filter: &CardFilter, var: Var) -> bool {
         | CardFilter::DifferentNameFromPicked
         | CardFilter::SameNameAsDiscarded(_)
         | CardFilter::ResistsType(_)
-        | CardFilter::SkipsStage1 => false,
+        | CardFilter::SkipsStage1
+        | CardFilter::SkipsStage1AnyTime => false,
     }
 }
 

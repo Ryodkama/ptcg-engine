@@ -519,6 +519,12 @@ impl<'a> Scope<'a> {
                     .card(pokemon.card())
                     .and_then(|instance| self.state.catalog().stage(instance.id()))
                     .is_some_and(|stage| stage == wanted),
+                PokemonFilter::EvolvesIntoCard(evolution) => {
+                    let base = self.state.card(pokemon.card());
+                    base.is_some_and(|base| {
+                        self.state.catalog().can_evolve_from(evolution, base.id())
+                    })
+                }
                 PokemonFilter::EvolvableOfStage(wanted) => {
                     timing_allows(self.state, pokemon)
                         && self.matches(pokemon.card(), &CardFilter::PokemonOfStage(wanted), &[])
@@ -537,6 +543,10 @@ impl<'a> Scope<'a> {
                     .cards(var)
                     .first()
                     .is_some_and(|&card| may_skip_stage1(self.state, card, pokemon)),
+                PokemonFilter::SkipsStage1AnyTimeInto(var) => {
+                    let card = self.vars.cards(var).first();
+                    card.is_some_and(|&card| skips_stage1(self.state, card, pokemon))
+                }
                 PokemonFilter::EvolvesInto(var, timing) => self
                     .vars
                     .cards(var)
@@ -753,9 +763,11 @@ impl<'a> Scope<'a> {
             | PokemonFilter::OtherOfType(..)
             | PokemonFilter::DamagedWithTag(_)
             | PokemonFilter::SkipsStage1Into(_)
+            | PokemonFilter::SkipsStage1AnyTimeInto(_)
             | PokemonFilter::EvolvesInto(..)
             | PokemonFilter::EvolvableOfStage(_)
             | PokemonFilter::Evolvable
+            | PokemonFilter::EvolvesIntoCard(_)
             | PokemonFilter::Evolved
             | PokemonFilter::EvolvedOfType(_)
             | PokemonFilter::WithDamageCounters(_)
@@ -1348,8 +1360,12 @@ fn has_tag(state: &GameState, pokemon: CardIdx, tag: CardTag) -> bool {
 /// 2 進化 `card` を、場のたねポケモン `pokemon` へ、今 1 進化をとばして進化させてよいか。
 /// 進化の時期の制限（上級ガイド p.8）を守る。
 pub(crate) fn may_skip_stage1(state: &GameState, card: CardIdx, pokemon: &FieldPokemon) -> bool {
-    timing_allows(state, pokemon)
-        && can_skip_stage1(state, card, pokemon.card())
+    timing_allows(state, pokemon) && skips_stage1(state, card, pokemon)
+}
+
+/// [`may_skip_stage1`] と同じで、時期の制限を守らない。
+fn skips_stage1(state: &GameState, card: CardIdx, pokemon: &FieldPokemon) -> bool {
+    can_skip_stage1(state, card, pokemon.card())
         && may_leave_hand_to_evolve(state, card, pokemon.card())
 }
 
@@ -1603,6 +1619,20 @@ impl Scope<'_> {
                     .field()
                     .any(|pokemon| may_skip_stage1(state, card, pokemon))
             }),
+            CardFilter::SkipsStage1AnyTime => state.card(card).is_some_and(|instance| {
+                let mut field = state.zones(instance.owner()).field();
+                field.any(|pokemon| skips_stage1(state, card, pokemon))
+            }),
+            CardFilter::PokemonOfTypeAmong(energies) => {
+                let stats = catalog.pokemon(id).filter(|_| kind.is_pokemon());
+                stats.is_some_and(|stats| {
+                    stats.types.iter().any(|energy_type| {
+                        let of_type = CardFilter::BasicEnergyOf(energy_type);
+                        let mut energies = self.vars.cards(*energies).iter();
+                        energies.any(|&energy| self.matches(energy, &of_type, &[]))
+                    })
+                })
+            }
         }
     }
 }

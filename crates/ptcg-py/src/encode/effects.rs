@@ -166,6 +166,9 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         // どのポケモンの特性かは `signature` で見分ける。
         | E::NegateAbilitiesOutOfPlay(_)
         | E::EvolveAnyTurn
+        | E::EvolveOnEnteredTurnToAny
+        // どの名前かは `signature` で見分ける。
+        | E::EvolvesFromHandHealingAs(_)
         | E::AttackOnFirstTurn
         | E::NoWeakness
         | E::NoResistance
@@ -342,6 +345,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         E::KeepsCondition(condition) | E::KeepsConditionOnHeads(condition) => argument(Argument::Condition(condition)),
         // どの名前かは `signature` で見分ける。
         E::EvolvesFromHandAs { name: _, into } => argument(Argument::Tag(into)),
+        E::EvolvesFromHandInto(stage) => argument(Argument::Stage(stage)),
         E::CannotPlayPokemonWithAbility { except: Some(tag) } => argument(Argument::Tag(tag)),
         E::DamageToOpponentsActiveWithAbility(change) => Detail {
             argument: Argument::WithAbility,
@@ -436,6 +440,7 @@ fn listener(when: TriggerWhen) -> Detail {
         | TriggerWhen::AttachedFromHand(AttachedTo::Any)
         | TriggerWhen::DiscardedByHoldersAttack(None) => NOTHING,
         TriggerWhen::AttachedFromHand(AttachedTo::Bench) => argument(Argument::Benched),
+        TriggerWhen::AttachedFromHand(AttachedTo::Active) => argument(Argument::Active),
         TriggerWhen::AttachedFromHand(AttachedTo::OfType(energy_type))
         | TriggerWhen::DiscardedByHoldersAttack(Some(energy_type))
         | TriggerWhen::OwnDamagedInActiveByOpponent(energy_type)

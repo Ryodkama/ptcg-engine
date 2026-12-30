@@ -12,6 +12,7 @@ mod prism_star;
 mod prizes;
 mod records;
 mod sources;
+mod sun_moon;
 mod telling;
 mod turns;
 

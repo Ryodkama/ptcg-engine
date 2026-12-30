@@ -2589,6 +2589,29 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 相手のトラッシュにある好きなカードを{n}枚、相手に見せてから、ウラにして相手のサイドとして置く。（値 1）
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "相手のトラッシュにある好きなカードを1枚、相手に見せてから、\
+              ウラにして相手のサイドとして置く。\
+              ［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::Opponent,
+                        zone: CardZone::Discard,
+                    },
+                    filter: CardFilter::Any,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::PutInPrizes { cards: Var(0) },
+            ]))
+            .and(gx_attack()))
+        },
+    },
     // 句 相手のトラッシュにある好きなカードを{n}枚、ロストゾーンに置く。（値 2）
     Entry {
         key: "相手のトラッシュにある好きなカードを2枚、ロストゾーンに置く。",
@@ -3882,6 +3905,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             }))
         },
     },
+    // 全体 相手の進化しているバトルポケモンから、「進化カード」をすべてはがして退化させる。はがしたカードは、相手の手札にもどす。
+    Entry {
+        key: "相手の進化しているバトルポケモンから、\
+              「進化カード」をすべてはがして退化させる。\
+              はがしたカードは、相手の手札にもどす。",
+        build: |_| {
+            Ok(effects(Effect::Repeat {
+                times: n(3),
+                body: Box::new(Effect::when(
+                    Cond::HasPreEvolution(Target::Active(PlayerSpec::Opponent)),
+                    Effect::Devolve {
+                        target: Target::Active(PlayerSpec::Opponent),
+                        to: Destination::Hand,
+                    },
+                )),
+            }))
+        },
+    },
     // 句 相手の進化しているポケモンを{n}匹選び、「進化カード」を{n}枚はがして退化させる。（値 1、1）
     // 規則 注記 はがしたカードは、相手の手札にもどす。
     Entry {
@@ -3952,6 +3993,130 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 player: PlayerSpec::You,
                 count: 1,
             })
+            .and(gx_attack()))
+        },
+    },
+    // 全体 自分のサイドを{n}枚トラッシュし、そのカードがエネルギーなら、自分のポケモンにつける。（値 1）
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "自分のサイドを1枚トラッシュし、そのカードがエネルギーなら、\
+              自分のポケモンにつける。［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChoosePrizes {
+                    up_to: 1,
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+                Effect::CollectCards {
+                    from: CardSource::Chosen(Var(0)),
+                    filter: CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                        CardFilter::Pokemon,
+                        CardFilter::AnyTrainer,
+                    ]))),
+                    store: Var(1),
+                },
+                Effect::when(
+                    Cond::Compare(Expr::Count(Var(1)), Cmp::Ge, n(1)),
+                    Effect::when(
+                        Cond::Compare(Expr::Count(Var(1)), Cmp::Ge, n(1)),
+                        Effect::seq([
+                            Effect::ChoosePokemon {
+                                chooser: PlayerSpec::You,
+                                from: PokemonGroup::Field(PlayerSpec::You),
+                                filter: PokemonFilter::Any,
+                                selection: Selection::Exactly(n(1)),
+                                store: Var(2),
+                            },
+                            Effect::AttachEnergy {
+                                cards: Var(1),
+                                to: Target::Chosen(Var(2)),
+                            },
+                        ]),
+                    ),
+                ),
+            ]))
+            .and(gx_attack()))
+        },
+    },
+    // 全体 自分のサイドをすべてオモテにする。（対戦が終わるまで、そのサイドはオモテのまま。）
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "自分のサイドをすべてオモテにする。\
+              （対戦が終わるまで、そのサイドはオモテのまま。\
+              ）［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::CollectPrizes {
+                    player: PlayerSpec::You,
+                    store: Var(0),
+                },
+                Effect::ShowPrize {
+                    prize: Var(0),
+                    face_up: true,
+                },
+            ]))
+            .and(gx_attack()))
+        },
+    },
+    // 全体 自分のサイドをすべてオモテにする（対戦が終わるまで、そのサイドはオモテのまま）。追加で{type}エネルギーと{type}エネルギーが1個ずつついているなら、自分のサイドを{n}枚とる。（値 超、悪、2）
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "自分のサイドをすべてオモテにする（対戦が終わるまで、\
+              そのサイドはオモテのまま）。\
+              追加で超エネルギーと悪エネルギーが1個ずつついているなら、\
+              自分のサイドを2枚とる。［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::seq([
+                    Effect::CollectPrizes {
+                        player: PlayerSpec::You,
+                        store: Var(0),
+                    },
+                    Effect::ShowPrize {
+                        prize: Var(0),
+                        face_up: true,
+                    },
+                ]),
+                Effect::when(
+                    Cond::EnergiesOverCostOfEach(vec![EnergyType::Psychic, EnergyType::Darkness]),
+                    Effect::TakePrizes {
+                        player: PlayerSpec::You,
+                        count: 2,
+                    },
+                ),
+            ]))
+            .and(gx_attack()))
+        },
+    },
+    // 全体 自分のトラッシュにある「{card_name}」から進化するポケモンを好きなだけ、ベンチに出す。
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "自分のトラッシュにある「{card_name}」から進化するポケモンを好\
+              きなだけ、ベンチに出す。［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |p| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Discard,
+                    },
+                    filter: CardFilter::AllOf(vec![
+                        CardFilter::EvolvesFromCard(p.card(0)?),
+                        CardFilter::CanBeBenched,
+                    ]),
+                    selection: Selection::UpTo(Expr::BenchRoom(PlayerSpec::You)),
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Bench,
+                },
+            ]))
             .and(gx_attack()))
         },
     },
@@ -4069,6 +4234,50 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::AttachEnergyToEach {
                     cards: Var(0),
                     to: Var(1),
+                },
+            ])))
+        },
+    },
+    // 全体 自分のベンチの進化しているポケモンを好きなだけ選ぶ。その後、選んだポケモン全員の上から、それぞれ「進化カード」を好きなだけはがして退化させる。はがしたカードは、手札にもどす。
+    Entry {
+        key: "自分のベンチの進化しているポケモンを好きなだけ選ぶ。\
+              その後、選んだポケモン全員の上から、\
+              それぞれ「進化カード」を好きなだけはがして退化させる。\
+              はがしたカードは、手札にもどす。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Bench(PlayerSpec::You),
+                    filter: PokemonFilter::Evolved,
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::ForEachPokemon {
+                    pokemon: Var(0),
+                    each: Var(1),
+                    body: Box::new(Effect::seq([
+                        Effect::Devolve {
+                            target: Target::Chosen(Var(1)),
+                            to: Destination::Hand,
+                        },
+                        Effect::when(
+                            Cond::HasPreEvolution(Target::Chosen(Var(1))),
+                            optional(Effect::seq([
+                                Effect::Devolve {
+                                    target: Target::Chosen(Var(1)),
+                                    to: Destination::Hand,
+                                },
+                                Effect::when(
+                                    Cond::HasPreEvolution(Target::Chosen(Var(1))),
+                                    optional(Effect::Devolve {
+                                        target: Target::Chosen(Var(1)),
+                                        to: Destination::Hand,
+                                    }),
+                                ),
+                            ])),
+                        ),
+                    ])),
                 },
             ])))
         },

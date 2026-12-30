@@ -941,7 +941,11 @@ fn contradictions_are_told_apart() {
             |s| {
                 let pokemon = 0;
                 let ability = AbilityIndex(0);
-                let open = DeclarableAbility { pokemon, ability };
+                let open = DeclarableAbility {
+                    pokemon,
+                    ability,
+                    energy: None,
+                };
                 s.turn.declarable_abilities.push(open);
             },
             SituationError::NoSuchAbility {
@@ -1190,6 +1194,7 @@ fn what_the_opponent_knows_of_my_cards_is_kept() {
             let (instances, _) = state.cards_and_zones_mut();
             let instance = &mut instances[card.as_usize()];
             let known = instance.is_known_by(them);
+            let placed = instance.is_placed_by(them);
             instance.forget_position(them);
             instance.set_known(them, !known);
             assert_eq!(state.check_invariants(), Ok(()));
@@ -1210,8 +1215,8 @@ fn what_the_opponent_knows_of_my_cards_is_kept() {
             assert_eq!(choices(&other), choices(&info));
             *count += 1;
             let was = info.situation().unwrap();
-            if zones.prizes().contains(&card) {
-                // サイドは伏せてあるので、相手が知っているかは、自分には分からない。
+            if zones.prizes().contains(&card) && !placed {
+                // 相手の見ている前で置いたのでなければ、相手が知っているかは、自分には分からない。
                 assert_eq!(situation, was);
             } else {
                 assert_ne!(situation, was);

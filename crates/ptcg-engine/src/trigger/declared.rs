@@ -11,7 +11,9 @@ use crate::card::CardInstance;
 use crate::catalog::{Ability, DeclaredWhen, EffectSlot, MovedPokemon};
 use crate::decision::{Choice, InternalError};
 use crate::derived::{Derived, PokemonDerived};
-use crate::effect::{EffectFrame, SeenBy, declared_may_be_used, picks_stadium, same_name};
+use crate::effect::{
+    CardFilter, EffectFrame, SeenBy, declared_may_be_used, matches_filter, picks_stadium, same_name,
+};
 use crate::event::Event;
 use crate::ids::{AbilityIndex, CardIdx, PlayerId, PokemonId};
 use crate::stack::Frame;
@@ -27,33 +29,39 @@ pub(crate) struct Opportunity {
     /// 機会を得たときの、いちばん上のカード。カードが変われば、特性も別のものになる。
     #[serde(default)]
     card: Option<CardIdx>,
+    /// つけたエネルギー（[`DeclaredWhen::BasicEnergyAttached`]、[`DeclaredWhen::EnergyOfAttached`]）。1 枚ごとに 1 つの
+    /// 機会にする。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    energy: Option<CardIdx>,
 }
 
 impl Triggers {
     /// `opportunities` の機会だけがあり、照合を待つ出来事は無い。ポケモンの番号、いちばん上のカード、特性の
     /// 並び順で、選べる行動に出る順。
     pub(crate) fn with_opportunities(
-        opportunities: impl IntoIterator<Item = (PokemonId, CardIdx, AbilityIndex)>,
+        opportunities: impl IntoIterator<Item = (PokemonId, CardIdx, AbilityIndex, Option<CardIdx>)>,
     ) -> Self {
         let opportunities = opportunities.into_iter();
         Self {
             opportunities: opportunities
-                .map(|(pokemon, card, ability)| Opportunity {
+                .map(|(pokemon, card, ability, energy)| Opportunity {
                     pokemon,
                     ability,
                     card: Some(card),
+                    energy,
                 })
                 .collect(),
             ..Self::default()
         }
     }
 
-    /// 機会を得たポケモン、そのときいちばん上にあったカード、特性の並び順。
+    /// 機会を得たポケモン、そのときいちばん上にあったカード、特性の並び順、効果が使うつけたエネルギー。
     pub(crate) fn opportunities(
         &self,
-    ) -> impl Iterator<Item = (PokemonId, Option<CardIdx>, AbilityIndex)> + '_ {
+    ) -> impl Iterator<Item = (PokemonId, Option<CardIdx>, AbilityIndex, Option<CardIdx>)> + '_
+    {
         let opportunities = self.opportunities.iter();
-        opportunities.map(|open| (open.pokemon, open.card, open.ability))
+        opportunities.map(|open| (open.pokemon, open.card, open.ability, open.energy))
     }
 }
 
@@ -74,9 +82,16 @@ pub(crate) fn open_attached_opportunities(
     pokemon: CardIdx,
     energy: CardIdx,
 ) {
+    let attached = energy;
     let energy = state.card(energy).map(CardInstance::id);
-    let opened = matching(state, pokemon, |when| match when {
+    let mut opened = matching(state, pokemon, |when| match when {
         DeclaredWhen::EnergyAttached => true,
+        DeclaredWhen::BasicEnergyAttached(_) => {
+            matches_filter(state, attached, &CardFilter::BasicEnergy)
+        }
+        DeclaredWhen::EnergyOfAttached(wanted) => {
+            matches_filter(state, attached, &CardFilter::EnergyOf(wanted))
+        }
         DeclaredWhen::EnergyAttachedNamed(part) => {
             energy.is_some_and(|energy| state.catalog().name_contains(energy, part))
         }
@@ -85,7 +100,20 @@ pub(crate) fn open_attached_opportunities(
         | DeclaredWhen::MovedToActive(_)
         | DeclaredWhen::MovedToBench => false,
     });
+    for opportunity in &mut opened {
+        let when = when_of(state, pokemon, opportunity.ability);
+        if let Some(DeclaredWhen::BasicEnergyAttached(_) | DeclaredWhen::EnergyOfAttached(_)) = when
+        {
+            opportunity.energy = Some(attached);
+        }
+    }
     add(state, opened);
+}
+
+/// 場のカード `pokemon` の `ability` 番目の特性を、使えるようになる出来事。
+fn when_of(state: &GameState, pokemon: CardIdx, ability: AbilityIndex) -> Option<DeclaredWhen> {
+    let abilities = state.catalog().abilities(state.card(pokemon)?.id());
+    declared_when(abilities.get(usize::from(ability.0))?)
 }
 
 /// `player` のポケモン `promoted` がベンチからバトル場に出て、`benched` がバトル場からベンチにもどったので
@@ -113,7 +141,9 @@ pub(crate) fn open_move_opportunities(
             DeclaredWhen::Evolved
             | DeclaredWhen::PlayedToBench
             | DeclaredWhen::EnergyAttached
-            | DeclaredWhen::EnergyAttachedNamed(_) => false,
+            | DeclaredWhen::EnergyAttachedNamed(_)
+            | DeclaredWhen::BasicEnergyAttached(_)
+            | DeclaredWhen::EnergyOfAttached(_) => false,
         }));
     }
     add(state, opened);
@@ -135,6 +165,7 @@ fn matching(
             pokemon: id,
             ability: AbilityIndex(index),
             card: Some(pokemon),
+            energy: None,
         })
         .collect()
 }
@@ -148,10 +179,16 @@ fn add(state: &mut GameState, opened: Vec<Opportunity>) {
     }
 }
 
-/// 使う特性の機会だけを消す。同じ行動で得たほかの特性は、続けて使える。
-fn close(state: &mut GameState, pokemon: PokemonId, ability: AbilityIndex) {
+/// 使う特性の機会だけを消す。同じ行動で得たほかの特性は、続けて使える。`one` なら、つけたエネルギー 1 枚ぶんだけを消す
+/// （「●エネルギーをつけるたび、1回使える」）。
+fn close(state: &mut GameState, pokemon: PokemonId, ability: AbilityIndex, one: bool) {
     let opportunities = &mut state.triggers_mut().opportunities;
-    opportunities.retain(|open| open.pokemon != pokemon || open.ability != ability);
+    let mut closed = false;
+    opportunities.retain(|open| {
+        let used = open.pokemon == pokemon && open.ability == ability && !(one && closed);
+        closed |= used;
+        !used
+    });
 }
 
 fn declared_when(ability: &Ability) -> Option<DeclaredWhen> {
@@ -184,8 +221,16 @@ fn choices_seen_by(
     if opportunities.is_empty() {
         return Vec::new();
     }
+    // 同じ特性の機会は、つけたエネルギーの数だけある。
+    let mut offered: Vec<(PokemonId, AbilityIndex)> = Vec::new();
     opportunities
         .iter()
+        .filter(|opportunity| {
+            let ability = (opportunity.pokemon, opportunity.ability);
+            let first = !offered.contains(&ability);
+            offered.push(ability);
+            first
+        })
         .filter_map(|opportunity| {
             let pokemon = state
                 .zones(player)
@@ -208,7 +253,9 @@ fn choices_seen_by(
                             DeclaredWhen::Evolved
                             | DeclaredWhen::PlayedToBench
                             | DeclaredWhen::EnergyAttached
-                            | DeclaredWhen::EnergyAttachedNamed(_) => false,
+                            | DeclaredWhen::EnergyAttachedNamed(_)
+                            | DeclaredWhen::BasicEnergyAttached(_)
+                            | DeclaredWhen::EnergyOfAttached(_) => false,
                         };
                         if once
                             && state.used_abilities().used(
@@ -277,7 +324,12 @@ pub(super) fn attached_choices(state: &GameState, player: PlayerId) -> Vec<Choic
             .and_then(declared_when);
         matches!(
             when,
-            Some(DeclaredWhen::EnergyAttached | DeclaredWhen::EnergyAttachedNamed(_))
+            Some(
+                DeclaredWhen::EnergyAttached
+                    | DeclaredWhen::EnergyAttachedNamed(_)
+                    | DeclaredWhen::BasicEnergyAttached(_)
+                    | DeclaredWhen::EnergyOfAttached(_)
+            )
         )
     };
     let mut choices = declared_choices(state, player, state.derived());
@@ -318,7 +370,16 @@ pub(crate) fn use_declared(
     ) else {
         return Err(ZoneError::NotInPlay(pokemon).into());
     };
-    close(state, id, ability);
+    let when = when_of(state, pokemon, ability);
+    let frame = if let Some(DeclaredWhen::BasicEnergyAttached(store)) = when {
+        let opened = state.triggers().opportunities.iter();
+        let opened = opened.filter(|open| (open.pokemon, open.ability) == (id, ability));
+        frame.with_known_cards(store, opened.filter_map(|open| open.energy).collect())
+    } else {
+        frame
+    };
+    let one = matches!(when, Some(DeclaredWhen::EnergyOfAttached(_)));
+    close(state, id, ability, one);
     state
         .used_abilities_mut()
         .record(player, Some(id), pokemon, ability);

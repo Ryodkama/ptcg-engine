@@ -78,6 +78,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         Effect::LookAtDeckTop { count, .. }
         | Effect::LookAtDeckBottom { count, .. }
         | Effect::Draw { count, .. }
+        | Effect::PutDeckTopInPrizes { count, .. }
         | Effect::DrawFromBottom { count, .. }
         | Effect::DiscardDeckTop { count, .. }
         | Effect::LoseDeckTop { count, .. }
@@ -133,6 +134,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::ReplacePrizes { .. }
         | Effect::ChooseFaceDownPrize { .. }
         | Effect::ChoosePrizes { .. }
+        | Effect::CollectPrizes { .. }
         | Effect::PutInPrizes { .. }
         | Effect::LookAtPrizes { .. }
         | Effect::ShufflePrizes { .. }
@@ -269,6 +271,8 @@ fn of_filter(filter: &CardFilter, depth: u32) -> Option<u64> {
         | CardFilter::NotChosen(_)
         | CardFilter::EvolvesFrom(..)
         | CardFilter::SkipsStage1
+        | CardFilter::SkipsStage1AnyTime
+        | CardFilter::PokemonOfTypeAmong(_)
         | CardFilter::EvolvesFromCard(_)
         | CardFilter::EvolvesFromNameContains(_)
         | CardFilter::DifferentNameFromPicked

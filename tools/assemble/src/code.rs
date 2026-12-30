@@ -229,6 +229,17 @@ impl<'a> Writer<'a> {
             | DeclaredWhen::PlayedToBench
             | DeclaredWhen::EnergyAttached
             | DeclaredWhen::MovedToBench => self.name("DeclaredWhen", &when),
+            DeclaredWhen::BasicEnergyAttached(store) => {
+                self.engine("DeclaredWhen");
+                format!("DeclaredWhen::BasicEnergyAttached({})", self.var(store))
+            }
+            DeclaredWhen::EnergyOfAttached(energy) => {
+                self.engine("DeclaredWhen");
+                format!(
+                    "DeclaredWhen::EnergyOfAttached({})",
+                    self.name("EnergyType", &energy)
+                )
+            }
             DeclaredWhen::EnergyAttachedNamed(part) => {
                 self.engine("DeclaredWhen");
                 format!(
@@ -578,7 +589,7 @@ impl<'a> Writer<'a> {
             TriggerWhen::AttachedFromHand(to) => {
                 let to = match to {
                     AttachedTo::OfType(t) => format!("OfType({})", self.name("EnergyType", &t)),
-                    AttachedTo::Any | AttachedTo::Bench => format!("{to:?}"),
+                    AttachedTo::Any | AttachedTo::Bench | AttachedTo::Active => format!("{to:?}"),
                 };
                 format!("AttachedFromHand({}::{to})", self.engine("AttachedTo"))
             }
@@ -1213,6 +1224,16 @@ impl<'a> Writer<'a> {
                 "Effect::ChoosePrizes {{ up_to: {up_to}, store: {} }}",
                 self.var(*store)
             ),
+            Effect::CollectPrizes { player, store } => format!(
+                "Effect::CollectPrizes {{ player: {}, store: {} }}",
+                self.name("PlayerSpec", player),
+                self.var(*store)
+            ),
+            Effect::PutDeckTopInPrizes { player, count } => format!(
+                "Effect::PutDeckTopInPrizes {{ player: {}, count: {} }}",
+                self.name("PlayerSpec", player),
+                self.expr(count)?
+            ),
             Effect::PutInPrizes { cards } => {
                 format!("Effect::PutInPrizes {{ cards: {} }}", self.var(*cards))
             }
@@ -1755,6 +1776,17 @@ impl<'a> Writer<'a> {
                 "ContinuousEffect::NegateSelfKnockOutAbilities".to_owned()
             }
             ContinuousEffect::EvolveAnyTurn => "ContinuousEffect::EvolveAnyTurn".to_owned(),
+            ContinuousEffect::EvolveOnEnteredTurnToAny => {
+                "ContinuousEffect::EvolveOnEnteredTurnToAny".to_owned()
+            }
+            ContinuousEffect::EvolvesFromHandHealingAs(name) => format!(
+                "ContinuousEffect::EvolvesFromHandHealingAs({})",
+                self.card(name)?
+            ),
+            ContinuousEffect::EvolvesFromHandInto(stage) => format!(
+                "ContinuousEffect::EvolvesFromHandInto({})",
+                self.name("Stage", &stage)
+            ),
             ContinuousEffect::AttackOnFirstTurn => "ContinuousEffect::AttackOnFirstTurn".to_owned(),
             ContinuousEffect::MorePrizes { count, from } => {
                 self.engine("PrizeSource");
@@ -2064,6 +2096,7 @@ impl<'a> Writer<'a> {
             discarded_at_end_of_turn,
             hand_cost,
             attachable_as_prize,
+            returned_when_discarded,
         } = def;
         let provisions = provisions
             .iter()
@@ -2100,6 +2133,9 @@ impl<'a> Writer<'a> {
         if *attachable_as_prize {
             fields.push("attachable_as_prize: true".to_owned());
         }
+        if *returned_when_discarded {
+            fields.push("returned_when_discarded: true".to_owned());
+        }
         let name = self.engine("SpecialEnergyDef");
         fields.push(format!("..{name}::default()"));
         Ok(format!("{name} {{ {} }}", fields.join(", ")))
@@ -2119,6 +2155,14 @@ impl<'a> Writer<'a> {
                 self.name("EnergyType", a),
                 self.name("EnergyType", b)
             ),
+            Provides::OfAnyType(types) => {
+                let types = types.iter().map(|energy| match energy {
+                    Some(energy) => format!("Some({})", self.name("EnergyType", energy)),
+                    None => "None".to_owned(),
+                });
+                let types: Vec<String> = types.collect();
+                format!("OfAnyType([{}])", types.join(", "))
+            }
         };
         let mut code = format!(
             "{}::new({}::{provides}, {units})",
@@ -2139,6 +2183,7 @@ impl<'a> Writer<'a> {
                     | ProvidesWhen::OnEvolved
                     | ProvidesWhen::OnStage2
                     | ProvidesWhen::MorePrizesRemaining
+                    | ProvidesWhen::Stage2InPlay(_)
                     | ProvidesWhen::WithOtherSpecialEnergy => format!("{when:?}"),
                 };
                 whens.push(format!("{}::{name}", self.engine("ProvidesWhen")));
@@ -2493,7 +2538,11 @@ impl<'a> Writer<'a> {
             | CardFilter::BasicEnergy
             | CardFilter::AnyTrainer
             | CardFilter::DifferentTypeFromPicked
-            | CardFilter::SkipsStage1 => format!("CardFilter::{filter:?}"),
+            | CardFilter::SkipsStage1
+            | CardFilter::SkipsStage1AnyTime => format!("CardFilter::{filter:?}"),
+            CardFilter::PokemonOfTypeAmong(energies) => {
+                format!("CardFilter::PokemonOfTypeAmong({})", self.var(*energies))
+            }
             CardFilter::PokemonWithAbility => "CardFilter::PokemonWithAbility".to_owned(),
             CardFilter::EvolvesFrom(target, timing) => format!(
                 "CardFilter::EvolvesFrom({}, {})",
@@ -2634,6 +2683,10 @@ impl<'a> Writer<'a> {
                 self.name("Stage", &stage)
             )),
             PokemonFilter::Evolvable => Ok("PokemonFilter::Evolvable".to_owned()),
+            PokemonFilter::EvolvesIntoCard(card) => Ok(format!(
+                "PokemonFilter::EvolvesIntoCard({})",
+                self.card(card)?
+            )),
             PokemonFilter::EvolvableOfStage(stage) => Ok(format!(
                 "PokemonFilter::EvolvableOfStage({})",
                 self.name("Stage", &stage)
@@ -2667,6 +2720,10 @@ impl<'a> Writer<'a> {
             PokemonFilter::SameName(card) => {
                 Ok(format!("PokemonFilter::SameName({})", self.card(card)?))
             }
+            PokemonFilter::SkipsStage1AnyTimeInto(card) => Ok(format!(
+                "PokemonFilter::SkipsStage1AnyTimeInto({})",
+                self.var(card)
+            )),
             PokemonFilter::SkipsStage1Into(card) => Ok(format!(
                 "PokemonFilter::SkipsStage1Into({})",
                 self.var(card)

@@ -141,12 +141,16 @@ fn can_evolve(
     };
     let catalog = state.catalog();
     let as_other = || {
-        let values = derived.pokemon(pokemon.card());
-        let mut names = values
-            .map_or(&[][..], PokemonDerived::evolves_from_hand_as)
-            .iter();
-        names.any(|&(name, into)| {
-            catalog.tags(evolution).contains(into) && catalog.can_evolve_from(evolution, name)
+        derived.pokemon(pokemon.card()).is_some_and(|values| {
+            let mut names = values.evolves_from_hand_as().iter();
+            let stages = values.evolves_from_hand_into();
+            names.any(|&(name, into)| {
+                catalog.tags(evolution).contains(into) && catalog.can_evolve_from(evolution, name)
+            }) || heals_before_evolving(state, values, card)
+                || (!stages.is_empty()
+                    && catalog
+                        .stage(evolution)
+                        .is_some_and(|stage| stages.contains(&stage)))
         })
     };
     let player = turn.player();
@@ -174,6 +178,17 @@ fn can_evolve(
                     .pokemon(pokemon.card())
                     .is_some_and(|d| stats.types.iter().any(|t| d.may_evolve_on_entered_turn(t)))
             }))
+}
+
+/// 手札の `card` への進化が、派生値 `values` のポケモンの、進化の前に HP をすべて回復する効果によるか。
+fn heals_before_evolving(state: &GameState, values: &PokemonDerived, card: CardIdx) -> bool {
+    let catalog = state.catalog();
+    let mut names = values.evolves_from_hand_healing_as().iter();
+    names.any(|&name| {
+        state
+            .card(card)
+            .is_some_and(|card| catalog.can_evolve_from(card.id(), name))
+    })
 }
 
 /// おたがいの最初の番を過ぎたか。番の数が 1 と 2 は、先攻と後攻の最初の番。
@@ -275,6 +290,14 @@ fn perform(state: &mut GameState, player: PlayerId, choice: Choice) -> Result<()
         Choice::PlayTogether { card } => return play::play(state, player, card, true),
         Choice::AttachTool { tool, to } => play::attach_tool(state, player, tool, to)?,
         Choice::Evolve { card, target } => {
+            let values = state.derived().pokemon(target);
+            if values.is_some_and(|values| {
+                heals_before_evolving(state, values, card) && !values.cannot_heal()
+            }) && let Some((_, pokemon)) = state.zones(player).find_pokemon(target)
+            {
+                let counters = pokemon.damage_counters();
+                state.heal(target, counters)?;
+            }
             state.evolve(card, hand, target)?;
             state.apply_rules_on_evolving(card)?;
             trigger::evolved_from_hand(state, card, player);
