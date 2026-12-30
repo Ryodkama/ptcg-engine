@@ -143,24 +143,6 @@ pub(super) fn can_bench_itself(state: &GameState, card: CardIdx, effect: &Effect
         || can_enter_bench(state, card, Some(Origin::Ability(card)))
 }
 
-/// `effect` が、いつもこのカード自身を動かすか。動かすなら、もどってきたときにまた使える（公式 Q&A のタマタマ
-/// 「ぞうしょく」）。動かさないことがあるなら、「1回使える」を数える。
-fn collects_itself(effect: &Effect) -> bool {
-    if let Effect::AndThen { first, .. } = effect {
-        collects_itself(first)
-    } else if let Effect::Seq(steps) = effect {
-        steps.iter().any(collects_itself)
-    } else {
-        matches!(
-            effect,
-            Effect::CollectCards {
-                from: CardSource::ThisCard,
-                ..
-            }
-        )
-    }
-}
-
 /// `effect` が、このカード自身を `wanted` に動かすか。
 pub(super) fn moves_itself(effect: &Effect, wanted: Destination) -> bool {
     if let Effect::AndThen { first, .. } = effect {
@@ -200,7 +182,6 @@ pub(super) fn use_from(
         })?;
     if let Some(ability) = ability
         && from == UseFrom::Discard
-        && !collects_itself(&usage.effect)
     {
         let used = state.used_abilities_mut();
         used.record(player, None, card, ability);

@@ -2201,6 +2201,7 @@ pub(crate) fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -
         | Effect::ShuffleToDeckBottom { .. }
         | Effect::Clear(_)
         | Effect::Exclude { .. }
+        | Effect::KeepMovable { .. }
         | Effect::PickUnseen { .. }
         | Effect::PlaceDamageCounters { .. }
         | Effect::RemoveDamageCounters { .. }

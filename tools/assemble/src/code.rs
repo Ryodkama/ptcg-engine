@@ -1039,6 +1039,14 @@ impl<'a> Writer<'a> {
                 "Effect::WinGame {{ player: {} }}",
                 self.name("PlayerSpec", player)
             ),
+            Effect::KeepMovable { cards, to } => {
+                let to = to.as_ref().map(|to| self.name("Destination", to));
+                format!(
+                    "Effect::KeepMovable {{ cards: {}, to: {} }}",
+                    self.var(*cards),
+                    to.map_or_else(|| "None".to_owned(), |to| format!("Some({to})"))
+                )
+            }
             Effect::Exclude { cards, from } => format!(
                 "Effect::Exclude {{ cards: {}, from: {} }}",
                 self.var(*cards),

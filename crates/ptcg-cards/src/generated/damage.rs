@@ -8411,13 +8411,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               自分のベンチポケモンについているエネルギーを2枚までトラッシュし、\
               その枚数×60ダメージ追加。",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Bench(PlayerSpec::You)),
-                filter: CardFilter::Any,
-                selection: Selection::UpTo(n(2)),
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Bench(PlayerSpec::You)),
+                    filter: CardFilter::Any,
+                    selection: Selection::UpTo(n(2)),
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: Some(Destination::Discard),
+                },
+            ]))
             .and(bonus_damage(mul(Expr::Count(Var(0)), n(60))))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
@@ -8431,13 +8437,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               自分のベンチポケモンについている基本エネルギーを2枚までトラッシュし、\
               その枚数×90ダメージ追加。",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Bench(PlayerSpec::You)),
-                filter: CardFilter::BasicEnergy,
-                selection: Selection::UpTo(n(2)),
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Bench(PlayerSpec::You)),
+                    filter: CardFilter::BasicEnergy,
+                    selection: Selection::UpTo(n(2)),
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: Some(Destination::Discard),
+                },
+            ]))
             .and(bonus_damage(mul(Expr::Count(Var(0)), n(90))))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
@@ -26525,15 +26537,21 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               それぞれ100ダメージ。",
         build: |p| {
             Ok(before_damage(Effect::seq([
-                Effect::ChoosePokemon {
-                    chooser: PlayerSpec::You,
-                    from: PokemonGroup::Bench(PlayerSpec::You),
-                    filter: PokemonFilter::SameName(p.card(0)?),
-                    selection: Selection::UpTo(Expr::PokemonCount(Target::Field(
-                        PlayerSpec::Opponent,
-                    ))),
-                    store: Var(0),
-                },
+                Effect::seq([
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Bench(PlayerSpec::You),
+                        filter: PokemonFilter::SameName(p.card(0)?),
+                        selection: Selection::UpTo(Expr::PokemonCount(Target::Field(
+                            PlayerSpec::Opponent,
+                        ))),
+                        store: Var(0),
+                    },
+                    Effect::KeepMovable {
+                        cards: Var(0),
+                        to: Some(Destination::Discard),
+                    },
+                ]),
                 Effect::MoveCards {
                     cards: Var(0),
                     to: Destination::Discard,
@@ -26557,13 +26575,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               その枚数×60ダメージ。",
         build: |p| {
             Ok(before_damage(Effect::seq([
-                Effect::ChoosePokemon {
-                    chooser: PlayerSpec::You,
-                    from: PokemonGroup::Bench(PlayerSpec::You),
-                    filter: PokemonFilter::SameName(p.card(0)?),
-                    selection: Selection::AnyNumber,
-                    store: Var(0),
-                },
+                Effect::seq([
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Bench(PlayerSpec::You),
+                        filter: PokemonFilter::SameName(p.card(0)?),
+                        selection: Selection::AnyNumber,
+                        store: Var(0),
+                    },
+                    Effect::KeepMovable {
+                        cards: Var(0),
+                        to: Some(Destination::Discard),
+                    },
+                ]),
                 Effect::MoveCards {
                     cards: Var(0),
                     to: Destination::Discard,
@@ -27072,16 +27096,22 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分のベンチポケモンについている炎と雷タイプの基本エネルギーを3枚までト\
               ラッシュし、その枚数×90ダメージ。",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Bench(PlayerSpec::You)),
-                filter: CardFilter::AnyOf(vec![
-                    CardFilter::BasicEnergyOf(EnergyType::Fire),
-                    CardFilter::BasicEnergyOf(EnergyType::Lightning),
-                ]),
-                selection: Selection::UpTo(n(3)),
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Bench(PlayerSpec::You)),
+                    filter: CardFilter::AnyOf(vec![
+                        CardFilter::BasicEnergyOf(EnergyType::Fire),
+                        CardFilter::BasicEnergyOf(EnergyType::Lightning),
+                    ]),
+                    selection: Selection::UpTo(n(3)),
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: Some(Destination::Discard),
+                },
+            ]))
             .and(times_damage(Expr::Count(Var(0)), 90))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
@@ -27094,13 +27124,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分のベンチポケモンについている雷エネルギーを好きなだけ、\
               このポケモンにつけ替え、その枚数×20ダメージ。",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Bench(PlayerSpec::You)),
-                filter: CardFilter::EnergyOf(EnergyType::Lightning),
-                selection: Selection::AnyNumber,
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Bench(PlayerSpec::You)),
+                    filter: CardFilter::EnergyOf(EnergyType::Lightning),
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: None,
+                },
+            ]))
             .and(times_damage(Expr::Count(Var(0)), 20))
             .and(effects(Effect::AttachEnergy {
                 cards: Var(0),
@@ -27458,13 +27494,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               トラッシュしたベンチポケモンの数×10ダメージを追加。",
         build: |_| {
             Ok(before_damage(Effect::seq([
-                Effect::ChoosePokemon {
-                    chooser: PlayerSpec::You,
-                    from: PokemonGroup::Bench(PlayerSpec::You),
-                    filter: PokemonFilter::Any,
-                    selection: Selection::AnyNumber,
-                    store: Var(0),
-                },
+                Effect::seq([
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Bench(PlayerSpec::You),
+                        filter: PokemonFilter::Any,
+                        selection: Selection::AnyNumber,
+                        store: Var(0),
+                    },
+                    Effect::KeepMovable {
+                        cards: Var(0),
+                        to: Some(Destination::Discard),
+                    },
+                ]),
                 Effect::SetNumber {
                     value: Expr::Count(Var(0)),
                     store: Var(1),
@@ -27483,13 +27525,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               トラッシュしたベンチポケモンの数×30ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::seq([
-                Effect::ChoosePokemon {
-                    chooser: PlayerSpec::You,
-                    from: PokemonGroup::Bench(PlayerSpec::You),
-                    filter: PokemonFilter::Any,
-                    selection: Selection::AnyNumber,
-                    store: Var(0),
-                },
+                Effect::seq([
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Bench(PlayerSpec::You),
+                        filter: PokemonFilter::Any,
+                        selection: Selection::AnyNumber,
+                        store: Var(0),
+                    },
+                    Effect::KeepMovable {
+                        cards: Var(0),
+                        to: Some(Destination::Discard),
+                    },
+                ]),
                 Effect::SetNumber {
                     value: Expr::Count(Var(0)),
                     store: Var(1),
@@ -27508,13 +27556,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               トラッシュしたベンチポケモンの数×40ダメージ追加。",
         build: |_| {
             Ok(before_damage(Effect::seq([
-                Effect::ChoosePokemon {
-                    chooser: PlayerSpec::You,
-                    from: PokemonGroup::Bench(PlayerSpec::You),
-                    filter: PokemonFilter::Any,
-                    selection: Selection::AnyNumber,
-                    store: Var(0),
-                },
+                Effect::seq([
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Bench(PlayerSpec::You),
+                        filter: PokemonFilter::Any,
+                        selection: Selection::AnyNumber,
+                        store: Var(0),
+                    },
+                    Effect::KeepMovable {
+                        cards: Var(0),
+                        to: Some(Destination::Discard),
+                    },
+                ]),
                 Effect::SetNumber {
                     value: Expr::Count(Var(0)),
                     store: Var(1),
@@ -28611,13 +28665,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分の場のポケモンについているエネルギーを4枚までトラッシュし、\
               その枚数×60ダメージ。",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Field(PlayerSpec::You)),
-                filter: CardFilter::Any,
-                selection: Selection::UpTo(n(4)),
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::Any,
+                    selection: Selection::UpTo(n(4)),
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: Some(Destination::Discard),
+                },
+            ]))
             .and(times_damage(Expr::Count(Var(0)), 60))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
@@ -28630,13 +28690,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分の場のポケモンについているエネルギーを好きなだけトラッシュし、\
               その枚数×30ダメージ追加。",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Field(PlayerSpec::You)),
-                filter: CardFilter::Any,
-                selection: Selection::AnyNumber,
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::Any,
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: Some(Destination::Discard),
+                },
+            ]))
             .and(bonus_damage(mul(Expr::Count(Var(0)), n(30))))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
@@ -28651,13 +28717,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               その枚数×50ダメージ追加。［対戦中、自分はGXワザを1回しか使えない。\
               ］",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Field(PlayerSpec::You)),
-                filter: CardFilter::Any,
-                selection: Selection::AnyNumber,
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::Any,
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: Some(Destination::Discard),
+                },
+            ]))
             .and(bonus_damage(mul(Expr::Count(Var(0)), n(50))))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
@@ -28671,13 +28743,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分の場のポケモンについているエネルギーを好きなだけトラッシュし、\
               その枚数×60ダメージ。",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Field(PlayerSpec::You)),
-                filter: CardFilter::Any,
-                selection: Selection::AnyNumber,
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::Any,
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: Some(Destination::Discard),
+                },
+            ]))
             .and(times_damage(Expr::Count(Var(0)), 60))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
@@ -28690,13 +28768,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分の場のポケモンについているエネルギーを好きなだけトラッシュし、\
               トラッシュしたエネルギーの枚数×30ダメージ。",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Field(PlayerSpec::You)),
-                filter: CardFilter::Any,
-                selection: Selection::AnyNumber,
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::Any,
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: Some(Destination::Discard),
+                },
+            ]))
             .and(times_damage(Expr::Count(Var(0)), 30))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
@@ -28745,13 +28829,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分の場のポケモンについている基本エネルギーを好きなだけトラッシュし、\
               その枚数×70ダメージ。",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Field(PlayerSpec::You)),
-                filter: CardFilter::BasicEnergy,
-                selection: Selection::AnyNumber,
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::BasicEnergy,
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: Some(Destination::Discard),
+                },
+            ]))
             .and(times_damage(Expr::Count(Var(0)), 70))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
@@ -28794,13 +28884,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分の場のポケモンについている悪エネルギーを好きなだけトラッシュし、\
               トラッシュした悪エネルギーの数×50ダメージ。",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Field(PlayerSpec::You)),
-                filter: CardFilter::EnergyOf(EnergyType::Darkness),
-                selection: Selection::AnyNumber,
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::EnergyOf(EnergyType::Darkness),
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: Some(Destination::Discard),
+                },
+            ]))
             .and(times_damage(
                 Expr::EnergiesAmong(Var(0), EnergyType::Darkness),
                 50,
@@ -28826,13 +28922,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分の場のポケモンについている水エネルギーを好きなだけトラッシュし、\
               その枚数×60ダメージ。",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Field(PlayerSpec::You)),
-                filter: CardFilter::EnergyOf(EnergyType::Water),
-                selection: Selection::AnyNumber,
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::EnergyOf(EnergyType::Water),
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: Some(Destination::Discard),
+                },
+            ]))
             .and(times_damage(Expr::Count(Var(0)), 60))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
@@ -28846,13 +28948,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               その枚数×40ダメージ。その場合、山札を切る。",
         build: |_| {
             Ok(before_damage(Effect::seq([
-                Effect::ChooseCards {
-                    chooser: PlayerSpec::You,
-                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
-                    filter: CardFilter::EnergyOf(EnergyType::Water),
-                    selection: Selection::AnyNumber,
-                    store: Var(0),
-                },
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                        filter: CardFilter::EnergyOf(EnergyType::Water),
+                        selection: Selection::AnyNumber,
+                        store: Var(0),
+                    },
+                    Effect::KeepMovable {
+                        cards: Var(0),
+                        to: Some(Destination::DeckTop),
+                    },
+                ]),
                 Effect::MoveCards {
                     cards: Var(0),
                     to: Destination::DeckTop,
@@ -28870,13 +28978,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               その枚数×60ダメージ。その場合、山札を切る。",
         build: |_| {
             Ok(before_damage(Effect::seq([
-                Effect::ChooseCards {
-                    chooser: PlayerSpec::You,
-                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
-                    filter: CardFilter::EnergyOf(EnergyType::Water),
-                    selection: Selection::AnyNumber,
-                    store: Var(0),
-                },
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                        filter: CardFilter::EnergyOf(EnergyType::Water),
+                        selection: Selection::AnyNumber,
+                        store: Var(0),
+                    },
+                    Effect::KeepMovable {
+                        cards: Var(0),
+                        to: Some(Destination::DeckTop),
+                    },
+                ]),
                 Effect::MoveCards {
                     cards: Var(0),
                     to: Destination::DeckTop,
@@ -28893,13 +29007,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分の場のポケモンについている炎エネルギーを好きなだけトラッシュし、\
               その枚数×50ダメージ。",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Field(PlayerSpec::You)),
-                filter: CardFilter::EnergyOf(EnergyType::Fire),
-                selection: Selection::AnyNumber,
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::EnergyOf(EnergyType::Fire),
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: Some(Destination::Discard),
+                },
+            ]))
             .and(times_damage(Expr::Count(Var(0)), 50))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
@@ -28912,13 +29032,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分の場のポケモンについている炎エネルギーを好きなだけトラッシュし、\
               その枚数×90ダメージ。",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Field(PlayerSpec::You)),
-                filter: CardFilter::EnergyOf(EnergyType::Fire),
-                selection: Selection::AnyNumber,
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::EnergyOf(EnergyType::Fire),
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: Some(Destination::Discard),
+                },
+            ]))
             .and(times_damage(Expr::Count(Var(0)), 90))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
@@ -28931,13 +29057,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分の場のポケモンについている炎エネルギーを好きなだけトラッシュし、\
               トラッシュした枚数×50ダメージ。",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Field(PlayerSpec::You)),
-                filter: CardFilter::EnergyOf(EnergyType::Fire),
-                selection: Selection::AnyNumber,
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::EnergyOf(EnergyType::Fire),
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: Some(Destination::Discard),
+                },
+            ]))
             .and(times_damage(Expr::Count(Var(0)), 50))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
@@ -28950,13 +29082,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分の場のポケモンについている炎エネルギーを好きなだけロストゾーンに置き\
               、その枚数×50ダメージ。",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Field(PlayerSpec::You)),
-                filter: CardFilter::EnergyOf(EnergyType::Fire),
-                selection: Selection::AnyNumber,
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::EnergyOf(EnergyType::Fire),
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: Some(Destination::LostZone),
+                },
+            ]))
             .and(times_damage(Expr::Count(Var(0)), 50))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
@@ -28996,13 +29134,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分の場のポケモンについている草エネルギーを3枚までトラッシュし、\
               その枚数×70ダメージ。",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Field(PlayerSpec::You)),
-                filter: CardFilter::EnergyOf(EnergyType::Grass),
-                selection: Selection::UpTo(n(3)),
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::EnergyOf(EnergyType::Grass),
+                    selection: Selection::UpTo(n(3)),
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: Some(Destination::Discard),
+                },
+            ]))
             .and(times_damage(Expr::Count(Var(0)), 70))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
@@ -29035,13 +29179,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分の場のポケモンについている超エネルギーを3枚までトラッシュし、\
               その枚数×90ダメージ。",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Field(PlayerSpec::You)),
-                filter: CardFilter::EnergyOf(EnergyType::Psychic),
-                selection: Selection::UpTo(n(3)),
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::EnergyOf(EnergyType::Psychic),
+                    selection: Selection::UpTo(n(3)),
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: Some(Destination::Discard),
+                },
+            ]))
             .and(times_damage(Expr::Count(Var(0)), 90))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
@@ -29054,13 +29204,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分の場のポケモンについている闘エネルギーを好きなだけトラッシュし、\
               その枚数×50ダメージ。",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Field(PlayerSpec::You)),
-                filter: CardFilter::EnergyOf(EnergyType::Fighting),
-                selection: Selection::AnyNumber,
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::EnergyOf(EnergyType::Fighting),
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: Some(Destination::Discard),
+                },
+            ]))
             .and(times_damage(Expr::Count(Var(0)), 50))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
@@ -29073,13 +29229,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分の場のポケモンについている闘エネルギーを好きなだけトラッシュし、\
               トラッシュした闘エネルギーの数×40ダメージ。",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Field(PlayerSpec::You)),
-                filter: CardFilter::EnergyOf(EnergyType::Fighting),
-                selection: Selection::AnyNumber,
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::EnergyOf(EnergyType::Fighting),
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: Some(Destination::Discard),
+                },
+            ]))
             .and(times_damage(
                 Expr::EnergiesAmong(Var(0), EnergyType::Fighting),
                 40,
@@ -29125,13 +29287,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分の場のポケモンについている雷エネルギーを好きなだけトラッシュし、\
               その枚数×60ダメージ。",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Field(PlayerSpec::You)),
-                filter: CardFilter::EnergyOf(EnergyType::Lightning),
-                selection: Selection::AnyNumber,
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::EnergyOf(EnergyType::Lightning),
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: Some(Destination::Discard),
+                },
+            ]))
             .and(times_damage(Expr::Count(Var(0)), 60))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),
@@ -29144,13 +29312,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "自分の場のポケモンについている雷エネルギーを好きなだけトラッシュし、\
               トラッシュしたエネルギーの枚数×30ダメージ。",
         build: |_| {
-            Ok(before_damage(Effect::ChooseCards {
-                chooser: PlayerSpec::You,
-                from: CardSource::Attached(Target::Field(PlayerSpec::You)),
-                filter: CardFilter::EnergyOf(EnergyType::Lightning),
-                selection: Selection::AnyNumber,
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::You)),
+                    filter: CardFilter::EnergyOf(EnergyType::Lightning),
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::KeepMovable {
+                    cards: Var(0),
+                    to: Some(Destination::Discard),
+                },
+            ]))
             .and(times_damage(Expr::Count(Var(0)), 30))
             .and(effects(Effect::MoveCards {
                 cards: Var(0),

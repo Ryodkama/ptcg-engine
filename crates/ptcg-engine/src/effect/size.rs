@@ -110,6 +110,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::Clear(_)
         | Effect::ChooseReceiver { .. }
         | Effect::Exclude { .. }
+        | Effect::KeepMovable { .. }
         | Effect::CollectPokemon { .. }
         | Effect::CollectPokemonMatching { .. }
         | Effect::KnockOut { .. }
