@@ -1897,6 +1897,14 @@ fn two_pokemon_evolve_from_the_deck() {
     let you = Side::new().active(STAGE1).deck([STAGE2, FIRE]);
     let game = with([]).played(TEXT, you, plain(), &[STAGE1, STAGE2]);
     assert_eq!(active_id(&game, YOU), STAGE2);
+    // 進化先のカードが一覧に無いポケモンは選べず、ほかにいなければ使えない。山札に無いだけなら使える（#348）。
+    let start = |you| with([]).item(TEXT, you, plain());
+    let mut game = start(Side::new().active(LEAF).deck([STAGE1, FIRE]));
+    assert!(!playable(&mut game));
+    let mut game = start(plain().bench(LEAF).deck([FIRE; 2]));
+    assert!(playable(&mut game));
+    game.play(CARD);
+    assert_eq!(offered(&mut game), [PLAIN]);
 }
 
 #[effect_test(

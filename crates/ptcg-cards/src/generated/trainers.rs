@@ -19583,16 +19583,10 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     Cmp::Ge,
                     n(1),
                 ),
-                Cond::Or(vec![
-                    Cond::has_pokemon(
-                        PokemonGroup::Field(PlayerSpec::You),
-                        PokemonFilter::EvolvableOfStage(Stage::Basic),
-                    ),
-                    Cond::has_pokemon(
-                        PokemonGroup::Field(PlayerSpec::You),
-                        PokemonFilter::EvolvableOfStage(Stage::Stage1),
-                    ),
-                ]),
+                Cond::has_pokemon(
+                    PokemonGroup::Field(PlayerSpec::You),
+                    PokemonFilter::EvolvableIntoTag(CardTag::Gx),
+                ),
             ]))
             .into())
         },
