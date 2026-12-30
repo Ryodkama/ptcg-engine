@@ -404,6 +404,8 @@ pub enum FieldState {
     RemainingHpAtMost(Hp),
     /// この特殊状態になっている。
     InCondition(SpecialCondition),
+    /// どれかの特殊状態になっている。2 つ以上でも、1 回だけ働く。
+    InAnyCondition,
 }
 
 /// [`FieldFilter::tag`] の、タグの条件。
@@ -657,6 +659,9 @@ pub enum ContinuousEffect {
     /// 層 1：ついているエネルギーが、すべてこのタイプになる。個数と、特殊エネルギーのほかの効果は変わらない
     /// （公式 Q&A のリザードン「エナジーバーン」）。
     EnergiesAre(EnergyType),
+    /// 層 1：このタグのポケモンになる（「「プラズマ団」のポケモンになる」）。もう持っていても、1 匹と数える
+    /// （公式 Q&A のプラズマ団バッジとフワライド）。どうぐだけが持つ。
+    AddTag(CardTag),
     /// 層 2：タイプに `EnergyType` を足す。
     AddType(EnergyType),
     /// 層 2：カードのタイプの代わりに、このタイプになる。タイプを足す効果は、そのあとに働く。
@@ -791,6 +796,9 @@ pub enum ContinuousEffect {
     /// 層 4：相手のこの種類のポケモンが使うワザの効果を受けない（「相手の「ポケモンex」からワザのダメージや
     /// 効果を受けない」）。
     NoAttackEffectsFromOpponents(AttackerKind),
+    /// 層 4：この種類のポケモンが使うワザの効果を受けない（「「ポケモンEX」からワザのダメージや効果を受けない」）。
+    /// 自分のポケモンのワザも含む（公式 Q&A のスイクン「しんぴのまもり」とライボルトEX）。
+    NoAttackEffectsFrom(AttackerKind),
     /// 層 4：にげるとき、コインを 1 回投げ、ウラなら、エネルギーをトラッシュせず、入れ替えもしない。
     /// にげる権利は使う（公式 Q&A のヌメルゴン「ぬめぬめスリップ」）。
     RetreatNeedsHeads,
@@ -1073,6 +1081,10 @@ pub enum ContinuousEffect {
     /// ダメージ計算のあと、ダメカンをのせる前に投げる。もう受けないと決まっていれば投げず、「相手のバトル
     /// ポケモンにかかっている効果を計算しない」ワザでも投げない。
     AvoidAttackDamageOnHeads,
+    /// 層 5：ワザのダメージを受けるとき、持ち主がコインを 1 回投げ、オモテなら、受けるダメージをこの大きさだけ
+    /// 減らす。弱点・抵抗力を計算したあとで減らす（公式 Q&A のアバゴーラ「ハードロック」）。投げる時期は
+    /// [`ContinuousEffect::AvoidAttackDamageOnHeads`] と同じ。
+    LessAttackDamageOnHeads(u16),
     /// 置き換え：ワザのダメージを受けてきぜつするとき、持ち主がコインを 1 回投げ、オモテなら、きぜつせず、
     /// 残り HP が 10 で残る。
     SurviveAttackOnHeads,
@@ -1264,6 +1276,8 @@ pub enum AttackLender {
     OwnDiscardedBasics,
     /// 自分の場のたねポケモン。
     OwnBasics,
+    /// おたがいの場のポケモン。
+    BothFields,
 }
 
 /// [`ContinuousEffect::NoCondition`] でならない特殊状態。

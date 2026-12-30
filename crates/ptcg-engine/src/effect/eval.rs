@@ -510,7 +510,7 @@ impl<'a> Scope<'a> {
                 PokemonFilter::Damaged => pokemon.damage_counters().0 > 0,
                 PokemonFilter::Other(var) => self.is_other(var, pokemon),
                 PokemonFilter::OtherWithTag(var, tag) => {
-                    self.is_other(var, pokemon) && has_tag(self.state, pokemon.card(), tag)
+                    self.is_other(var, pokemon) && pokemon_has_tag(self.state, pokemon, tag)
                 }
                 PokemonFilter::OtherOfType(var, wanted) => {
                     self.is_other(var, pokemon) && is_of_type(pokemon, wanted)
@@ -521,7 +521,7 @@ impl<'a> Scope<'a> {
                     .is_some_and(|card| self.state.catalog().name_contains(card.id(), part)),
                 PokemonFilter::SameName(card) => same_name(self.state, pokemon.card(), card),
                 PokemonFilter::OfType(wanted) => is_of_type(pokemon, wanted),
-                PokemonFilter::WithTag(tag) => has_tag(self.state, pokemon.card(), tag),
+                PokemonFilter::WithTag(tag) => pokemon_has_tag(self.state, pokemon, tag),
                 PokemonFilter::OfStage(wanted) => self
                     .state
                     .card(pokemon.card())
@@ -551,7 +551,7 @@ impl<'a> Scope<'a> {
                         && (self.evolutions(pokemon)).is_some_and(|found| found.stage1)
                 }
                 PokemonFilter::DamagedWithTag(tag) => {
-                    pokemon.damage_counters().0 > 0 && has_tag(self.state, pokemon.card(), tag)
+                    pokemon.damage_counters().0 > 0 && pokemon_has_tag(self.state, pokemon, tag)
                 }
                 PokemonFilter::SkipsStage1Into(var) => self
                     .vars
@@ -595,8 +595,12 @@ impl<'a> Scope<'a> {
                     };
                     !pokemon.tools().is_empty() || pokemon.energies().iter().any(special)
                 }
-                PokemonFilter::SharesTypeWithField(player) => {
-                    let field = self.state.zones(self.player(player)).field();
+                PokemonFilter::SharesTypeWithField(player)
+                | PokemonFilter::SharesTypeWithActive(player) => {
+                    let zones = self.state.zones(self.player(player));
+                    let in_active = matches!(filter, PokemonFilter::SharesTypeWithActive(_));
+                    let bench = if in_active { &[][..] } else { zones.bench() };
+                    let field = zones.active().into_iter().chain(bench);
                     let derived = self.state.derived();
                     let types = |pokemon: &FieldPokemon| {
                         derived
@@ -650,7 +654,7 @@ impl<'a> Scope<'a> {
             state.derived().pokemon(card).is_some_and(matches)
         };
         // 派生値を使わない条件を先に見る。
-        self.card_has_traits(card, traits)
+        self.card_has_traits(card, traits, |tag| pokemon_has_tag(state, pokemon, tag))
             && !(traits.except_this && Some(pokemon.id()) == self.pokemon)
             && (!traits.damaged || pokemon.damage_counters().0 > 0)
             && has_types(traits, &|wanted| {
@@ -694,17 +698,20 @@ impl<'a> Scope<'a> {
             })
     }
 
-    /// `traits` のうち、カードだけで決まる条件（進化段階、タグ、名前）を `card` が満たすか。
-    fn card_has_traits(&self, card: CardIdx, traits: PokemonTraits) -> bool {
+    /// `traits` のうち、カードと、タグ（`has_tag`）で決まる条件（進化段階、タグ、名前）を `card` が満たすか。
+    fn card_has_traits(
+        &self,
+        card: CardIdx,
+        traits: PokemonTraits,
+        has_tag: impl Fn(CardTag) -> bool,
+    ) -> bool {
         let state = self.state;
         traits
             .stage
             .is_none_or(|stage| self.matches(card, &CardFilter::PokemonOfStage(stage), &[]))
             && !(traits.evolved && self.matches(card, &CardFilter::BasicPokemon, &[]))
-            && traits.tag.is_none_or(|tag| has_tag(state, card, tag))
-            && !traits
-                .except_tag
-                .is_some_and(|tag| has_tag(state, card, tag))
+            && traits.tag.is_none_or(&has_tag)
+            && !traits.except_tag.is_some_and(&has_tag)
             && traits.name.is_none_or(|name| {
                 let other = traits.or_name;
                 same_name(state, card, name)
@@ -771,13 +778,16 @@ impl<'a> Scope<'a> {
                     ..PokemonTraits::default()
                 };
                 traits == recorded
-                    && self.card_has_traits(record.card, traits)
+                    && self.card_has_traits(record.card, traits, |tag| {
+                        has_tag(state, record.card, tag)
+                    })
                     && has_types(traits, &|wanted| record.types.contains(&wanted))
             }
             PokemonFilter::WithSkill(skill @ Skill::Attack(_)) => {
                 self.matches(record.card, &CardFilter::WithSkill(skill), &[])
             }
             PokemonFilter::SharesTypeWithField(_)
+            | PokemonFilter::SharesTypeWithActive(_)
             | PokemonFilter::WithToolOrSpecialEnergy
             | PokemonFilter::WithSkill(Skill::Ability(_))
             | PokemonFilter::Damaged
@@ -1386,6 +1396,15 @@ fn may_remain(state: &GameState, owner: PlayerId, pokemon: CardIdx) -> bool {
         id.is_some_and(|id| same_name(state, pokemon, id))
     });
     !one_per_deck && same.count() < copies
+}
+
+/// 場のポケモン `pokemon` が、タグ `tag` を持つか。
+pub(crate) fn pokemon_has_tag(state: &GameState, pokemon: &FieldPokemon, tag: CardTag) -> bool {
+    let card = pokemon.card();
+    has_tag(state, card, tag)
+        // カードに書かれていないタグを足すのは、どうぐだけ。
+        || !pokemon.tools().is_empty()
+            && (state.derived().pokemon(card)).and_then(PokemonDerived::added_tag) == Some(tag)
 }
 
 /// カード `pokemon` が、タグ `tag` を持つか。

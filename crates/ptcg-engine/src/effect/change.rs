@@ -666,7 +666,7 @@ impl<'a> Walker<'a> {
             Effect::ShuffleHandIntoDeck { player } => {
                 !self.deck(*player).is_empty() || self.hand_left(*player)
             }
-            Effect::Exclude { .. } => false,
+            Effect::Exclude { .. } | Effect::KeepMovable { .. } => false,
             Effect::Clear(var) => {
                 self.known.filled.remove(*var);
                 self.known.emptied.remove(*var);
@@ -1391,6 +1391,7 @@ fn filter_uses_vars(filter: PokemonFilter) -> bool {
         | PokemonFilter::AllOf(_)
         | PokemonFilter::WithSkill(_)
         | PokemonFilter::SharesTypeWithField(_)
+        | PokemonFilter::SharesTypeWithActive(_)
         | PokemonFilter::WithToolOrSpecialEnergy
         | PokemonFilter::NameContains(_)
         | PokemonFilter::Damaged

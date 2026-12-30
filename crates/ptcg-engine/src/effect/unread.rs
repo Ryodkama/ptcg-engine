@@ -160,6 +160,13 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::ShuffleToDeckBottom { cards } => Use::reading(*cards == var),
         Effect::PlayRockPaperScissors { store } => Use::storing(false, *store, var),
         Effect::AnswerHp { card, store, .. } => Use::storing(*card == var, *store, var),
+        Effect::KeepMovable { cards, .. } => {
+            if *cards == var {
+                Use::Reads
+            } else {
+                Use::Leaves
+            }
+        }
         Effect::Exclude { cards, from } => {
             if [*cards, *from].contains(&var) {
                 Use::Reads
@@ -320,6 +327,7 @@ pub(super) fn in_pokemon_filter(filter: PokemonFilter, var: Var) -> bool {
         | PokemonFilter::AllOf(_)
         | PokemonFilter::WithSkill(_)
         | PokemonFilter::SharesTypeWithField(_)
+        | PokemonFilter::SharesTypeWithActive(_)
         | PokemonFilter::WithToolOrSpecialEnergy
         | PokemonFilter::NameContains(_) => false,
     }

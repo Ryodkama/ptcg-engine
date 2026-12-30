@@ -14,9 +14,9 @@ use super::usage::{any_of, single_kind, to};
 use super::{
     BENCH_NOTE, Bound, BuildError, Condition, Follow, Phrase, Piece, Vars, at_least_one, at_most,
     attach_chosen_among, attach_from_pile, attach_to_this, attachable, by_heads, choose_pokemon,
-    damage, discard_all, effect, energy_filter, exactly, hand, hand_of, hit_chosen, hit_chosen_by,
-    lasting, look_at_hand, move_chosen, mul, not, only_one, return_and_shuffle, times, units,
-    up_to, usable, without_printed,
+    damage, discard_all, effect, energy_filter, exactly, first_movable, hand, hand_of, hit_chosen,
+    hit_chosen_by, lasting, look_at_hand, move_chosen, mul, not, only_one, return_and_shuffle,
+    times, units, up_to, usable, without_printed,
 };
 use crate::slot::{count_kind, has_kind, special_energy, traits};
 
@@ -210,26 +210,35 @@ fn mill_for(filter: CardFilter, count: u16, vars: &mut Vars) -> Result<(Effect, 
     Ok((mill, found))
 }
 
-/// 自分のポケモンについている `filter` のエネルギーを選び、枚数でダメージを決めて、ダメージのあとに `then` を行う。
+/// 自分のポケモンについている `filter` のエネルギーを選び、枚数でダメージを決めて、ダメージのあとに `to` に
+/// 動かすか、`None` ならこのポケモンにつけ替える。
 /// あとに行う理由は [`super::Discarded`] と同じ。
 fn spend(
     from: Target,
     filter: CardFilter,
     selection: Selection,
     unit: u16,
-    then: impl FnOnce(Var) -> Effect,
+    to: Option<Destination>,
     vars: &mut Vars,
 ) -> Result<Piece, BuildError> {
     let store = vars.fresh()?;
-    let parts = times_damage(Expr::Count(store), unit).and(effects(then(store)));
+    let choose = Effect::ChooseCards {
+        chooser: YOU,
+        from: CardSource::Attached(from),
+        filter,
+        selection,
+        store,
+    };
+    let spent = match to {
+        Some(to) => Effect::MoveCards { cards: store, to },
+        None => Effect::AttachEnergy {
+            cards: store,
+            to: Target::This,
+        },
+    };
+    let parts = times_damage(Expr::Count(store), unit).and(effects(spent));
     Ok(Piece::Damage {
-        first: Some(Effect::ChooseCards {
-            chooser: YOU,
-            from: CardSource::Attached(from),
-            filter,
-            selection,
-            store,
-        }),
+        first: Some(first_movable(choose, store, to)),
         parts: Box::new(parts),
         may_choose_none: true,
     })
@@ -910,11 +919,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "自分のベンチポケモンについている{energy}を好きなだけ選び、このポケモンにつけ替え、その枚数×{n}ダメージ。",
         build: |p, v| {
             let (bench, any) = (Target::Bench(YOU), Selection::AnyNumber);
-            let gather = |cards| Effect::AttachEnergy {
-                cards,
-                to: Target::This,
-            };
-            spend(bench, p.cards(0)?, any, p.n(0)?, gather, v)
+            spend(bench, p.cards(0)?, any, p.n(0)?, None, v)
         },
         follow: Follow::Nothing,
     },
@@ -1498,11 +1503,14 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "自分の場のポケモンについている{energy}を好きなだけロストゾーンに置き、その枚数×{n}ダメージ。",
         build: |p, v| {
             let (field, any) = (Target::Field(YOU), Selection::AnyNumber);
-            let lose = |cards| Effect::MoveCards {
-                cards,
-                to: Destination::LostZone,
-            };
-            spend(field, p.cards(0)?, any, p.n(0)?, lose, v)
+            spend(
+                field,
+                p.cards(0)?,
+                any,
+                p.n(0)?,
+                Some(Destination::LostZone),
+                v,
+            )
         },
         follow: Follow::Nothing,
     },
@@ -1510,11 +1518,8 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "自分のベンチポケモンについている{type}と{type}タイプの基本エネルギーを{n}枚までトラッシュし、その枚数×{n}ダメージ。",
         build: |p, v| {
             let (bench, most) = (Target::Bench(YOU), up_to(p.n(0)?));
-            let discard = |cards| Effect::MoveCards {
-                cards,
-                to: Destination::Discard,
-            };
-            spend(bench, either_basic(p)?, most, p.n(1)?, discard, v)
+            let filter = either_basic(p)?;
+            spend(bench, filter, most, p.n(1)?, Some(Destination::Discard), v)
         },
         follow: Follow::Nothing,
     },

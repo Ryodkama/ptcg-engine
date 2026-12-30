@@ -352,6 +352,14 @@ pub enum Effect {
         /// 除かれる変数。
         from: Var,
     },
+    /// `cards` のカードかポケモンのうち、続く [`Effect::MoveCards`] で `to` に動かせるものだけを残す。`to` が `None`
+    /// なら、[`Effect::AttachEnergy`] でつけ替えられるもの。カードは動かさない。ダメージを与えたあとに動かすカードの数を、先に数えるときに使う（「トラッシュした枚数×50ダメージ」）。
+    KeepMovable {
+        /// 動かすカードかポケモンを入れた変数。
+        cards: Var,
+        /// 動かす先。ポケモンにつけ替えるなら `None`。
+        to: Option<Destination>,
+    },
     /// `player` の手札から、オモテを見ないで `count` 枚を選び、`store` に入れる（「相手の手札から
     /// オモテを見ないで1枚選び」）。どのカードかは選ぶ側に分からないので、状態の乱数で選ぶ。
     PickUnseen {
@@ -858,6 +866,9 @@ pub enum PokemonFilter {
     /// `PlayerSpec` の場のポケモンのどれかと、同じタイプのポケモン（「相手の場のポケモンと同じタイプの
     /// ポケモン」）。タイプを足す効果を反映したタイプで比べる。
     SharesTypeWithField(PlayerSpec),
+    /// `PlayerSpec` のバトルポケモンと、タイプを 1 つでも共にするポケモン（「相手のバトルポケモンと同じタイプの」。
+    /// 公式 Q&A のオーベム「シンクロノイズ」）。
+    SharesTypeWithActive(PlayerSpec),
     /// 「ポケモンのどうぐ」か特殊エネルギーがついているポケモン。
     WithToolOrSpecialEnergy,
 }
@@ -1402,6 +1413,7 @@ impl Effect {
             | Effect::ExtraTurn
             | Effect::Clear(_)
             | Effect::Exclude { .. }
+            | Effect::KeepMovable { .. }
             | Effect::CollectPokemon { .. }
             | Effect::CollectPokemonMatching { .. }
             | Effect::FlipCoins { .. }

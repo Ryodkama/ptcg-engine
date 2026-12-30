@@ -291,6 +291,9 @@ pub(crate) fn printed_types(state: &GameState, card: CardIdx) -> Option<SmallVec
 /// ダメージを与えるポケモンが 2 つのタイプを持つときは、どちらかが一致すれば弱点・抵抗力を
 /// 計算する（公式 Q&A のエンテイ&ライコウLEGEND。docs/design-effects.md 3.2）。
 ///
+/// `less` は、コインで減らすことになったダメージの大きさ
+/// （[`ContinuousEffect::LessAttackDamageOnHeads`](crate::catalog::ContinuousEffect::LessAttackDamageOnHeads)）。
+///
 /// # Errors
 ///
 /// `target` が場のポケモンでない：[`ZoneError::NotInPlay`]
@@ -300,6 +303,7 @@ pub(crate) fn attack_damage(
     attacker: &Attacking<'_>,
     target: CardIdx,
     base: u32,
+    less: i32,
     spec: &DamageSpec,
 ) -> Result<DamageResult, ZoneError> {
     let (user, traits) = (attacker.player, attacker.traits);
@@ -335,7 +339,7 @@ pub(crate) fn attack_damage(
     // 修正は、加算か減算かではなく、どちらのポケモンが受けている効果かで手順を分ける（p.19〜20）。
     // 「相手のポケモンから」の条件は、自分のポケモンへのダメージでは働かない（p.23）。
     let active = at.zone == Zone::Active;
-    let receiver_tags = pokemon_tags(state, target);
+    let receiver_tags = pokemon_tags(state, derived, target);
     let receiver_evolved = state
         .card(target)
         .and_then(|card| state.catalog().stage(card.id()))
@@ -373,7 +377,7 @@ pub(crate) fn attack_damage(
         (0, false)
     } else {
         (
-            total(target, ModifierStep::Defender),
+            total(target, ModifierStep::Defender).saturating_sub(less),
             defender_values.blocks_attack_damage(user, at.player)
                 || defender_values.blocks_attack_damage_from(traits, user, at.player)
                 || (defender_values.no_damage_from_own_attacks()
@@ -474,7 +478,7 @@ pub(crate) fn attacker_traits<'a>(
         catalog,
         card,
         types: values.types(),
-        tags: pokemon_tags(state, attacker),
+        tags: pokemon_tags(state, derived, attacker),
         has_ability: values.abilities_active(),
         has_special_energy: energy.special,
         energies: energy.units,
@@ -516,13 +520,15 @@ fn has_special_energy(state: &GameState, pokemon: &FieldPokemon) -> bool {
     })
 }
 
-/// 場のポケモンのいちばん上のカード `pokemon` のタグ。
-pub(crate) fn pokemon_tags(state: &GameState, pokemon: CardIdx) -> CardTags {
-    state
+/// 場のポケモン `pokemon`（いちばん上のカード）のタグ。
+pub(crate) fn pokemon_tags(state: &GameState, derived: &Derived, pokemon: CardIdx) -> CardTags {
+    let printed = state
         .card(pokemon)
         .and_then(|card| state.catalog().pokemon(card.id()))
         .map(|stats| stats.tags)
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let added = derived.pokemon(pokemon).and_then(PokemonDerived::added_tag);
+    added.map_or(printed, |tag| printed.with(tag))
 }
 
 /// 計算に使う抵抗力。互換モードでは、C++ 版と同じく値を −30 に固定する（docs/design.md 7 章「抵抗力」）。

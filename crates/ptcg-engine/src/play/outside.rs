@@ -119,6 +119,8 @@ fn choices(state: &GameState, player: PlayerId, card: CardIdx, from: UseFrom) ->
                 && can_bench_itself(state, card, &usage.effect)
                 && usable(state, usage, user)
                 && !(ability.is_some() && negated())
+                && !ability
+                    .is_some_and(|ability| state.used_abilities().used_out_of_play(card, ability))
         })
         .map(|(ability, _)| match (ability, from) {
             (Some(ability), UseFrom::Discard | UseFrom::Drawn | UseFrom::Prize) => {
@@ -178,6 +180,12 @@ pub(super) fn use_from(
             Some(ability) => InternalError::NoAbility(ability),
             None => InternalError::NoTrainerEffect(id),
         })?;
+    if let Some(ability) = ability
+        && from == UseFrom::Discard
+    {
+        let used = state.used_abilities_mut();
+        used.record(player, None, card, ability);
+    }
     if let Some(card) = state.card_view(card) {
         state.emit(Event::UsedOutsidePlay {
             player,

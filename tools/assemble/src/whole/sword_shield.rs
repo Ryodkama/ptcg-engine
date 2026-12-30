@@ -27,8 +27,8 @@ use crate::phrase::passive::at;
 use crate::phrase::usage::{draw, heal_all};
 use crate::phrase::{
     Bound, BuildError, Vars, all_cards, at_least_one, choose_pokemon, discard_all,
-    evolve_own_field, exactly, hand, hand_of, indicator, look_at_hand, move_chosen, mul, not,
-    own_deck, return_and_shuffle, shuffled, units, up_to,
+    evolve_own_field, exactly, first_movable, hand, hand_of, indicator, look_at_hand, move_chosen,
+    mul, not, own_deck, return_and_shuffle, shuffled, units, up_to,
 };
 use crate::slot::{any_energy, name_part, special_energy, traits};
 
@@ -1183,7 +1183,11 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             let energy = CardFilter::EnergyOf(p.params.energy_type(0)?);
             let from = CardSource::Attached(Target::Field(YOU));
             Ok(before_damage(Effect::seq([
-                choose(from, energy, Selection::AnyNumber, chosen),
+                first_movable(
+                    choose(from, energy, Selection::AnyNumber, chosen),
+                    chosen,
+                    Some(Destination::DeckTop),
+                ),
                 return_and_shuffle(YOU, chosen),
             ]))
             .and(times_damage(Expr::Count(chosen), p.n(0)?)))
@@ -1417,7 +1421,11 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             let chosen = v.fresh()?;
             let any = Selection::AnyNumber;
             Ok(before_damage(Effect::seq([
-                pick(PokemonGroup::Bench(YOU), is_named(p, 0)?, any, chosen),
+                first_movable(
+                    pick(PokemonGroup::Bench(YOU), is_named(p, 0)?, any, chosen),
+                    chosen,
+                    Some(Destination::Discard),
+                ),
                 move_to(chosen, Destination::Discard),
             ]))
             .and(times_damage(Expr::Count(chosen), p.n(0)?)))
@@ -1433,7 +1441,11 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             let count = Selection::Exactly(Expr::Count(discarded));
             let field = PokemonGroup::Field(OPPONENT);
             Ok(before_damage(Effect::seq([
-                pick(PokemonGroup::Bench(YOU), is_named(p, 0)?, most, discarded),
+                first_movable(
+                    pick(PokemonGroup::Bench(YOU), is_named(p, 0)?, most, discarded),
+                    discarded,
+                    Some(Destination::Discard),
+                ),
                 move_to(discarded, Destination::Discard),
                 pick(field, PokemonFilter::Any, count, chosen),
             ]))
@@ -2432,13 +2444,13 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
     // --- スタジアム ---
     // 投げなおせるのは、ワザの効果で投げたコインだけで、同じコインは 1 回だけ（公式 Q&A のルミナスメイズの森）。
     // 相手が投げたコインも含むのは、同じ文のビクティニ「しょうりのほし」の公式 Q&A による。
+    // プレイヤーが受けるので、ルナトーン「しんげつ」がいても投げなおせる（公式 Q&A）。
     Whole {
         key: "おたがいのプレイヤーは、自分の番ごとに1回、自分のポケモンのワザでコインを投げたとき、\
               そのコインの結果をすべてなくし、はじめからコインを投げなおしてよい。",
         build: |_, _| {
-            let everyone = FieldFilter::new(Whose::Both, Position::Any);
             Ok(TrainerText::Passives(vec![Passive::new(
-                Recipients::Field(everyone),
+                Recipients::Players(Whose::Both),
                 ContinuousEffect::ReflipAttackCoins {
                     limit: ReflipLimit::EachCard,
                     any_player: true,

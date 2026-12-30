@@ -367,6 +367,9 @@ struct DamageCoin {
     pokemon: PokemonId,
     /// きぜつせずに残るかを決めるコインか。そうでなければ、受けないかを決めるコイン。
     survive: bool,
+    /// 受けるダメージを減らすかを決めるコインか。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    less: bool,
     heads: bool,
 }
 
@@ -2136,6 +2139,25 @@ impl EffectFrame {
                 };
                 self.vars.set(from, left);
             }
+            Effect::KeepMovable { cards, to } => {
+                // 動かすカードがついているポケモンが受けるかは、どこに動かすかで変わらない。
+                let moving = Effect::MoveCards {
+                    cards,
+                    to: to.unwrap_or(Destination::Discard),
+                };
+                let shielded = self.shielded(state, &moving);
+                let movable = |card: CardIdx| !self.stays(state, card, to, &shielded);
+                let pokemon = self.vars.pokemon(cards);
+                let left = if pokemon.is_empty() {
+                    let left = self.vars.cards(cards).iter().copied();
+                    Value::Cards(left.filter(|&card| movable(card)).collect())
+                } else {
+                    let left = pokemon.iter().copied();
+                    let top = |id| field_pokemon(state, id).map(FieldPokemon::card);
+                    Value::Pokemon(left.filter(|&id| top(id).is_some_and(movable)).collect())
+                };
+                self.vars.set(cards, left);
+            }
             Effect::Clear(var) => {
                 self.vars.clear(var);
                 self.watchers.remove(&var);
@@ -2864,6 +2886,7 @@ impl EffectFrame {
             | Effect::Clear(_)
             | Effect::ChooseReceiver { .. }
             | Effect::Exclude { .. }
+            | Effect::KeepMovable { .. }
             | Effect::PickUnseen { .. }
             | Effect::CollectPokemon { .. }
             | Effect::CollectPokemonMatching { .. }
@@ -3110,6 +3133,21 @@ impl EffectFrame {
             && state.derived().keeps_trainers_in_discard(player)
     }
 
+    /// 場の `card` が、この効果を受けないポケモン `shielded` についているなどで、`to` に動かないか。
+    /// `to` が `None` なら、ポケモンにつけ替える。
+    fn stays(
+        &self,
+        state: &GameState,
+        card: CardIdx,
+        to: Option<Destination>,
+        shielded: &[CardIdx],
+    ) -> bool {
+        holder(state, card).is_some_and(|holder| {
+            shielded.contains(&holder)
+                || to.is_some_and(|to| self.keeps_energy(state, holder, card, to))
+        }) || self.out_of_reach(card)
+    }
+
     /// 相手のこの効果で、`holder` に付いているエネルギー `card` が、`to` に動かないか。
     fn keeps_energy(
         &self,
@@ -3228,18 +3266,14 @@ impl EffectFrame {
             Some(_) => None,
             None => damage::printed_types(state, card),
         };
-        let attacker = match on_field {
-            Some(attacker) => Some(Attacking::new(state, &derived, attacker)?),
-            None => (types.as_ref())
-                .and_then(|types| Attacking::departed(state, card, types, self.attacker_energy())),
-        };
-        let Some(attacker) = attacker else {
+        let types = types.as_deref();
+        let Some(attacker) = self.attacking(state, &derived, on_field, types)? else {
             return Ok(true);
         };
         let mut results = Vec::with_capacity(targets.len());
         let mut reached = Vec::with_capacity(targets.len());
         for &target in &targets {
-            let result = damage::attack_damage(state, &derived, &attacker, target, base, &spec)?;
+            let result = damage::attack_damage(state, &derived, &attacker, target, base, 0, &spec)?;
             let used_up = if result.reaches_defender {
                 damage::used_up_tools(state, &derived, &attacker, target)
             } else {
@@ -3259,7 +3293,19 @@ impl EffectFrame {
                     .map(PokemonDerived::avoid_damage_coins);
                 match self.flip_for_damage(state, target, false, sources, &mut coins) {
                     Some(true) => *result = DamageResult::default(),
-                    Some(false) => {}
+                    Some(false) => {
+                        let Some(less) = self.flip_for_less(state, &derived, target, &mut coins)
+                        else {
+                            self.tasks.push(Task::Damage { spec, coins });
+                            return Ok(false);
+                        };
+                        let attacker = self.attacking(state, &derived, on_field, types)?;
+                        if let Some(attacker) = attacker.filter(|_| less > 0) {
+                            *result = damage::attack_damage(
+                                state, &derived, &attacker, target, base, less, &spec,
+                            )?;
+                        }
+                    }
                     None => {
                         self.tasks.push(Task::Damage { spec, coins });
                         return Ok(false);
@@ -3379,6 +3425,22 @@ impl EffectFrame {
         Ok(true)
     }
 
+    /// 今のワザでダメージを与えるポケモン。場の `on_field` か、場を離れていれば、カードのタイプ `types` を持つ
+    /// ワザのカード。
+    fn attacking<'a>(
+        &self,
+        state: &'a GameState,
+        derived: &'a Derived,
+        on_field: Option<CardIdx>,
+        types: Option<&'a [EnergyType]>,
+    ) -> Result<Option<Attacking<'a>>, InternalError> {
+        if let Some(attacker) = on_field {
+            return Ok(Some(Attacking::new(state, derived, attacker)?));
+        }
+        let energy = self.attacker_energy();
+        Ok(types.and_then(|types| Attacking::departed(state, self.origin.card(), types, energy)))
+    }
+
     /// ワザのダメージを受ける `target` の持ち主が、効果 `sources` ごとに 1 回、オモテが出るまでコインを投げる。
     /// オモテが出たか、投げる効果が無くなったかを返す。`coins` にもう結果があれば、それを使う。結果を待つなら
     /// `None`。
@@ -3396,22 +3458,18 @@ impl EffectFrame {
         };
         let flipped: Vec<bool> = coins
             .iter()
-            .filter(|coin| coin.pokemon == pokemon && coin.survive == survive)
+            .filter(|coin| coin.pokemon == pokemon && coin.survive == survive && !coin.less)
             .map(|coin| coin.heads)
             .collect();
         if flipped.contains(&true) {
             return Some(true);
         }
-        for source in sources.iter().skip(flipped.len()) {
-            let face = state.flip_coin_of(target)?;
-            self.mark_change();
-            if let Some(source) = state.card_view(source.card()) {
-                state.emit(Event::EffectCoinFlipped { source, face });
-            }
-            let heads = face == CoinFace::Heads;
+        for &source in sources.iter().skip(flipped.len()) {
+            let heads = self.flip_coin_for(state, target, source)?;
             coins.push(DamageCoin {
                 pokemon,
                 survive,
+                less: false,
                 heads,
             });
             if heads {
@@ -3419,6 +3477,60 @@ impl EffectFrame {
             }
         }
         Some(false)
+    }
+
+    /// 「オモテなら、受けるダメージは〜される」のコインを、効果ごとに 1 回投げ、減らす大きさの合計を返す。`coins` に
+    /// もう結果があれば、それを使う。結果を待つなら `None`。
+    fn flip_for_less(
+        &mut self,
+        state: &mut GameState,
+        derived: &Derived,
+        target: CardIdx,
+        coins: &mut Vec<DamageCoin>,
+    ) -> Option<i32> {
+        let sources = derived
+            .pokemon(target)
+            .map(PokemonDerived::less_damage_coins);
+        let sources = sources.unwrap_or_default();
+        if sources.is_empty() {
+            return Some(0);
+        }
+        let pokemon = state.pokemon_id(target)?;
+        let mut total = 0_i32;
+        for (at, &(source, less)) in sources.iter().enumerate() {
+            let mut flipped = coins.iter().filter(|c| c.pokemon == pokemon && c.less);
+            let heads = if let Some(coin) = flipped.nth(at) {
+                coin.heads
+            } else {
+                let heads = self.flip_coin_for(state, target, source)?;
+                coins.push(DamageCoin {
+                    pokemon,
+                    survive: false,
+                    less: true,
+                    heads,
+                });
+                heads
+            };
+            if heads {
+                total = total.saturating_add(less.into());
+            }
+        }
+        Some(total)
+    }
+
+    /// `target` の持ち主が、効果 `source` のコインを 1 回投げ、オモテかを返す。結果を待つなら `None`。
+    fn flip_coin_for(
+        &mut self,
+        state: &mut GameState,
+        target: CardIdx,
+        source: Source,
+    ) -> Option<bool> {
+        let face = state.flip_coin_of(target)?;
+        self.mark_change();
+        if let Some(source) = state.card_view(source.card()) {
+            state.emit(Event::EffectCoinFlipped { source, face });
+        }
+        Some(face == CoinFace::Heads)
     }
 
     /// `attacker` のワザのダメージで、場の `target` がきぜつするときの記録。`attacker` は、場を離れていれば
@@ -3435,7 +3547,7 @@ impl EffectFrame {
         let stage = state
             .card(target)
             .and_then(|card| state.catalog().stage(card.id()));
-        let tags = damage::pokemon_tags(state, target);
+        let tags = damage::pokemon_tags(state, derived, target);
         // 多くとるのは、相手のポケモンがきぜつしたときだけ。
         let more_prizes = attacker
             .and_then(|attacker| derived.pokemon(attacker))
@@ -3586,14 +3698,15 @@ impl EffectFrame {
     }
 
     /// 今のワザの効果の、自分（`own`）か相手が投げるコインを投げなおさせる、この番にまだ使える効果。ワザを使っている
-    /// ポケモンが受けている効果だけを見る（公式 Q&A のヤドキング「ひらめきチャレンジ」）。2 つ以上あれば、
+    /// ポケモン（公式 Q&A のヤドキング「ひらめきチャレンジ」）とプレイヤーが受けている効果だけを見る。2 つ以上あれば、
     /// ほかの効果を使えなくすることの少ないもの。
     fn reflip_source(&self, state: &GameState, own: bool) -> Option<CoinReflip> {
         self.using.as_ref().filter(|using| !using.reflipped)?;
         let turn = state.turn().filter(|turn| turn.player() == self.owner)?;
         let pokemon = field_pokemon(state, self.pokemon?)?;
         let values = state.derived().pokemon(pokemon.card())?;
-        let reflips = values.coin_reflips().iter().copied();
+        let of_player = state.derived().coin_reflips(self.owner);
+        let reflips = values.coin_reflips().iter().chain(of_player).copied();
         let happenings = state.history().all_happenings(turn);
         let usable = |reflip: &CoinReflip| {
             !happenings.clone().any(|happening| match happening {
@@ -3964,9 +4077,7 @@ impl EffectFrame {
         };
         let mut moved_all = true;
         for card in self.scope(state).cards_to_move(cards) {
-            let blocked = holder(state, card).is_some_and(|holder| {
-                shielded.contains(&holder) || self.keeps_energy(state, holder, card, to)
-            }) || self.out_of_reach(card);
+            let blocked = self.stays(state, card, Some(to), shielded);
             let among = self.range_of(&[card]);
             let sight = Sight {
                 watchers,
@@ -4666,6 +4777,7 @@ fn receivers_now(state: &GameState, player: PlayerId, effect: &Effect) -> Vec<Ca
         .chain(bench)
         .filter(|pokemon| match filter.state {
             Some(FieldState::InCondition(condition)) => pokemon.conditions().has(condition),
+            Some(FieldState::InAnyCondition) => !pokemon.conditions().is_empty(),
             Some(
                 FieldState::Undamaged
                 | FieldState::CountersAtLeast(_)

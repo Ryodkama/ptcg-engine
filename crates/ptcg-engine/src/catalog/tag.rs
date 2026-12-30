@@ -296,6 +296,14 @@ impl CardTags {
         }
     }
 
+    /// `tag` を足した集まり。印刷された区分でなければ足さない。
+    pub(crate) fn with(self, tag: CardTag) -> Self {
+        Self {
+            printed: self.printed | tag.bit().unwrap_or_default(),
+            ..self
+        }
+    }
+
     /// 印刷された区分を、どちらかが持つものすべてにした集まり。持ち主は無い。
     #[must_use]
     pub fn printed_in_either(self, other: Self) -> Self {
