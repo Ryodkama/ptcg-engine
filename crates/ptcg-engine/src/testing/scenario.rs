@@ -283,6 +283,10 @@ impl Side {
                 zones.pokemon_mut(pokemon).expect("場にいる").unite(card);
                 state.turn_face_up(card).expect("山札にあった");
             }
+            // 場にいるなら、対戦中に 1 回の出し方をもう使っている。
+            if !spec.united_with.is_empty() {
+                state.history_mut().record_once_per_game(player, spec.id);
+            }
             for _ in &spec.energies {
                 let energy = next();
                 state

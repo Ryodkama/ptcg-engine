@@ -196,6 +196,8 @@ fn it_attacks_and_is_knocked_out_with_all_its_cards() {
     assert_eq!(left, expected);
     assert_eq!(game.state().zones(OPPONENT).prizes().len(), 3);
     saved_and_restored(&game);
+    // 今は自分の番。
+    assert_eq!(unions(&mut game), []);
 }
 
 /// 手札にもどすときは、4 枚とも手札にもどる（公式 Q&A のアーマーガア「そらとぶタクシー」）。
@@ -286,6 +288,7 @@ fn information_sets_keep_the_union() {
         } else {
             &mut omitted.opponent.public
         };
+        public.once_per_game.clear();
         public.bench[0] = PokemonSituation {
             united_with: Vec::new(),
             ..public.bench[0].clone()
@@ -295,6 +298,8 @@ fn information_sets_keep_the_union() {
         let others = seen.player(YOU).bench()[0].united_with();
         let others: Vec<CardId> = others.iter().map(|card| card.id()).collect();
         assert_eq!(others, PARTS[1..]);
+        // 場にいるなら、もう出している。
+        assert_eq!(seen.player(YOU).once_per_game(), [PARTS[0]]);
     }
 }
 
@@ -309,4 +314,92 @@ fn an_incomplete_union_is_not_a_valid_board() {
     let violations = game.state().check_invariants().unwrap_err();
     let expected = InvariantViolation::WrongUnion { pokemon: card };
     assert!(violations.contains(&expected), "{violations:?}");
+}
+
+/// いちばん上のカードを入れ替えると、組み合わせた 4 枚とも、入れ替えたカードのあった領域に行く。新しいポケモンは
+/// 1 枚で 1 匹で、ついているカードとダメカンだけを引きつぐ（クチナシ）。
+#[test]
+fn replacing_a_union_moves_all_its_cards() {
+    let union = pokemon(PARTS[0])
+        .united_with(PARTS[1..].to_vec())
+        .energies([FIRE])
+        .counters(2);
+    let side = || Side::new().active(union.clone());
+    for (zone, you) in [
+        (Zone::Discard, side().discard([PLAIN])),
+        (Zone::Hand, side().hand([PLAIN])),
+        (Zone::Deck, side().deck([FIRE, PLAIN])),
+    ] {
+        let opponent = Side::new().active(STRIKER).deck([FIRE; 3]);
+        let mut game = Scenario::new(cards())
+            .you(you.prizes([FIRE; 6]).deck([FIRE; 3]))
+            .opponent(opponent.prizes([FIRE; 6]))
+            .build();
+        game.decision();
+        let old = game.active(YOU).card();
+        let cards = game.state().zones(YOU);
+        let pile = [cards.discard(), cards.hand(), cards.deck()].concat();
+        let new = pile.into_iter().find(|&card| game.id_of(card) == PLAIN);
+        let new = new.unwrap();
+        game.state_mut().take_events();
+        assert!(game.state_mut().replace_card(new, old).unwrap());
+
+        let active = game.active(YOU);
+        assert_eq!((active.card(), active.damage_counters().0), (new, 2));
+        assert_eq!(active.united_with(), []);
+        assert_eq!(active.evolved_from(), []);
+        assert_eq!(active.energies().len(), 1);
+        assert!(!active.was_evolved());
+        let mut left = game.ids(YOU, zone);
+        left.retain(|id| PARTS.contains(id));
+        left.sort_unstable();
+        assert_eq!(left, PARTS);
+        assert_eq!(game.state().max_hp(new), Some(Hp(100)));
+        let log = game.state_mut().take_events();
+        let replaced = log
+            .events()
+            .filter(|e| matches!(e, Event::CardReplaced { .. }));
+        assert_eq!(replaced.count(), 1);
+        let moved = log
+            .events()
+            .filter(|e| matches!(e, Event::CardMoved { .. }));
+        assert_eq!(moved.count(), 3);
+        saved_and_restored(&game);
+        // もう出しているので、4 枚がトラッシュにあっても出せない。
+        assert_eq!(unions(&mut game), []);
+    }
+}
+
+/// 組み合わせるカードは、1 枚では、入れ替えて場に出せない。
+#[test]
+fn a_part_cannot_replace_a_pokemon() {
+    let mut game = table(Side::new().active(PLAIN).discard(PARTS));
+    let active = game.active(YOU).card();
+    let part = game.state().zones(YOU).discard()[0];
+    assert!(!game.state_mut().replace_card(part, active).unwrap());
+    assert_eq!(game.active(YOU).card(), active);
+    saved_and_restored(&game);
+}
+
+/// 場面の入力で記録を省いても、場にいた V-UNION は、きぜつしたあとに出しなおせない。
+#[test]
+fn a_union_in_a_situation_was_already_put_in_play() {
+    let you = Side::new()
+        .active(pokemon(PARTS[0]).united_with(PARTS[1..].to_vec()))
+        .bench(PLAIN)
+        .discard(OTHERS);
+    let mut game = table(you);
+    game.decision();
+    let mut situation = game
+        .state()
+        .information_set(YOU)
+        .unwrap()
+        .situation()
+        .unwrap();
+    // 別の種類を出した記録は、そのまま残る。
+    situation.own.public.once_per_game = vec![OTHERS[0]];
+    let info = situation.information_set(game.catalog()).unwrap();
+    let seen = info.observe();
+    assert_eq!(seen.player(YOU).once_per_game(), [OTHERS[0], PARTS[0]]);
+    assert_eq!(seen.player(OPPONENT).once_per_game(), []);
 }

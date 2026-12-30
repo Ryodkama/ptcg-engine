@@ -318,9 +318,15 @@ impl FieldPokemon {
         self.devolved
     }
 
-    /// いちばん上のカードを `card` に替える。ほかはすべて残る。
-    pub(crate) fn replace_card(&mut self, card: CardIdx) {
+    /// いちばん上のカードを `card` に替える。組み合わせていたカードははずして返し、1 枚で 1 匹のポケモンになる。
+    /// ほかはすべて残る。
+    pub(crate) fn replace_card(&mut self, card: CardIdx) -> Vec<CardIdx> {
         self.card = card;
+        if std::mem::take(&mut self.united) {
+            self.evolved_from.drain(..).collect()
+        } else {
+            Vec::new()
+        }
     }
 
     /// このポケモンのすべてのカード。上のカード、進化前（上から順）か組み合わせているカード、エネルギー、どうぐの順。

@@ -326,7 +326,8 @@ pub struct PublicSide {
     /// 今の番に、このプレイヤーが手札から出して使ったトレーナーズ。使った順。
     #[serde(default)]
     pub played: Vec<CardId>,
-    /// このプレイヤーの、もう働いた「対戦中、1回しかはたらかない」効果のカード。
+    /// このプレイヤーの、もう働いた「対戦中、1回しかはたらかない」効果のカードと、もう場に出したポケモン V-UNION。
+    /// 今、場にいる V-UNION は、省いても補う。
     #[serde(default)]
     pub once_per_game: Vec<CardId>,
     /// このプレイヤーが、この対戦で VSTAR パワーを使ったか。

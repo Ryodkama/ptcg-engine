@@ -842,7 +842,18 @@ impl<'a> Table<'a> {
                 })
             }
         };
-        let once_per_game = side.once_per_game.clone();
+        let mut once_per_game = side.once_per_game.clone();
+        // 組み合わせるポケモンは、対戦中に 1 回の出し方でしか場に出ないので、場にいれば、もう出している。
+        for pokemon in side.field() {
+            let id = pokemon.card;
+            let mut recorded = once_per_game.iter();
+            let name = self.catalog.name_id(id);
+            if !self.catalog.union_parts(id).is_empty()
+                && !recorded.any(|&other| self.catalog.name_id(other) == name)
+            {
+                once_per_game.push(id);
+            }
+        }
         log.history
             .restore_player(turn, player, knock_outs, played, once_per_game, attack);
         if side.vstar_power_used {

@@ -1721,8 +1721,9 @@ impl GameState {
 
     /// 場のポケモン `pokemon`（いちばん上のカード）のいちばん上のカードを、持ち主の手札か山札かトラッシュの `card` と
     /// 入れ替え、もとのカードを `card` があった領域（山札なら上）に置く。もとのカードがトラッシュに行けなければ、
-    /// ロストゾーンに置く（公式 Q&A のクチナシ）。ほかはすべてそのまま引きつぐ。`card` がどこにも無いか、
-    /// ポケモンでなければ、何もせず `false`。
+    /// ロストゾーンに置く（公式 Q&A のクチナシ）。組み合わせて 1 匹になっていたカードは、すべて同じように動く。
+    /// ほかはすべてそのまま引きつぐ。`card` がどこにも無いか、1 枚で 1 匹のポケモンになるカードでなければ、
+    /// 何もせず `false`。
     ///
     /// # Errors
     ///
@@ -1737,7 +1738,9 @@ impl GameState {
             .ok_or(ZoneError::NotInPlay(pokemon))?;
         let is_pokemon = self
             .card(card)
-            .and_then(|instance| self.catalog.kind(instance.id()))
+            .map(CardInstance::id)
+            .filter(|&id| self.catalog.union_parts(id).is_empty())
+            .and_then(|id| self.catalog.kind(id))
             .is_some_and(CardKind::is_pokemon);
         let from = [Zone::Hand, Zone::Deck, Zone::Discard]
             .into_iter()
@@ -1756,9 +1759,8 @@ impl GameState {
         }
         let zones = self.zones_mut(at.player);
         zones.remove(zone, card);
-        if let Some(target) = zones.pokemon_mut(pokemon) {
-            target.replace_card(card);
-        }
+        let target = zones.pokemon_mut(pokemon);
+        let united = target.map_or_else(Vec::new, |target| target.replace_card(card));
         let used = self.used_abilities().inherited(self, card);
         *self.used_abilities_mut() = used;
         let left = self.resting_place(pokemon, from);
@@ -1775,6 +1777,13 @@ impl GameState {
         }
         if left != from {
             self.emit_move(pokemon, from, left, ArrayVec::new());
+        }
+        for other in united {
+            let left = self.resting_place(other, from);
+            self.zones_mut(at.player)
+                .insert_at(left.zone, other, DeckEnd::Top);
+            self.update_knowledge(other, at, left, Facing::Up, Watchers::EVERYONE, &[]);
+            self.emit_move(other, at, left, ArrayVec::new());
         }
         Ok(true)
     }

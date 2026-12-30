@@ -3,7 +3,8 @@
 
 use ptcg_engine::testing::{OPPONENT, Side, YOU, pokemon};
 use ptcg_engine::{
-    CardId, CardTag, CardTags, Choice, DamageMark, PrizeCount, Stage, TrainerKind, Zone,
+    CardId, CardTag, CardTags, Choice, DamageMark, DecisionKind, EnergyType, PrizeCount, Stage,
+    TrainerKind, Zone,
 };
 
 use super::more_tests::{
@@ -20,6 +21,7 @@ const GAIN: &str = "自分のトラッシュから水エネルギーを2枚ま�
 const WHEEL: &str =
     "このポケモンについているエネルギーをすべてトラッシュし、その枚数×100ダメージ。";
 const SHADOW: &str = "このポケモンは、相手が手札からグッズを出して使ったとき、その効果を受けない。";
+const NANU: &str = "自分のトラッシュにある悪タイプのたねポケモン1枚を、自分の場のポケモン1匹と入れ替える（ついているカード・ダメカン・特殊状態・かかっている効果などは、すべて引きつぐ）。入れ替えたポケモンはトラッシュする。";
 const SHELL: &str = "このポケモンが受けるワザのダメージは「-30」される。";
 const COLOGNE: &str = "この番の終わりまで、相手のバトルポケモンの特性は、すべてなくなる。（新しくバトル場に出したポケモンもふくむ。）";
 
@@ -91,4 +93,35 @@ fn a_union_is_not_affected_by_items() {
         let active = view.player(OPPONENT).active().unwrap();
         assert_eq!(active.stats().unwrap().abilities_active(), immune);
     }
+}
+
+/// 「クチナシ」で入れ替えると、4 枚ともトラッシュし、ついているカードだけを引きつぐ。
+#[test]
+fn a_union_replaced_by_a_supporter_is_discarded_whole() {
+    let mut dark = user();
+    dark.pokemon_type = EnergyType::Darkness;
+    let card = trainer(CARD.0, TrainerKind::Supporter, NANU);
+    let union = pokemon(PARTS[0]).united_with(PARTS[1..].iter().copied());
+    let you = side()
+        .active(union.energies([WATER]))
+        .discard([USER])
+        .hand([CARD])
+        .deck([FIRE; 5]);
+    let mut game = scenario_with(dark, card, parts(), you, foe()).build();
+    game.play(CARD);
+    while game.waiting().1 != DecisionKind::MainAction {
+        let first = game.decision().choices()[0];
+        game.apply(first);
+    }
+    let active = game.active(YOU);
+    assert_eq!(game.id_of(active.card()), USER);
+    assert_eq!(
+        (active.united_with().len(), active.energies().len()),
+        (0, 1)
+    );
+    let mut discard = game.ids(YOU, Zone::Discard);
+    discard.retain(|id| PARTS.contains(id));
+    discard.sort_unstable();
+    assert_eq!(discard, PARTS);
+    assert_eq!(game.state().check_invariants(), Ok(()));
 }
