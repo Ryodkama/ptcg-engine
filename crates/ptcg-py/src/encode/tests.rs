@@ -429,6 +429,14 @@ fn vocabulary_names_match_the_dictionary() {
             E::IgnoresWeakness,
             E::NoDamageFromOwnAttacks,
             E::KeepsBasicEnergies,
+            E::ResistanceMinus(40),
+            E::MaxHpAtRetreatCost {
+                cost: 4,
+                amount: 50,
+            },
+            E::CannotUseGxAttacks,
+            E::CannotPlayFromHand,
+            E::AnyNumberOfEnergiesFromHand,
         ],
     );
     check_names(

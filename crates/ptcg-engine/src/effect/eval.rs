@@ -356,6 +356,11 @@ impl<'a> Scope<'a> {
                     !(def.gx_attack && using_gx || limited_use_left(state, self.owner, &def))
                 })
         };
+        let user = self.pokemon.and_then(|id| field_pokemon(state, id));
+        let no_gx = to_use
+            && user
+                .and_then(|user| state.derived().pokemon(user.card()))
+                .is_some_and(PokemonDerived::cannot_use_gx_attacks);
         let mut seen: Vec<CardId> = Vec::new();
         let mut options = Vec::new();
         for card in cards {
@@ -377,6 +382,8 @@ impl<'a> Scope<'a> {
                         attack_def(state, attack).is_some_and(|def| self.offers(from, attack, &def))
                             && !repeated(attack)
                             && !spent(attack)
+                            && !(no_gx
+                                && attack_def(state, attack).is_some_and(|def| def.gx_attack))
                     })
                     .map(|attack| (card, attack)),
             );
@@ -657,6 +664,10 @@ impl<'a> Scope<'a> {
                 EnergyFilter::AtLeast { energy_type, count } => {
                     values(&|values| values.energy().count_of(energy_type) >= u32::from(count))
                 }
+                EnergyFilter::Basic => pokemon
+                    .energies()
+                    .iter()
+                    .any(|&energy| self.matches(energy, &CardFilter::BasicEnergy, &[])),
                 EnergyFilter::BasicOf(energy_type) => pokemon.energies().iter().any(|&energy| {
                     self.matches(energy, &CardFilter::BasicEnergyOf(energy_type), &[])
                 }),
@@ -1265,7 +1276,8 @@ pub(crate) fn attached_unit(state: &GameState, card: CardIdx) -> Option<EnergyUn
 /// （公式 Q&A のサザンドラ「ダークオーラ」とフレフワン「フェアリートランス」、ダークライLV.X「ダークシャドー」）。
 fn basic_energy_type(state: &GameState, card: CardIdx, printed: EnergyType) -> EnergyType {
     // ついているポケモンを探すのは重いので、変える特性があるときだけにする。
-    if !state.catalog().traits_in_game().changes_energy_types {
+    let by_card = state.catalog().traits_in_game().changes_energy_types;
+    if !by_card && !state.player_effects().change_energy_types() {
         return printed;
     }
     match attached_unit(state, card).map(|unit| unit.provides) {

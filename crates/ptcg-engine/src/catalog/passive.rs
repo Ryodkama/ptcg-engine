@@ -176,6 +176,9 @@ impl Passive {
             | PassiveCondition::HolderWithoutAbility
             | PassiveCondition::AnyStadiumInPlay(_)
             | PassiveCondition::EnergiesMatchOpponentsActive
+            | PassiveCondition::EnergyNamed(_)
+            | PassiveCondition::OwnFirstTurn
+            | PassiveCondition::OwnFieldNotLarger
             | PassiveCondition::AllInPlay(_) => {}
         }
         match self.per {
@@ -297,6 +300,13 @@ pub enum PassiveCondition {
     /// 特性を持つポケモンと、相手のバトルポケモンについているエネルギーの個数が同じあいだ。どちらもついていないときも
     /// 満たす（公式 Q&A のバリヤード「ものまねバリア」）。
     EnergiesMatchOpponentsActive,
+    /// 特性を持つポケモンに、このカードと同じ名前のエネルギーがついているあいだ（「このポケモンに「●●」が
+    /// ついているかぎり」）。特殊エネルギーの効果がなくなっていても、ついていれば満たす。
+    EnergyNamed(CardId),
+    /// 出どころの持ち主の、最初の番のあいだ（「最初の自分の番」）。
+    OwnFirstTurn,
+    /// 出どころの持ち主の場のポケモンの数が、相手と同じか少ないあいだ。
+    OwnFieldNotLarger,
 }
 
 /// [`PassiveCondition::Prizes`] の、サイドの残り枚数の条件。
@@ -306,6 +316,8 @@ pub enum PrizeCondition {
     OwnExactly(u8),
     /// 相手のサイドが、この枚数以下。
     OpponentsAtMost(u8),
+    /// 相手のサイドが、この枚数以上（「相手のサイドの残り枚数が2枚以下でなければ」）。
+    OpponentsAtLeast(u8),
     /// 相手のサイドが、自分のサイドより多い。
     OpponentsMore,
 }
@@ -391,6 +403,10 @@ pub struct FieldFilter {
     /// 「ワザ「●●」を持つ」ポケモンに限るか。いちばん上のカードで比べる。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill: Option<Skill>,
+    /// 「「●●」から進化する」ポケモンに限るか。いちばん上のカードに書かれた進化元の名前で比べ、実際に何から進化したかは
+    /// 見ない（公式 Q&A のサンダース「サンダーエール」）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evolves_from: Option<CardId>,
 }
 
 /// [`FieldFilter::state`] の、ポケモンの状態の条件。
@@ -402,6 +418,8 @@ pub enum FieldState {
     CountersAtLeast(u8),
     /// 残り HP がこの値以下。最大 HP（層 2）を増減する効果には使わない。
     RemainingHpAtMost(Hp),
+    /// ダメカンがのっていて、残り HP がこの値以下。最大 HP を増減する効果には使わない。
+    DamagedWithHpAtMost(Hp),
     /// この特殊状態になっている。
     InCondition(SpecialCondition),
 }
@@ -445,6 +463,8 @@ pub enum EnergyFilter {
     TotalAtLeast(u8),
     /// このタイプの基本エネルギーがついている。
     BasicOf(EnergyType),
+    /// 基本エネルギーがついている。
+    Basic,
     /// どちらかのタイプとして働くエネルギーがついている（「水または闘エネルギーがついている」）。
     OfEither(EnergyType, EnergyType),
 }
@@ -471,6 +491,16 @@ impl FieldFilter {
             with_tool: false,
             name_contains: None,
             skill: None,
+            evolves_from: None,
+        }
+    }
+
+    /// `card` の名前のポケモンから進化するポケモンに限る。
+    #[must_use]
+    pub fn evolving_from(self, card: CardId) -> Self {
+        Self {
+            evolves_from: Some(card),
+            ..self
         }
     }
 
@@ -671,6 +701,14 @@ pub enum ContinuousEffect {
     /// 層 2：最大 HP がこの値になる。増減は、そのあとに足す（公式 Q&A のパンプジン「ビッグぼっちゃ」と
     /// トレーニングセンター）。
     MaxHpIs(u16),
+    /// 層 2：にげるためのエネルギーが、ちょうど `cost` 個なら、最大 HP を増減する。にげるためのエネルギーは、増減したあとの
+    /// 数で見る（公式 Q&A の「ムキムキパッド」）。
+    MaxHpAtRetreatCost {
+        /// にげるためのエネルギーの数。
+        cost: u8,
+        /// 増減する量。
+        amount: i16,
+    },
     /// 層 2：弱点がなくなる。
     NoWeakness,
     /// 層 2：弱点がこのタイプだけになる。弱点の計算のしかたはカードのまま（公式 Q&A のポリゴン
@@ -682,6 +720,8 @@ pub enum ContinuousEffect {
     WeaknessTimes(u16),
     /// 層 2：抵抗力がなくなる。
     NoResistance,
+    /// 層 2：抵抗力で減らすダメージが、この量になる。抵抗力の無いポケモンには働かない。
+    ResistanceMinus(u16),
     /// 層 3：ワザに必要な【無】エネルギーを増減する。
     AttackCost(i8),
     /// 層 3：この並び順のワザに必要な【無】エネルギーを増減する。
@@ -757,6 +797,9 @@ pub enum ContinuousEffect {
     /// 層 4：このワザと同じ名前のワザが使えない。[`ContinuousEffect::CannotUseAttack`] は、ほかのカードに
     /// 書かれているワザならかけるときに、受けたポケモンのカードが入れ替わるならそのときに、この形にする。
     CannotUseAttackOf(AttackRef),
+    /// 層 4：GX ワザが使えない。ほかのワザの効果で選んで使うこともできない（公式 Q&A のラティオスGX
+    /// 「クリアビジョンGX」）。
+    CannotUseGxAttacks,
     /// 層 4：ほかのカードに書かれているワザも使える（「進化前に持っていたワザを、すべて使える」）。必要な
     /// エネルギーは、そのワザのもの。
     UseAttacksOf(AttackLender),
@@ -942,6 +985,13 @@ pub enum ContinuousEffect {
     /// 使えない」）。トレーナーズと、手札からつけるエネルギーに働く。効果でつけるときも同じ（公式 Q&A の
     /// ポリゴンZ「クレイジーコード」とレガシーエネルギー）。[`Recipients::Players`] と組み合わせる。
     CannotPlayWithTag(CardTag),
+    /// 層 4：プレイヤーが、手札からどのカードも出して使えない。トレーナーズ、エネルギー、ポケモンのどれも出せず、効果で
+    /// 手札から場に出すことも、手札にあるときに使う特性も使えない。場のスタジアムを使うことと、コストで手札をトラッシュ
+    /// することはできる（公式 Q&A のゲンガー&ミミッキュGX「ホラーハウスGX」）。[`Recipients::Players`] と組み合わせる。
+    CannotPlayFromHand,
+    /// 層 4：プレイヤーが、自分の番に、手札からエネルギーを何枚でもポケモンにつけられる。[`Recipients::Players`] と
+    /// 組み合わせる。
+    AnyNumberOfEnergiesFromHand,
     /// 層 4：プレイヤーが、手札から特殊エネルギーを出してつけられない。効果で手札からつけることもできない
     /// （公式 Q&A のルリリ「ぴょんぴょんチャージ」とメガアブソルZex「ブラッディフィアー」は、山札からなら
     /// つけられるとする）。[`Recipients::Players`] と組み合わせる。
@@ -1186,6 +1236,15 @@ pub enum DamageSize {
     AtLeast(u16),
     /// この値以下。
     AtMost(u16),
+    /// `from` から `to` までの、`step` おきの値のどれか（「「20・40・60・…・260」のワザのダメージ」）。
+    Stepped {
+        /// 最も小さい値。
+        from: u16,
+        /// 最も大きい値。
+        to: u16,
+        /// 値の間隔。
+        step: u16,
+    },
 }
 
 impl DamageSize {
@@ -1194,6 +1253,11 @@ impl DamageSize {
         match self {
             DamageSize::AtLeast(least) => damage >= u32::from(least),
             DamageSize::AtMost(most) => damage <= u32::from(most),
+            DamageSize::Stepped { from, to, step } => {
+                let above = damage.checked_sub(from.into());
+                damage <= u32::from(to)
+                    && above.and_then(|above| above.checked_rem(step.into())) == Some(0)
+            }
         }
     }
 }
@@ -1218,6 +1282,9 @@ pub enum PrizeSource {
     ActiveWithEitherTag(CardTag, CardTag),
     /// この進化段階のポケモン（「相手のたねポケモン」）。
     OfStage(Stage),
+    /// ダメージを受けたときも、きぜつしたときもバトルポケモン。ワザの効果でベンチにもどったポケモンは数えない（公式 Q&A の
+    /// アルセウス&ディアルガ&パルキアGX「オルタージェネシスGX」と「ふきとばし」）。
+    ActiveUntilKnockedOut,
 }
 
 /// [`ContinuousEffect::UseAttacksOf`] で、ワザを使えるようになるカード。
@@ -1232,6 +1299,10 @@ pub enum AttackLender {
     ThisTool,
     /// 自分のトラッシュのたねポケモン（「ルールを持つポケモン」をのぞく）。
     OwnDiscardedBasics,
+    /// 自分のトラッシュのたねポケモン。「ルールを持つポケモン」も含む。
+    OwnDiscardedBasicsOfAnyKind,
+    /// 自分のベンチかトラッシュの「ポケモンGX・EX」。どの進化段階でもよい。
+    OwnBenchedOrDiscardedGxOrEx,
     /// 自分の場のたねポケモン。
     OwnBasics,
 }
@@ -1370,6 +1441,18 @@ pub enum AttackerKind {
     EnergiesAtMost(u8),
     /// 残り HP がこの値以下のポケモン。ダメージを計算するときの残り HP で比べる（公式 Q&A のパニックマスク）。
     RemainingHpAtMost(Hp),
+    /// このタイプを除くポケモン（「相手のポケモン（炎ポケモンをのぞく）」）。
+    ExceptType(EnergyType),
+    /// この進化段階のポケモン。
+    OfStage(Stage),
+    /// このタイプで、このタグを持つポケモン（「草タイプの「ポケモンGX・EX」」）。
+    OfTypeWithTag(EnergyType, CardTag),
+    /// 両方のタグを持つポケモン（「「ウルトラビースト」の「ポケモンGX・EX」」）。
+    WithBothTags(CardTag, CardTag),
+    /// 特性を持つ、このタグのポケモン（「特性を持つ「ポケモンGX・EX」」）。
+    WithAbilityAndTag(CardTag),
+    /// GX ワザを使っているポケモン（「相手のポケモンが使うGXワザのダメージや効果」）。
+    UsingGxAttack,
 }
 
 /// ワザを使ったポケモンの、[`AttackerKind`] の判定に使う値。
@@ -1387,6 +1470,8 @@ pub(crate) struct AttackerTraits<'a> {
     /// 残り HP。
     pub(crate) remaining_hp: u32,
     pub(crate) conditions: &'a SpecialConditions,
+    /// 使っているワザが GX ワザか。
+    pub(crate) uses_gx_attack: bool,
 }
 
 impl AttackerKind {
@@ -1419,6 +1504,18 @@ impl AttackerKind {
             AttackerKind::WithSpecialEnergy => attacker.has_special_energy,
             AttackerKind::EnergiesAtMost(most) => attacker.energies <= u32::from(most),
             AttackerKind::RemainingHpAtMost(most) => attacker.remaining_hp <= u32::from(most.0),
+            AttackerKind::ExceptType(except) => !attacker.types.contains(&except),
+            AttackerKind::OfStage(wanted) => attacker.stage == Some(wanted),
+            AttackerKind::OfTypeWithTag(wanted, tag) => {
+                attacker.types.contains(&wanted) && attacker.tags.contains(tag)
+            }
+            AttackerKind::WithBothTags(first, second) => {
+                attacker.tags.contains(first) && attacker.tags.contains(second)
+            }
+            AttackerKind::WithAbilityAndTag(tag) => {
+                attacker.has_ability && attacker.tags.contains(tag)
+            }
+            AttackerKind::UsingGxAttack => attacker.uses_gx_attack,
         }
     }
 }

@@ -984,6 +984,7 @@ impl<'a> Table<'a> {
                 user: attack.user,
                 in_active: attack.in_active,
                 more_prizes: attack.more_prizes,
+                more_if_still_active: 0,
                 user_card,
                 at_full_hp: attack.at_full_hp,
             }),

@@ -34,6 +34,7 @@ pub(crate) mod older;
 pub(crate) mod passive;
 pub(crate) mod sun_moon;
 pub(crate) mod sun_moon_energy;
+pub(crate) mod sun_moon_mechanisms;
 pub(crate) mod sun_moon_passive;
 pub(crate) mod usage;
 pub(crate) mod xy;
@@ -53,6 +54,7 @@ pub(crate) const TABLES: &[&[Phrase]] = &[
     black_white::PHRASES,
     xy::PHRASES,
     xy_mechanisms::PHRASES,
+    sun_moon_mechanisms::PHRASES,
 ];
 
 /// 条件の句の型の表。

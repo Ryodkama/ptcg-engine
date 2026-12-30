@@ -382,6 +382,11 @@ impl PokemonDerived {
         received.map_or(&[], |received| &received.usable_tools)
     }
 
+    /// GX ワザが使えないか。
+    pub(crate) fn cannot_use_gx_attacks(&self) -> bool {
+        self.receives(|received| received.no_gx_attacks)
+    }
+
     /// ワザを 2 回連続で使えるなら、自分のカードに書かれているワザだけか。
     pub(crate) fn attacks_twice(&self) -> Option<TwiceWith> {
         self.received.as_deref()?.attacks_twice
@@ -849,7 +854,17 @@ impl PokemonDerived {
                 }
                 PrizeSource::Any => true,
                 PrizeSource::OfStage(wanted) => stage == Some(*wanted),
+                PrizeSource::ActiveUntilKnockedOut => false,
             })
+            .fold(0, |sum: u8, &(count, _)| sum.saturating_add(count))
+    }
+
+    /// [`PrizeSource::ActiveUntilKnockedOut`] で多くとるサイドの枚数。
+    pub(crate) fn more_prizes_if_still_active(&self) -> u8 {
+        let received = self.received.as_deref();
+        let more = received.map_or(&[][..], |received| &received.more_prizes);
+        more.iter()
+            .filter(|(_, from)| *from == PrizeSource::ActiveUntilKnockedOut)
             .fold(0, |sum: u8, &(count, _)| sum.saturating_add(count))
     }
 
@@ -961,6 +976,16 @@ impl Derived {
         named.any(|&named| name.is_some() && catalog.name_id(named) == name)
     }
 
+    /// `player` が、自分の番に、手札からエネルギーを何枚でもつけられるか。
+    pub(crate) fn attaches_any_number(&self, player: PlayerId) -> bool {
+        self.rules(player).attaches_any_number
+    }
+
+    /// `player` が、手札からどのカードも出せないか。
+    pub(crate) fn cannot_play_from_hand(&self, player: PlayerId) -> bool {
+        self.hand_limits(player).anything
+    }
+
     /// 定義のある特殊エネルギーが、どちらかの場のポケモンに付いているか。
     pub(crate) fn special_energy_in_play(&self) -> bool {
         self.special_energy_in_play
@@ -1063,6 +1088,7 @@ impl Derived {
         let (mut entries, _) = entries(board, &field);
         let negation = negate_first(board, &mut field, &mut entries);
         let types = layer_two_types(board, &field, &entries, &negation);
+        settle_hp_by_retreat_cost(board, &field, &mut entries, &negation, &types);
         let max_hp = layer_two_max_hp(board, &field, &entries, &negation, &types);
         let known = LayerTwo {
             types: &types,
@@ -1194,6 +1220,7 @@ struct PlayerRules {
     no_supporter_effects: bool,
     coins_are_tails: bool,
     loses_prizes: bool,
+    attaches_any_number: bool,
     /// 使っても、自分の番が終わらないカード。
     turn_continues_after: Vec<CardId>,
 }
@@ -1215,6 +1242,8 @@ impl PlayerRules {
             self.coins_are_tails = true;
         } else if effect == ContinuousEffect::PrizesToLostZone {
             self.loses_prizes = true;
+        } else if effect == ContinuousEffect::AnyNumberOfEnergiesFromHand {
+            self.attaches_any_number = true;
         } else if let ContinuousEffect::TurnContinuesAfter(card) = effect {
             self.turn_continues_after.push(card);
         } else {
@@ -1262,6 +1291,7 @@ fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived
     let negation = negate_first(board, &mut field, &mut entries);
     change_energies(board, &mut field, &entries, &negation);
     let types = layer_two_types(board, &field, &entries, &negation);
+    settle_hp_by_retreat_cost(board, &field, &mut entries, &negation, &types);
     let max_hp = layer_two_max_hp(board, &field, &entries, &negation, &types);
     let known = LayerTwo {
         types: &types,
@@ -1594,6 +1624,83 @@ fn change_max_hp(hp: Hp, change: i32) -> Hp {
     Hp(u16::try_from(hp.max(0)).unwrap_or(u16::MAX))
 }
 
+/// [`ContinuousEffect::MaxHpAtRetreatCost`] を、受けるポケモンのにげるためのエネルギーの数で、最大 HP の増減に直す。
+/// 当てはまらない効果は除く。どうぐだけが持つので、受けるのは付いているポケモン。
+fn settle_hp_by_retreat_cost(
+    board: Board<'_>,
+    field: &[OnField<'_>],
+    entries: &mut Vec<Entry>,
+    negation: &Negation,
+    types: &Types,
+) {
+    let by_retreat = |entry: &Entry| {
+        matches!(entry.effect, ContinuousEffect::MaxHpAtRetreatCost { .. })
+            .then_some(entry.anchor)
+            .flatten()
+    };
+    let holders: SmallVec<[CardIdx; 2]> = entries.iter().filter_map(by_retreat).collect();
+    if holders.is_empty() {
+        return;
+    }
+    let costs: SmallVec<[(CardIdx, u8); 2]> = holders
+        .into_iter()
+        .filter_map(|card| {
+            let holder = field.iter().find(|pokemon| pokemon.card == card)?;
+            let (_, printed) = holder.printed.filter(|_| !holder.is_fossil)?;
+            let changes = retreat_cost_changes(board, field, entries, negation, types, card);
+            Some((card, changed_retreat_cost(printed, changes).0))
+        })
+        .collect();
+    entries.retain_mut(|entry| {
+        let ContinuousEffect::MaxHpAtRetreatCost { cost, amount } = entry.effect else {
+            return true;
+        };
+        entry.effect = ContinuousEffect::MaxHp(amount);
+        costs
+            .iter()
+            .any(|&(card, now)| entry.anchor == Some(card) && now == cost)
+    });
+}
+
+/// `card` のポケモンが受けている、にげるためのエネルギーの増減の合計。なくなるなら `None`。残り HP の条件は、カードの
+/// 最大 HP で見る。
+fn retreat_cost_changes(
+    board: Board<'_>,
+    field: &[OnField<'_>],
+    entries: &[Entry],
+    negation: &Negation,
+    types: &Types,
+    card: CardIdx,
+) -> Option<i32> {
+    let known = LayerTwo { types, max_hp: &[] };
+    let ability_active = |card| negation.ability_active(card);
+    let mut applied_once = BTreeSet::new();
+    let mut sum = 0_i32;
+    for entry in entries {
+        let change = if let ContinuousEffect::RetreatCost(change) = entry.effect {
+            Some(change)
+        } else if entry.effect == ContinuousEffect::NoRetreatCost {
+            None
+        } else {
+            continue;
+        };
+        if !negation.is_active(entry)
+            || !recipients(board, entry, field, ability_active, Some(known)).contains(&card)
+            || entry.once.is_some_and(|key| !applied_once.insert(key))
+        {
+            continue;
+        }
+        sum = sum.saturating_add(i32::from(change?));
+    }
+    Some(sum)
+}
+
+/// 表記が `printed` の、増減したにげるためのエネルギーの数。`change` が `None` なら、なくなる。
+fn changed_retreat_cost(printed: RetreatCost, change: Option<i32>) -> RetreatCost {
+    let cost = change.map_or(0, |change| i32::from(printed.0).saturating_add(change));
+    RetreatCost(u8::try_from(cost.max(0)).unwrap_or(u8::MAX))
+}
+
 /// 「残りHPが●●以下」の条件に使う最大 HP。その条件が無ければ求めない。
 fn layer_two_max_hp(
     board: Board<'_>,
@@ -1656,8 +1763,12 @@ fn layer_two_max_hp(
 
 /// 残り HP の条件を持つ効果か。
 fn needs_remaining_hp(entry: &Entry) -> bool {
-    let by_hp =
-        |filter: FieldFilter| matches!(filter.state, Some(FieldState::RemainingHpAtMost(_)));
+    let by_hp = |filter: FieldFilter| {
+        matches!(
+            filter.state,
+            Some(FieldState::RemainingHpAtMost(_) | FieldState::DamagedWithHpAtMost(_))
+        )
+    };
     let condition = match entry.condition {
         PassiveCondition::Holder(filter)
         | PassiveCondition::FewerThan { filter, .. }
@@ -1669,6 +1780,9 @@ fn needs_remaining_hp(entry: &Entry) -> bool {
         | PassiveCondition::SecondPlayersFirstTurn
         | PassiveCondition::AnyToolAttached
         | PassiveCondition::EnergiesMatchOpponentsActive
+        | PassiveCondition::EnergyNamed(_)
+        | PassiveCondition::OwnFirstTurn
+        | PassiveCondition::OwnFieldNotLarger
         | PassiveCondition::AllInPlay(_)
         | PassiveCondition::Discarded(..)
         | PassiveCondition::OwnLostZoneAtLeast(_)
@@ -2198,6 +2312,18 @@ fn holds(
             stadiums.any(|(_, stadium)| same_name(board, stadium.id, named))
         }
         PassiveCondition::SecondPlayersFirstTurn => board.inputs.second_players_first_turn,
+        PassiveCondition::OwnFirstTurn => board.inputs.first_turn_of == Some(entry.owner),
+        PassiveCondition::OwnFieldNotLarger => {
+            let of = |player| field.iter().filter(|p| p.player == player).count();
+            of(entry.owner) <= of(entry.owner.opponent())
+        }
+        PassiveCondition::EnergyNamed(named) => field
+            .iter()
+            .find(|pokemon| entry.anchor == Some(pokemon.card))
+            .is_some_and(|holder| {
+                let mut energies = holder.energies.iter();
+                energies.any(|energy| same_name(board, energy.id, named))
+            }),
         PassiveCondition::ToolAttached(named) => field
             .iter()
             .find(|pokemon| entry.anchor == Some(pokemon.card))
@@ -2243,6 +2369,7 @@ fn holds(
             match condition {
                 PrizeCondition::OwnExactly(count) => own == usize::from(count),
                 PrizeCondition::OpponentsAtMost(count) => opponents <= usize::from(count),
+                PrizeCondition::OpponentsAtLeast(count) => opponents >= usize::from(count),
                 PrizeCondition::OpponentsMore => opponents > own,
             }
         }
@@ -2421,22 +2548,29 @@ fn matches(
             .except_skill
             .is_none_or(|skill| !pokemon.has_skill(board.catalog, skill))
         && filter
+            .evolves_from
+            .is_none_or(|base| board.catalog.can_evolve_from(pokemon.id, base))
+        && filter
             .skill
             .is_none_or(|skill| pokemon.has_skill(board.catalog, skill))
         && filter.state.is_none_or(|wanted| {
-            pokemon
-                .condition
-                .is_some_and(|(counters, conditions)| match wanted {
+            pokemon.condition.is_some_and(|(counters, conditions)| {
+                let hp_left_at_most = |most: Hp| {
+                    let max_hp = known.and_then(|known| find(known.max_hp, pokemon.card));
+                    let max_hp = max_hp.copied().or(pokemon.stats.map(|stats| stats.hp));
+                    let lost = counters.0.saturating_mul(10);
+                    max_hp.is_some_and(|hp| hp.0.saturating_sub(lost) <= most.0)
+                };
+                match wanted {
                     FieldState::Undamaged => counters.0 == 0,
                     FieldState::CountersAtLeast(count) => counters.0 >= u16::from(count),
-                    FieldState::RemainingHpAtMost(most) => {
-                        let max_hp = known.and_then(|known| find(known.max_hp, pokemon.card));
-                        let max_hp = max_hp.copied().or(pokemon.stats.map(|stats| stats.hp));
-                        let lost = counters.0.saturating_mul(10);
-                        max_hp.is_some_and(|hp| hp.0.saturating_sub(lost) <= most.0)
+                    FieldState::RemainingHpAtMost(most) => hp_left_at_most(most),
+                    FieldState::DamagedWithHpAtMost(most) => {
+                        counters.0 > 0 && hp_left_at_most(most)
                     }
                     FieldState::InCondition(condition) => conditions.has(condition),
-                })
+                }
+            })
         })
         && filter.energy.is_none_or(|energy| match energy {
             EnergyFilter::Attached => !pokemon.energies.is_empty(),
@@ -2451,6 +2585,10 @@ fn matches(
             EnergyFilter::TotalAtLeast(count) => {
                 attached_energy(board, pokemon).total() >= u32::from(count)
             }
+            EnergyFilter::Basic => pokemon.energies.iter().any(|energy| {
+                let kind = board.catalog.kind(energy.id);
+                matches!(kind, Some(CardKind::BasicEnergy { .. }))
+            }),
             EnergyFilter::BasicOf(wanted) => pokemon.energies.iter().any(|energy| {
                 matches!(
                     board.catalog.kind(energy.id),
@@ -2829,6 +2967,8 @@ struct Received {
     weakness_type: Option<EnergyType>,
     weakness_times: Option<u16>,
     no_resistance: bool,
+    /// 抵抗力で減らすダメージの量。
+    resistance_minus: Option<u16>,
     attack_cost: i32,
     no_attack_cost: bool,
     no_colorless_cost: bool,
@@ -2842,6 +2982,7 @@ struct Received {
     can: BTreeSet<PokemonAction>,
     forbidden_attacks: BTreeSet<AttackIndex>,
     forbidden_borrowed_attacks: BTreeSet<AttackRef>,
+    no_gx_attacks: bool,
     attack_lenders: BTreeSet<AttackLender>,
     usable_tools: Vec<CardIdx>,
     attacks_twice: Option<TwiceWith>,
@@ -2986,6 +3127,8 @@ impl Received {
             | ContinuousEffect::AddTypesOfOwnBench => {}
             ContinuousEffect::MaxHp(n) => self.max_hp = self.max_hp.saturating_add(i32::from(n)),
             ContinuousEffect::MaxHpIs(hp) => self.max_hp_is = self.max_hp_is.max(Some(hp)),
+            // `settle_hp_by_retreat_cost` で、最大 HP の増減に直した。
+            ContinuousEffect::MaxHpAtRetreatCost { .. } => {}
             ContinuousEffect::NoWeakness => self.no_weakness = true,
             ContinuousEffect::WeaknessType(energy_type) => self.weakness_type = Some(energy_type),
             // 大きいほうで計算する（公式 Q&A のユクシー「ひみつのテリトリー」とばつぐんグラス）。
@@ -2993,6 +3136,9 @@ impl Received {
                 self.weakness_times = self.weakness_times.max(Some(times));
             }
             ContinuousEffect::NoResistance => self.no_resistance = true,
+            ContinuousEffect::ResistanceMinus(minus) => {
+                self.resistance_minus = self.resistance_minus.max(Some(minus));
+            }
             ContinuousEffect::AttackCost(n) => {
                 self.attack_cost = self.attack_cost.saturating_add(i32::from(n));
             }
@@ -3111,6 +3257,7 @@ impl Received {
             ContinuousEffect::CannotUseAttackOf(attack) => {
                 self.forbidden_borrowed_attacks.insert(attack);
             }
+            ContinuousEffect::CannotUseGxAttacks => self.no_gx_attacks = true,
             ContinuousEffect::UseAttacksOf(lender) => {
                 self.attack_lenders.insert(lender);
                 if let (AttackLender::ThisTool, Source::Tool { tool, .. }) = (lender, entry.source)
@@ -3249,6 +3396,8 @@ impl Received {
             // プレイヤーにかかる効果で、ポケモンは受けない。
             ContinuousEffect::CannotPlay(_)
             | ContinuousEffect::CannotPlayWithTag(_)
+            | ContinuousEffect::CannotPlayFromHand
+            | ContinuousEffect::AnyNumberOfEnergiesFromHand
             | ContinuousEffect::CannotAttachSpecialEnergy
             | ContinuousEffect::CannotEvolveFromHand
             | ContinuousEffect::TrainersNeedHeads
@@ -3352,17 +3501,24 @@ impl PokemonDerived {
             .filter(|_| !has(|received| received.no_weakness));
         let resistance = stats
             .and_then(|s| s.resistance)
-            .filter(|_| !has(|received| received.no_resistance));
+            .filter(|_| !has(|received| received.no_resistance))
+            .map(|printed| {
+                let minus = (received.as_deref()).and_then(|received| received.resistance_minus);
+                Resistance {
+                    minus: minus.unwrap_or(printed.minus),
+                    ..printed
+                }
+            });
         // 化石は、にげるためのエネルギーを持たないので、増減もしない（公式 Q&A の「めずらしい化石」と
         // 「ガラル鉱山」）。
         let has_retreat_cost = !pokemon.is_fossil;
         let printed = pokemon.printed.filter(|_| has_retreat_cost);
         let retreat_cost = printed.map(|(_, printed)| {
-            if has(|received| received.no_retreat_cost) {
-                return RetreatCost(0);
-            }
-            let cost = i32::from(printed.0).saturating_add(sum(|received| received.retreat_cost));
-            RetreatCost(u8::try_from(cost.max(0)).unwrap_or(u8::MAX))
+            let gone = has(|received| received.no_retreat_cost);
+            changed_retreat_cost(
+                printed,
+                (!gone).then(|| sum(|received| received.retreat_cost)),
+            )
         });
         let mut negated_tools: Vec<CardIdx> = Vec::new();
         if !negation.single_tools.is_empty() {

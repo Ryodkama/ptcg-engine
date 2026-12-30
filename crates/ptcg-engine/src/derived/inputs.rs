@@ -172,6 +172,8 @@ pub(crate) struct Inputs {
     pub(super) more_prizes: Option<PlayerId>,
     /// 後攻プレイヤーの最初の番か。
     pub(super) second_players_first_turn: bool,
+    /// 今が最初の番のプレイヤー。
+    pub(super) first_turn_of: Option<PlayerId>,
     /// 特性をなくす効果などの順。順番で結果が変わるカードが対戦にあるときだけ写し、無ければ場所を取らない形で持つ。
     order: Option<Box<Order>>,
     pub(super) counts: Counts,
@@ -190,6 +192,12 @@ impl Inputs {
             second_players_first_turn: state
                 .turn()
                 .is_some_and(TurnInfo::is_second_players_first_turn),
+            first_turn_of: state
+                .turn()
+                .filter(|turn| {
+                    turn.is_first_players_first_turn() || turn.is_second_players_first_turn()
+                })
+                .map(TurnInfo::player),
             more_prizes: PlayerId::ALL.into_iter().find(|&player| {
                 let prizes = |player| state.zones(player).prizes().len();
                 prizes(player) > prizes(player.opponent())

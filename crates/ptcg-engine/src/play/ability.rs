@@ -75,6 +75,9 @@ pub(crate) fn hand_ability_choices(
     card: CardIdx,
     id: CardId,
 ) -> Vec<Choice> {
+    if state.derived().cannot_play_from_hand(player) {
+        return Vec::new();
+    }
     let negated = || {
         let derived = state.derived();
         derived.negates_out_of_play(state.catalog(), player, id, Zone::Hand)

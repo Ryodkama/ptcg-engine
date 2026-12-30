@@ -1013,6 +1013,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 このワザは、自分の手札が1枚もないなら、このワザを使うためのエネルギーがこのポケモンについていなくても、使える。
+    Entry {
+        key: "このワザは、自分の手札が1枚もないなら、\
+              このワザに必要なエネルギーがこのポケモンについていなくても、使える。",
+        build: |_| {
+            Ok(alternate_cost(
+                Cond::Compare(
+                    Expr::CardsIn {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    Cmp::Eq,
+                    n(0),
+                ),
+                [],
+            ))
+        },
+    },
     // 全体 このワザは、自分の手札が1枚もないなら、{type}エネルギー{n}個で使える。（値 水、1）
     Entry {
         key: "このワザは、自分の手札が1枚もないなら、水エネルギー1個で使える。",

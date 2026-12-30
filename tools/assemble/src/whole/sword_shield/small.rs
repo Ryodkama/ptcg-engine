@@ -1,8 +1,8 @@
 //! ソード＆シールド期の、小さな仕組みが要る効果文の全体の型（#293）。
 
 use ptcg_cards::parts::{
-    AttackText, TrainerText, activated_in_hand, activated_when, also_damage, also_damage_by,
-    before_damage, benched_only_by, effects, passives, triggered, unprinted, usable_when,
+    AttackText, TrainerText, activated_in_hand, activated_when, also_damage_by, before_damage,
+    benched_only_by, effects, passives, triggered, unprinted,
 };
 use ptcg_engine::{
     Ability, AbilityLimit, AttackLender, AttackSource, AttackerKind, CardFilter, CardSource,
@@ -210,24 +210,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
     Whole {
         key: "前の自分の番、自分の「{card_name}」が「{card_name}」を使っていたなら、{n}ダメージ追加。",
         build: |p, _| Ok(bonus_when(&used_last_turn(p, 0, Some(1))?, p.n(0)?)),
-    },
-    Whole {
-        key: "このワザは、前の自分の番に「{card_name}」が「{card_name}」を使っていなければ使えない。\
-              相手のポケモン全員に、それぞれ{n}ダメージ。［ベンチは弱点・抵抗力を計算しない。］",
-        build: |p, _| {
-            Ok(usable_when(used_last_turn(p, 0, Some(1))?)
-                .and(also_damage(Target::Field(OPPONENT), p.n(0)?))
-                .and(unprinted()))
-        },
-    },
-    Whole {
-        key: "このワザは、前の自分の番に「{card_name}」が「{card_name}」を使っていなければ使えない。\
-              相手のバトルポケモンを{condition}にする。",
-        build: |p, _| {
-            let condition = p.params.condition(0)?;
-            let apply = Effect::apply_condition(Target::Active(OPPONENT), condition);
-            Ok(usable_when(used_last_turn(p, 0, Some(1))?).and(effects(apply)))
-        },
     },
 ];
 

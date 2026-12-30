@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, Duration, Exempt, Origin};
 use crate::attachment::{can_attach, can_pay_hand_cost, hand_cost};
+use crate::attack::attack_def;
 use crate::card::CardInstance;
 use crate::catalog::{
     AttackerTraits, CardKind, ContinuousEffect, EnergyType, FieldState, Hp, Passive, Position,
@@ -2270,6 +2271,9 @@ impl EffectFrame {
                     return Ok(());
                 };
                 for tool in self.vars.cards(cards).to_vec() {
+                    if self.stuck_in_hand(state, tool) {
+                        continue;
+                    }
                     if !shielded.contains(&pokemon) && attach_tool(state, tool, pokemon)? {
                         self.moved(tool);
                         self.mark_performed();
@@ -2345,6 +2349,7 @@ impl EffectFrame {
                     self.vars.cards(card).first(),
                     self.target_cards(state, pokemon).first(),
                 ) && !shielded.contains(&pokemon)
+                    && !self.stuck_in_hand(state, card)
                     && put_in_place_of(state, card, pokemon, self.origin)?
                 {
                     self.mark_performed();
@@ -2524,6 +2529,7 @@ impl EffectFrame {
             Effect::PutInActive { card } => {
                 let card = self.scope(state).cards_to_move(card).first().copied();
                 if let Some(card) = card
+                    && !self.stuck_in_hand(state, card)
                     && put_in_active(state, card)?
                 {
                     self.mark_performed();
@@ -2931,7 +2937,26 @@ impl EffectFrame {
     ) -> Option<AttackerTraits<'a>> {
         let pokemon = field_pokemon(state, self.pokemon?)?;
         let energy = self.attacker_energy();
-        damage::attacker_traits(state, derived, pokemon.card(), energy)
+        let traits = damage::attacker_traits(state, derived, pokemon.card(), energy)?;
+        Some(AttackerTraits {
+            uses_gx_attack: self.uses_gx_attack(state),
+            ..traits
+        })
+    }
+
+    /// 宣言したワザか、その効果で使っているワザに、GX ワザがあるか。
+    fn uses_gx_attack(&self, state: &GameState) -> bool {
+        let mut used = self.using.iter().flat_map(|using| &using.used);
+        used.any(|&attack| attack_def(state, attack).is_some_and(|def| def.gx_attack))
+    }
+
+    /// `card` が、手札からカードを出せないプレイヤーの手札にあるか。
+    fn stuck_in_hand(&self, state: &GameState, card: CardIdx) -> bool {
+        let owner = state.card(card).map(CardInstance::owner);
+        owner.is_some_and(|owner| {
+            state.derived().cannot_play_from_hand(owner)
+                && state.zones(owner).contains(Zone::Hand, card)
+        })
     }
 
     /// 相手のこの効果で、`player` の山札がトラッシュされないか。`player` が自分で選んだときは
@@ -3118,6 +3143,7 @@ impl EffectFrame {
         let Some(attacker) = attacker else {
             return Ok(true);
         };
+        let attacker = attacker.using_gx_attack(self.uses_gx_attack(state));
         let mut results = Vec::with_capacity(targets.len());
         let mut reached = Vec::with_capacity(targets.len());
         for &target in &targets {
@@ -3319,16 +3345,20 @@ impl EffectFrame {
             .and_then(|card| state.catalog().stage(card.id()));
         let tags = damage::pokemon_tags(state, target);
         // 多くとるのは、相手のポケモンがきぜつしたときだけ。
-        let more_prizes = attacker
+        let attacking = attacker
             .and_then(|attacker| derived.pokemon(attacker))
-            .filter(|_| at.is_some_and(|at| at.player != self.owner))
-            .map_or(0, |attacker| {
-                attacker.more_prizes(stage, in_active.then_some(tags))
-            });
+            .filter(|_| at.is_some_and(|at| at.player != self.owner));
+        let more_prizes = attacking.map_or(0, |attacker| {
+            attacker.more_prizes(stage, in_active.then_some(tags))
+        });
+        let more_if_still_active = attacking
+            .filter(|_| in_active)
+            .map_or(0, PokemonDerived::more_prizes_if_still_active);
         AttackKnockOut {
             user: self.owner,
             in_active,
             more_prizes,
+            more_if_still_active,
             user_card: state
                 .card(attacker.unwrap_or(self.origin.card()))
                 .map(CardInstance::id),
@@ -4413,7 +4443,8 @@ fn receivers_now(state: &GameState, player: PlayerId, effect: &Effect) -> Vec<Ca
             Some(
                 FieldState::Undamaged
                 | FieldState::CountersAtLeast(_)
-                | FieldState::RemainingHpAtMost(_),
+                | FieldState::RemainingHpAtMost(_)
+                | FieldState::DamagedWithHpAtMost(_),
             )
             | None => true,
         })

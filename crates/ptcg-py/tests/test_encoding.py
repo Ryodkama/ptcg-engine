@@ -155,6 +155,11 @@ EFFECTS = [
     "NoDamageFromOwnAttacks",
     "KeepsBasicEnergies",
     {"AttackCostLessOf": {"energy_type": "fairy", "count": 1}},
+    {"ResistanceMinus": 40},
+    {"MaxHpAtRetreatCost": {"cost": 4, "amount": 50}},
+    "CannotUseGxAttacks",
+    "CannotPlayFromHand",
+    "AnyNumberOfEnergiesFromHand",
     {"NegateAbilitiesOutOfPlay": "Any"},
     {"NegateAbilitiesOutOfPlay": "AnyInDiscard"},
 ]

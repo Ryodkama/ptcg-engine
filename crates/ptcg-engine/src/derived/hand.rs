@@ -14,6 +14,8 @@ pub(super) enum HandEffect {
     Trainers(TrainerKind),
     /// このタグのカードを出せない。
     Tagged(CardTag),
+    /// どのカードも出せない。
+    Anything,
     /// 特殊エネルギーを出せない。
     SpecialEnergy,
     /// ポケモンを出して進化させられない。
@@ -41,6 +43,7 @@ impl HandEffect {
         match effect {
             ContinuousEffect::CannotPlay(kind) => Self::Trainers(kind),
             ContinuousEffect::CannotPlayWithTag(tag) => Self::Tagged(tag),
+            ContinuousEffect::CannotPlayFromHand => Self::Anything,
             ContinuousEffect::CannotAttachSpecialEnergy => Self::SpecialEnergy,
             ContinuousEffect::CannotEvolveFromHand => Self::Evolving,
             ContinuousEffect::CannotPlayPokemonWithAbility { except } => {
@@ -70,6 +73,10 @@ impl HandEffect {
             | ContinuousEffect::WeaknessType(..)
             | ContinuousEffect::WeaknessTimes(..)
             | ContinuousEffect::NoResistance
+            | ContinuousEffect::ResistanceMinus(..)
+            | ContinuousEffect::MaxHpAtRetreatCost { .. }
+            | ContinuousEffect::CannotUseGxAttacks
+            | ContinuousEffect::AnyNumberOfEnergiesFromHand
             | ContinuousEffect::AttackCost(..)
             | ContinuousEffect::AttackCostOf { .. }
             | ContinuousEffect::AttackCostBecomes { .. }
@@ -174,6 +181,7 @@ impl HandEffect {
         match self {
             Self::Trainers(_)
             | Self::Tagged(_)
+            | Self::Anything
             | Self::SpecialEnergy
             | Self::Evolving
             | Self::PokemonWithAbility { .. }
@@ -238,6 +246,8 @@ impl HandLimit {
 pub(super) struct HandLimits {
     pub(super) trainers: BTreeSet<TrainerKind>,
     pub(super) tags: BTreeSet<CardTag>,
+    /// どのカードも出せないか。
+    pub(super) anything: bool,
     pub(super) special_energy: bool,
     /// ポケモンを出して進化させられないか。
     pub(super) evolving: bool,
@@ -263,6 +273,7 @@ impl HandLimits {
             HandEffect::Tagged(tag) => {
                 self.tags.insert(tag);
             }
+            HandEffect::Anything => self.anything = true,
             HandEffect::SpecialEnergy => self.special_energy = true,
             HandEffect::Evolving => self.evolving = true,
             HandEffect::PokemonWithAbility { except } => self.pokemon_with_ability.push(except),
@@ -278,6 +289,7 @@ impl HandLimits {
     pub(super) fn forbids_any(&self) -> bool {
         !self.trainers.is_empty()
             || !self.tags.is_empty()
+            || self.anything
             || self.special_energy
             || self.evolving
             || !self.pokemon_with_ability.is_empty()
@@ -301,7 +313,7 @@ impl HandLimits {
         id: CardId,
         negated: impl FnOnce() -> bool,
     ) -> bool {
-        if self.bars_type_of(catalog, id) {
+        if self.anything || self.bars_type_of(catalog, id) {
             return true;
         }
         // ほとんどの盤面では何も無いので、カードの定義を引く前に見る。

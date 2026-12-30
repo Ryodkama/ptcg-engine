@@ -349,7 +349,9 @@ impl RareTraits {
             traits.ability_order_matters |= passive.effect.negates_abilities()
                 || matches!(
                     passive.effect,
-                    ContinuousEffect::NoStadiumEffects | ContinuousEffect::TypesOfOwnBasicEnergy
+                    ContinuousEffect::NoStadiumEffects
+                        | ContinuousEffect::TypesOfOwnBasicEnergy
+                        | ContinuousEffect::TypeIs(_)
                 );
         }
         for passive in others {

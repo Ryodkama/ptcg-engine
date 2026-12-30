@@ -269,8 +269,15 @@ impl<'a> Attacking<'a> {
                 energies: energy.map_or(0, |energy| energy.units),
                 remaining_hp: u32::from(stats.hp.0),
                 conditions: &SpecialConditions::NONE,
+                uses_gx_attack: false,
             },
         })
+    }
+
+    /// 使っているワザが GX ワザなら `is_gx` を立てる。
+    pub(crate) fn using_gx_attack(mut self, is_gx: bool) -> Self {
+        self.traits.uses_gx_attack = is_gx;
+        self
     }
 
     /// 場にいれば、派生値。
@@ -482,6 +489,7 @@ pub(crate) fn attacker_traits<'a>(
             u32::from(hp.0).saturating_sub(pokemon.damage_counters().damage())
         }),
         conditions: pokemon.conditions(),
+        uses_gx_attack: false,
     })
 }
 

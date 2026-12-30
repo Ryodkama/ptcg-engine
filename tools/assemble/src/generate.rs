@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 
-use ptcg_cards::parts::{EX_SUFFIXES, NAME_QUOTES, Template};
+use ptcg_cards::parts::{EX_SUFFIXES, NAME_QUOTES, Template, name_in_data};
 use ptcg_engine::CardId;
 
 use crate::cards::{AttackCases, UsageCases, UsageDef, UsageHolder};
@@ -405,7 +405,10 @@ fn read(
             return (text, Err(reason));
         }
     };
-    let cards: Vec<_> = names.iter().map(|name| card_of(name)).collect();
+    let cards: Vec<_> = names
+        .iter()
+        .map(|name| card_of(name_in_data(name)))
+        .collect();
     let ex_cards: Vec<_> = (names.iter())
         .map(|name| EX_SUFFIXES.map(|suffix| card_of(&format!("{name}{suffix}"))))
         .collect();

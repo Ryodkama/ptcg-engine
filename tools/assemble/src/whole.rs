@@ -18,6 +18,7 @@ pub(crate) mod promo;
 pub(crate) mod reprints;
 pub(crate) mod shown;
 pub(crate) mod sun_moon;
+pub(crate) mod sun_moon_mechanisms;
 pub(crate) mod sun_moon_rest;
 pub(crate) mod sv;
 pub(crate) mod sword_shield;

@@ -228,12 +228,12 @@ fn discarded_up_to(filter: CardFilter, most: u16) -> Expr {
 }
 
 /// GX ワザの「＋」の「追加でエネルギーが●個ついているなら」。数は、`p` の `index` 番目。
-fn extra_energies(p: &Bound, index: usize) -> Result<Cond, BuildError> {
+pub(super) fn extra_energies(p: &Bound, index: usize) -> Result<Cond, BuildError> {
     Ok(Cond::EnergiesOverCost(small(p.n(index)?)?))
 }
 
 /// GX ワザの「＋」の「追加で●エネルギーが●個ついているなら」。数は、`p` の `index` 番目。
-fn extra_of_type(p: &Bound, index: usize) -> Result<Cond, BuildError> {
+pub(super) fn extra_of_type(p: &Bound, index: usize) -> Result<Cond, BuildError> {
     let over = Expr::EnergiesOverCostOf(p.params.energy_type(0)?);
     Ok(compare(over, Cmp::Ge, p.n(index)?))
 }

@@ -36,6 +36,9 @@ pub enum Duration {
     WhileUserActive,
     /// 場にいるかぎり。
     WhileInPlay,
+    /// 対戦が終わるまで（「この対戦が終わるまで」）。プレイヤーが受ける効果に使う。ポケモンが受けるなら
+    /// [`Duration::WhileInPlay`] と同じ。
+    RestOfGame,
 }
 
 impl Duration {
@@ -57,7 +60,9 @@ impl Duration {
             Duration::OwnNextTurn => Span::During(next_turn_of(user)?),
             Duration::UntilEndOfOpponentsNextTurn => through(next_turn_of(user.opponent())),
             Duration::UntilEndOfOwnNextTurn => through(next_turn_of(user)),
-            Duration::WhileUserActive | Duration::WhileInPlay => Span::WhileInPlay,
+            Duration::WhileUserActive | Duration::WhileInPlay | Duration::RestOfGame => {
+                Span::WhileInPlay
+            }
         })
     }
 }
@@ -69,7 +74,7 @@ enum Span {
     During(NonZeroU32),
     /// 使ったときから、その番の終わりまで。間のポケモンチェックでも働く。
     Through(NonZeroU32),
-    /// 場にいるかぎり。
+    /// 場にいるかぎり。プレイヤーが受けているなら、対戦が終わるまで。
     WhileInPlay,
 }
 
@@ -80,7 +85,7 @@ pub enum EffectPeriod {
     DuringTurn(u32),
     /// 受けたときから、その番の終わりまで。間のポケモンチェックでも働く。
     ThroughTurn(u32),
-    /// 場にいるかぎり。
+    /// 場にいるかぎり。プレイヤーが受けているなら、対戦が終わるまで。
     WhileInPlay,
 }
 
@@ -413,6 +418,12 @@ impl PlayerEffects {
         effects.any(|effect| effect == ContinuousEffect::CoinsAreTails)
     }
 
+    /// ついているエネルギーのタイプを変える効果があるか。条件と期間は見ない。
+    pub(crate) fn change_energy_types(&self) -> bool {
+        let mut effects = self.0.iter().map(|effect| effect.effect.effect);
+        effects.any(|effect| matches!(effect, ContinuousEffect::EnergiesAre(_)))
+    }
+
     /// `player` が受けている効果のうち、ワザによるものを消す。場の外の特性をなくす効果は、トラッシュにだけ残る
     /// （[`AbilityHolder::AnyInDiscard`]）。
     fn remove_attack_effects(&mut self, player: PlayerId) {
@@ -656,7 +667,7 @@ impl GameState {
         // 場にいるかぎり働く効果は、プレイヤーには終わりが無いので受け付けない。
         let Some(span) = duration
             .span(now, user)
-            .filter(|&span| span != Span::WhileInPlay)
+            .filter(|&span| span != Span::WhileInPlay || duration == Duration::RestOfGame)
         else {
             return Ok(false);
         };
