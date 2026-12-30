@@ -1379,6 +1379,7 @@ fn filter_uses_vars(filter: PokemonFilter) -> bool {
         | PokemonFilter::EvolvableOfStage(_)
         | PokemonFilter::Evolvable
         | PokemonFilter::EvolvableIntoTag(_)
+        | PokemonFilter::BasicEvolvableIntoStage1
         | PokemonFilter::EvolvesIntoCard(_)
         | PokemonFilter::Evolved
         | PokemonFilter::EvolvedOfType(_)

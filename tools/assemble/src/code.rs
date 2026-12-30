@@ -1948,7 +1948,20 @@ impl<'a> Writer<'a> {
             }
             ContinuousEffect::RetreatNeedsHeads => "ContinuousEffect::RetreatNeedsHeads".to_owned(),
             ContinuousEffect::NoHeal => "ContinuousEffect::NoHeal".to_owned(),
-            ContinuousEffect::ReflipAttackCoins => "ContinuousEffect::ReflipAttackCoins".to_owned(),
+            ContinuousEffect::ReflipAttackCoins { limit, any_player } => format!(
+                "ContinuousEffect::ReflipAttackCoins {{ limit: {}, any_player: {any_player} }}",
+                self.name("ReflipLimit", &limit)
+            ),
+            ContinuousEffect::DamageToActive(more) => {
+                format!("ContinuousEffect::DamageToActive({more})")
+            }
+            ContinuousEffect::DamageToType {
+                amount,
+                energy_type,
+            } => format!(
+                "ContinuousEffect::DamageToType {{ amount: {amount}, energy_type: {} }}",
+                self.name("EnergyType", &energy_type)
+            ),
             ContinuousEffect::RetreatEnergyToHand => {
                 "ContinuousEffect::RetreatEnergyToHand".to_owned()
             }
@@ -2400,7 +2413,7 @@ impl<'a> Writer<'a> {
             let _ = write!(code, ".tagged(TagFilter::{tag})");
         }
         if let Some(energy) = energy {
-            let _ = write!(code, ".with_energy({})", self.energy_filter(energy));
+            let _ = write!(code, ".with_energy({})", self.energy_filter(energy)?);
         }
         if let Some(card) = except_name {
             let _ = write!(code, ".except_named({})", self.card(card)?);
@@ -2436,9 +2449,9 @@ impl<'a> Writer<'a> {
         Ok(code)
     }
 
-    fn energy_filter(&mut self, energy: EnergyFilter) -> String {
+    fn energy_filter(&mut self, energy: EnergyFilter) -> Code {
         self.engine("EnergyFilter");
-        match energy {
+        Ok(match energy {
             EnergyFilter::Attached
             | EnergyFilter::NotAttached
             | EnergyFilter::Special
@@ -2454,12 +2467,13 @@ impl<'a> Writer<'a> {
                 "EnergyFilter::BasicOf({})",
                 self.name("EnergyType", &energy)
             ),
+            EnergyFilter::Named(card) => format!("EnergyFilter::Named({})", self.card(card)?),
             EnergyFilter::OfEither(first, second) => format!(
                 "EnergyFilter::OfEither({}, {})",
                 self.name("EnergyType", &first),
                 self.name("EnergyType", &second)
             ),
-        }
+        })
     }
 
     /// 名前で指すワザか特性。
@@ -2549,7 +2563,7 @@ impl<'a> Writer<'a> {
             }
         }
         if let Some(energy) = energy {
-            fields.push(format!("energy: Some({})", self.energy_filter(energy)));
+            fields.push(format!("energy: Some({})", self.energy_filter(energy)?));
         }
         if let Some(card) = tool {
             fields.push(format!("tool: Some({})", self.card(card)?));
@@ -2743,6 +2757,9 @@ impl<'a> Writer<'a> {
                 self.name("Stage", &stage)
             )),
             PokemonFilter::Evolvable => Ok("PokemonFilter::Evolvable".to_owned()),
+            PokemonFilter::BasicEvolvableIntoStage1 => {
+                Ok("PokemonFilter::BasicEvolvableIntoStage1".to_owned())
+            }
             PokemonFilter::EvolvableIntoTag(tag) => Ok(format!(
                 "PokemonFilter::EvolvableIntoTag({})",
                 self.tag(tag)?

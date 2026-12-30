@@ -827,6 +827,8 @@ pub enum PokemonFilter {
     /// [`PokemonFilter::Evolvable`] のうち、このタグを持つカードに進化できるポケモン（公式 Q&A のレッド&グリーンと
     /// イーブイGX）。
     EvolvableIntoTag(CardTag),
+    /// たねポケモンのうち、[`PokemonFilter::Evolvable`] で、1 進化ポケモンのカードに進化できるもの（偉大な大樹）。
+    BasicEvolvableIntoStage1,
     /// このカードと同じ名前のポケモンに、そのまま進化できるポケモン（「「●●」に進化できるポケモン」）。進化の時期の
     /// 制限は見ない。
     EvolvesIntoCard(CardId),

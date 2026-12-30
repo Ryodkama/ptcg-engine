@@ -42,12 +42,12 @@ pub use catalog::{
     AttackerKind, BaseDamageChange, BeforeEvolving, CardCatalog, CardKind, CardTag, CardTags,
     CardTagsError, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, Damage,
     DamageCondition, DamageMark, DamageReceiver, DamageSize, Declared, DeclaredWhen, DiscardTurn,
-    EffectSlot, EnergyFilter, EnergyType, FieldFilter, FieldState, FirstTurn, HandCondition, Hp,
-    KnockOutCondition, MovedPokemon, NamedPokemon, Passive, PassiveCondition, PassiveCount,
-    PokemonAction, PokemonStats, PokemonTypes, Position, PrizeCondition, PrizeCount, PrizeSource,
-    Provides, ProvidesWhen, Provision, RareTraits, Recipients, Resistance, RetreatCost,
-    SpecialEnergyDef, Stacking, Stage, TagFilter, TrainerKind, Trigger, TriggerPokemon,
-    TriggerWhen, UseCost, UseEffect, UseFrom, Weakness, WeaknessModifier, Whose,
+    EffectSlot, EnergyFilter, EnergyType, Evolutions, FieldFilter, FieldState, FirstTurn,
+    HandCondition, Hp, KnockOutCondition, MovedPokemon, NamedPokemon, Passive, PassiveCondition,
+    PassiveCount, PokemonAction, PokemonStats, PokemonTypes, Position, PrizeCondition, PrizeCount,
+    PrizeSource, Provides, ProvidesWhen, Provision, RareTraits, Recipients, ReflipLimit,
+    Resistance, RetreatCost, SpecialEnergyDef, Stacking, Stage, TagFilter, TrainerKind, Trigger,
+    TriggerPokemon, TriggerWhen, UseCost, UseEffect, UseFrom, Weakness, WeaknessModifier, Whose,
 };
 pub use condition::{SpecialCondition, SpecialConditions};
 pub use config::{ChanceMode, GameConfig, RuleSet};

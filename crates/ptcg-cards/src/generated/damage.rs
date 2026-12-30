@@ -6353,6 +6353,22 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 このポケモンをベンチポケモンと入れ替える。次の自分の番、このワザでバトル場に出したポケモンが使うワザの、バトルポケモンへのダメージは「+{n}」される。（値 40）
+    Entry {
+        key: "このポケモンをベンチポケモンと入れ替える。\
+              次の自分の番、このワザでバトル場に出したポケモンが使うワザの、\
+              バトルポケモンへのダメージは「+40」される。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::switch_own_active(Var(0)),
+                continuous(
+                    Target::Chosen(Var(0)),
+                    ContinuousEffect::DamageToActive(40),
+                    Duration::OwnNextTurn,
+                ),
+            ])))
+        },
+    },
     // 句 このポケモン以外の、おたがいの場のポケモンの数×{n}ダメージ追加。（値 10）
     Entry {
         key: "このポケモン以外の、おたがいの場のポケモンの数×10ダメージ追加。",

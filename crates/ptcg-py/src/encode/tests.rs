@@ -6,8 +6,8 @@ use ptcg_engine::{
     BaseDamageChange, CardCatalog, CardId, CardName, CardTag, CardTags, ConditionImmunity,
     ContinuousEffect, CounterChange, CounterCondition, DamageCondition, DamageMark, DamageReceiver,
     DamageSize, EnergyType, GameConfig, HandSign, KnockOutCondition, NewActiveReason, Picks,
-    PokemonAction, Position, PrizeSource, Purpose, SkillNameId, SpecialCondition, Stage,
-    TrainerKind, TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
+    PokemonAction, Position, PrizeSource, Purpose, ReflipLimit, SkillNameId, SpecialCondition,
+    Stage, TrainerKind, TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -330,7 +330,10 @@ fn vocabulary_names_match_the_dictionary() {
             },
             E::BenchCapacity(3),
             E::ToolCapacity(2),
-            E::ReflipAttackCoins,
+            E::ReflipAttackCoins {
+                limit: ReflipLimit::EachCard,
+                any_player: false,
+            },
             E::AvoidAttackDamageOnHeads,
             E::SurviveAttackOnHeads,
             E::AttackCostBecomes {
@@ -429,6 +432,11 @@ fn vocabulary_names_match_the_dictionary() {
             E::IgnoresWeakness,
             E::NoDamageFromOwnAttacks,
             E::KeepsBasicEnergies,
+            E::DamageToActive(10),
+            E::DamageToType {
+                amount: 50,
+                energy_type: T::Darkness,
+            },
         ],
     );
     check_names(

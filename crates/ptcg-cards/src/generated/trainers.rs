@@ -8,15 +8,30 @@ use ptcg_engine::{
     DamageReceiver, DeckEnd, Destination, Duration, Effect, EnergyFilter, EnergyType, EvolveTiming,
     Expr, FieldFilter, FieldState, Flips, Hp, KnockOutCondition, Passive, PassiveCondition,
     PassiveCount, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits, Position,
-    PrizeCondition, PrizeSource, Recipients, RetreatCost, Selection, SpecialCondition, Stage,
-    SwitchReceiver, TagFilter, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost,
-    UseEffect, Var, Whose,
+    PrizeCondition, PrizeSource, Recipients, ReflipLimit, RetreatCost, Selection, SpecialCondition,
+    Stage, SwitchReceiver, TagFilter, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen,
+    UseCost, UseEffect, Var, Whose,
 };
 
 use super::{add, continuous, min, mul, n, name_part, optional, owned_by, sub};
 use crate::registry::{Entry, TrainerText, stadium_use};
 
 pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
+    // 句 「{card_name}」がついているおたがいのポケモン全員の弱点は、すべてなくなる。
+    Entry {
+        key: "「{card_name}」がついているおたがいのポケモン全員の弱点は、\
+              すべてなくなる。",
+        build: |p| {
+            Ok(vec![Passive::new(
+                Recipients::Field(
+                    FieldFilter::new(Whose::Both, Position::Any)
+                        .with_energy(EnergyFilter::Named(p.card(0)?)),
+                ),
+                ContinuousEffect::NoWeakness,
+            )]
+            .into())
+        },
+    },
     // 全体 「{card_name}」は、{n}枚または{n}枚同時に使え、使った枚数によって効果が変わる。◆{n}枚使ったなら、自分のバトルポケモンのHPを「{n}」回復する。◆{n}枚同時に使ったなら、自分のポケモン全員のHPを、すべて回復する。（この効果は、{n}枚で1回はたらく。）（値 1、4、1、10、4、4）
     Entry {
         key: "「{card_name}」は、1枚または4枚同時に使え、\
@@ -1424,34 +1439,30 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     },
                 ])
                 .and_then(Effect::seq([
-                    Effect::seq([
-                        Effect::FlipCoins {
-                            player: PlayerSpec::You,
-                            flips: Flips::Times(n(1)),
-                            store: Var(0),
-                        },
-                        Effect::Draw {
-                            player: PlayerSpec::You,
-                            count: add(
-                                mul(Expr::Heads(Var(0)), n(6)),
-                                mul(Expr::Tails(Var(0)), n(3)),
-                            ),
-                        },
-                    ]),
-                    Effect::seq([
-                        Effect::FlipCoins {
-                            player: PlayerSpec::Opponent,
-                            flips: Flips::Times(n(1)),
-                            store: Var(1),
-                        },
-                        Effect::Draw {
-                            player: PlayerSpec::Opponent,
-                            count: add(
-                                mul(Expr::Heads(Var(1)), n(6)),
-                                mul(Expr::Tails(Var(1)), n(3)),
-                            ),
-                        },
-                    ]),
+                    Effect::FlipCoins {
+                        player: PlayerSpec::You,
+                        flips: Flips::Times(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::FlipCoins {
+                        player: PlayerSpec::Opponent,
+                        flips: Flips::Times(n(1)),
+                        store: Var(1),
+                    },
+                    Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: add(
+                            mul(Expr::Heads(Var(0)), n(6)),
+                            mul(Expr::Tails(Var(0)), n(3)),
+                        ),
+                    },
+                    Effect::Draw {
+                        player: PlayerSpec::Opponent,
+                        count: add(
+                            mul(Expr::Heads(Var(1)), n(6)),
+                            mul(Expr::Tails(Var(1)), n(3)),
+                        ),
+                    },
                 ])),
             )
             .into())
@@ -1753,34 +1764,30 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     Effect::ShuffleToDeckBottom { cards: Var(1) },
                 ])
                 .and_then(Effect::seq([
-                    Effect::seq([
-                        Effect::FlipCoins {
-                            player: PlayerSpec::You,
-                            flips: Flips::Times(n(1)),
-                            store: Var(2),
-                        },
-                        Effect::Draw {
-                            player: PlayerSpec::You,
-                            count: add(
-                                mul(Expr::Heads(Var(2)), n(6)),
-                                mul(Expr::Tails(Var(2)), n(3)),
-                            ),
-                        },
-                    ]),
-                    Effect::seq([
-                        Effect::FlipCoins {
-                            player: PlayerSpec::Opponent,
-                            flips: Flips::Times(n(1)),
-                            store: Var(3),
-                        },
-                        Effect::Draw {
-                            player: PlayerSpec::Opponent,
-                            count: add(
-                                mul(Expr::Heads(Var(3)), n(6)),
-                                mul(Expr::Tails(Var(3)), n(3)),
-                            ),
-                        },
-                    ]),
+                    Effect::FlipCoins {
+                        player: PlayerSpec::You,
+                        flips: Flips::Times(n(1)),
+                        store: Var(2),
+                    },
+                    Effect::FlipCoins {
+                        player: PlayerSpec::Opponent,
+                        flips: Flips::Times(n(1)),
+                        store: Var(3),
+                    },
+                    Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: add(
+                            mul(Expr::Heads(Var(2)), n(6)),
+                            mul(Expr::Tails(Var(2)), n(3)),
+                        ),
+                    },
+                    Effect::Draw {
+                        player: PlayerSpec::Opponent,
+                        count: add(
+                            mul(Expr::Heads(Var(3)), n(6)),
+                            mul(Expr::Tails(Var(3)), n(3)),
+                        ),
+                    },
                 ])),
             )
             .into())
@@ -2123,7 +2130,10 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         build: |_| {
             Ok(vec![Passive::new(
                 Recipients::Field(FieldFilter::new(Whose::Both, Position::Any)),
-                ContinuousEffect::ReflipAttackCoins,
+                ContinuousEffect::ReflipAttackCoins {
+                    limit: ReflipLimit::EachCard,
+                    any_player: true,
+                },
             )]
             .into())
         },
@@ -2176,12 +2186,13 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
               そして山札を切る。\
               （最初の自分の番や、出したばかりのたねポケモンは進化させられない。）",
         build: |_| {
-            Ok(stadium_use(UseEffect::new(Effect::when(
-                Cond::has_pokemon(
-                    PokemonGroup::Field(PlayerSpec::You),
-                    PokemonFilter::EvolvableOfStage(Stage::Basic),
-                ),
-                Effect::seq([
+            Ok(stadium_use(
+                UseEffect::new(Effect::seq([
+                    Effect::CollectPokemonMatching {
+                        from: PokemonGroup::Field(PlayerSpec::You),
+                        filter: PokemonFilter::BasicEvolvableIntoStage1,
+                        store: Var(3),
+                    },
                     Effect::ChooseCards {
                         chooser: PlayerSpec::You,
                         from: CardSource::Zone {
@@ -2190,10 +2201,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         },
                         filter: CardFilter::AllOf(vec![
                             CardFilter::PokemonOfStage(Stage::Stage1),
-                            CardFilter::EvolvesFrom(
-                                Target::Field(PlayerSpec::You),
-                                EvolveTiming::ByRule,
-                            ),
+                            CardFilter::EvolvesFrom(Target::Chosen(Var(3)), EvolveTiming::ByRule),
                         ]),
                         selection: Selection::Exactly(n(1)),
                         store: Var(0),
@@ -2234,8 +2242,12 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     Effect::ShuffleDeck {
                         player: PlayerSpec::You,
                     },
-                ]),
-            ))))
+                ]))
+                .when(Cond::has_pokemon(
+                    PokemonGroup::Field(PlayerSpec::You),
+                    PokemonFilter::BasicEvolvableIntoStage1,
+                )),
+            ))
         },
     },
     // 全体 おたがいのプレイヤーは、自分の番ごとに1回、自分の場のポケモンについている「ポケモンのどうぐ」を{n}枚選び、手札にもどしてよい。（値 1）
@@ -8291,6 +8303,21 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 このカードをつけている「{card_name}」が使うワザの、バトルポケモンへのダメージは「+{n}」される。（値 50）
+    Entry {
+        key: "このカードをつけている「{card_name}」が使うワザの、\
+              バトルポケモンへのダメージは「+50」される。",
+        build: |p| {
+            Ok(vec![
+                Passive::new(Recipients::This, ContinuousEffect::DamageToActive(50)).only_while(
+                    PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any).named(p.card(0)?),
+                    ),
+                ),
+            ]
+            .into())
+        },
+    },
     // 全体 このカードをつけている「{card_name}」が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 30）
     Entry {
         key: "このカードをつけている「{card_name}」が使うワザの、\
@@ -10684,6 +10711,21 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 このカードをつけている{holder}が使うワザの、バトルポケモンへのダメージは「+{n}」される。（値 20、悪ポケモン）
+    Entry {
+        key: "このカードをつけている悪ポケモンが使うワザの、\
+              バトルポケモンへのダメージは「+20」される。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(Recipients::This, ContinuousEffect::DamageToActive(20)).only_while(
+                    PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Darkness),
+                    ),
+                ),
+            ]
+            .into())
+        },
+    },
     // 全体 このカードをつけている{kind}が、バトル場で相手のポケモンからワザのダメージを受けたとき、ワザを使ったポケモンを{condition}にする。（値 やけど、炎ポケモン）
     Entry {
         key: "このカードをつけている炎ポケモンが、\
@@ -11220,6 +11262,24 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 この効果は、このカードをつけているポケモンのワザでコインを投げたとき、1回使える。そのコインの結果をすべてなくし、はじめからコインを投げなおす。（コインを投げなおす効果は、ほかのカードの効果もふくめ、自分の番ごとに1回だけしか使えない。）
+    Entry {
+        key: "この効果は、このカードをつけているポケモンのワザでコインを投げたとき、\
+              1回使える。\
+              そのコインの結果をすべてなくし、はじめからコインを投げなおす。\
+              （コインを投げなおす効果は、ほかのカードの効果もふくめ、\
+              自分の番ごとに1回だけしか使えない。）",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::ReflipAttackCoins {
+                    limit: ReflipLimit::OnceInAll,
+                    any_player: true,
+                },
+            )]
+            .into())
+        },
+    },
     // 規則 〜なら、：この番、手札から{cards}を出して使っていた（値 サポート） ＋ 規則 プレイヤーは、自分の番ごとに1回、
     // 規則 〜してよい。 ＋ 句 {who}のHPを、それぞれ「{n}」回復する。（値 10、自分のポケモン全員）
     Entry {
@@ -11327,6 +11387,36 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 effect: ContinuousEffect::DamageToOpponentsActive(20),
                 duration: Duration::ThisTurn,
                 per: Some(PassiveCount::PrizesTaken(Whose::Opponent)),
+            })
+            .into())
+        },
+    },
+    // 句 この番、{field}が使うワザの、バトルポケモンへのダメージは、相手がすでにとったサイド1枚につき「+{n}」される。（値 10、自分のポケモン）
+    Entry {
+        key: "この番、自分のポケモンが使うワザの、バトルポケモンへのダメージは、\
+              相手がすでにとったサイド1枚につき「+10」される。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::ApplyContinuousToPlayer {
+                player: PlayerSpec::You,
+                recipients: Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                effect: ContinuousEffect::DamageToActive(10),
+                duration: Duration::ThisTurn,
+                per: Some(PassiveCount::PrizesTaken(Whose::Opponent)),
+            })
+            .into())
+        },
+    },
+    // 句 この番、{field}が使うワザの、バトルポケモンへのダメージは「+{n}」される。（値 10、自分のポケモン）
+    Entry {
+        key: "この番、自分のポケモンが使うワザの、\
+              バトルポケモンへのダメージは「+10」される。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::ApplyContinuousToPlayer {
+                player: PlayerSpec::You,
+                recipients: Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                effect: ContinuousEffect::DamageToActive(10),
+                duration: Duration::ThisTurn,
+                per: None,
             })
             .into())
         },
@@ -27585,11 +27675,16 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
               そのコインの結果をすべてなくし、はじめからコインを投げなおしてよい。",
         build: |_| {
             Ok(vec![
-                Passive::new(Recipients::This, ContinuousEffect::ReflipAttackCoins).only_while(
-                    PassiveCondition::Holder(
-                        FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Colorless),
-                    ),
-                ),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::ReflipAttackCoins {
+                        limit: ReflipLimit::EachCard,
+                        any_player: false,
+                    },
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Colorless),
+                )),
             ]
             .into())
         },

@@ -6,10 +6,10 @@ use std::sync::Arc;
 use crate::attack::{AttackDef, AttackOrder};
 use crate::catalog::{
     Ability, AbilityLimit, Activated, Attack, BeforeEvolving, CardCatalog, CardKind, CardTag,
-    CardTags, ContinuousEffect, Damage, DamageMark, Declared, DeclaredWhen, EnergyType, FirstTurn,
-    Hp, NamedPokemon, Passive, PokemonStats, PokemonTypes, PrizeCount, Provides, Recipients,
-    Resistance, RetreatCost, SpecialEnergyDef, Stage, TrainerKind, Trigger, TriggerWhen, UseCost,
-    UseEffect, UseFrom, Weakness, WeaknessModifier,
+    CardTags, ContinuousEffect, Damage, DamageMark, Declared, DeclaredWhen, EnergyType, Evolutions,
+    FirstTurn, Hp, NamedPokemon, Passive, PokemonStats, PokemonTypes, PrizeCount, Provides,
+    Recipients, Resistance, RetreatCost, SpecialEnergyDef, Stage, TrainerKind, Trigger,
+    TriggerWhen, UseCost, UseEffect, UseFrom, Weakness, WeaknessModifier,
 };
 use crate::damage::DamageSpec;
 use crate::effect::{Cond, CustomFn, CustomId, Effect};
@@ -466,12 +466,17 @@ impl CardCatalog for TestCatalog {
         self.pokemon_def(base).is_some() && self.name_id(from) == self.name_id(base)
     }
 
-    fn evolution_tags(&self, base: CardId) -> Option<CardTags> {
+    fn evolutions(&self, base: CardId) -> Option<Evolutions> {
         let evolutions = self.cards.keys().copied();
         let evolutions = evolutions.filter(|&id| self.can_evolve_from(id, base));
         evolutions
-            .map(|id| self.tags(id))
-            .reduce(CardTags::printed_in_either)
+            .map(|id| Evolutions {
+                tags: self.tags(id),
+                stage1: self
+                    .pokemon_def(id)
+                    .is_some_and(|p| p.stage == Stage::Stage1),
+            })
+            .reduce(Evolutions::or)
     }
 
     fn can_evolve_skipping_stage1(&self, evolution: CardId, base: CardId) -> bool {

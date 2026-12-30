@@ -10,7 +10,7 @@ use crate::attachment::can_attach;
 use crate::attack::{AttackDef, attack_def, cabt_allows, limited_use_left};
 use crate::card::CardInstance;
 use crate::catalog::{
-    CardKind, CardTag, CardTags, EnergyFilter, EnergyType, Hp, Provides, Stage, TrainerKind,
+    CardKind, CardTag, EnergyFilter, EnergyType, Evolutions, Hp, Provides, Stage, TrainerKind,
 };
 use crate::config::RuleSet;
 use crate::damage::DamageCounters;
@@ -71,6 +71,10 @@ impl Cmp {
 pub(crate) struct Vars(BTreeMap<Var, Value>);
 
 impl Vars {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub(crate) fn set(&mut self, var: Var, value: Value) {
         self.0.insert(var, value);
     }
@@ -534,11 +538,17 @@ impl<'a> Scope<'a> {
                         && self.matches(pokemon.card(), &CardFilter::PokemonOfStage(wanted), &[])
                 }
                 PokemonFilter::Evolvable => {
-                    timing_allows(self.state, pokemon) && self.evolution_tags(pokemon).is_some()
+                    timing_allows(self.state, pokemon) && self.evolutions(pokemon).is_some()
                 }
                 PokemonFilter::EvolvableIntoTag(tag) => {
                     timing_allows(self.state, pokemon)
-                        && (self.evolution_tags(pokemon)).is_some_and(|tags| tags.contains(tag))
+                        && (self.evolutions(pokemon)).is_some_and(|found| found.tags.contains(tag))
+                }
+                PokemonFilter::BasicEvolvableIntoStage1 => {
+                    let basic = CardFilter::PokemonOfStage(Stage::Basic);
+                    timing_allows(self.state, pokemon)
+                        && self.matches(pokemon.card(), &basic, &[])
+                        && (self.evolutions(pokemon)).is_some_and(|found| found.stage1)
                 }
                 PokemonFilter::DamagedWithTag(tag) => {
                     pokemon.damage_counters().0 > 0 && has_tag(self.state, pokemon.card(), tag)
@@ -626,10 +636,10 @@ impl<'a> Scope<'a> {
         pokemon
     }
 
-    /// 場の `pokemon` から進化するカードの、どれかが持つタグ。進化するカードが無ければ `None`。
-    fn evolution_tags(&self, pokemon: &FieldPokemon) -> Option<CardTags> {
+    /// 場の `pokemon` から進化するカードについて分かること。進化するカードが無ければ `None`。
+    fn evolutions(&self, pokemon: &FieldPokemon) -> Option<Evolutions> {
         let card = self.state.card(pokemon.card())?;
-        self.state.catalog().evolution_tags(card.id())
+        self.state.catalog().evolutions(card.id())
     }
 
     /// 場のポケモンが、`traits` の条件をすべて満たすか。
@@ -660,6 +670,8 @@ impl<'a> Scope<'a> {
                 EnergyFilter::BasicOf(energy_type) => pokemon.energies().iter().any(|&energy| {
                     self.matches(energy, &CardFilter::BasicEnergyOf(energy_type), &[])
                 }),
+                EnergyFilter::Named(named) => (pokemon.energies().iter())
+                    .any(|&energy| self.matches(energy, &CardFilter::SameName(named), &[])),
                 EnergyFilter::OfEither(first, second) => values(&|values| {
                     let energy = values.energy();
                     energy.count_of(first) > 0 || energy.count_of(second) > 0
@@ -779,6 +791,7 @@ impl<'a> Scope<'a> {
             | PokemonFilter::EvolvableOfStage(_)
             | PokemonFilter::Evolvable
             | PokemonFilter::EvolvableIntoTag(_)
+            | PokemonFilter::BasicEvolvableIntoStage1
             | PokemonFilter::EvolvesIntoCard(_)
             | PokemonFilter::Evolved
             | PokemonFilter::EvolvedOfType(_)

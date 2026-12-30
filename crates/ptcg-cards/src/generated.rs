@@ -12,6 +12,8 @@ mod ancient_trait_tests;
 #[cfg(test)]
 mod attack_tests;
 #[cfg(test)]
+mod black_white_mechanism_tests;
+#[cfg(test)]
 mod black_white_tests;
 #[cfg(test)]
 mod borrowing_tests;

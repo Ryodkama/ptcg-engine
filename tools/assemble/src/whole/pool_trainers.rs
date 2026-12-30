@@ -5,8 +5,8 @@ use ptcg_engine::{
     AttackerKind, CardFilter, CardSource, CardTag, Cmp, Cond, ContinuousEffect, CounterChange,
     CounterCondition, Destination, Duration, Effect, EnergyType, Expr, FieldFilter, FieldState,
     Passive, PassiveCondition, PassiveCount, PlayerSpec, PokemonFilter, PokemonGroup,
-    PokemonTraits, Position, Recipients, Selection, SpecialCondition, Stage, TagFilter, Target,
-    TrainerKind, Trigger, TriggerWhen, UseCost, UseEffect, Var, Whose,
+    PokemonTraits, Position, Recipients, ReflipLimit, Selection, SpecialCondition, Stage,
+    TagFilter, Target, TrainerKind, Trigger, TriggerWhen, UseCost, UseEffect, Var, Whose,
 };
 
 use super::Whole;
@@ -245,7 +245,11 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
         build: |p, _| {
             let typed = FieldFilter::new(Whose::Own, Position::Any);
             let typed = typed.of_type(p.params.energy_type(0)?);
-            Ok(holder(typed, ContinuousEffect::ReflipAttackCoins))
+            let again = ContinuousEffect::ReflipAttackCoins {
+                limit: ReflipLimit::EachCard,
+                any_player: false,
+            };
+            Ok(holder(typed, again))
         },
     },
     // 3 枚より少なければ、あるだけ見る（公式 Q&A）。

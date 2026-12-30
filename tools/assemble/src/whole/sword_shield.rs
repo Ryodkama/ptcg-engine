@@ -11,9 +11,9 @@ use ptcg_engine::{
     ContinuousEffect, DamageCondition, DamageSpec, Declared, DeclaredWhen, Destination, Duration,
     Effect, EnergyFilter, EnergyType, EvolveTiming, Expr, FieldFilter, FieldState, Flips,
     HandCondition, Hp, KnockOutCondition, Passive, PassiveCondition, PlayerSpec, PokemonFilter,
-    PokemonGroup, PokemonTraits, Position, Recipients, Selection, Skill, SpecialCondition, Stage,
-    SwitchReceiver, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseEffect, Var,
-    WeaknessRule, Whose,
+    PokemonGroup, PokemonTraits, Position, Recipients, ReflipLimit, Selection, Skill,
+    SpecialCondition, Stage, SwitchReceiver, Target, TrainerKind, Trigger, TriggerPokemon,
+    TriggerWhen, UseEffect, Var, WeaknessRule, Whose,
 };
 
 use super::Whole;
@@ -2431,6 +2431,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
     },
     // --- スタジアム ---
     // 投げなおせるのは、ワザの効果で投げたコインだけで、同じコインは 1 回だけ（公式 Q&A のルミナスメイズの森）。
+    // 相手が投げたコインも含むのは、同じ文のビクティニ「しょうりのほし」の公式 Q&A による。
     Whole {
         key: "おたがいのプレイヤーは、自分の番ごとに1回、自分のポケモンのワザでコインを投げたとき、\
               そのコインの結果をすべてなくし、はじめからコインを投げなおしてよい。",
@@ -2438,7 +2439,10 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             let everyone = FieldFilter::new(Whose::Both, Position::Any);
             Ok(TrainerText::Passives(vec![Passive::new(
                 Recipients::Field(everyone),
-                ContinuousEffect::ReflipAttackCoins,
+                ContinuousEffect::ReflipAttackCoins {
+                    limit: ReflipLimit::EachCard,
+                    any_player: true,
+                },
             )]))
         },
     },

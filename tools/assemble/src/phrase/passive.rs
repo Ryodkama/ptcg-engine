@@ -171,7 +171,7 @@ pub(super) fn field(p: &Bound, effect: ContinuousEffect) -> Result<Vec<Passive>,
 }
 
 /// `{kind}` の自分のポケモン。
-fn own_kind(p: &Bound) -> Result<FieldFilter, BuildError> {
+pub(super) fn own_kind(p: &Bound) -> Result<FieldFilter, BuildError> {
     let own = FieldFilter::new(Whose::Own, Position::Any);
     match *p.kind(0)? {
         [PokemonFilter::WithTag(tag)] => Ok(own.tagged(TagFilter::With(tag))),

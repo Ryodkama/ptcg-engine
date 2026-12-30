@@ -445,6 +445,8 @@ pub enum EnergyFilter {
     TotalAtLeast(u8),
     /// このタイプの基本エネルギーがついている。
     BasicOf(EnergyType),
+    /// このカードと同じ名前のエネルギーがついている（「「プラズマエネルギー」がついている」）。
+    Named(CardId),
     /// どちらかのタイプとして働くエネルギーがついている（「水または闘エネルギーがついている」）。
     OfEither(EnergyType, EnergyType),
 }
@@ -858,6 +860,17 @@ pub enum ContinuousEffect {
     /// 層 5：与えるワザのダメージのうち、相手のバトルポケモンへのものを増減する（ダメージ計算の
     /// 手順 2。「相手のバトルポケモンへのダメージは「+30」される」）。ベンチへのダメージには働かない。
     DamageToOpponentsActive(i16),
+    /// 層 5：与えるワザのダメージのうち、バトルポケモンへのものを増減する（「バトルポケモンへのダメージは「+10」される」）。
+    /// 自分のバトルポケモンへのダメージも含む（公式 Q&A のプラスパワーとプクリン「すてみタックル」）。
+    DamageToActive(i16),
+    /// 層 5：与えるワザのダメージのうち、このタイプのポケモンへのものを増減する（「悪ポケモンへのダメージは「+50」
+    /// される」）。自分のポケモンと、ベンチポケモンへのダメージも含む。
+    DamageToType {
+        /// 増減する量。
+        amount: i16,
+        /// 受けるポケモンのタイプ。タイプを足す効果を反映したタイプで比べる。
+        energy_type: EnergyType,
+    },
     /// 層 5：[`ContinuousEffect::DamageToOpponentsActive`] のうち、受けるポケモンがこのタグを持つ
     /// ときだけのもの（「相手のバトル場の「ポケモンex」へのダメージは「+30」される」）。
     DamageToOpponentsActiveWithTag {
@@ -1026,10 +1039,15 @@ pub enum ContinuousEffect {
     /// 層 4：「ポケモンのどうぐ」を、この枚数までつけられる。2 つ以上なら、多い枚数にする（公式 Q&A の
     /// 「マルチアダプタ」）。働かなくなって枚数を超えたら、減るまで持ち主がトラッシュする。
     ToolCapacity(u8),
-    /// 自分の番ごとに 1 回、このポケモンのワザの効果でコインを投げたとき、その結果をすべてなくし、はじめから
-    /// 投げなおしてよい。こんらんや特性のコインは投げなおせない（公式 Q&A のリトライバッジ）。効果の出どころの
-    /// カードごとに 1 回と数える。
-    ReflipAttackCoins,
+    /// 自分の番に、このポケモンのワザの効果でコインを投げたとき、その結果をすべてなくし、はじめから投げなおしてよい。
+    /// こんらんや特性のコインは投げなおせない（公式 Q&A のリトライバッジ）。同じコインを投げなおせるのは、ほかの
+    /// カードの効果でも 1 回だけ（公式 Q&A のルミナスメイズの森とビクティニ）。
+    ReflipAttackCoins {
+        /// 使える回数の数え方。
+        limit: ReflipLimit,
+        /// 相手が投げたコインも投げなおせるか。
+        any_player: bool,
+    },
     /// 層 5：ポケモンチェックで、特殊状態 `condition` でのせるダメカンの数を変える（上級ガイド p.59〜60）。
     ConditionCounters {
         /// 数を変える特殊状態。
@@ -1143,6 +1161,18 @@ impl ContinuousEffect {
         }
         self.with_attacks_of(card)
     }
+}
+
+/// [`ContinuousEffect::ReflipAttackCoins`] を、自分の番に使える回数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ReflipLimit {
+    /// 効果の書かれたカードごとに 1 回。
+    EachCard,
+    /// 同じ名前のカードを合わせて 1 回（「何匹いても、「しょうりのほし」は自分の番に1回しか使えない」）。
+    EachName,
+    /// 投げなおす効果のどれかを使っていれば使えず、使うと、その番はどれも使えない（「コインを投げなおす効果は、
+    /// ほかのカードの効果もふくめ、自分の番ごとに1回だけ」）。
+    OnceInAll,
 }
 
 /// [`ContinuousEffect::DamageToOpponents`] の、ワザのダメージを受けるポケモン。
