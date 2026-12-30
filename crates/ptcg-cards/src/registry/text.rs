@@ -8,7 +8,10 @@ use ptcg_engine::{AttackIndex, CardId, EnergyType, SpecialCondition};
 /// それ以上の変換は誤った一致のもとになる。
 #[must_use]
 pub fn normalize(text: &str) -> String {
-    text.chars().filter(|c| !c.is_whitespace()).collect()
+    // カードの読み込みで何万回も呼ぶので、伸ばさずに済む大きさを初めに取る。
+    let mut normalized = String::with_capacity(text.len());
+    normalized.extend(text.split_whitespace());
+    normalized
 }
 
 /// 型の変数の種類。

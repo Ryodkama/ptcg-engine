@@ -320,9 +320,10 @@ pub(crate) struct Registry {
 }
 
 impl Registry {
-    /// このクレートの登録。
+    /// このクレートの登録。1 つの効果文が 2 か所で定義されていないかは、読み込みのたびには確かめず、テストで確かめる
+    /// （`generated.rs`）。
     pub(crate) fn builtin() -> Result<Self, RegistryError> {
-        Self::new(&crate::generated::REGISTRATIONS)
+        Self::read(&crate::generated::REGISTRATIONS)
     }
 
     /// 登録なし。
@@ -337,6 +338,16 @@ impl Registry {
 
     /// 鍵の重複と型の書き誤りを確かめて作る。型の鍵がほかの鍵の文に当てはまるときも重複とする。
     pub(crate) fn new(r: &Registrations) -> Result<Self, RegistryError> {
+        let registry = Self::read(r)?;
+        registry.attacks.check_defined_once(TextKind::Attack)?;
+        registry.abilities.check_defined_once(TextKind::Ability)?;
+        registry.trainers.check_defined_once(TextKind::Trainer)?;
+        let energies = &registry.energies;
+        energies.check_defined_once(TextKind::SpecialEnergy)?;
+        Ok(registry)
+    }
+
+    fn read(r: &Registrations) -> Result<Self, RegistryError> {
         Ok(Self {
             attacks: Space::new(TextKind::Attack, &r.attacks)?,
             abilities: Space::new(TextKind::Ability, &r.abilities)?,
@@ -425,14 +436,18 @@ impl<T: 'static> Space<T> {
                 }
             }
         }
-        let space = Self { exact, templates };
-        match space.first_covered_key() {
+        Ok(Self { exact, templates })
+    }
+
+    /// どの鍵の文にも、ほかの型が当てはまらないことを確かめる。
+    fn check_defined_once(&self, kind: TextKind) -> Result<(), RegistryError> {
+        match self.first_covered_key() {
             Some((key, template)) => Err(RegistryError::DefinedTwice {
                 kind,
                 key,
                 template,
             }),
-            None => Ok(space),
+            None => Ok(()),
         }
     }
 
