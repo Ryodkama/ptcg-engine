@@ -2176,12 +2176,8 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
               そして山札を切る。\
               （最初の自分の番や、出したばかりのたねポケモンは進化させられない。）",
         build: |_| {
-            Ok(stadium_use(UseEffect::new(Effect::when(
-                Cond::has_pokemon(
-                    PokemonGroup::Field(PlayerSpec::You),
-                    PokemonFilter::EvolvableOfStage(Stage::Basic),
-                ),
-                Effect::seq([
+            Ok(stadium_use(
+                UseEffect::new(Effect::seq([
                     Effect::ChooseCards {
                         chooser: PlayerSpec::You,
                         from: CardSource::Zone {
@@ -2234,8 +2230,12 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     Effect::ShuffleDeck {
                         player: PlayerSpec::You,
                     },
-                ]),
-            ))))
+                ]))
+                .when(Cond::has_pokemon(
+                    PokemonGroup::Field(PlayerSpec::You),
+                    PokemonFilter::BasicEvolvableIntoStage1,
+                )),
+            ))
         },
     },
     // 全体 おたがいのプレイヤーは、自分の番ごとに1回、自分の場のポケモンについている「ポケモンのどうぐ」を{n}枚選び、手札にもどしてよい。（値 1）

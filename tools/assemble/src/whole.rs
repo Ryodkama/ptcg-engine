@@ -635,8 +635,8 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
         },
     },
     // 1 枚目は、1 進化ポケモンを選んでから、進化させるたねポケモンを選ぶ（順番は公式の記述に無く、C++ 版に
-    // 合わせる）。最初の番と、この番に場に出たポケモンは除き、進化させられるたねポケモンがいなければ
-    // 使えない（公式 Q&A の偉大な大樹）。2 枚目は、いま進化させたポケモンにのせるので、時期を問わない。
+    // 合わせる）。最初の番と、この番に場に出たポケモンは除き、1 進化ポケモンのカードがあるたねポケモンが
+    // いなければ使えない（公式 Q&A の偉大な大樹、レッド&グリーンとイーブイGX）。2 枚目は、いま進化させたポケモンにのせるので、時期を問わない。
     Whole {
         key: "おたがいのプレイヤーは、自分の番ごとに1回、自分の場のたねポケモン1匹から進化する1進化ポケモンを、\
               自分の山札から1枚選び、そのポケモンにのせて進化させてよい。\
@@ -687,10 +687,8 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                     player: PlayerSpec::You,
                 },
             ]);
-            Ok(stadium_use(UseEffect::new(Effect::when(
-                Cond::has_pokemon(field, PokemonFilter::EvolvableOfStage(Stage::Basic)),
-                evolve,
-            ))))
+            let possible = Cond::has_pokemon(field, PokemonFilter::BasicEvolvableIntoStage1);
+            Ok(stadium_use(UseEffect::new(evolve).when(possible)))
         },
     },
     // 「入れ替えてよい」は、バトル場にこのタイプのポケモンがいることも使える条件にする。

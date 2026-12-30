@@ -13,9 +13,9 @@ use std::io;
 
 use ptcg_engine::{
     Ability, Attack, AttackDef, AttackIndex, AttackRef, CardCatalog, CardId, CardKind, CardName,
-    CardTag, CardTags, Cond, DefId, Hp, NameId, NamePartId, NamedPokemon, OwnerId, Passive,
-    PokemonStats, PokemonTypes, PrizeCount, RareTraits, Skill, SkillNameId, SpecialEnergyDef,
-    Stage, TrainerKind, Trigger, UseEffect, UseFrom,
+    CardTag, CardTags, Cond, DefId, Evolutions, Hp, NameId, NamePartId, NamedPokemon, OwnerId,
+    Passive, PokemonStats, PokemonTypes, PrizeCount, RareTraits, Skill, SkillNameId,
+    SpecialEnergyDef, Stage, TrainerKind, Trigger, UseEffect, UseFrom,
 };
 use serde::Deserialize;
 
@@ -47,8 +47,8 @@ pub struct CardDb {
     effects: Vec<CardEffects>,
     /// 1 進化ポケモンの名前ごとの、進化元の名前。1 進化をとばす進化に使う。
     stage1_bases: BTreeMap<NameId, BTreeSet<NameId>>,
-    /// 進化元の名前ごとの、そこから進化するカードのどれかが持つタグ。
-    evolution_tags: BTreeMap<NameId, CardTags>,
+    /// 進化元の名前ごとの、そこから進化するカードについて分かること。
+    evolutions: BTreeMap<NameId, Evolutions>,
     /// ポケモンの名前ごとの、名前だけから分かること。
     pokemon_names: BTreeMap<NameId, PokemonName>,
 }
@@ -165,7 +165,7 @@ impl CardDb {
         let groups = group(&cards)?;
         let effects = effects::resolve(&cards, registry)?;
         let stage1_bases = stage1_bases(&cards, &groups);
-        let evolution_tags = evolution_tags(&cards, &groups);
+        let evolutions = evolutions(&cards, &groups);
         let pokemon_names = pokemon_names(&cards, &groups);
         Ok(Self {
             positions: Positions::new(&cards),
@@ -173,7 +173,7 @@ impl CardDb {
             groups,
             effects,
             stage1_bases,
-            evolution_tags,
+            evolutions,
             pokemon_names,
         })
     }
@@ -467,9 +467,9 @@ impl CardCatalog for CardDb {
         CardDb::can_evolve_skipping_stage1(self, evolution, base)
     }
 
-    fn evolution_tags(&self, base: CardId) -> Option<CardTags> {
+    fn evolutions(&self, base: CardId) -> Option<Evolutions> {
         self.stage_in_play(base)?;
-        self.evolution_tags.get(&self.name_id(base)?).copied()
+        self.evolutions.get(&self.name_id(base)?).copied()
     }
 
     fn attack_def(&self, id: CardId, attack: AttackIndex) -> Option<&AttackDef> {
@@ -733,13 +733,16 @@ fn stage1_bases(cards: &[CardData], groups: &[Groups]) -> BTreeMap<NameId, BTree
     bases
 }
 
-/// 進化元の名前ごとの、そこから進化するカードのどれかが持つタグ。`groups` は `cards` と同じ並び。
-fn evolution_tags(cards: &[CardData], groups: &[Groups]) -> BTreeMap<NameId, CardTags> {
-    let mut bases: BTreeMap<NameId, CardTags> = BTreeMap::new();
+/// 進化元の名前ごとの、そこから進化するカードについて分かること。`groups` は `cards` と同じ並び。
+fn evolutions(cards: &[CardData], groups: &[Groups]) -> BTreeMap<NameId, Evolutions> {
+    let mut bases: BTreeMap<NameId, Evolutions> = BTreeMap::new();
     for (card, group) in cards.iter().zip(groups) {
         if let (CardData::Pokemon(pokemon), Some(from)) = (card, group.evolves_from) {
-            let tags = bases.entry(from).or_default();
-            *tags = tags.printed_in_either(pokemon.tags);
+            let found = bases.entry(from).or_default();
+            *found = found.or(Evolutions {
+                tags: pokemon.tags,
+                stage1: pokemon.stage == Stage::Stage1,
+            });
         }
     }
     bases

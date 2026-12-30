@@ -69,6 +69,26 @@ impl fmt::Display for EffectSlot {
     }
 }
 
+/// ある名前のポケモンから進化するカードを、まとめて見たもの（[`CardCatalog::evolutions`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Evolutions {
+    /// どれかのカードが持つ、印刷された区分。
+    pub tags: CardTags,
+    /// 1 進化ポケモンのカードがあるか。
+    pub stage1: bool,
+}
+
+impl Evolutions {
+    /// 進化するカードの 1 枚が `other` のものを加える。
+    #[must_use]
+    pub fn or(self, other: Self) -> Self {
+        Self {
+            tags: self.tags.printed_in_either(other.tags),
+            stage1: self.stage1 || other.stage1,
+        }
+    }
+}
+
 /// `CardId` からカードの定義を引く。対戦の間は変わらない。
 ///
 /// 状態は `Arc` で持ち、探索で複製しても定義は複製しない（docs/design.md 3 章）。
@@ -133,9 +153,9 @@ pub trait CardCatalog: Send + Sync {
         false
     }
 
-    /// `base` の名前のポケモンから進化するカードの、どれかが持つタグ。進化するカードが 1 枚も無ければ `None`。カードの
+    /// `base` の名前のポケモンから進化するカードについて分かること。進化するカードが 1 枚も無ければ `None`。カードの
     /// 一覧だけで決め、デッキに入っているかは見ない（[`CardCatalog::can_evolve_from`] と同じ照合）。
-    fn evolution_tags(&self, base: CardId) -> Option<CardTags>;
+    fn evolutions(&self, base: CardId) -> Option<Evolutions>;
 
     /// `id` のポケモンの `attack` 番目のワザの、効果文を反映した定義（docs/design-effects.md 2.2）。
     /// `None` なら、ダメージの表記だけから定義を作る（[`AttackDef::printed`]）。既定では、どのワザも
@@ -881,9 +901,9 @@ impl Catalog {
         self.0.can_evolve_skipping_stage1(evolution, base)
     }
 
-    /// `base` の名前のポケモンから進化するカードの、どれかが持つタグ。進化するカードが無ければ `None`。
-    pub(crate) fn evolution_tags(&self, base: CardId) -> Option<CardTags> {
-        self.0.evolution_tags(base)
+    /// `base` の名前のポケモンから進化するカードについて分かること。進化するカードが無ければ `None`。
+    pub(crate) fn evolutions(&self, base: CardId) -> Option<Evolutions> {
+        self.0.evolutions(base)
     }
 
     /// `id` のポケモンの `attack` 番目のワザの、カードの定義が持つ定義。
@@ -959,9 +979,9 @@ pub(crate) mod testing {
             self.evolves_from.get(&evolution) == Some(&base)
         }
 
-        fn evolution_tags(&self, base: CardId) -> Option<CardTags> {
+        fn evolutions(&self, base: CardId) -> Option<Evolutions> {
             let mut bases = self.evolves_from.values();
-            bases.any(|&from| from == base).then(CardTags::default)
+            bases.any(|&from| from == base).then(Evolutions::default)
         }
 
         // ワザを使わないテストのための定義なので、ワザとダメージ計算の定義は持たない。
@@ -1000,7 +1020,7 @@ pub(crate) mod testing {
     struct AllBasic;
 
     impl CardCatalog for AllBasic {
-        fn evolution_tags(&self, _base: CardId) -> Option<CardTags> {
+        fn evolutions(&self, _base: CardId) -> Option<Evolutions> {
             None
         }
 

@@ -255,6 +255,11 @@ fn a_stadium_evolves_twice_from_the_deck() {
     assert!(!stadium(2, you()).offers(Choice::UseStadium));
     let evolved = Side::new().active(STAGE1).deck([STAGE2]).stadium(CARD);
     assert!(!stadium(3, evolved).offers(Choice::UseStadium));
+
+    // 1 進化ポケモンのカードが無いたねポケモンだけなら使えない。あれば、山札に無くても使える。
+    let only = |basic| Side::new().active(basic).deck([FIRE]).stadium(CARD);
+    assert!(!stadium(3, only(FIGHTER)).offers(Choice::UseStadium));
+    assert!(stadium(3, only(BASIC)).offers(Choice::UseStadium));
 }
 
 /// 特性を持つ進化先は選べない。最初の番でも使える（公式 Q&A のセイジ）。

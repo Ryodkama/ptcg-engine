@@ -2742,6 +2742,9 @@ impl<'a> Writer<'a> {
                 self.name("Stage", &stage)
             )),
             PokemonFilter::Evolvable => Ok("PokemonFilter::Evolvable".to_owned()),
+            PokemonFilter::BasicEvolvableIntoStage1 => {
+                Ok("PokemonFilter::BasicEvolvableIntoStage1".to_owned())
+            }
             PokemonFilter::EvolvableIntoTag(tag) => Ok(format!(
                 "PokemonFilter::EvolvableIntoTag({})",
                 self.tag(tag)?
