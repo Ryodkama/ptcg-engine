@@ -1770,6 +1770,14 @@ fn text_of(key: &str) -> String {
         .replace(
             "「{card_name}」を出した番でも",
             &format!("「{}」を出した番でも", NAMED_CARDS[0].0),
+        )
+        .replace(
+            "2枚まで、自分の場の「{card_name}」または",
+            &format!("2枚まで、自分の場の「{}」または", NAMED_CARDS[0].0),
+        )
+        .replace(
+            "選んだ「{card_name}」を出す",
+            &format!("選んだ「{}」を出す", NAMED_CARDS[0].0),
         );
     while text.contains("{card_name}") {
         text = text.replacen("{card_name}", names.next().expect("名前が足りない"), 1);
@@ -1839,6 +1847,9 @@ fn committed_usage_registrations_match_the_phrases() {
         .chain(whole::promo::ABILITIES)
         .chain(whole::obsidian::ABILITIES)
         .chain(whole::violet::ABILITIES)
+        .chain(whole::prizes::ABILITIES)
+        .chain(whole::evolving::ABILITIES)
+        .chain(whole::sun_moon_rest::ABILITIES)
         .chain(whole::reprints::ABILITIES);
     let types = types.map(|whole| whole.key);
     assert_wholes_are_listed(TextKind::Ability, types, &wholes);
@@ -1862,6 +1873,9 @@ fn committed_usage_registrations_match_the_phrases() {
         .chain(whole::promo::TRAINERS)
         .chain(whole::obsidian::TRAINERS)
         .chain(whole::violet::TRAINERS)
+        .chain(whole::prizes::TRAINERS)
+        .chain(whole::evolving::TRAINERS)
+        .chain(whole::sun_moon_rest::TRAINERS)
         .chain(whole::reprints::TRAINERS)
         .chain(whole::pool_trainers::TRAINERS);
     let types = types.map(|whole| whole.key);

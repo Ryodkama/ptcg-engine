@@ -33,6 +33,7 @@ pub(crate) mod lost_zone;
 pub(crate) mod older;
 pub(crate) mod passive;
 pub(crate) mod sun_moon;
+pub(crate) mod sun_moon_energy;
 pub(crate) mod sun_moon_passive;
 pub(crate) mod usage;
 pub(crate) mod xy;
@@ -658,7 +659,9 @@ fn only_pokemon(filter: &CardFilter) -> bool {
         | CardFilter::CanBeBenched
         | CardFilter::ResistsType(_)
         | CardFilter::PokemonOfBasicEnergyOn(_)
-        | CardFilter::SkipsStage1 => true,
+        | CardFilter::SkipsStage1
+        | CardFilter::SkipsStage1AnyTime
+        | CardFilter::PokemonOfTypeAmong(_) => true,
         CardFilter::AllOf(filters) => filters.iter().any(only_pokemon),
         CardFilter::AnyOf(filters) => filters.iter().all(only_pokemon),
         CardFilter::Any
@@ -744,7 +747,11 @@ pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, Build
         | CardFilter::Not(_)
         | CardFilter::ResistsType(_)
         | CardFilter::PokemonOfBasicEnergyOn(_)
-        | CardFilter::SkipsStage1 => Err(BuildError::Unsupported("つけられるのはエネルギーだけ")),
+        | CardFilter::SkipsStage1
+        | CardFilter::SkipsStage1AnyTime
+        | CardFilter::PokemonOfTypeAmong(_) => {
+            Err(BuildError::Unsupported("つけられるのはエネルギーだけ"))
+        }
     }
 }
 
@@ -1393,7 +1400,9 @@ fn only_trainers(filter: &CardFilter) -> bool {
         | CardFilter::Not(_)
         | CardFilter::ResistsType(_)
         | CardFilter::PokemonOfBasicEnergyOn(_)
-        | CardFilter::SkipsStage1 => false,
+        | CardFilter::SkipsStage1
+        | CardFilter::SkipsStage1AnyTime
+        | CardFilter::PokemonOfTypeAmong(_) => false,
     }
 }
 

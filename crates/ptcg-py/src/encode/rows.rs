@@ -270,6 +270,11 @@ impl EntityRow {
                 add(self.energy_of(a));
                 add(self.energy_of(b));
             }
+            Provides::OfAnyType(types) => {
+                for energy_type in types.into_iter().flatten() {
+                    add(self.energy_of(energy_type));
+                }
+            }
         }
     }
 

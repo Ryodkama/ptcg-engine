@@ -270,6 +270,7 @@ pub trait CardCatalog: Send + Sync {
             self.trainer_effect_from(id, from).is_some()
         })
         .with_tags(self.tags(id))
+        .with_energy(self.special_energy(id))
     }
 }
 
@@ -295,6 +296,8 @@ pub struct RareTraits {
     pub used_when_drawn: bool,
     /// トラッシュに行く代わりに、ロストゾーンに行く（[`CardTag::PrismStar`]）。
     pub never_discarded: bool,
+    /// 場からトラッシュに行く代わりに、手札にもどる（[`SpecialEnergyDef::returned_when_discarded`]）。
+    pub returned_when_discarded: bool,
 }
 
 impl RareTraits {
@@ -350,6 +353,15 @@ impl RareTraits {
         }
     }
 
+    /// 特殊エネルギーの定義 `energy` で決まる性質を足す。
+    #[must_use]
+    pub fn with_energy(self, energy: Option<&SpecialEnergyDef>) -> Self {
+        Self {
+            returned_when_discarded: energy.is_some_and(|def| def.returned_when_discarded),
+            ..self
+        }
+    }
+
     /// どちらかが持つ性質。
     #[must_use]
     fn or(self, other: Self) -> Self {
@@ -362,6 +374,7 @@ impl RareTraits {
             used_from_discard: self.used_from_discard || other.used_from_discard,
             used_when_drawn: self.used_when_drawn || other.used_when_drawn,
             never_discarded: self.never_discarded || other.never_discarded,
+            returned_when_discarded: self.returned_when_discarded || other.returned_when_discarded,
         }
     }
 }

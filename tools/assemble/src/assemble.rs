@@ -416,6 +416,9 @@ impl Assembler {
                 whole::sv::ATTACKS,
                 whole::older::ATTACKS,
                 whole::sun_moon::ATTACKS,
+                whole::prizes::ATTACKS,
+                whole::evolving::ATTACKS,
+                whole::sun_moon_rest::ATTACKS,
                 whole::violet::ATTACKS,
                 whole::reprints::ATTACKS,
                 whole::vstar::ATTACKS,
@@ -436,6 +439,9 @@ impl Assembler {
                 whole::sv::ABILITIES,
                 whole::older::ABILITIES,
                 whole::sun_moon::ABILITIES,
+                whole::prizes::ABILITIES,
+                whole::evolving::ABILITIES,
+                whole::sun_moon_rest::ABILITIES,
                 whole::violet::ABILITIES,
                 whole::reprints::ABILITIES,
                 whole::vstar::ABILITIES,
@@ -457,6 +463,9 @@ impl Assembler {
                 whole::sv::TRAINERS,
                 whole::older::TRAINERS,
                 whole::sun_moon::TRAINERS,
+                whole::prizes::TRAINERS,
+                whole::evolving::TRAINERS,
+                whole::sun_moon_rest::TRAINERS,
                 whole::violet::TRAINERS,
                 whole::reprints::TRAINERS,
                 whole::vstar::TRAINERS,
@@ -2221,6 +2230,8 @@ pub(crate) fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -
         | Effect::ReplacePrizes { .. }
         | Effect::ChooseFaceDownPrize { .. }
         | Effect::ChoosePrizes { .. }
+        | Effect::CollectPrizes { .. }
+        | Effect::PutDeckTopInPrizes { .. }
         | Effect::PutInPrizes { .. }
         | Effect::LookAtPrizes { .. }
         | Effect::ShufflePrizes { .. }

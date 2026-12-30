@@ -150,7 +150,7 @@ pub(super) fn look_top(player: PlayerSpec, count: u16, store: Var) -> Effect {
 }
 
 /// 山札を上から見て、全員に見せる。
-fn show_top(player: PlayerSpec, count: u16, store: Var) -> Effect {
+pub(super) fn show_top(player: PlayerSpec, count: u16, store: Var) -> Effect {
     Effect::seq([
         look_top(player, count, store),
         Effect::Reveal { cards: store },
@@ -493,12 +493,16 @@ fn survive_full_hp() -> ContinuousEffect {
 }
 
 /// `player` の場に、ポケモンが 2 匹以上いる。
-fn two_on(player: PlayerSpec) -> Cond {
+pub(super) fn two_on(player: PlayerSpec) -> Cond {
     compare(Expr::PokemonCount(Target::Field(player)), Cmp::Ge, 2)
 }
 
 /// `from` のポケモンから、ダメカンを 1 から `most` 個まで、自分が選んだ数だけ取り除く。取り除いた数の変数と効果。
-fn remove_up_to(from: Var, most: u16, v: &mut Vars) -> Result<(Var, Effect), BuildError> {
+pub(super) fn remove_up_to(
+    from: Var,
+    most: u16,
+    v: &mut Vars,
+) -> Result<(Var, Effect), BuildError> {
     let removed = v.fresh()?;
     let remove = |count| Effect::RemoveDamageCounters {
         target: Target::Chosen(from),

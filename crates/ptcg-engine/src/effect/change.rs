@@ -285,6 +285,8 @@ struct Known {
     chosen: VarMap<Vec<CardIdx>>,
     /// 選んだカードを入れる変数の、カードの持ち主。分かるものだけ持つ。
     owners: VarMap<PlayerId>,
+    /// 手札から選んだカードだけを入れる変数。
+    from_hand: VarSet,
 }
 
 impl Known {
@@ -296,6 +298,7 @@ impl Known {
         // 候補が違う変数は、候補を持たない（どのポケモンでもありうる）とする。
         self.chosen.keep_same(&other.chosen);
         self.owners.keep_same(&other.owners);
+        self.from_hand = self.from_hand.intersection(other.from_hand);
         self
     }
 }
@@ -344,6 +347,7 @@ impl<'a> Walker<'a> {
                 | PokemonFilter::OtherWithTag(..)
                 | PokemonFilter::OtherOfType(..)
                 | PokemonFilter::SkipsStage1Into(_)
+                | PokemonFilter::SkipsStage1AnyTimeInto(_)
                 | PokemonFilter::EvolvesInto(..)
         ) && self.scope.pokemon_group(*from, *filter).is_empty()
     }
@@ -480,7 +484,14 @@ impl<'a> Walker<'a> {
                 filter,
                 selection,
                 store,
-            } => self.choose_cards(*chooser, *from, filter, selection, *store),
+            } => {
+                if matches!(from.zone(), Some((_, CardZone::Hand))) {
+                    self.known.from_hand.insert(*store);
+                } else {
+                    self.known.from_hand.remove(*store);
+                }
+                self.choose_cards(*chooser, *from, filter, selection, *store)
+            }
             // 選ばず、見せもしないので、集めるだけでは何も変わらない。
             Effect::CollectCards {
                 from,
@@ -498,8 +509,9 @@ impl<'a> Walker<'a> {
                 ..
             } => {
                 // 選んだカードで決まる条件は、選ぶカードが分からないので候補を決めない。
-                if let PokemonFilter::SkipsStage1Into(card) | PokemonFilter::EvolvesInto(card, _) =
-                    filter
+                if let PokemonFilter::SkipsStage1Into(card)
+                | PokemonFilter::SkipsStage1AnyTimeInto(card)
+                | PokemonFilter::EvolvesInto(card, _) = filter
                     && self.known.filled.contains(*card)
                 {
                     self.fill(*store, None, selection);
@@ -699,6 +711,17 @@ impl<'a> Walker<'a> {
                 self.fill(*store, Some(prizes), &selection);
                 false
             }
+            Effect::CollectPrizes { player, store } => {
+                let player = self.scope.player(*player);
+                let prizes = self.scope.state.zones(player).prizes().len();
+                self.known.chosen.remove(*store);
+                self.known.owners.insert(*store, player);
+                self.fill(*store, Some(prizes), &Selection::All);
+                false
+            }
+            Effect::PutDeckTopInPrizes { player, count } => {
+                self.count(count) != Some(0) && !self.deck(*player).is_empty()
+            }
             // 見れば、知識が変わる。見る前には、どのカードがあるか分からない。
             Effect::LookAtPrizes { player, store } => {
                 let any = self.scope.eval(&Expr::FaceDownPrizes(*player)) > 0;
@@ -835,7 +858,17 @@ impl<'a> Walker<'a> {
                 false
             }
             Effect::WinGame { .. } => true,
-            Effect::ReplaceCard { card, pokemon } | Effect::PutInPlaceOf { card, pokemon } => {
+            // 手札にもどせないポケモンは、手札のカードとは入れ替わらない。
+            Effect::ReplaceCard { card, pokemon } => {
+                let to_hand = self.known.from_hand.contains(*card);
+                let derived = self.scope.state.derived();
+                self.known.filled.contains(*card)
+                    && self.any_target(*pokemon, |pokemon| {
+                        let values = derived.pokemon(pokemon.card());
+                        !(to_hand && values.is_some_and(PokemonDerived::cannot_return_to_hand))
+                    })
+            }
+            Effect::PutInPlaceOf { card, pokemon } => {
                 self.known.filled.contains(*card) && self.any_target(*pokemon, |_| true)
             }
             // 選ぶだけでは何も変わらない。C++ 版は、選んだワザがさらに選ぶワザなら、選べるかを見ない。
@@ -1294,7 +1327,7 @@ fn depends_on_chosen(filter: &CardFilter) -> bool {
             filters.iter().any(depends_on_chosen)
         }
         CardFilter::Not(filter) => depends_on_chosen(filter),
-        CardFilter::NotChosen(_) => true,
+        CardFilter::NotChosen(_) | CardFilter::PokemonOfTypeAmong(_) => true,
         CardFilter::Any
         | CardFilter::Pokemon
         | CardFilter::BasicPokemon
@@ -1322,7 +1355,8 @@ fn depends_on_chosen(filter: &CardFilter) -> bool {
         | CardFilter::DifferentNameFromPicked
         | CardFilter::SameNameAsDiscarded(_)
         | CardFilter::ResistsType(_)
-        | CardFilter::SkipsStage1 => false,
+        | CardFilter::SkipsStage1
+        | CardFilter::SkipsStage1AnyTime => false,
     }
 }
 
@@ -1333,10 +1367,12 @@ fn filter_uses_vars(filter: PokemonFilter) -> bool {
         | PokemonFilter::OtherWithTag(..)
         | PokemonFilter::OtherOfType(..)
         | PokemonFilter::SkipsStage1Into(_)
+        | PokemonFilter::SkipsStage1AnyTimeInto(_)
         | PokemonFilter::EvolvesInto(..) => true,
         PokemonFilter::Any
         | PokemonFilter::EvolvableOfStage(_)
         | PokemonFilter::Evolvable
+        | PokemonFilter::EvolvesIntoCard(_)
         | PokemonFilter::Evolved
         | PokemonFilter::EvolvedOfType(_)
         | PokemonFilter::WithDamageCounters(_)

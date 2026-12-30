@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{CardTag, EnergyType, KnockOutCondition, Position, Whose};
-use crate::effect::{Cond, Effect};
+use crate::effect::{Cond, Effect, Var};
 use crate::ids::{CardId, NamePartId};
 
 /// 出来事に合わせて働く効果 1 つ。特性が持つほか、期限付きのリスナーとして場のポケモンにかける。
@@ -94,6 +94,8 @@ pub enum AttachedTo {
     Any,
     /// ベンチポケモン。
     Bench,
+    /// バトルポケモン。つけたあとでバトル場に出たポケモンには働かない（公式 Q&A のメテノとワープエネルギー）。
+    Active,
     /// このタイプのポケモン。
     OfType(EnergyType),
 }
@@ -164,6 +166,12 @@ pub enum DeclaredWhen {
     /// 手札からこのポケモンに、名前に「●●」とつくエネルギーをつけたとき。ワザの効果でつけたときも使える
     /// （公式 Q&A のゲノセクトEX「レッドシグナル」）。
     EnergyAttachedNamed(NamePartId),
+    /// 手札からこのポケモンに基本エネルギーをつけたとき。つけたカードを、効果の変数に入れておく。ワザの効果で 2 枚以上
+    /// つけたなら、すべて入れる（公式 Q&A のイーブイ「エナジーしんか」とフライゴン「レインボーシャワー」）。
+    BasicEnergyAttached(Var),
+    /// 手札からこのポケモンに、このタイプとして働くエネルギーをつけるたび（公式 Q&A のフシギバナ&ツタージャGX
+    /// 「かがやくつる」とユニットエネルギー草炎水）。
+    EnergyOfAttached(EnergyType),
     /// 自分の番に、ポケモンがベンチからバトル場に出たとき。にげる、入れ替え、きぜつのあとに出したときの
     /// どれでも。番に 1 回だけ使える（公式 Q&A のテツノブジンex「タキオンビット」）。
     MovedToActive(MovedPokemon),

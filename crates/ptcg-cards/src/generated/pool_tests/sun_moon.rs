@@ -4,20 +4,25 @@ use ptcg_engine::testing::Scenario;
 
 use super::*;
 
-const NOTE: &str = "［対戦中、自分はGXワザを1回しか使えない。］";
+pub(super) const NOTE: &str = "［対戦中、自分はGXワザを1回しか使えない。］";
 
 /// [`HOLDER`] が `text` のワザを使う場面。
-fn attacker(damage: Option<(u16, Option<DamageMark>)>, text: &str, you: Side, on: Side) -> Game {
+pub(super) fn attacker(
+    damage: Option<(u16, Option<DamageMark>)>,
+    text: &str,
+    you: Side,
+    on: Side,
+) -> Game {
     scenario(with_text(damage, text), no_card(), you, on).build()
 }
 
 /// `text` のトレーナーズを、手札に持つ場面。
-fn trainer_scene(kind: TrainerKind, text: &str, you: Side, opponent: Side) -> Scenario {
+pub(super) fn trainer_scene(kind: TrainerKind, text: &str, you: Side, opponent: Side) -> Scenario {
     renamed_scene("ためすカード", kind, text, Vec::new(), you, opponent)
 }
 
 /// `name` という名前の、`text` のトレーナーズを手札に持つ場面。
-fn renamed_scene(
+pub(super) fn renamed_scene(
     name: &str,
     kind: TrainerKind,
     text: &str,
@@ -32,58 +37,58 @@ fn renamed_scene(
     place(more, holder(), card, you.hand([CARD]), opponent)
 }
 
-fn supporter(text: &str, you: Side, opponent: Side) -> Game {
+pub(super) fn supporter(text: &str, you: Side, opponent: Side) -> Game {
     trainer_scene(TrainerKind::Supporter, text, you, opponent).build()
 }
 
 /// `text` の特性を持つ [`HOLDER`] がいる場面。
-fn gifted(text: &str, you: Side, opponent: Side) -> Game {
+pub(super) fn gifted(text: &str, you: Side, opponent: Side) -> Game {
     scenario(with_ability(text), no_card(), you, opponent).build()
 }
 
-fn me() -> Side {
+pub(super) fn me() -> Side {
     Side::new().active(HOLDER)
 }
 
-fn lost(game: &Game, player: PlayerId) -> Vec<CardId> {
+pub(super) fn lost(game: &Game, player: PlayerId) -> Vec<CardId> {
     sorted(game.ids(player, Zone::LostZone))
 }
 
-fn can_play(game: &mut Game) -> bool {
+pub(super) fn can_play(game: &mut Game) -> bool {
     let card = game.in_hand(YOU, CARD);
     game.offers(Choice::Play { card })
 }
 
 /// `name` という名前の、`energy_type` のたねポケモン。HP 300。
-fn typed(id: CardId, name: &str, energy_type: EnergyType) -> Pokemon {
+pub(super) fn typed(id: CardId, name: &str, energy_type: EnergyType) -> Pokemon {
     let mut pokemon = named(id, name, 300);
     pokemon.pokemon_type = energy_type;
     pokemon
 }
 
-fn gx(id: CardId) -> CardData {
+pub(super) fn gx(id: CardId) -> CardData {
     let pokemon = named(id, "つよいポケモンGX", 300);
     CardData::Pokemon(tagged(pokemon, [CardTag::Gx, CardTag::RuleBox]))
 }
 
-fn active_id(game: &Game, player: PlayerId) -> CardId {
+pub(super) fn active_id(game: &Game, player: PlayerId) -> CardId {
     game.id_of(game.active(player).card())
 }
 
-fn bench_ids(game: &Game, player: PlayerId) -> Vec<CardId> {
+pub(super) fn bench_ids(game: &Game, player: PlayerId) -> Vec<CardId> {
     let bench = game.state().zones(player).bench().iter();
     sorted(bench.map(|pokemon| game.id_of(pokemon.card())).collect())
 }
 
 /// 手札の [`HOLDER`] をベンチに出し、その特性を使う。
-fn enter(game: &mut Game) {
+pub(super) fn enter(game: &mut Game) {
     let card = game.in_hand(YOU, HOLDER);
     game.apply(Choice::PlayBasic { card });
     activate(game);
 }
 
 /// とったサイドを、使わずに手札に加える。
-fn finish_taken(game: &mut Game) {
+pub(super) fn finish_taken(game: &mut Game) {
     loop {
         match game.waiting() {
             (YOU, DecisionKind::TakePrize { .. }) => game.take_prize(0),
@@ -435,7 +440,7 @@ fn plus_game(
 }
 
 /// 自分が選べるあいだ、`id` を選び続ける。
-fn keep_picking(game: &mut Game, id: CardId) {
+pub(super) fn keep_picking(game: &mut Game, id: CardId) {
     while let (YOU, DecisionKind::EffectChoice { .. }) = game.waiting() {
         pick(game, id);
     }

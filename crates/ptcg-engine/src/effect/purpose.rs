@@ -533,6 +533,7 @@ impl<'a> Tracer<'a> {
             }
             Effect::ChooseFaceDownPrize { store, .. }
             | Effect::ChoosePrizes { store, .. }
+            | Effect::CollectPrizes { store, .. }
             | Effect::LookAtPrizes { store, .. } => {
                 self.store(*store, false);
             }
@@ -560,6 +561,7 @@ impl<'a> Tracer<'a> {
             | Effect::ChangePrizes { .. }
             | Effect::TakePrizes { .. }
             | Effect::ShufflePrizes { .. }
+            | Effect::PutDeckTopInPrizes { .. }
             | Effect::ReplacePrizes { .. } => {}
             Effect::Custom(_) => self.unknown(),
         }

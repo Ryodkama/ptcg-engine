@@ -560,6 +560,11 @@ names! {
             ContinuousEffect::NoSupporterEffectsOnPlayer,
         TurnContinuesOnEvolvingInto "TurnContinuesOnEvolvingInto" =
             ContinuousEffect::TurnContinuesOnEvolvingInto(_),
+        EvolveOnEnteredTurnToAny "EvolveOnEnteredTurnToAny" =
+            ContinuousEffect::EvolveOnEnteredTurnToAny,
+        EvolvesFromHandHealingAs "EvolvesFromHandHealingAs" =
+            ContinuousEffect::EvolvesFromHandHealingAs(_),
+        EvolvesFromHandInto "EvolvesFromHandInto" = ContinuousEffect::EvolvesFromHandInto(_),
     }
 }
 
