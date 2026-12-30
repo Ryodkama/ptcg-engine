@@ -291,7 +291,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
 ];
 
 pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
-    // 進化先があるかは、ポケモンブリーダーの育成と同じく、使う前には確かめない。
+    // 進化先の「ポケモンGX」があるポケモンがいなければ使えない（公式 Q&A のイーブイGX）。
     Whole {
         key: "自分の場のポケモン1匹から進化する{kind}を、自分の山札から1枚選び、\
               そのポケモンにのせて進化させる。そして山札を切る。\
@@ -327,11 +327,8 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                 ]),
             );
             let deck = at_least_one(all_cards(own_deck()));
-            let of = |stage| Cond::has_pokemon(field, PokemonFilter::EvolvableOfStage(stage));
-            let possible = Cond::And(vec![
-                deck.clone(),
-                Cond::Or(vec![of(Stage::Basic), of(Stage::Stage1)]),
-            ]);
+            let evolvable = PokemonFilter::EvolvableIntoTag(p.tag(0)?);
+            let possible = Cond::And(vec![deck.clone(), Cond::has_pokemon(field, evolvable)]);
             Ok(UseEffect::new(Effect::seq([
                 extra_cost(p.n(0)?, deck, cost),
                 shuffled(Effect::seq([

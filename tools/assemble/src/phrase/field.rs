@@ -52,6 +52,7 @@ pub(super) fn damaged(filter: PokemonFilter) -> Result<PokemonFilter, BuildError
         | PokemonFilter::EvolvesInto(..)
         | PokemonFilter::EvolvableOfStage(_)
         | PokemonFilter::Evolvable
+        | PokemonFilter::EvolvableIntoTag(_)
         | PokemonFilter::EvolvesIntoCard(_)
         | PokemonFilter::WithDamageCounters(_)
         | PokemonFilter::RemainingHpAtMost(_)
