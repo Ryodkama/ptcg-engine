@@ -3899,6 +3899,26 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 このカードがついている{type}ポケモンは、相手の{type}タイプの「ポケモンGX・EX」からワザのダメージを受けない。（値 フェアリー、草）
+    Entry {
+        key: "このカードがついているフェアリーポケモンは、\
+              相手の草タイプの「ポケモンGX・EX」からワザのダメージを受けない。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::OfTypeWithTag(
+                        EnergyType::Grass,
+                        CardTag::GxOrOldEx,
+                    )),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Fairy),
+                )),
+            ]
+            .into())
+        },
+    },
     // 全体 このカードの持ち主と、自分のポケモン全員にかかっているワザの効果は、すべてなくなる。
     Entry {
         key: "このカードの持ち主と、自分のポケモン全員にかかっているワザの効果は、\
@@ -8445,6 +8465,99 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 このカードをつけている「{card_name}」は、{type}ポケモンになる。（値 水）
+    Entry {
+        key: "このカードをつけている「{card_name}」は、水ポケモンになる。",
+        build: |p| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::TypeIs(EnergyType::Water),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any).named(p.card(0)?),
+                )),
+            ]
+            .into())
+        },
+    },
+    // 全体 このカードをつけている「{card_name}」は、{type}ポケモンになる。（値 炎）
+    Entry {
+        key: "このカードをつけている「{card_name}」は、炎ポケモンになる。",
+        build: |p| {
+            Ok(vec![
+                Passive::new(Recipients::This, ContinuousEffect::TypeIs(EnergyType::Fire))
+                    .only_while(PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any).named(p.card(0)?),
+                    )),
+            ]
+            .into())
+        },
+    },
+    // 全体 このカードをつけている「{card_name}」は、{type}ポケモンになる。（値 草）
+    Entry {
+        key: "このカードをつけている「{card_name}」は、草ポケモンになる。",
+        build: |p| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::TypeIs(EnergyType::Grass),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any).named(p.card(0)?),
+                )),
+            ]
+            .into())
+        },
+    },
+    // 全体 このカードをつけている「{card_name}」は、{type}ポケモンになる。（値 超）
+    Entry {
+        key: "このカードをつけている「{card_name}」は、超ポケモンになる。",
+        build: |p| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::TypeIs(EnergyType::Psychic),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any).named(p.card(0)?),
+                )),
+            ]
+            .into())
+        },
+    },
+    // 全体 このカードをつけている「{card_name}」は、{type}ポケモンになる。（値 闘）
+    Entry {
+        key: "このカードをつけている「{card_name}」は、闘ポケモンになる。",
+        build: |p| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::TypeIs(EnergyType::Fighting),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any).named(p.card(0)?),
+                )),
+            ]
+            .into())
+        },
+    },
+    // 全体 このカードをつけている「{card_name}」は、{type}ポケモンになる。（値 雷）
+    Entry {
+        key: "このカードをつけている「{card_name}」は、雷ポケモンになる。",
+        build: |p| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::TypeIs(EnergyType::Lightning),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any).named(p.card(0)?),
+                )),
+            ]
+            .into())
+        },
+    },
     // 句 このカードをつけている{holder}は、このカードに書かれているワザを使える。（値 「いちげき」のポケモン）
     // 規則 注記 ワザを使うためのエネルギーは必要。
     Entry {
@@ -9101,6 +9214,21 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 このカードをつけているにげるためのエネルギーが{n}個のポケモンの最大HPは「{n}」大きくなる。（値 4、50）
+    Entry {
+        key: "このカードをつけているにげるためのエネルギーが4個のポケモンの最大HPは\
+              「50」大きくなる。",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::MaxHpAtRetreatCost {
+                    cost: 4,
+                    amount: 50,
+                },
+            )]
+            .into())
+        },
+    },
     // 全体 このカードをつけている{type}ポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、ワザを使ったポケモンにダメカンを{n}個のせる。（値 ドラゴン、3）
     Entry {
         key: "このカードをつけているドラゴンポケモンが、\
@@ -9140,6 +9268,127 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 )
                 .only_while(PassiveCondition::Holder(
                     FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Dragon),
+                )),
+            ]
+            .into())
+        },
+    },
+    // 全体 このカードをつけている{type}ポケモンは、相手の「ウルトラビースト」の「ポケモンGX・EX」からワザのダメージを受けない。（値 フェアリー）
+    Entry {
+        key: "このカードをつけているフェアリーポケモンは、\
+              相手の「ウルトラビースト」の「ポケモンGX・EX」からワザのダメージを受\
+              けない。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::WithBothTags(
+                        CardTag::UltraBeast,
+                        CardTag::GxOrOldEx,
+                    )),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Fairy),
+                )),
+            ]
+            .into())
+        },
+    },
+    // 全体 このカードをつけている{type}ポケモンは、相手の{type}タイプの「ポケモンGX・EX」からワザのダメージを受けない。（値 フェアリー、ドラゴン）
+    Entry {
+        key: "このカードをつけているフェアリーポケモンは、\
+              相手のドラゴンタイプの「ポケモンGX・EX」からワザのダメージを受けない\
+              。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::OfTypeWithTag(
+                        EnergyType::Dragon,
+                        CardTag::GxOrOldEx,
+                    )),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Fairy),
+                )),
+            ]
+            .into())
+        },
+    },
+    // 全体 このカードをつけている{type}ポケモンは、相手の特性を持つ「ポケモンGX・EX」からワザのダメージを受けない。（値 フェアリー）
+    Entry {
+        key: "このカードをつけているフェアリーポケモンは、\
+              相手の特性を持つ「ポケモンGX・EX」からワザのダメージを受けない。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::WithAbilityAndTag(
+                        CardTag::GxOrOldEx,
+                    )),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Fairy),
+                )),
+            ]
+            .into())
+        },
+    },
+    // 全体 このカードをつけている{type}ポケモンは、相手の{type}タイプの「ポケモンGX・EX」からワザのダメージを受けない。（値 フェアリー、超）
+    Entry {
+        key: "このカードをつけているフェアリーポケモンは、\
+              相手の超タイプの「ポケモンGX・EX」からワザのダメージを受けない。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::OfTypeWithTag(
+                        EnergyType::Psychic,
+                        CardTag::GxOrOldEx,
+                    )),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Fairy),
+                )),
+            ]
+            .into())
+        },
+    },
+    // 全体 このカードをつけている{type}ポケモンは、相手の{type}タイプの「ポケモンGX・EX」からワザのダメージを受けない。（値 フェアリー、闘）
+    Entry {
+        key: "このカードをつけているフェアリーポケモンは、\
+              相手の闘タイプの「ポケモンGX・EX」からワザのダメージを受けない。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::OfTypeWithTag(
+                        EnergyType::Fighting,
+                        CardTag::GxOrOldEx,
+                    )),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Fairy),
+                )),
+            ]
+            .into())
+        },
+    },
+    // 全体 このカードをつけている{type}ポケモンは、相手の{type}タイプの「ポケモンGX・EX」からワザのダメージを受けない。（値 フェアリー、雷）
+    Entry {
+        key: "このカードをつけているフェアリーポケモンは、\
+              相手の雷タイプの「ポケモンGX・EX」からワザのダメージを受けない。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::OfTypeWithTag(
+                        EnergyType::Lightning,
+                        CardTag::GxOrOldEx,
+                    )),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Fairy),
                 )),
             ]
             .into())
@@ -10341,6 +10590,25 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         key: "このカードをつけているポケモンの最大HPは「＋100」される。",
         build: |_| Ok(vec![Passive::new(Recipients::This, ContinuousEffect::MaxHp(100))].into()),
     },
+    // 全体 このカードをつけているポケモンの残りHPが「{n}」以下でダメカンがのっているなら、このカードをつけているポケモンが使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 30、60）
+    Entry {
+        key: "このカードをつけているポケモンの残りHPが「30」以下でダメカンがのって\
+              いるなら、このカードをつけているポケモンが使うワザの、\
+              相手のバトルポケモンへのダメージは「+60」される。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::DamageToOpponentsActive(60),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any)
+                        .in_state(FieldState::DamagedWithHpAtMost(Hp(30))),
+                )),
+            ]
+            .into())
+        },
+    },
     // 句 このカードをつけているポケモンは、「プラズマ団」のポケモンになる。
     Entry {
         key: "このカードをつけているポケモンは、「プラズマ団」のポケモンになる。",
@@ -10390,6 +10658,22 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Recipients::This,
                 ContinuousEffect::NoDamageFromOwnAttacks,
             )]
+            .into())
+        },
+    },
+    // 全体 このカードをつけているポケモンは、にげるためのエネルギーが{n}個ぶん少なくなり、ねむりまたはマヒでも、にげられる。（値 1）
+    Entry {
+        key: "このカードをつけているポケモンは、\
+              にげるためのエネルギーが1個ぶん少なくなり、ねむりまたはマヒでも、\
+              にげられる。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(Recipients::This, ContinuousEffect::RetreatCost(-1)),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::Can(PokemonAction::Retreat),
+                ),
+            ]
             .into())
         },
     },
@@ -13229,6 +13513,42 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     },
                 },
             ]))
+        },
+    },
+    // 全体 ポケモンについているこのカードは、相手の番の終わりにトラッシュする。このカードをつけている{type}ポケモンが、相手のポケモンから受けるワザのダメージは「-{n}」される。（値 鋼、70）
+    Entry {
+        key: "ポケモンについているこのカードは、相手の番の終わりにトラッシュする。\
+              このカードをつけている鋼ポケモンが、\
+              相手のポケモンから受けるワザのダメージは「-70」される。",
+        build: |_| {
+            Ok(TrainerText::PassivesAndTriggers(
+                vec![
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::DamageTaken {
+                            amount: -70,
+                            when: DamageCondition::OpponentsPokemon,
+                        },
+                    )
+                    .only_while(PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Metal),
+                    )),
+                ],
+                vec![Trigger {
+                    when: TriggerWhen::EndOfTurn(Whose::Opponent),
+                    effect: Effect::seq([
+                        Effect::CollectCards {
+                            from: CardSource::ThisCard,
+                            filter: CardFilter::Any,
+                            store: Var(0),
+                        },
+                        Effect::MoveCards {
+                            cards: Var(0),
+                            to: Destination::Discard,
+                        },
+                    ]),
+                }],
+            ))
         },
     },
     // 全体 ポケモンチェックのたび、おたがいの「ポケモンGX・EX」全員に、それぞれダメカンを{n}個のせる。（値 1）

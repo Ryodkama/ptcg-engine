@@ -3099,11 +3099,16 @@ impl GameState {
                 violations.push(InvariantViolation::EffectNotInPlay(pokemon));
             }
         }
+        // 対戦が終わるまで続くのは、継続効果だけ。
         let on_players = self.core.board.player_effects.holders();
-        for (player, last_turn) in on_players.chain(self.core.board.player_listeners.holders()) {
+        let on_players = on_players.map(|(player, last)| (player, last, true));
+        let listeners = self.core.board.player_listeners.holders();
+        let listeners = listeners.map(|(player, last)| (player, last, false));
+        for (player, last_turn, may_last) in on_players.chain(listeners) {
             let expired = match (turn, last_turn) {
                 (Some(turn), Some(last)) => last < turn,
-                (None, _) | (Some(_), None) => true,
+                (Some(_), None) => !may_last,
+                (None, _) => true,
             };
             if expired {
                 violations.push(InvariantViolation::ExpiredPlayerEffect(player));

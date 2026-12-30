@@ -3,15 +3,15 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    AbilityHolder, AttackerKind, BaseDamageChange, CardFilter, CardSource, CardTag, Cmp, Cond,
-    ConditionImmunity, ContinuousEffect, DamageCondition, DamageSize, Destination, Duration,
+    AbilityHolder, AttackerKind, BaseDamageChange, CardFilter, CardSource, CardTag, CardZone, Cmp,
+    Cond, ConditionImmunity, ContinuousEffect, DamageCondition, DamageSize, Destination, Duration,
     Effect, EnergyFilter, EnergyType, Expr, FieldFilter, Flips, KnockOutCondition, LastAttacker,
     PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits, Position, Recipients,
     Selection, SpecialCondition, Stage, TagFilter, Target, TrainerKind, Trigger, TriggerPokemon,
     TriggerWhen, Var, Whose,
 };
 
-use super::{continuous, n};
+use super::{continuous, n, sub};
 use crate::registry::{
     AttackText, Entry, before_damage, effects, gx_attack, usable_when, vstar_power,
 };
@@ -2267,6 +2267,67 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             }))
         },
     },
+    // 全体 次の相手の番、相手は手札からカードを出して使えない。追加で{type}エネルギーが{n}個ついているなら、おたがいのプレイヤーは、それぞれの手札が{n}枚になるように、山札を引く。（値 超、1、7）
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "次の相手の番、相手は手札からカードを出して使えない。\
+              追加で超エネルギーが1個ついているなら、おたがいのプレイヤーは、\
+              それぞれの手札が7枚になるように、山札を引く。\
+              ［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ApplyContinuousToPlayer {
+                    player: PlayerSpec::Opponent,
+                    recipients: Recipients::Players(Whose::Own),
+                    effect: ContinuousEffect::CannotPlayFromHand,
+                    duration: Duration::OpponentsNextTurn,
+                    per: None,
+                },
+                Effect::when(
+                    Cond::Compare(Expr::EnergiesOverCostOf(EnergyType::Psychic), Cmp::Ge, n(1)),
+                    Effect::seq([
+                        Effect::Draw {
+                            player: PlayerSpec::You,
+                            count: sub(
+                                n(7),
+                                Expr::CardsIn {
+                                    player: PlayerSpec::You,
+                                    zone: CardZone::Hand,
+                                },
+                            ),
+                        },
+                        Effect::Draw {
+                            player: PlayerSpec::Opponent,
+                            count: sub(
+                                n(7),
+                                Expr::CardsIn {
+                                    player: PlayerSpec::Opponent,
+                                    zone: CardZone::Hand,
+                                },
+                            ),
+                        },
+                    ]),
+                ),
+            ]))
+            .and(gx_attack()))
+        },
+    },
+    // 全体 次の相手の番、相手は手札からカードを出して使えない。
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "次の相手の番、相手は手札からカードを出して使えない。\
+              ［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |_| {
+            Ok(effects(Effect::ApplyContinuousToPlayer {
+                player: PlayerSpec::Opponent,
+                recipients: Recipients::Players(Whose::Own),
+                effect: ContinuousEffect::CannotPlayFromHand,
+                duration: Duration::OpponentsNextTurn,
+                per: None,
+            })
+            .and(gx_attack()))
+        },
+    },
     // 句 次の相手の番、相手は手札からグッズを出して使えない。
     Entry {
         key: "次の相手の番、相手は手札からグッズを出して使えない。",
@@ -2448,6 +2509,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 player: PlayerSpec::Opponent,
                 recipients: Recipients::Players(Whose::Own),
                 effect: ContinuousEffect::CannotEvolveFromHand,
+                duration: Duration::OpponentsNextTurn,
+                per: None,
+            }))
+        },
+    },
+    // 全体 次の相手の番、相手は手札から特性を持つポケモンを場に出せない。
+    Entry {
+        key: "次の相手の番、相手は手札から特性を持つポケモンを場に出せない。",
+        build: |_| {
+            Ok(effects(Effect::ApplyContinuousToPlayer {
+                player: PlayerSpec::Opponent,
+                recipients: Recipients::Players(Whose::Own),
+                effect: ContinuousEffect::CannotPlayPokemonWithAbility { except: None },
                 duration: Duration::OpponentsNextTurn,
                 per: None,
             }))
@@ -3437,6 +3511,50 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 player: PlayerSpec::You,
                 recipients: Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
                 effect: ContinuousEffect::Cannot(PokemonAction::Attack),
+                duration: Duration::OwnNextTurn,
+                per: None,
+            }))
+        },
+    },
+    // 全体 次の自分の番、自分のポケモン全員はワザが使えない。（新しく出したポケモンも含む。）
+    Entry {
+        key: "次の自分の番、自分のポケモン全員はワザが使えない。\
+              （新しく出したポケモンも含む。）",
+        build: |_| {
+            Ok(effects(Effect::ApplyContinuousToPlayer {
+                player: PlayerSpec::You,
+                recipients: Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                effect: ContinuousEffect::Cannot(PokemonAction::Attack),
+                duration: Duration::OwnNextTurn,
+                per: None,
+            }))
+        },
+    },
+    // 全体 次の自分の番、自分は、手札からエネルギーを何枚でもポケモンにつけられる。
+    Entry {
+        key: "次の自分の番、自分は、手札からエネルギーを何枚でもポケモンにつけられる。",
+        build: |_| {
+            Ok(effects(Effect::ApplyContinuousToPlayer {
+                player: PlayerSpec::You,
+                recipients: Recipients::Players(Whose::Own),
+                effect: ContinuousEffect::AnyNumberOfEnergiesFromHand,
+                duration: Duration::OwnNextTurn,
+                per: None,
+            }))
+        },
+    },
+    // 全体 次の自分の番、{type}または{type}ポケモンがワザを使うためのエネルギーは、すべてなくなる。（新しく出したポケモンも含む。）（値 草、炎）
+    Entry {
+        key: "次の自分の番、草または炎ポケモンが使うワザに必要なエネルギーは、\
+              すべてなくなる。（新しく出したポケモンも含む。）",
+        build: |_| {
+            Ok(effects(Effect::ApplyContinuousToPlayer {
+                player: PlayerSpec::You,
+                recipients: Recipients::Field(
+                    FieldFilter::new(Whose::Own, Position::Any)
+                        .of_either_type(EnergyType::Grass, EnergyType::Fire),
+                ),
+                effect: ContinuousEffect::NoAttackCost,
                 duration: Duration::OwnNextTurn,
                 per: None,
             }))

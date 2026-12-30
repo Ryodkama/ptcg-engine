@@ -43,7 +43,7 @@ pub mod parts {
         also_damage_without_weakness, alternate_cost, become_damage, before_damage,
         before_evolving, benched_from_hand, benched_only_by, bonus_damage, damage_weakness,
         declared, declared_and_triggered, effects, gx_attack, ignoring_effects, minus_damage,
-        normalize, only_by_replacing, passives, stadium_use, times_damage, triggered,
+        name_in_data, normalize, only_by_replacing, passives, stadium_use, times_damage, triggered,
         triggered_once, unprinted, usable_asleep, usable_from_bench, usable_on_first_turn,
         usable_when, vstar_power, without_weakness,
     };

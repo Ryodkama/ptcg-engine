@@ -82,6 +82,7 @@ impl CardEffects {
             | TrainerText::ReplacingStadium { .. }
             | TrainerText::SidedStadium(_)
             | TrainerText::Triggers(_)
+            | TrainerText::PassivesAndTriggers(..)
             | TrainerText::Fossil(_)
             | TrainerText::Machine { .. } => None,
         }
@@ -106,6 +107,7 @@ impl CardEffects {
                 | TrainerText::ReplacingStadium { .. }
                 | TrainerText::SidedStadium(_)
                 | TrainerText::Triggers(_)
+                | TrainerText::PassivesAndTriggers(..)
                 | TrainerText::Fossil(_)
                 | TrainerText::Machine { .. },
                 UseFrom::Discard | UseFrom::Drawn | UseFrom::Prize,
@@ -117,6 +119,7 @@ impl CardEffects {
         match &self.trainer {
             Some(
                 TrainerText::Passives(passives)
+                | TrainerText::PassivesAndTriggers(passives, _)
                 | TrainerText::ReplacingStadium { passives, .. }
                 | TrainerText::SidedStadium(passives)
                 | TrainerText::UseWithPassives(_, passives)
@@ -137,7 +140,9 @@ impl CardEffects {
 
     pub(crate) fn trainer_triggers(&self) -> &[Trigger] {
         match &self.trainer {
-            Some(TrainerText::Triggers(triggers)) => triggers,
+            Some(
+                TrainerText::Triggers(triggers) | TrainerText::PassivesAndTriggers(_, triggers),
+            ) => triggers,
             Some(
                 TrainerText::Use(_)
                 | TrainerText::UseWithPassives(..)
@@ -524,6 +529,7 @@ fn trainer(
             TrainerText::Passives(_) => {
                 matches!(t.trainer_kind, TrainerKind::Stadium | TrainerKind::Tool)
             }
+            TrainerText::PassivesAndTriggers(..) => t.trainer_kind == TrainerKind::Tool,
             // スタジアムが聞く出来事と、付いているポケモンから聞く出来事は別。
             TrainerText::Triggers(triggers) => {
                 let on_field = t.trainer_kind == TrainerKind::Stadium;

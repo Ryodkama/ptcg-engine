@@ -1384,6 +1384,21 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             }))
         },
     },
+    // 全体 このポケモンが、相手のポケモン（{type}ポケモンをのぞく）から受けるワザのダメージは「-{n}」される。（値 炎、30）
+    Entry {
+        key: "このポケモンが、\
+              相手のポケモン（炎ポケモンをのぞく）から受けるワザのダメージは「-30」\
+              される。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::DamageTakenFromOpponents {
+                    amount: -30,
+                    from: AttackerKind::ExceptType(EnergyType::Fire),
+                },
+            )]))
+        },
+    },
     // 句 このポケモンが、相手の{type}ポケモンから受けるワザのダメージは「-{n}」される。（値 水、30）
     Entry {
         key: "このポケモンが、相手の水ポケモンから受けるワザのダメージは、\
@@ -3109,6 +3124,19 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             }))
         },
     },
+    // 全体 このポケモンがいるかぎり、自分の{type}ポケモン全員の抵抗力は、すべて「-{n}」になる。（値 フェアリー、40）
+    Entry {
+        key: "このポケモンがいるかぎり、自分のフェアリーポケモン全員の抵抗力は、\
+              すべて「-40」になる。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(
+                    FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Fairy),
+                ),
+                ContinuousEffect::ResistanceMinus(40),
+            )]))
+        },
+    },
     // 全体 このポケモンがいるかぎり、自分のベンチポケモンについている基本エネルギーは、相手のグッズまたはサポートによる、トラッシュする効果を受けない。
     Entry {
         key: "このポケモンがいるかぎり、\
@@ -3547,6 +3575,66 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         energy_type: EnergyType::Darkness,
                         units: 2,
                     },
+                )
+                .once(),
+            ]))
+        },
+    },
+    // 全体 このポケモンがいるかぎり、自分の場の「{card_name}」から進化する「ポケモンGX」がワザを使うためのエネルギーは、それぞれ無色エネルギー{n}個ぶん少なくなる。この効果は、この特性を持つポケモンが何匹いても、重ならない。（値 1）
+    Entry {
+        key: "このポケモンがいるかぎり、\
+              自分の場の「{card_name}」から進化する「ポケモンGX」が使うワ\
+              ザに必要なエネルギーは、それぞれ無色エネルギー1個ぶん少なくなる。\
+              この効果は、この特性を持つポケモンが何匹いても、重ならない。",
+        build: |p| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Own, Position::Any)
+                            .tagged(TagFilter::With(CardTag::Gx))
+                            .evolving_from(p.card(0)?),
+                    ),
+                    ContinuousEffect::AttackCost(-1),
+                )
+                .once(),
+            ]))
+        },
+    },
+    // 全体 このポケモンがいるかぎり、自分の場の「{card_name}」から進化する「ポケモンGX」が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。この効果は、この特性を持つポケモンが何匹いても、重ならない。（値 30）
+    Entry {
+        key: "このポケモンがいるかぎり、\
+              自分の場の「{card_name}」から進化する「ポケモンGX」が使うワ\
+              ザの、相手のバトルポケモンへのダメージは「+30」される。\
+              この効果は、この特性を持つポケモンが何匹いても、重ならない。",
+        build: |p| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Own, Position::Any)
+                            .tagged(TagFilter::With(CardTag::Gx))
+                            .evolving_from(p.card(0)?),
+                    ),
+                    ContinuousEffect::DamageToOpponentsActive(30),
+                )
+                .once(),
+            ]))
+        },
+    },
+    // 全体 このポケモンがいるかぎり、自分の場の「{card_name}」から進化する「ポケモンGX」全員の最大HPは、それぞれ「＋{n}」される。この効果は、この特性を持つポケモンが何匹いても、重ならない。（値 60）
+    Entry {
+        key: "このポケモンがいるかぎり、\
+              自分の場の「{card_name}」から進化する「ポケモンGX」全員の最\
+              大HPは、それぞれ「60」大きくなる。\
+              この効果は、この特性を持つポケモンが何匹いても、重ならない。",
+        build: |p| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Own, Position::Any)
+                            .tagged(TagFilter::With(CardTag::Gx))
+                            .evolving_from(p.card(0)?),
+                    ),
+                    ContinuousEffect::MaxHp(60),
                 )
                 .once(),
             ]))
@@ -4003,6 +4091,19 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     amount: -10,
                     when: DamageCondition::OpponentsPokemon,
                 },
+            )]))
+        },
+    },
+    // 全体 このポケモンがいるかぎり、自分の{type}ポケモン全員の抵抗力は、すべて「-{n}」になる。（値 鋼、40）
+    Entry {
+        key: "このポケモンがいるかぎり、自分の鋼ポケモン全員の抵抗力は、\
+              すべて「-40」になる。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(
+                    FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Metal),
+                ),
+                ContinuousEffect::ResistanceMinus(40),
             )]))
         },
     },
@@ -5662,6 +5763,31 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 Passive::new(
                     Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
                     ContinuousEffect::NoTrainerEffects(TrainerKind::Supporter),
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Active,
+                ))),
+            ]))
+        },
+    },
+    // 全体 このポケモンがバトル場にいるかぎり、自分のポケモン全員は、相手のポケモンが使うGXワザのダメージや効果を受けない。
+    Entry {
+        key: "このポケモンがバトル場にいるかぎり、自分のポケモン全員は、\
+              相手のポケモンが使うGXワザのダメージや効果を受けない。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                    ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::UsingGxAttack),
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Active,
+                ))),
+                Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                    ContinuousEffect::NoAttackEffectsFromOpponents(AttackerKind::UsingGxAttack),
                 )
                 .only_while(PassiveCondition::Holder(FieldFilter::new(
                     Whose::Own,
@@ -8021,6 +8147,30 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )]))
         },
     },
+    // 全体 このポケモンに「{card_name}」がついているかぎり、このポケモンは草炎水の3つのタイプになる。
+    Entry {
+        key: "このポケモンに「{card_name}」がついているかぎり、\
+              このポケモンは草炎水の3つのタイプになる。",
+        build: |p| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::TypeIs(EnergyType::Grass),
+                )
+                .only_while(PassiveCondition::EnergyNamed(p.card(0)?)),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::AddType(EnergyType::Fire),
+                )
+                .only_while(PassiveCondition::EnergyNamed(p.card(0)?)),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::AddType(EnergyType::Water),
+                )
+                .only_while(PassiveCondition::EnergyNamed(p.card(0)?)),
+            ]))
+        },
+    },
     // 句 このポケモンに「{card_name}」がついているかぎり、このポケモンは{type}と{type}の2つのタイプになる。（値 闘、鋼）
     Entry {
         key: "このポケモンに「{card_name}」がついているかぎり、\
@@ -8037,6 +8187,54 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     ContinuousEffect::AddType(EnergyType::Metal),
                 )
                 .only_while(PassiveCondition::ToolAttached(p.card(0)?)),
+            ]))
+        },
+    },
+    // 全体 このポケモンに「{card_name}」がついているかぎり、このポケモンは闘悪フェアリーの3つのタイプになる。
+    Entry {
+        key: "このポケモンに「{card_name}」がついているかぎり、\
+              このポケモンは闘悪フェアリーの3つのタイプになる。",
+        build: |p| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::TypeIs(EnergyType::Fighting),
+                )
+                .only_while(PassiveCondition::EnergyNamed(p.card(0)?)),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::AddType(EnergyType::Darkness),
+                )
+                .only_while(PassiveCondition::EnergyNamed(p.card(0)?)),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::AddType(EnergyType::Fairy),
+                )
+                .only_while(PassiveCondition::EnergyNamed(p.card(0)?)),
+            ]))
+        },
+    },
+    // 全体 このポケモンに「{card_name}」がついているかぎり、このポケモンは雷超鋼の3つのタイプになる。
+    Entry {
+        key: "このポケモンに「{card_name}」がついているかぎり、\
+              このポケモンは雷超鋼の3つのタイプになる。",
+        build: |p| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::TypeIs(EnergyType::Lightning),
+                )
+                .only_while(PassiveCondition::EnergyNamed(p.card(0)?)),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::AddType(EnergyType::Psychic),
+                )
+                .only_while(PassiveCondition::EnergyNamed(p.card(0)?)),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::AddType(EnergyType::Metal),
+                )
+                .only_while(PassiveCondition::EnergyNamed(p.card(0)?)),
             ]))
         },
     },
@@ -8559,6 +8757,25 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     ]),
                 ),
             }))
+        },
+    },
+    // 全体 このポケモンに基本エネルギーがついているなら、このポケモンが受けるワザのダメージは「-{n}」される。（値 20）
+    Entry {
+        key: "このポケモンに基本エネルギーがついているなら、\
+              このポケモンが受けるワザのダメージは「-20」される。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::DamageTaken {
+                        amount: -20,
+                        when: DamageCondition::Always,
+                    },
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any).with_energy(EnergyFilter::Basic),
+                )),
+            ]))
         },
     },
     // 全体 このポケモンに{type}エネルギーがついているなら、このポケモンがワザのダメージを受けるとき、自分はコインを1回投げる。オモテなら、このポケモンはそのダメージを受けない。（値 悪）
@@ -10000,6 +10217,22 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )]))
         },
     },
+    // 全体 このポケモンは、相手のサイドの残り枚数が{n}枚以下でなければ、ワザが使えない。（値 2）
+    Entry {
+        key: "このポケモンは、相手のサイドの残り枚数が2枚以下でなければ、\
+              ワザが使えない。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::Cannot(PokemonAction::Attack),
+                )
+                .only_while(PassiveCondition::Prizes(
+                    PrizeCondition::OpponentsAtLeast(3),
+                )),
+            ]))
+        },
+    },
     // 全体 このポケモンは、相手のバトル場に「ポケモンGX・EX」がいるなら、出したばかりでも進化できる。
     Entry {
         key: "このポケモンは、相手のバトル場に「ポケモンGX・EX」がいるなら、\
@@ -10015,6 +10248,25 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 全体 このポケモンは、相手のポケモンから「10・30・50・70・90・110・130・150・170・190・210・230・250」のワザのダメージを受けない。
+    Entry {
+        key: "このポケモンは、\
+              相手のポケモンから「10・30・50・70・90・110・130・150\
+              ・170・190・210・230・250」のワザのダメージを受けない。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::NoAttackDamageOf {
+                    size: DamageSize::Stepped {
+                        from: 10,
+                        to: 250,
+                        step: 20,
+                    },
+                    when: DamageCondition::OpponentsPokemon,
+                },
+            )]))
+        },
+    },
     // 全体 このポケモンは、相手のポケモンから「{n}」以上のワザのダメージを受けない。（値 200）
     Entry {
         key: "このポケモンは、\
@@ -10024,6 +10276,25 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 Recipients::This,
                 ContinuousEffect::NoAttackDamageOf {
                     size: DamageSize::AtLeast(200),
+                    when: DamageCondition::OpponentsPokemon,
+                },
+            )]))
+        },
+    },
+    // 全体 このポケモンは、相手のポケモンから「20・40・60・80・100・120・140・160・180・200・220・240・260」のワザのダメージを受けない。
+    Entry {
+        key: "このポケモンは、\
+              相手のポケモンから「20・40・60・80・100・120・140・16\
+              0・180・200・220・240・260」のワザのダメージを受けない。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::NoAttackDamageOf {
+                    size: DamageSize::Stepped {
+                        from: 20,
+                        to: 260,
+                        step: 20,
+                    },
                     when: DamageCondition::OpponentsPokemon,
                 },
             )]))
@@ -10160,6 +10431,17 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 全体 このポケモンは、自分のトラッシュにあるたねポケモンが持っているワザを、すべて使える。［ワザを使うためのエネルギーは必要。］
+    Entry {
+        key: "このポケモンは、自分のトラッシュにあるたねポケモンが持っているワザを、\
+              すべて使える。［ワザを使うためのエネルギーは必要。］",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::UseAttacksOf(AttackLender::OwnDiscardedBasicsOfAnyKind),
+            )]))
+        },
+    },
     // 全体 このポケモンは、自分のトラッシュにあるたねポケモン（「ルールを持つポケモン」をのぞく）が持っているワザを、すべて使える。［ワザを使うためのエネルギーは必要。］
     Entry {
         key: "このポケモンは、\
@@ -10169,6 +10451,18 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             Ok(passives(vec![Passive::new(
                 Recipients::This,
                 ContinuousEffect::UseAttacksOf(AttackLender::OwnDiscardedBasics),
+            )]))
+        },
+    },
+    // 全体 このポケモンは、自分のベンチまたはトラッシュにある「ポケモンGX・EX」が持っているワザを、すべて使える。［ワザを使うためのエネルギーは必要。］
+    Entry {
+        key: "このポケモンは、\
+              自分のベンチまたはトラッシュにある「ポケモンGX・EX」が持っているワザ\
+              を、すべて使える。［ワザを使うためのエネルギーは必要。］",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::UseAttacksOf(AttackLender::OwnBenchedOrDiscardedGxOrEx),
             )]))
         },
     },
@@ -12132,6 +12426,16 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             }))
         },
     },
+    // 全体 最初の自分の番、このポケモンのにげるためのエネルギーは、すべてなくなる。
+    Entry {
+        key: "最初の自分の番、このポケモンのにげるためのエネルギーは、すべてなくなる。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(Recipients::This, ContinuousEffect::NoRetreatCost)
+                    .only_while(PassiveCondition::OwnFirstTurn),
+            ]))
+        },
+    },
     // 規則 最初の自分の番にだけ1回使える。
     // 句 自分の山札から、HPが「{n}」以下の{cards}を{n}枚まで選び、相手に見せて、手札に加える。（値 100、3、無色ポケモン）
     // 規則 そして山札を切る。
@@ -13578,6 +13882,39 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ))
         },
     },
+    // 全体 自分のベンチに「{card_name}」「{card_name}」「{card_name}」がいないなら、このポケモンはワザが使えない。
+    Entry {
+        key: "自分のベンチに「{card_name}」「{card_name}」「{c\
+              ard_name}」がいないなら、このポケモンはワザが使えない。",
+        build: |p| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::Cannot(PokemonAction::Attack),
+                )
+                .only_while(PassiveCondition::FewerThan {
+                    filter: FieldFilter::new(Whose::Own, Position::Bench).named(p.card(0)?),
+                    count: 1,
+                }),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::Cannot(PokemonAction::Attack),
+                )
+                .only_while(PassiveCondition::FewerThan {
+                    filter: FieldFilter::new(Whose::Own, Position::Bench).named(p.card(1)?),
+                    count: 1,
+                }),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::Cannot(PokemonAction::Attack),
+                )
+                .only_while(PassiveCondition::FewerThan {
+                    filter: FieldFilter::new(Whose::Own, Position::Bench).named(p.card(2)?),
+                    count: 1,
+                }),
+            ]))
+        },
+    },
     // 規則 自分の番に1回使える。
     // 句 自分のベンチのたねポケモン全員のHPを、それぞれ「{n}」回復する。（値 20）
     Entry {
@@ -14247,6 +14584,39 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 全体 自分の場に「{card_name}」がいるなら、このポケモンは、相手の2進化ポケモンからワザのダメージや効果を受けない。
+    Entry {
+        key: "自分の場に「{card_name}」がいるなら、このポケモンは、\
+              相手の2進化ポケモンからワザのダメージや効果を受けない。",
+        build: |p| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::OfStage(
+                        Stage::Stage2,
+                    )),
+                )
+                .only_while(PassiveCondition::AllInPlay([
+                    Some(p.card(0)?),
+                    None,
+                    None,
+                    None,
+                ])),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoAttackEffectsFromOpponents(AttackerKind::OfStage(
+                        Stage::Stage2,
+                    )),
+                )
+                .only_while(PassiveCondition::AllInPlay([
+                    Some(p.card(0)?),
+                    None,
+                    None,
+                    None,
+                ])),
+            ]))
+        },
+    },
     // 全体 自分の場に「{card_name}」がいるなら、はたらく。このポケモンがいるかぎり、おたがいのバトルポケモンの弱点は「×{n}」で計算する。（値 3）
     Entry {
         key: "自分の場に「{card_name}」がいるなら、はたらく。\
@@ -14812,6 +15182,32 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     filter: FieldFilter::new(Whose::Own, Position::Any),
                     count: 5,
                 }),
+            ]))
+        },
+    },
+    // 全体 自分の場のポケモンの数が、相手と同じか少ないなら、このポケモンが使うワザのダメージは「+{n}」され、このポケモンが受けるワザのダメージは「-{n}」される。（値 60、30）
+    Entry {
+        key: "自分の場のポケモンの数が、相手と同じか少ないなら、\
+              このポケモンが使うワザのダメージは「+60」され、\
+              このポケモンが受けるワザのダメージは「-30」される。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::DamageDealt {
+                        amount: 60,
+                        when: DamageCondition::Always,
+                    },
+                )
+                .only_while(PassiveCondition::OwnFieldNotLarger),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::DamageTaken {
+                        amount: -30,
+                        when: DamageCondition::Always,
+                    },
+                )
+                .only_while(PassiveCondition::OwnFieldNotLarger),
             ]))
         },
     },
@@ -17275,6 +17671,24 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         Duration::ThisTurn,
                     )),
                 ),
+            ))
+        },
+    },
+    // 全体 自分の番に1回使える。この番の終わりまで、自分の場のポケモンについているエネルギーは、すべて{type}エネルギーとしてあつかう。（新しく場に出したカードもふくむ。）（値 炎）
+    Entry {
+        key: "自分の番に1回使える。\
+              この番の終わりまで、自分の場のポケモンについているエネルギーは、\
+              すべて炎エネルギーとしてあつかう。（新しく場に出したカードもふくむ。）",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::ApplyContinuousToPlayer {
+                    player: PlayerSpec::You,
+                    recipients: Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                    effect: ContinuousEffect::EnergiesAre(EnergyType::Fire),
+                    duration: Duration::ThisTurn,
+                    per: None,
+                }),
             ))
         },
     },

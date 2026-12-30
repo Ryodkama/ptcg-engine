@@ -1030,6 +1030,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 このワザは、自分の手札が1枚もないなら、このワザを使うためのエネルギーがこのポケモンについていなくても、使える。
+    Entry {
+        key: "このワザは、自分の手札が1枚もないなら、\
+              このワザに必要なエネルギーがこのポケモンについていなくても、使える。",
+        build: |_| {
+            Ok(alternate_cost(
+                Cond::Compare(
+                    Expr::CardsIn {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    Cmp::Eq,
+                    n(0),
+                ),
+                [],
+            ))
+        },
+    },
     // 全体 このワザは、自分の手札が1枚もないなら、{type}エネルギー{n}個で使える。（値 水、1）
     Entry {
         key: "このワザは、自分の手札が1枚もないなら、水エネルギー1個で使える。",
@@ -1419,14 +1437,36 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                                 filter: PokemonFilter::Any,
                                 store: Var(2),
                             },
-                            Effect::AttachEnergy {
-                                cards: Var(1),
-                                to: Target::Chosen(Var(2)),
-                            },
-                            Effect::Heal {
-                                target: Target::Chosen(Var(2)),
-                                amount: mul(Expr::DamageCounters(Target::Chosen(Var(2))), n(10)),
-                            },
+                            Effect::seq([
+                                Effect::SetNumber {
+                                    value: Expr::CardsMatching {
+                                        from: CardSource::Attached(Target::Chosen(Var(2))),
+                                        filter: CardFilter::Any,
+                                    },
+                                    store: Var(3),
+                                },
+                                Effect::AttachEnergy {
+                                    cards: Var(1),
+                                    to: Target::Chosen(Var(2)),
+                                },
+                                Effect::when(
+                                    Cond::Compare(
+                                        Expr::CardsMatching {
+                                            from: CardSource::Attached(Target::Chosen(Var(2))),
+                                            filter: CardFilter::Any,
+                                        },
+                                        Cmp::Gt,
+                                        Expr::Count(Var(3)),
+                                    ),
+                                    Effect::Heal {
+                                        target: Target::Chosen(Var(2)),
+                                        amount: mul(
+                                            Expr::DamageCounters(Target::Chosen(Var(2))),
+                                            n(10),
+                                        ),
+                                    },
+                                ),
+                            ]),
                             Effect::Exclude {
                                 cards: Var(1),
                                 from: Var(0),
@@ -1560,14 +1600,36 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                                 filter: PokemonFilter::Any,
                                 store: Var(2),
                             },
-                            Effect::AttachEnergy {
-                                cards: Var(1),
-                                to: Target::Chosen(Var(2)),
-                            },
-                            Effect::Heal {
-                                target: Target::Chosen(Var(2)),
-                                amount: mul(Expr::DamageCounters(Target::Chosen(Var(2))), n(10)),
-                            },
+                            Effect::seq([
+                                Effect::SetNumber {
+                                    value: Expr::CardsMatching {
+                                        from: CardSource::Attached(Target::Chosen(Var(2))),
+                                        filter: CardFilter::Any,
+                                    },
+                                    store: Var(3),
+                                },
+                                Effect::AttachEnergy {
+                                    cards: Var(1),
+                                    to: Target::Chosen(Var(2)),
+                                },
+                                Effect::when(
+                                    Cond::Compare(
+                                        Expr::CardsMatching {
+                                            from: CardSource::Attached(Target::Chosen(Var(2))),
+                                            filter: CardFilter::Any,
+                                        },
+                                        Cmp::Gt,
+                                        Expr::Count(Var(3)),
+                                    ),
+                                    Effect::Heal {
+                                        target: Target::Chosen(Var(2)),
+                                        amount: mul(
+                                            Expr::DamageCounters(Target::Chosen(Var(2))),
+                                            n(10),
+                                        ),
+                                    },
+                                ),
+                            ]),
                             Effect::Exclude {
                                 cards: Var(1),
                                 from: Var(0),

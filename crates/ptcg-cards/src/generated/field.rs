@@ -12,8 +12,9 @@ use ptcg_engine::{
 
 use super::{add, continuous, min, mul, n, optional, owned_by, sub};
 use crate::registry::{
-    AttackText, Entry, alternate_cost, before_damage, bonus_damage, effects, gx_attack,
-    times_damage, unprinted, usable_from_bench, usable_on_first_turn, usable_when, vstar_power,
+    AttackText, Entry, also_damage, alternate_cost, before_damage, bonus_damage, effects,
+    gx_attack, times_damage, unprinted, usable_from_bench, usable_on_first_turn, usable_when,
+    vstar_power,
 };
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
@@ -781,6 +782,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(gx_attack()))
         },
     },
+    // 全体 このワザは、おたがいのサイドの残り枚数の合計が{n}枚なら、{type}エネルギー{n}個で使える。（値 6、鋼、1）
+    Entry {
+        key: "このワザは、おたがいのサイドの残り枚数の合計が6枚なら、\
+              鋼エネルギー1個で使える。",
+        build: |_| {
+            Ok(alternate_cost(
+                Cond::Compare(
+                    add(
+                        Expr::PrizesRemaining(PlayerSpec::You),
+                        Expr::PrizesRemaining(PlayerSpec::Opponent),
+                    ),
+                    Cmp::Eq,
+                    n(6),
+                ),
+                [EnergyType::Metal],
+            ))
+        },
+    },
     // 句 このワザは、おたがいのサイドの残り枚数の合計が、{n}枚以下のときにしか使えない。（値 6）
     // 句 {who}に、それぞれダメカンを{n}個のせる。（値 6、相手のポケモン全員）
     // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
@@ -1075,6 +1094,67 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 user: LastAttacker::This,
                 attack: Some(p.card_name(0)?.to_owned()),
             }))
+        },
+    },
+    // 句 このワザは、前の自分の番に「{card_name}」が「{card_name}」を使っていなければ使えない。
+    // 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
+    Entry {
+        key: "このワザは、\
+              前の自分の番に「{card_name}」が「{card_name}」を使\
+              っていなければ使えない。相手のバトルポケモンをマヒにする。",
+        build: |p| {
+            Ok(usable_when(Cond::AttackedLastTurn {
+                player: PlayerSpec::You,
+                user: LastAttacker::Named(p.card(0)?),
+                attack: Some(p.card_name(1)?.to_owned()),
+            })
+            .and(effects(Effect::apply_condition(
+                Target::Active(PlayerSpec::Opponent),
+                SpecialCondition::Paralyzed,
+            ))))
+        },
+    },
+    // 句 このワザは、前の自分の番に「{card_name}」が「{card_name}」を使っていなければ使えない。
+    // 句 相手のベンチポケモン{n}匹に、{n}ダメージ。（値 1、90）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "このワザは、\
+              前の自分の番に「{card_name}」が「{card_name}」を使\
+              っていなければ使えない。相手のベンチポケモン1匹に、90ダメージ。\
+              ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |p| {
+            Ok(usable_when(Cond::AttackedLastTurn {
+                player: PlayerSpec::You,
+                user: LastAttacker::Named(p.card(0)?),
+                attack: Some(p.card_name(1)?.to_owned()),
+            })
+            .and(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            }))
+            .and(also_damage(Target::Chosen(Var(0)), 90))
+            .and(unprinted()))
+        },
+    },
+    // 句 このワザは、前の自分の番に「{card_name}」が「{card_name}」を使っていなければ使えない。
+    // 句 {who}に、それぞれ{n}ダメージ。（値 60、相手のポケモン全員）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "このワザは、\
+              前の自分の番に「{card_name}」が「{card_name}」を使\
+              っていなければ使えない。相手のポケモン全員に、それぞれ60ダメージ。\
+              ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |p| {
+            Ok(usable_when(Cond::AttackedLastTurn {
+                player: PlayerSpec::You,
+                user: LastAttacker::Named(p.card(0)?),
+                attack: Some(p.card_name(1)?.to_owned()),
+            })
+            .and(also_damage(Target::Field(PlayerSpec::Opponent), 60))
+            .and(unprinted()))
         },
     },
     // 句 このワザは、後攻プレイヤーの最初の番にだけ使える。
@@ -1381,6 +1461,20 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ]))))
         },
     },
+    // 全体 このワザは、相手の場に「ウルトラビースト」がいるなら、{type}エネルギー{n}個で使える。（値 無色、1）
+    Entry {
+        key: "このワザは、相手の場に「ウルトラビースト」がいるなら、\
+              無色エネルギー1個で使える。",
+        build: |_| {
+            Ok(alternate_cost(
+                Cond::has_pokemon(
+                    PokemonGroup::Field(PlayerSpec::Opponent),
+                    PokemonFilter::WithTag(CardTag::UltraBeast),
+                ),
+                [EnergyType::Colorless],
+            ))
+        },
+    },
     // 句 このワザは、自分のサイドの残り枚数が、相手より{n}枚以上多いときにしか使えない。（値 3）
     // 句 自分のトラッシュにある{type}エネルギーをすべて、自分のポケモンに好きなようにつける。（値 雷）
     Entry {
@@ -1594,6 +1688,22 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     ),
                 ]),
             )))
+        },
+    },
+    // 全体 この対戦が終わるまで、相手のポケモンはGXワザが使えない。
+    // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
+    Entry {
+        key: "この対戦が終わるまで、相手のポケモンはGXワザが使えない。\
+              ［対戦中、自分はGXワザを1回しか使えない。］",
+        build: |_| {
+            Ok(effects(Effect::ApplyContinuousToPlayer {
+                player: PlayerSpec::Opponent,
+                recipients: Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                effect: ContinuousEffect::CannotUseGxAttacks,
+                duration: Duration::RestOfGame,
+                per: None,
+            })
+            .and(gx_attack()))
         },
     },
     // 全体 この番、このポケモンがベンチからバトル場に出ていたなら、このワザは{type}エネルギー{n}個で使える。（値 草、1）

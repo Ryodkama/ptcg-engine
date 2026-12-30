@@ -1490,21 +1490,27 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ))
         },
     },
-    // 全体 このワザは、前の自分の番に「{card_name}」が「{card_name}」を使っていなければ使えない。相手のバトルポケモンを{condition}にする。（値 マヒ）
+    // 句 このワザは、相手のバトルポケモンが特殊状態なら、使える。
+    // 句 相手のベンチポケモン{n}匹に、{n}ダメージ。（値 1、90）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
     Entry {
-        key: "このワザは、\
-              前の自分の番に「{card_name}」が「{card_name}」を使\
-              っていなければ使えない。相手のバトルポケモンをマヒにする。",
-        build: |p| {
-            Ok(usable_when(Cond::AttackedLastTurn {
-                player: PlayerSpec::You,
-                user: LastAttacker::Named(p.card(0)?),
-                attack: Some(p.card_name(1)?.to_owned()),
-            })
-            .and(effects(Effect::apply_condition(
+        key: "このワザは、相手のバトルポケモンが特殊状態なら、使える。\
+              相手のベンチポケモン1匹に、90ダメージ。\
+              ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| {
+            Ok(usable_when(Cond::InCondition(
                 Target::Active(PlayerSpec::Opponent),
-                SpecialCondition::Paralyzed,
-            ))))
+                None,
+            ))
+            .and(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            }))
+            .and(also_damage(Target::Chosen(Var(0)), 90))
+            .and(unprinted()))
         },
     },
     // 規則 〜なら、：この番、このポケモンが「{card_name}」から進化していた ＋ 句 相手のバトルポケモンを{condition}と{condition}にする。（値 どく、マヒ）

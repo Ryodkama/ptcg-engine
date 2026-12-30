@@ -34,6 +34,7 @@ pub(crate) mod older;
 pub(crate) mod passive;
 pub(crate) mod sun_moon;
 pub(crate) mod sun_moon_energy;
+pub(crate) mod sun_moon_mechanisms;
 pub(crate) mod sun_moon_passive;
 pub(crate) mod usage;
 pub(crate) mod xy;
@@ -53,6 +54,7 @@ pub(crate) const TABLES: &[&[Phrase]] = &[
     black_white::PHRASES,
     xy::PHRASES,
     xy_mechanisms::PHRASES,
+    sun_moon_mechanisms::PHRASES,
 ];
 
 /// 条件の句の型の表。
@@ -862,6 +864,33 @@ pub(crate) fn attach_to_one_of(
             },
         ]),
     ))
+}
+
+/// `energy` のエネルギーを `pokemon` につけ、ついたら `then` を行う。手札から出せない間や、つけられずトラッシュするとき、
+/// `then` は行わない。
+pub(crate) fn attach_then(
+    energy: Var,
+    pokemon: Var,
+    then: Effect,
+    vars: &mut Vars,
+) -> Result<Effect, BuildError> {
+    let to = Target::Chosen(pokemon);
+    let before = vars.fresh()?;
+    let attached = || Expr::CardsMatching {
+        from: CardSource::Attached(to),
+        filter: CardFilter::Any,
+    };
+    Ok(Effect::seq([
+        Effect::SetNumber {
+            value: attached(),
+            store: before,
+        },
+        Effect::AttachEnergy { cards: energy, to },
+        Effect::when(
+            Cond::Compare(attached(), Cmp::Gt, Expr::Count(before)),
+            then,
+        ),
+    ]))
 }
 
 /// `from` から `filter` のエネルギーを選び、`to` の 1 匹につけるか、つけ替える。つける先が
