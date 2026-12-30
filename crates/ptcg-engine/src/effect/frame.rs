@@ -2149,6 +2149,25 @@ impl EffectFrame {
                 };
                 self.vars.set(from, left);
             }
+            Effect::KeepMovable { cards, to } => {
+                // 動かすカードがついているポケモンが受けるかは、どこに動かすかで変わらない。
+                let moving = Effect::MoveCards {
+                    cards,
+                    to: to.unwrap_or(Destination::Discard),
+                };
+                let shielded = self.shielded(state, &moving);
+                let movable = |card: CardIdx| !self.stays(state, card, to, &shielded);
+                let pokemon = self.vars.pokemon(cards);
+                let left = if pokemon.is_empty() {
+                    let left = self.vars.cards(cards).iter().copied();
+                    Value::Cards(left.filter(|&card| movable(card)).collect())
+                } else {
+                    let left = pokemon.iter().copied();
+                    let top = |id| field_pokemon(state, id).map(FieldPokemon::card);
+                    Value::Pokemon(left.filter(|&id| top(id).is_some_and(movable)).collect())
+                };
+                self.vars.set(cards, left);
+            }
             Effect::Clear(var) => {
                 self.vars.clear(var);
                 self.watchers.remove(&var);
@@ -2882,6 +2901,7 @@ impl EffectFrame {
             | Effect::Clear(_)
             | Effect::ChooseReceiver { .. }
             | Effect::Exclude { .. }
+            | Effect::KeepMovable { .. }
             | Effect::PickUnseen { .. }
             | Effect::CollectPokemon { .. }
             | Effect::CollectPokemonMatching { .. }
@@ -3147,6 +3167,21 @@ impl EffectFrame {
             && player == self.owner
             && trainer_kind(state, card).is_some()
             && state.derived().keeps_trainers_in_discard(player)
+    }
+
+    /// 場の `card` が、この効果を受けないポケモン `shielded` についているなどで、`to` に動かないか。
+    /// `to` が `None` なら、ポケモンにつけ替える。
+    fn stays(
+        &self,
+        state: &GameState,
+        card: CardIdx,
+        to: Option<Destination>,
+        shielded: &[CardIdx],
+    ) -> bool {
+        holder(state, card).is_some_and(|holder| {
+            shielded.contains(&holder)
+                || to.is_some_and(|to| self.keeps_energy(state, holder, card, to))
+        }) || self.out_of_reach(card)
     }
 
     /// 相手のこの効果で、`holder` に付いているエネルギー `card` が、`to` に動かないか。
@@ -4088,9 +4123,7 @@ impl EffectFrame {
         };
         let mut moved_all = true;
         for card in self.scope(state).cards_to_move(cards) {
-            let blocked = holder(state, card).is_some_and(|holder| {
-                shielded.contains(&holder) || self.keeps_energy(state, holder, card, to)
-            }) || self.out_of_reach(card);
+            let blocked = self.stays(state, card, Some(to), shielded);
             let among = self.range_of(&[card]);
             let sight = Sight {
                 watchers,

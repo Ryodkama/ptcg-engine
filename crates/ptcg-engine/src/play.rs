@@ -594,6 +594,16 @@ impl UsedAbilities {
         self.0.iter().map(|used| used.card)
     }
 
+    /// 場に無い `card` で使った特性のうち、`forgets` を満たすものの記録を消す。
+    pub(crate) fn forget_out_of_play(
+        &mut self,
+        card: CardIdx,
+        forgets: impl Fn(AbilityIndex) -> bool,
+    ) {
+        self.0
+            .retain(|used| used.pokemon.is_some() || used.card != card || !forgets(used.ability));
+    }
+
     /// 場に無い `card` の `ability` 番目の特性を使ったか。
     pub(crate) fn used_out_of_play(&self, card: CardIdx, ability: AbilityIndex) -> bool {
         let mut used = self.0.iter();

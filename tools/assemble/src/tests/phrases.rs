@@ -729,6 +729,13 @@ fn counted_coins_decide_the_damage() {
     );
 }
 
+fn keep_discardable(cards: u8) -> Effect {
+    Effect::KeepMovable {
+        cards: Var(cards),
+        to: Some(Destination::Discard),
+    }
+}
+
 #[test]
 fn discarded_cards_decide_the_damage() {
     let attached = |target| CardSource::Attached(target);
@@ -767,7 +774,12 @@ fn discarded_cards_decide_the_damage() {
         let text = format!("{held}を{how}トラッシュし、その枚数×30ダメージ。");
         // ついているエネルギーは、ダメージのあとにトラッシュする。
         let then = matches!(from, CardSource::Attached(_));
-        let choose = cards(from, filter, selection, 0);
+        // ほかのポケモンは、ワザの効果を受けないことがある。
+        let others = matches!(from, CardSource::Attached(target) if target != Target::This);
+        let mut choose = cards(from, filter, selection, 0);
+        if others {
+            choose = Effect::seq([choose, keep_discardable(0)]);
+        }
         let discard = move_to(0, Destination::Discard);
         let (first, then) = if then {
             (choose, Some(discard))
@@ -802,12 +814,15 @@ fn discarded_cards_decide_the_damage() {
 fn wishing_to_discard_up_to_some_cards_is_choosing_none() {
     let text = "自分のベンチポケモンについているエネルギーを2枚までトラッシュし、その枚数×60ダメージ追加。";
     let expected = AttackDef {
-        before_damage: Some(cards(
-            CardSource::Attached(Target::Bench(YOU)),
-            CardFilter::Any,
-            up_to(2),
-            0,
-        )),
+        before_damage: Some(Effect::seq([
+            cards(
+                CardSource::Attached(Target::Bench(YOU)),
+                CardFilter::Any,
+                up_to(2),
+                0,
+            ),
+            keep_discardable(0),
+        ])),
         damage: vec![opp_active(Expr::Add(
             b(c(30)),
             b(mul(Expr::Count(Var(0)), 60)),

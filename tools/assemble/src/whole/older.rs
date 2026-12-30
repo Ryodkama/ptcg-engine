@@ -13,8 +13,8 @@ use super::{Whole, attached_to_one};
 use crate::phrase::field::own_discard;
 use crate::phrase::usage::draw;
 use crate::phrase::{
-    BuildError, Vars, at_least_one, condition, exactly, hand_of, indicator, look_at_hand, mul,
-    return_and_shuffle, up_to,
+    BuildError, Vars, at_least_one, condition, exactly, first_movable, hand_of, indicator,
+    look_at_hand, mul, return_and_shuffle, up_to,
 };
 use crate::slot::any_energy;
 
@@ -177,14 +177,15 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             let chosen = v.fresh()?;
             // ポケモンの数は、ついているカードと一緒にトラッシュする前に数える
             let count = v.fresh()?;
+            let choose = Effect::ChoosePokemon {
+                chooser: YOU,
+                from: PokemonGroup::Bench(YOU),
+                filter: PokemonFilter::Any,
+                selection: Selection::AnyNumber,
+                store: chosen,
+            };
             let discard = Effect::seq([
-                Effect::ChoosePokemon {
-                    chooser: YOU,
-                    from: PokemonGroup::Bench(YOU),
-                    filter: PokemonFilter::Any,
-                    selection: Selection::AnyNumber,
-                    store: chosen,
-                },
+                first_movable(choose, chosen, Some(Destination::Discard)),
                 Effect::SetNumber {
                     value: Expr::Count(chosen),
                     store: count,

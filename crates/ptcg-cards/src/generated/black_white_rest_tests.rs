@@ -4,13 +4,13 @@ use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, Side, YOU, pokemon};
 use ptcg_engine::{
     AbilityIndex, CardId, CardTag, CardTags, Choice, CoinFace, CoinFace::Heads, CoinFace::Tails,
-    DecisionKind, EnergyType, HandSign, PrizeCount, SpecialCondition, Stage, TrainerKind, Weakness,
-    WeaknessModifier, Zone,
+    DamageMark, DecisionKind, EnergyType, HandSign, PrizeCount, SpecialCondition, Stage,
+    TrainerKind, Weakness, WeaknessModifier, Zone,
 };
 
 use super::more_tests::{
-    CARD, DARK, FIGHTER, FIRE, GRASS, PLAIN, PSYCHIC, USER, WATER, assert_main, bench_counters,
-    choose, count, foe, offered, plain_card, scenario, scenario_with, side, user,
+    CARD, DARK, FIGHTER, FIRE, GRASS, LIGHTNING, PLAIN, PSYCHIC, USER, WATER, assert_main,
+    bench_counters, choose, count, foe, offered, plain_card, scenario, scenario_with, side, user,
 };
 use crate::data::{CardData, Pokemon};
 use crate::testing::{ability, attack, basic, trainer};
@@ -138,6 +138,130 @@ fn old_ex_attacks_do_not_reach_the_guarded_on_the_own_bench() {
     }
 }
 
+/// トラッシュしなかったベンチポケモンは数えない（公式 Q&A のスイクンと、MサーナイトEX「ディスペアーレイ」）。
+#[test]
+fn a_guarded_pokemon_that_stays_adds_no_damage() {
+    const DESPAIR: &str = "自分のベンチポケモンを好きなだけトラッシュし、トラッシュしたベンチポケモンの数×10ダメージを追加。";
+    for (tags, chosen, dealt, left) in [
+        (&OLD_EX[..], &[HELPER][..], 11, 2),
+        (&OLD_EX, &[HELPER, PLAIN], 12, 1),
+        (&OLD_EX, &[PLAIN], 12, 1),
+        (&[], &[HELPER], 12, 1),
+        (&[], &[HELPER, PLAIN], 13, 0),
+    ] {
+        let mut user = tagged(user(), tags);
+        let plus = Some(DamageMark::Plus);
+        user.attacks.push(attack(Some((110, plus)), DESPAIR));
+        let guard = vec![CardData::Pokemon(gifted(SAFEGUARD))];
+        let you = side().active(USER).bench(HELPER).bench(PLAIN);
+        let mut game = scenario_with(user, plain_card(), guard, you.deck([FIRE; 5]), foe()).build();
+        game.use_attack(0);
+        for &pokemon in chosen {
+            choose(&mut game, pokemon);
+        }
+        if game.waiting().0 == YOU {
+            game.done();
+        }
+        settle(&mut game, OPPONENT);
+        assert_eq!(
+            active_counters(&mut game, OPPONENT),
+            dealt,
+            "{tags:?} {chosen:?}"
+        );
+        assert_eq!(
+            game.state().zones(YOU).bench().iter().count(),
+            left,
+            "{tags:?} {chosen:?}"
+        );
+    }
+}
+
+/// 動かなかったエネルギーは数えない。トラッシュできないことは、公式 Q&A のスイクンとバクーダEX「ばくふんしゃ」。
+#[test]
+fn energies_that_stay_on_the_guarded_are_not_counted() {
+    for (text, energy, unit, away) in [
+        (
+            "自分の場のポケモンについている炎エネルギーを好きなだけトラッシュし、トラッシュした枚数×50ダメージ。",
+            FIRE,
+            5,
+            Zone::Discard,
+        ),
+        (
+            "自分の場のポケモンについている炎エネルギーを好きなだけトラッシュし、その枚数×50ダメージ。",
+            FIRE,
+            5,
+            Zone::Discard,
+        ),
+        (
+            "自分の場のポケモンについている炎エネルギーを好きなだけロストゾーンに置き、その枚数×50ダメージ。",
+            FIRE,
+            5,
+            Zone::LostZone,
+        ),
+        (
+            "自分の場のポケモンについている水エネルギーを好きなだけ山札にもどし、その枚数×60ダメージ。その場合、山札を切る。",
+            WATER,
+            6,
+            Zone::Deck,
+        ),
+    ] {
+        // `own` は、このポケモンについているエネルギーを選ぶ枚数。残りは守られたポケモンのもの。
+        for (tags, own, moved) in [
+            (&OLD_EX[..], 0, 0),
+            (&OLD_EX, 1, 1),
+            (&[], 0, 1),
+            (&[], 1, 2),
+        ] {
+            let mut user = tagged(user(), tags);
+            let times = Some(DamageMark::Times);
+            user.attacks.push(attack(Some((unit * 10, times)), text));
+            let guard = vec![CardData::Pokemon(gifted(SAFEGUARD))];
+            let you = side()
+                .active(pokemon(USER).energies([energy; 2]))
+                .bench(pokemon(HELPER).energies([energy]))
+                .deck([FIRE; 5]);
+            let mut game = scenario_with(user, plain_card(), guard, you, foe()).build();
+            let before = count(&game, YOU, away);
+            let guarded = game.bench(YOU, 0).energies()[0];
+            let held = game.active(YOU).energies()[0];
+            game.use_attack(0);
+            game.choose(guarded);
+            if own == 1 {
+                game.choose(held);
+            }
+            game.done();
+            settle(&mut game, OPPONENT);
+            let dealt = active_counters(&mut game, OPPONENT);
+            assert_eq!(dealt, unit * moved, "{text} {tags:?} {own}");
+            let gone = count(&game, YOU, away) - before;
+            assert_eq!(gone, usize::from(moved), "{text} {tags:?} {own}");
+            let left = usize::from(!tags.is_empty());
+            assert_eq!(game.bench(YOU, 0).energies().len(), left);
+        }
+    }
+}
+
+/// つけ替えられなかったエネルギーも数えない。
+#[test]
+fn energies_that_cannot_be_taken_from_the_guarded_are_not_counted() {
+    const GATHER: &str = "自分のベンチポケモンについている雷エネルギーを好きなだけ、このポケモンにつけ替え、その枚数×20ダメージ。";
+    for (tags, taken) in [(&OLD_EX[..], 0), (&[], 1)] {
+        let mut user = tagged(user(), tags);
+        let times = Some(DamageMark::Times);
+        user.attacks.push(attack(Some((20, times)), GATHER));
+        let guard = vec![CardData::Pokemon(gifted(SAFEGUARD))];
+        let you = side().active(USER).deck([FIRE; 5]);
+        let you = you.bench(pokemon(HELPER).energies([LIGHTNING]));
+        let mut game = scenario_with(user, plain_card(), guard, you, foe()).build();
+        let energy = game.bench(YOU, 0).energies()[0];
+        game.use_attack(0);
+        game.choose(energy);
+        settle(&mut game, OPPONENT);
+        assert_eq!(active_counters(&mut game, OPPONENT), 2 * taken);
+        assert_eq!(game.active(YOU).energies().len(), usize::from(taken));
+    }
+}
+
 // --- サイドを多くとる ---
 
 /// 「ポケモンEX」なら 3 枚になる（公式 Q&A のルギアEX「オーバーフロー」）。
@@ -219,6 +343,45 @@ fn a_discarded_pokemon_enters_the_bench_with_energies_of_different_types() {
     let mut full = build(&[FIRE], 5, Heads);
     let rebirth = in_discard(&full);
     assert!(!full.offers(rebirth));
+}
+
+/// 使ったカードがトラッシュを離れてもどれば、同じ番にまた使える（公式 Q&A のタマタマ「ぞうしょく」と
+/// ハイパーボール）。
+#[test]
+fn a_card_that_returns_to_the_discard_uses_its_ability_again() {
+    const REBIRTH: &str = "この特性は、このカードがトラッシュにあるなら、自分の番に1回使える。コインを1回投げオモテなら、自分のトラッシュから、それぞれちがうタイプの基本エネルギー3枚を、このカードにつけてベンチに出す。";
+    const TAKE: &str =
+        "自分のトラッシュからポケモンまたは基本エネルギーを1枚選び、相手に見せて、手札に加える。";
+    const THROW: &str = "自分の手札をすべてトラッシュし、山札を7枚引く。";
+    let extra = vec![
+        CardData::Pokemon(gifted(REBIRTH)),
+        trainer(OTHER.0, TrainerKind::Supporter, THROW),
+    ];
+    let you = side()
+        .active(PLAIN)
+        .hand([CARD, OTHER])
+        .deck([FIRE; 9])
+        .discard([HELPER]);
+    let take = trainer(CARD.0, TrainerKind::Item, TAKE);
+    let mut game = scenario_with(user(), take, extra, you, foe())
+        .coins([Tails, Heads])
+        .build();
+    let rebirth = Choice::UseAbility {
+        pokemon: game.state().zones(YOU).discard()[0],
+        ability: AbilityIndex(0),
+    };
+    game.apply(rebirth);
+    assert_main(&mut game, YOU);
+    assert!(!game.offers(rebirth));
+    game.play(CARD);
+    choose(&mut game, HELPER);
+    settle(&mut game, YOU);
+    game.play(OTHER);
+    assert_main(&mut game, YOU);
+    game.apply(rebirth);
+    settle(&mut game, YOU);
+    let revived = game.bench(YOU, 0).card();
+    assert_eq!(game.id_of(revived), HELPER);
 }
 
 // --- それぞれちがうタイプの進化ポケモン ---
