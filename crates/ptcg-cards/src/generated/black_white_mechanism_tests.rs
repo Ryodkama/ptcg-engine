@@ -4,7 +4,7 @@ use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, Side, YOU, pokemon};
 use ptcg_engine::{
     CardId, CardTags, Choice, CoinFace, CoinFace::Heads, CoinFace::Tails, DecisionKind,
-    EffectPrompt, EnergyType, TrainerKind, Weakness, WeaknessModifier, Zone,
+    EffectPrompt, EnergyType, SpecialCondition, TrainerKind, Weakness, WeaknessModifier, Zone,
 };
 
 use super::more_tests::{
@@ -12,7 +12,7 @@ use super::more_tests::{
     scenario_with, side, user,
 };
 use super::plasma_tests::ENERGY_TEXT;
-use crate::data::{CardData, Pokemon, SpecialEnergy};
+use crate::data::{CardData, Pokemon, PokemonAttack, SpecialEnergy};
 use crate::testing::{ability, attack, basic, trainer};
 
 /// 場面に足すたねポケモン。
@@ -368,12 +368,17 @@ const CRUSH: &str =
 
 /// [`BORROW`] で、「しょうりのほし」を持つベンチポケモンの、`damage` ダメージの [`CRUSH`] を使える場面。
 fn borrowing(damage: Option<u16>, coins: &[CoinFace]) -> Game {
+    borrowing_attack(attack(damage.map(|damage| (damage, None)), CRUSH), coins)
+}
+
+/// [`borrowing`] で使うワザを、`lent` にした場面。
+fn borrowing_attack(lent: PokemonAttack, coins: &[CoinFace]) -> Game {
     let mut holder = user();
+    holder.name = "ケンタロス".into();
     holder.attacks.push(attack(None, BORROW));
     let mut victini = basic(HELPER.0, "ビクティニ", 100);
     victini.abilities.push(ability(VICTORY));
-    let damage = damage.map(|damage| (damage, None));
-    victini.attacks.push(attack(damage, CRUSH));
+    victini.attacks.push(lent);
     let you = side().active(USER).bench(HELPER).deck([FIRE; 5]);
     let opponent = side()
         .active(pokemon(FIGHTER).energies([FIRE]))
@@ -437,6 +442,80 @@ fn an_attack_used_through_another_is_flipped_again_from_its_first_coin() {
         assert_main(&mut once, OPPONENT);
         assert_eq!(once.active(OPPONENT).energies().len(), 1);
     }
+}
+
+/// ダメージのあとのコイン、ポケモンや順番を選んだあとのコインでも、最初のコインから投げなおす。もどすときに、
+/// ダメージも特殊状態も残らない（公式 Q&A のレパルダス「ねこのて」と、ホエルオー「みずにもぐる」）。
+#[test]
+fn nothing_remains_of_a_borrowed_attack_that_is_flipped_again() {
+    let burn = "相手のバトルポケモンをやけどにする。コインを1回投げオモテなら、さらに相手のバトルポケモンをマヒにする。";
+    let leaf = "［相手］についている「エネルギー」の数ぶんコインを投げる。1枚でも「おもて」なら、「どく・ねむり・こんらん」の中から1つを選び、相手をその状態にする。";
+    let herd = "相手のポケモンを1匹選び、自分の場の、名前に「ケンタロス」とつくポケモンの数ぶんコインを投げる。選んだポケモンに、オモテの数×50ダメージ。［ベンチは弱点・抵抗力を計算しない。］";
+    let zero = "相手のポケモン全員に対して、それぞれ1回ずつコインを投げ、オモテが出たポケモン全員に、それぞれ150ダメージ。［ベンチは弱点・抵抗力を計算しない。］";
+    let printed = Some((30, None));
+    for (base, text) in [(printed, burn), (printed, leaf), (None, herd), (None, zero)] {
+        let mut game = borrowing_attack(attack(base, text), &[Heads, Tails, Tails]);
+        game.use_attack(0);
+        game.no();
+        first_attack(&mut game);
+        if text == herd || text == zero {
+            choose(&mut game, FIGHTER);
+        }
+        assert!(asked(&mut game), "{text}");
+        assert_eq!(damage(&mut game), [0, 0]);
+        game.yes();
+        assert_main(&mut game, OPPONENT);
+        assert_eq!(game.coins_left(), 0, "{text}");
+        assert_eq!(damage(&mut game), [0, 0]);
+        assert!(game.active(OPPONENT).conditions().is_empty(), "{text}");
+    }
+
+    // 投げなおさなければ、文のとおりに働く。
+    let mut kept = borrowing_attack(attack(printed, burn), &[Heads, Heads, Heads]);
+    kept.use_attack(0);
+    kept.no();
+    first_attack(&mut kept);
+    kept.no();
+    kept.decision();
+    let conditions = kept.active(OPPONENT).conditions();
+    assert!(conditions.has(SpecialCondition::Paralyzed));
+}
+
+/// GX ワザのコインを投げなおし、ワザを選ばなくなれば、GX ワザは使っていない。選びなおすこともできる。
+#[test]
+fn a_borrowed_gx_attack_that_is_flipped_again_is_not_used_up() {
+    let text = "コインを1回投げオモテなら、100ダメージ追加。追加で水エネルギーが6個ついているなら、このワザで投げるコインの数は10回になり、オモテの数×100ダメージ追加。［対戦中、自分はGXワザを1回しか使えない。］";
+    let game = |coins: &[CoinFace]| {
+        let mut game = borrowing_attack(attack(Some((10, PLUS)), text), coins);
+        game.use_attack(0);
+        game.no();
+        first_attack(&mut game);
+        assert!(asked(&mut game));
+        assert!(gx_used(&game));
+        game
+    };
+    let mut tails = game(&[Heads, Tails, Tails]);
+    tails.yes();
+    assert_main(&mut tails, OPPONENT);
+    assert_eq!(damage(&mut tails), [0, 0]);
+    assert!(!gx_used(&tails));
+
+    let mut again = game(&[Heads, Tails, Heads, Heads]);
+    again.yes();
+    first_attack(&mut again);
+    assert_main(&mut again, OPPONENT);
+    assert_eq!(damage(&mut again), [11, 0]);
+    assert!(gx_used(&again));
+
+    let mut kept = game(&[Heads, Tails]);
+    kept.no();
+    assert_main(&mut kept, OPPONENT);
+    assert_eq!(damage(&mut kept), [1, 0]);
+    assert!(gx_used(&kept));
+}
+
+fn gx_used(game: &Game) -> bool {
+    game.state().observe(YOU).player(YOU).gx_attack_used()
 }
 
 /// おたがいが続けて投げたコインは、合わせて投げなおす（公式 Q&A のヤミラミ「みわくのひとみ」とイリマ）。
