@@ -35,6 +35,7 @@ pub(crate) mod passive;
 pub(crate) mod sun_moon;
 pub(crate) mod sun_moon_passive;
 pub(crate) mod usage;
+pub(crate) mod xy;
 
 /// 句の型の表。ワザ、特性、トレーナーズのどれでも使う。
 pub(crate) const TABLES: &[&[Phrase]] = &[
@@ -47,6 +48,7 @@ pub(crate) const TABLES: &[&[Phrase]] = &[
     older::PHRASES,
     sun_moon::PHRASES,
     black_white::PHRASES,
+    xy::PHRASES,
 ];
 
 /// 条件の句の型の表。
@@ -58,6 +60,7 @@ pub(crate) const CONDITION_TABLES: &[&[Condition]] = &[
     older::CONDITIONS,
     sun_moon::CONDITIONS,
     black_white::CONDITIONS,
+    xy::CONDITIONS,
 ];
 
 /// 「」の名前のカードを指す条件の句の型の表。
@@ -77,6 +80,7 @@ pub(crate) const NAMED_TABLES: &[&[Phrase]] = &[
     older::NAMED,
     sun_moon::NAMED,
     black_white::NAMED,
+    xy::NAMED,
 ];
 
 const YOU: PlayerSpec = PlayerSpec::You;
@@ -947,9 +951,11 @@ pub(crate) fn hand_of(player: PlayerSpec) -> CardSource {
 
 /// `{held}` をトラッシュし、その枚数でダメージが決まる句の部品。
 struct Discarded {
+    /// トラッシュするカードを入れる変数。
+    store: Var,
     /// ダメージの前に行うこと。
     first: Effect,
-    /// トラッシュする枚数。
+    /// ダメージを決める数。
     count: Expr,
     /// ダメージのあとに行うこと。
     then: Option<Effect>,
@@ -972,6 +978,7 @@ impl Discarded {
             (Effect::seq([first, discard]), None)
         };
         Self {
+            store,
             first,
             count: Expr::Count(store),
             then,

@@ -21,6 +21,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::sync::Arc;
 
 use crate::applied::{AppliedEffects, Origin, PlayerEffects, PlayerListeners};
+use crate::attachment::is_flare_gear;
 use crate::cached::Cached;
 use crate::card::CardInstance;
 use crate::catalog::{CardCatalog, CardKind, CardTag, Catalog, Hp, TrainerKind};
@@ -922,6 +923,22 @@ impl GameState {
         }
     }
 
+    /// 場を離れるポケモン `pokemon` に付いているフレア団ハイパーギアを、持ち主のトラッシュへ移す。
+    fn detach_gears(&mut self, pokemon: CardIdx) -> Result<(), ZoneError> {
+        let holder = PlayerId::ALL
+            .into_iter()
+            .find_map(|player| self.zones(player).find_pokemon(pokemon));
+        let Some((_, holder)) = holder else {
+            return Ok(());
+        };
+        let tools = holder.tools().iter().copied();
+        let gears: Vec<CardIdx> = tools.filter(|&tool| is_flare_gear(self, tool)).collect();
+        for gear in gears {
+            self.discard_tool(pokemon, gear)?;
+        }
+        Ok(())
+    }
+
     /// `card` を `to` に置くとき、実際に置く場所。
     ///
     /// ◇（プリズムスター）のカードは、トラッシュに行くとき、代わりにロストゾーンに置く。場、手札、山札、サイドの
@@ -968,6 +985,10 @@ impl GameState {
         if is_field(to.zone) && !is_field(from.zone) {
             self.unissued_pokemon_id()?;
         }
+        if is_field(from.zone) && !is_field(to.zone) {
+            self.detach_gears(card)?;
+        }
+        let zones = self.zones(from.player);
         // ポケモンと一緒に動くカードでも、行き先はカードごとに決まる。
         let with_viewers = |moved| {
             let to = self.resting_place(moved, to);
@@ -1453,6 +1474,7 @@ impl GameState {
     }
 
     /// 場のポケモン `pokemon`（いちばん上のカード）に付いているどうぐ `tool` を、持ち主の `pile` へ移す。
+    /// フレア団ハイパーギアは、`pile` に関わらずトラッシュに置く（カードの効果文）。
     ///
     /// # Errors
     ///
@@ -1467,6 +1489,11 @@ impl GameState {
             .find_pokemon(pokemon)
             .ok_or(ZoneError::NotInPlay(pokemon))?;
         let owner = self.card(tool).ok_or(ZoneError::UnknownCard(tool))?.owner();
+        let pile = if is_flare_gear(self, tool) {
+            Pile::Discard
+        } else {
+            pile
+        };
         let (zone, end) = pile.place();
         let to = self.resting_place(tool, Location::new(owner, zone));
         let blind = self.blind_viewers(tool, from, to, Facing::Up, Sight::default());
@@ -2675,11 +2702,12 @@ impl GameState {
                         Some(count) => *count = count.saturating_add(1),
                         None => violations.push(InvariantViolation::UnknownCard { card, location }),
                     }
-                    // カードはいつも持ち主の領域に置かれる。
-                    if self
+                    // カードはいつも持ち主の領域に置かれる。相手のポケモンに付くのは、フレア団ハイパーギアだけ。
+                    let is_foreign = self
                         .card(card)
-                        .is_some_and(|instance| instance.owner() != player)
-                    {
+                        .is_some_and(|instance| instance.owner() != player);
+                    let is_gear = is_field(zone) && is_flare_gear(self, card);
+                    if is_foreign != is_gear {
                         violations.push(InvariantViolation::WrongOwner { card, location });
                     }
                     if self.resting_place(card, location) != location {

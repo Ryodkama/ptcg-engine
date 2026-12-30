@@ -176,6 +176,7 @@ const OTHER_ARGUMENTS: &[&str] = &[
     "remaining_hp_at_most",
     "of_attackers_weakness",
     "restored",
+    "mega",
 ];
 
 /// [`ARGUMENT`] の値。
@@ -240,6 +241,7 @@ impl Argument {
             Argument::RemainingHpAtMost => 23,
             Argument::OfAttackersWeakness => 24,
             Argument::Stage(Stage::Restored) => 25,
+            Argument::Stage(Stage::Mega) => 26,
             Argument::Type(energy_type) => types + energy_type_code(energy_type),
             Argument::Condition(condition) => conditions + condition_code(condition),
             Argument::Trainer(kind) => trainers + trainer_code(kind),
@@ -556,6 +558,8 @@ names! {
         PrizesTakenDiscarded "PrizesTakenDiscarded" = ContinuousEffect::PrizesTakenDiscarded(_),
         NoSupporterEffectsOnPlayer "NoSupporterEffectsOnPlayer" =
             ContinuousEffect::NoSupporterEffectsOnPlayer,
+        TurnContinuesOnEvolvingInto "TurnContinuesOnEvolvingInto" =
+            ContinuousEffect::TurnContinuesOnEvolvingInto(_),
     }
 }
 
@@ -642,6 +646,7 @@ names! {
         VMax "vmax" = Stage::VMax,
         VStar "vstar" = Stage::VStar,
         Restored "restored" = Stage::Restored,
+        Mega "mega" = Stage::Mega,
     }
 }
 

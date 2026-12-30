@@ -161,16 +161,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
         },
     },
     Whole {
-        key: "このポケモンについている{type}エネルギーの数ぶん、相手の山札を上からトラッシュする。",
-        build: |p, v| {
-            Ok(effects(Effect::DiscardDeckTop {
-                player: OPPONENT,
-                count: Expr::EnergiesOf(Target::This, p.params.energy_type(0)?),
-                store: v.fresh()?,
-            }))
-        },
-    },
-    Whole {
         key: "自分の手札から基本エネルギーを好きなだけトラッシュし、\
               トラッシュした基本エネルギーのタイプの数×{n}ダメージ。",
         build: |p, v| {

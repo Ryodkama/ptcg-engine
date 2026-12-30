@@ -7,7 +7,7 @@ use ptcg_cards::{CardTag, TrainerKind};
 use crate::input::TextAttack;
 
 /// 一覧に載っていない、カード検索の区分。
-const MISSING_GROUPS: [(u32, CardTag); 12] = [
+const MISSING_GROUPS: [(u32, CardTag); 14] = [
     // ザルードV、デンリュウV、マホイップV、セキタンザンV、ハガネールV、トゲキッスV
     (38493, CardTag::V),
     (38599, CardTag::V),
@@ -24,19 +24,27 @@ const MISSING_GROUPS: [(u32, CardTag); 12] = [
     (39263, CardTag::SingleStrike),
     // コルニの気合い
     (41128, CardTag::RapidStrike),
+    // フライゴンEX
+    (30961, CardTag::OldEx),
+    // フリーザー。別の刷り（30871）では「Δ（デルタ）プラス」の効果文が、特別なルールの欄に入っている
+    (37396, CardTag::AncientTrait),
 ];
 
 /// 詳細で空になっている進化段階。ヒードラン。
 const MISSING_STAGES: [(u32, &str); 1] = [(38073, "たね")];
 
 /// ダメージの表記。カードの ID、ワザの名前、公式データの値、カードの値。
-const DAMAGES: [(u32, &str, &str, &str); 7] = [
+const DAMAGES: [(u32, &str, &str, &str); 10] = [
     // コータスV、ダダリンV、ヤミラミV
     (37876, "かえんばしら", "", "90＋"),
     (37868, "イカリのいかり", "", "30＋"),
     (37879, "マッドネイル", "", "10＋"),
-    // パルキア。カードにも「＋」があるが、増えるのは次の番のダメージで、素点は変わらない
+    // サーナイトEX
+    (37405, "リンクブラスト", "", "30＋"),
+    // パルキア、ギガイアス、MヤドランEX。カードにも「＋」があるが、増えるのは次の番のダメージで、素点は変わらない
     (40074, "オーバースマッシュ", "80＋", "80"),
+    (30520, "オーバースマッシュ", "60＋", "60"),
+    (32314, "ロールロールスピン", "100＋", "100"),
     // カプ・テテフGX
     (44842, "エナジードライブ", "20＋", "20×"),
     // メガミミロップ&プリンGX。同じカードの別の版（37137）には「60＋」がある
@@ -44,9 +52,16 @@ const DAMAGES: [(u32, &str, &str, &str); 7] = [
     (37386, "ジャンピングバルーン", "", "60＋"),
 ];
 
+/// 抵抗力の誤り。カードの ID と、カードのタイプと値。ジバコイルEX、サーナイトEX、カイリューEX。
+const RESISTANCES: [(u32, &str, &str); 3] = [
+    (35765, "steel", "－20"),
+    (37405, "dark", "－20"),
+    (44843, "fighting", "－20"),
+];
+
 /// 効果文の誤り。カードの ID、公式データの言葉、カードの言葉。
-/// カードの言葉が空なら、効果文の全体がその言葉のときだけ直す。
-const TEXTS: [(u32, &str, &str); 9] = [
+/// カードの言葉が空なら、効果文の終わりがその言葉のときだけ直す。
+const TEXTS: [(u32, &str, &str); 25] = [
     // ウールー。効果文の無いワザに、数字だけが入っている
     (37610, "0", ""),
     // ピカチュウ。効果文の無いワザに、ダメージの切れ端が入っている
@@ -58,8 +73,35 @@ const TEXTS: [(u32, &str, &str); 9] = [
     (38833, "からポケモンを", "からたねポケモンを"),
     (39243, "からポケモンを", "からたねポケモンを"),
     (39802, "タイプのポケモンを", "タイプのたねポケモンを"),
-    // アルセウス&ディアルガ&パルキアGX。「+」が空白になっている
+    // カイリューEX
+    (44843, "からポケモン（", "からたねポケモン（"),
+    // 「+」が空白になっている。アルセウス&ディアルガ&パルキアGX、エンペルト、闘魂のまわし、MヤドランEX
     (38911, "「 30」", "「+30」"),
+    (31388, "「 20」", "「+20」"),
+    (31546, "「 10」", "「+10」"),
+    (32144, "「 10」", "「+10」"),
+    (32314, "「 100」", "「+100」"),
+    // ニドラン♂。漢数字の「二」になっている
+    (32086, "二ドラン", "ニドラン"),
+    // アーマルド。カードは「つけかえる。」だけ
+    (32093, "つけ替える（つけかえる）。", "つけ替える。"),
+    // ピカチュウ。カードにも「。」が無い。再録（40066）にはある
+    (32239, "10ダメージ", "10ダメージ。"),
+    // ナッシー[Exeggutor]。同じ内容の英語が並んでいる
+    (
+        32294,
+        "\nFlip a coin. If heads, this attack does 10 more damage.",
+        "",
+    ),
+    // M進化のマークが抜けている。リザードンEX、レックウザEX、フーディンEX
+    (30352, "「リザードンEX」", "「MリザードンEX」"),
+    (31055, "「レックウザEX」", "「MレックウザEX」"),
+    (31056, "「レックウザEX」", "「MレックウザEX」"),
+    (31757, "「フーディンEX」", "「MフーディンEX」"),
+    (33592, "「フーディンEX」", "「MフーディンEX」"),
+    (35842, "「フーディンEX」", "「MフーディンEX」"),
+    // ボスゴドラソウルリンク
+    (30727, "ボズゴドラ", "ボスゴドラ"),
 ];
 
 /// 公式データに無いワザ。カードの ID と、ワザの名前、コスト、ダメージ、効果文。オコリザル。
@@ -75,7 +117,7 @@ const MISSING_ATTACKS: [(u32, &str, &[&str], &str, &str); 1] = [(
 pub(crate) const UNTAGGED_SET: &str = "SI";
 
 /// 進化元。カードの ID、公式データの値（系統が無ければ空）、カードの値。
-const EVOLVES_FROM: [(u32, &[&str], &str); 15] = [
+const EVOLVES_FROM: [(u32, &[&str], &str); 17] = [
     // アップリュー
     (37896, &[], "カジッチュ"),
     (38663, &[], "カジッチュ"),
@@ -100,6 +142,9 @@ const EVOLVES_FROM: [(u32, &[&str], &str); 15] = [
     (36358, &[], "ムウマ"),
     // アーケオス
     (27400, &[], "アーケン"),
+    // ミロカロス
+    (30249, &[], "ヒンバス"),
+    (37398, &[], "ヒンバス"),
 ];
 
 /// ワザの効果文に、GX ワザを使える回数の注記が無いカード。ヒコウZ エアスラッシュ、ドラゴンZ ドラゴンクロー。
@@ -114,7 +159,7 @@ const ATTACK_NAMES: [(u32, &str, &str, &str); 1] =
 ///
 /// 前の期のカードも、同じ名前のカードの最新の記述で使う（公式のレギュレーションのページ。
 /// docs/design-cards.md 3 章）。意味が同じ言い回しの違いは載せない。
-const RENEWED_TEXTS: [(&str, &str, &str); 7] = [
+const RENEWED_TEXTS: [(&str, &str, &str); 10] = [
     (
         "ポケモンキャッチャー",
         "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。",
@@ -141,6 +186,21 @@ const RENEWED_TEXTS: [(&str, &str, &str); 7] = [
         "自分のトラッシュからサポートを2枚まで選び、相手に見せて、山札にもどして切る。",
     ),
     (
+        "エネルギーリサイクル",
+        "自分のトラッシュから基本エネルギーを5枚選び、相手に見せてから、山札にもどす。そして山札を切る。",
+        "自分のトラッシュから基本エネルギーを5枚まで選び、相手に見せて、山札にもどして切る。",
+    ),
+    (
+        "ともだちてちょう",
+        "自分のトラッシュからサポートを2枚選び、相手に見せてから、山札にもどす。そして山札を切る。",
+        "自分のトラッシュからサポートを2枚まで選び、相手に見せて、山札にもどして切る。",
+    ),
+    (
+        "せいなるはい",
+        "自分のトラッシュからポケモンを5枚選び、相手に見せてから、山札にもどす。そして山札を切る。",
+        "自分のトラッシュからポケモンを5枚まで選び、相手に見せて、山札にもどして切る。",
+    ),
+    (
         "すごいつりざお",
         "自分のトラッシュからポケモンと基本エネルギーを合計3枚選び、相手に見せてから、山札にもどす。そして山札を切る。",
         "自分のトラッシュからポケモンと基本エネルギーを合計3枚まで選び、相手に見せて、山札にもどして切る。",
@@ -152,15 +212,19 @@ const RENEWED_TEXTS: [(&str, &str, &str); 7] = [
     ),
 ];
 
-/// 1 つの効果文が、2 つの文に分かれているカード。ファーストチケット。
-const SPLIT_TEXTS: [u32; 1] = [27854];
+/// 1 枚の効果文が、2 つの文に分かれているカード。
+const SPLIT_TEXTS: [u32; 9] = [
+    // ファーストチケット
+    27854, // 上下の向きで働く効果が変わるスタジアム。パラレルシティ、リバースバレー、カオスタワー
+    31367, 33711, 33839, 49631, 31551, 33713, 33841, 31812,
+];
 
 /// トレーナーズの種類。カードの ID、索引の値、カードの値。エスケープボード（ほかの刷りはポケモンのどうぐ）。
 const TRAINER_KINDS: [(u32, TrainerKind, TrainerKind); 1] =
     [(36966, TrainerKind::Item, TrainerKind::Tool)];
 
 /// 詳細に無い特別なルールの文。
-const MISSING_RULES: [(u32, &str); 2] = [
+const MISSING_RULES: [(u32, &str); 3] = [
     // ピカチュウVMAX
     (
         41152,
@@ -168,6 +232,8 @@ const MISSING_RULES: [(u32, &str); 2] = [
     ),
     // デデンネGX
     (42905, "ポケモンGXがきぜつしたとき、相手はサイドを2枚とる。"),
+    // MサーナイトEX（ほかの刷りにはある）
+    (50732, "M進化ポケモンになったとき、自分の番は終わる。"),
 ];
 
 /// 特性が、名前の無いまま特別なルールの欄に入っているカードと、その特性の名前。
@@ -242,6 +308,12 @@ pub(crate) fn missing_groups(id: u32) -> impl Iterator<Item = CardTag> {
         .map(|(_, tag)| tag)
 }
 
+/// `id` のカードの抵抗力のタイプと値。公式データが正しいカードなら `None`。
+pub(crate) fn resistance(id: u32) -> Option<(&'static str, &'static str)> {
+    let found = RESISTANCES.iter().find(|&&(card, _, _)| card == id);
+    found.map(|&(_, energy_type, value)| (energy_type, value))
+}
+
 /// `id` のカードの進化段階。詳細にあれば、その値。
 pub(crate) fn stage(id: u32, listed: &str) -> &str {
     let missing = MISSING_STAGES.iter().find(|&&(card, _)| card == id);
@@ -266,10 +338,29 @@ pub(crate) fn text(id: u32, listed: &str) -> String {
         .replace(']', "］")
         .replace('｢', "「")
         .replace('｣', "」");
+    ability_text(id, &listed)
+}
+
+/// 特性の効果文 `listed` を、`id` のカードの表記にする。括弧は公式の表記のままにする。
+pub(crate) fn ability_text(id: u32, listed: &str) -> String {
     match TEXTS.iter().find(|&&(card, _, _)| card == id) {
-        Some((_, wrong, "")) if listed != *wrong => listed,
+        Some((_, wrong, "")) => listed.strip_suffix(wrong).unwrap_or(listed).to_owned(),
         Some((_, wrong, printed)) => listed.replace(wrong, printed),
-        None => listed,
+        None => listed.to_owned(),
+    }
+}
+
+/// ソウルリンクの効果文に、抜けているM進化のマークを足す。カードの画像（ライボルト、ボスゴドラ）と、マークのある
+/// 刷り（サーナイト 37423、レックウザ 37424）で確かめた。たねポケモンに「なる」ことは無いので、ほかの読み方は無い。
+pub(crate) fn soul_link(text: String) -> String {
+    let into = text
+        .strip_prefix("このカードをつけているポケモンが「")
+        .and_then(|rest| rest.strip_suffix("EX」になっても、自分の番は終わらない。"));
+    match into {
+        Some(name) if !name.starts_with('M') && !name.starts_with("ゲンシ") => {
+            text.replacen('「', "「M", 1)
+        }
+        Some(_) | None => text,
     }
 }
 
@@ -301,6 +392,8 @@ mod tests {
         assert_eq!(damage(1, "オーバースマッシュ", "80＋"), "80＋");
         assert_eq!(text(41666, "/20"), "");
         assert_eq!(text(1, "/20"), "/20");
+        assert_eq!(resistance(35765), Some(("steel", "－20")));
+        assert_eq!(resistance(1), None);
         assert_eq!(text(37610, "0"), "");
         assert_eq!(text(37610, "30ダメージ。"), "30ダメージ。");
         let fixed = "自分の山札からたねポケモンを1枚選び、";
@@ -310,6 +403,18 @@ mod tests {
         assert_eq!(stage(38073, ""), "たね");
         assert_eq!(stage(38073, "1進化"), "1進化");
         assert_eq!(stage(1, ""), "");
+        let link = |name: &str| {
+            format!(
+                "このカードをつけているポケモンが「{name}EX」になっても、自分の番は終わらない。"
+            )
+        };
+        assert_eq!(soul_link(link("ライボルト")), link("Mライボルト"));
+        assert_eq!(soul_link(link("Mサーナイト")), link("Mサーナイト"));
+        assert_eq!(
+            soul_link(link("ゲンシグラードン")),
+            link("ゲンシグラードン")
+        );
+        assert_eq!(soul_link(fixed.to_owned()), fixed);
         let listed = |name: &str| [name.to_owned()];
         assert_eq!(evolves_from(41496, &listed("スボミー")), Some("ロゼリア"));
         assert_eq!(evolves_from(41496, &listed("ロゼリア")), None);

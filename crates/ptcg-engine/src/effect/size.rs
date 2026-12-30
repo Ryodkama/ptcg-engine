@@ -193,6 +193,7 @@ fn of_expr(expr: &Expr, depth: u32) -> Option<u64> {
         | Expr::CountersReceived
         | Expr::AttackDamageTaken(_)
         | Expr::TypesOf(_)
+        | Expr::EnergiesAmong(..)
         | Expr::TimesPicked { .. } => Some(1),
     }
 }
@@ -290,6 +291,7 @@ fn most(expr: &Expr) -> u64 {
         | Expr::Count(_)
         | Expr::CountOf(..)
         | Expr::TypesOf(_)
+        | Expr::EnergiesAmong(..)
         | Expr::CardsIn { .. }
         | Expr::CardsMatching { .. }
         | Expr::SelectableCards { .. }

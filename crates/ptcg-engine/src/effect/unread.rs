@@ -305,6 +305,7 @@ pub(super) fn in_pokemon_filter(filter: PokemonFilter, var: Var) -> bool {
         | PokemonFilter::OfStage(_)
         | PokemonFilter::OfType(_)
         | PokemonFilter::EvolvableOfStage(_)
+        | PokemonFilter::Evolvable
         | PokemonFilter::WithDamageCounters(_)
         | PokemonFilter::RemainingHpAtMost(_)
         | PokemonFilter::MaxHpIs(_)
@@ -373,9 +374,11 @@ fn in_selection(selection: &Selection, var: Var) -> bool {
 
 pub(super) fn in_expr(expr: &Expr, var: Var) -> bool {
     match expr {
-        Expr::Heads(read) | Expr::Tails(read) | Expr::Count(read) | Expr::TypesOf(read) => {
-            *read == var
-        }
+        Expr::Heads(read)
+        | Expr::Tails(read)
+        | Expr::Count(read)
+        | Expr::TypesOf(read)
+        | Expr::EnergiesAmong(read, _) => *read == var,
         Expr::CountOf(read, filter) => *read == var || in_card_filter(filter, var),
         Expr::CardsMatching { from, filter } | Expr::SelectableCards { from, filter } => {
             in_source(*from, var) || in_card_filter(filter, var)

@@ -581,10 +581,13 @@ fn check_pokemon(cards: &[CardData]) -> Result<(), CardDbError> {
             (Stage::Basic | Stage::Restored, Some(_)) => {
                 return Err(CardDbError::BasicWithEvolvesFrom(p.id));
             }
-            (Stage::Stage1 | Stage::Stage2 | Stage::VMax | Stage::VStar, None) => {
+            (Stage::Stage1 | Stage::Stage2 | Stage::Mega | Stage::VMax | Stage::VStar, None) => {
                 return Err(CardDbError::MissingEvolvesFrom(p.id));
             }
-            (Stage::Stage1 | Stage::Stage2 | Stage::VMax | Stage::VStar, Some(name)) => {
+            (
+                Stage::Stage1 | Stage::Stage2 | Stage::Mega | Stage::VMax | Stage::VStar,
+                Some(name),
+            ) => {
                 if !names.contains(name.as_str()) {
                     return Err(CardDbError::UnresolvedEvolvesFrom {
                         id: p.id,
@@ -1306,7 +1309,7 @@ mod tests {
     #[test]
     fn malformed_json_is_error() {
         let mut f = file();
-        pokemon(&mut f, 10)["stage"] = json!("mega");
+        pokemon(&mut f, 10)["stage"] = json!("stage9");
         assert!(matches!(load(&f), Err(CardDbError::Parse(_))));
     }
 

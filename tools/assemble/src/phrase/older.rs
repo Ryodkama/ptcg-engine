@@ -145,7 +145,7 @@ fn counters(p: &Bound, unit: u16) -> Result<Expr, BuildError> {
 
 /// コインのオモテの数まで山札から選ぶ。オモテが出なければ、山札は見ず、切らない（好きなカードを選ぶ同じ形の
 /// ワザの公式 Q&A）。
-fn search_by_heads(
+pub(super) fn search_by_heads(
     p: &Bound,
     filter: CardFilter,
     to: Destination,

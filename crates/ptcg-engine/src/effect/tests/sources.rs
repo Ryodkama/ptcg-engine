@@ -575,13 +575,14 @@ fn every_printed_group_filters_pokemon_trainers_and_energies() {
             .into_iter()
             .filter(|&other| !containing(other).contains(&tag));
         let mon = || TestPokemon::basic(EnergyType::Water, 200);
+        // カードの種類に付かない区分は、付けずに確かめる
+        let of_pokemon = others.clone().filter(|tag| tag.fits_pokemon());
         let mut cards = catalog()
-            .add_pokemon(NOT_IN_GROUP, mon().tags(others.clone()))
+            .add_pokemon(NOT_IN_GROUP, mon().tags(of_pokemon))
             .add_tool(TOOL, [])
             .add_special_energy(SPECIAL, Provides::AllTypes, 1)
             .add_special_energy(PLAIN_SPECIAL, Provides::AllTypes, 1)
             .tagged(PLAIN_SPECIAL, others);
-        // カードの種類に付かない区分は、付けずに確かめる
         let pokemon = tag.fits_pokemon();
         cards = cards.add_pokemon(
             IN_GROUP,

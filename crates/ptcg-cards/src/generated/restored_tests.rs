@@ -231,3 +231,20 @@ fn a_restored_pokemon_returns_from_the_discard_pile_to_the_bottom_of_the_deck() 
     assert!(game.ids(YOU, Zone::Discard).is_empty());
     assert_eq!(game.ids(YOU, Zone::Deck), [FIRE, FIRE, FIRE, RESTORED]);
 }
+
+/// 「場のポケモンから進化する」トレーナーズは、復元ポケモンしかいなくても使える。
+#[test]
+fn trainers_evolve_a_restored_pokemon() {
+    let soda = "自分の場のポケモン1匹から進化するカードを、自分の山札から1枚選び、そのポケモンにのせて進化させる。そして山札を切る。（最初の自分の番と、この番出したばかりのポケモンには使えない。）";
+    let breeder = "自分の場のポケモンを2匹まで選び、そのポケモンから進化するカードを、自分の山札からそれぞれ1枚選び、それぞれにのせて進化させる。そして山札を切る。（最初の自分の番や、出したばかりのポケモンには使えない。）";
+    for (kind, text) in [(TrainerKind::Item, soda), (TrainerKind::Supporter, breeder)] {
+        let you = side().active(RESTORED).hand([CARD]);
+        let mut game = scenario(kind, text, you.deck([STAGE2, STAGE1, FIRE])).build();
+        game.play(CARD);
+        while game.waiting().1 != DecisionKind::MainAction {
+            let first = game.decision().choices()[0];
+            game.apply(first);
+        }
+        assert_eq!(game.id_of(game.active(YOU).card()), STAGE1, "{text}");
+    }
+}

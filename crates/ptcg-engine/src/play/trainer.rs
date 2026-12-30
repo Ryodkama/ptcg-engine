@@ -3,7 +3,7 @@
 use std::ops::Deref;
 
 use crate::applied::Origin;
-use crate::attachment::can_attach;
+use crate::attachment::{can_attach, is_flare_gear};
 use crate::card::CardInstance;
 use crate::catalog::{CardKind, ContinuousEffect, EffectSlot, FirstTurn, TrainerKind, UseEffect};
 use crate::decision::{Choice, InternalError};
@@ -63,8 +63,14 @@ pub(crate) fn hand_choices(
                 && played_together(state, player, card, false).is_some()
         }
         TrainerKind::Tool => {
+            // フレア団ハイパーギアは、相手のポケモンにつける。
+            let side = if is_flare_gear(state, card) {
+                player.opponent()
+            } else {
+                player
+            };
             return state
-                .zones(player)
+                .zones(side)
                 .field()
                 .filter(|pokemon| can_attach_tool(state, card, pokemon))
                 .map(|pokemon| Choice::AttachTool {

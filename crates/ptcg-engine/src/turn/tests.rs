@@ -1,6 +1,8 @@
 //! 番の進行のテスト。根拠は上級ガイド p.13（勝敗）と「あそびかた」の対戦の進め方。
 //! カードは架空のもの。
 
+mod mega;
+
 use super::*;
 use crate::catalog::testing::{BASIC, sample};
 use crate::catalog::{

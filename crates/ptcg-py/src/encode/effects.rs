@@ -209,6 +209,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         // どのカードかは `signature` で見分ける。
         | E::NegateToolsExcept(_)
         | E::TurnContinuesAfter(_)
+        | E::TurnContinuesOnEvolvingInto(_)
         | E::CannotPlayPokemonWithAbility { except: None }
         | E::NoSupporterEffectsOnPlayer
         | E::RetreatNeedsHeads => NOTHING,

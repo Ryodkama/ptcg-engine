@@ -174,7 +174,7 @@ fn lasting(target: Target, effect: ContinuousEffect, duration: Duration) -> Effe
 }
 
 /// 次の相手の番、このポケモンはワザのダメージや効果を受けない。
-fn immune_next_turn() -> Effect {
+pub(super) fn immune_next_turn() -> Effect {
     let always = DamageCondition::Always;
     let next = Duration::OpponentsNextTurn;
     Effect::seq([
@@ -2135,34 +2135,16 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
               自分の山札からそれぞれ1枚選び、それぞれにのせて進化させる。そして山札を切る。\
               （最初の自分の番や、出したばかりのポケモンには使えない。）",
         build: |_, v| {
-            let (basics, others) = (v.fresh()?, v.fresh()?);
-            let field = PokemonGroup::Field(YOU);
-            let of = PokemonFilter::EvolvableOfStage;
-            let count = |stage| Expr::PokemonMatching {
-                from: field,
-                filter: of(stage),
-            };
-            let no_other = Expr::Holds(Box::new(not(at_least_one(count(Stage::Stage1)))));
-            let first = Selection::Between(no_other, Expr::Const(2));
-            let left = sub(Expr::Const(2), Expr::Count(basics));
-            let needed = Expr::Holds(Box::new(not(paid(basics))));
+            let chosen = v.fresh()?;
+            let (field, evolvable) = (PokemonGroup::Field(YOU), PokemonFilter::Evolvable);
+            let one_or_two = Selection::Between(Expr::Const(1), Expr::Const(2));
             let effect = Effect::seq([
-                pick(field, of(Stage::Basic), first, basics),
-                pick(
-                    field,
-                    of(Stage::Stage1),
-                    Selection::Between(needed, left),
-                    others,
-                ),
-                evolve_each(basics, EvolveTiming::ByRule, v)?,
-                evolve_each(others, EvolveTiming::ByRule, v)?,
+                pick(field, evolvable, one_or_two, chosen),
+                evolve_each(chosen, EvolveTiming::ByRule, v)?,
                 Effect::ShuffleDeck { player: YOU },
             ]);
-            let any = Expr::Add(
-                Box::new(count(Stage::Basic)),
-                Box::new(count(Stage::Stage1)),
-            );
-            Ok(UseEffect::new(effect).when(at_least_one(any)).into())
+            let any = Cond::has_pokemon(field, evolvable);
+            Ok(UseEffect::new(effect).when(any).into())
         },
     },
     Whole {

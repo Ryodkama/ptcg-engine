@@ -1169,6 +1169,7 @@ impl<'a> Walker<'a> {
             | Expr::Count(_)
             | Expr::CountOf(..)
             | Expr::TypesOf(_)
+            | Expr::EnergiesAmong(..)
             | Expr::PokemonCount(_)
             | Expr::PokemonMatching { .. }
             | Expr::BenchRoom(_)
@@ -1335,6 +1336,7 @@ fn filter_uses_vars(filter: PokemonFilter) -> bool {
         | PokemonFilter::EvolvesInto(..) => true,
         PokemonFilter::Any
         | PokemonFilter::EvolvableOfStage(_)
+        | PokemonFilter::Evolvable
         | PokemonFilter::Evolved
         | PokemonFilter::EvolvedOfType(_)
         | PokemonFilter::WithDamageCounters(_)
@@ -1361,7 +1363,10 @@ fn filter_uses_vars(filter: PokemonFilter) -> bool {
 fn uses_vars(expr: &Expr, emptied: VarSet) -> bool {
     match expr {
         Expr::Heads(_) | Expr::Tails(_) => true,
-        Expr::Count(var) | Expr::CountOf(var, _) | Expr::TypesOf(var) => !emptied.contains(*var),
+        Expr::Count(var)
+        | Expr::CountOf(var, _)
+        | Expr::TypesOf(var)
+        | Expr::EnergiesAmong(var, _) => !emptied.contains(*var),
         Expr::EnergiesOverCostOf(_) => false,
         Expr::TimesPicked { .. } => true,
         Expr::PokemonCount(target)

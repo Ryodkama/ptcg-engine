@@ -267,6 +267,7 @@ M3 の 4 デッキ（ドラパルトex、メガルカリオex、メガフシギ�
 - 版 30 で、行動 `PlayTogether`、ポケモンの表の列 `moved_from_bench_last_turn` と `retreated`、継続効果 `PrizesTakenDiscarded`、`NoSupporterEffectsOnPlayer` を足しました。効果の表の `while_user_active` は、ポケモンが受けている効果にも付きます（#314）。
 - 版 31 で、進化段階の語彙 `restored` を足しました（#328）。
 - 版 32 で、タグの語彙に `gx_or_old_ex`（「ポケモンGX・EX」）と、ポケモンの表の列 `damaged_in_active`（最後の相手の番に、バトル場でワザのダメージを受けたか）を足しました（#327）。
+- 版 33 で、進化段階の語彙 `mega` と、継続効果 `TurnContinuesOnEvolvingInto` を足しました（#329）。
 - 場のカードのために手札から出せないもの（観測の `hand_limits`、#266）は、選べる行動の一覧から分かるので、配列には入れていません。
 - 列の名前、意味、語彙は `encoding_schema` で読めます。並びか意味を変えたら `ENCODING_VERSION` を上げます。並びだけを変えて上げ忘れると、テストが失敗します。
 - カードは、ID の昇順の番号（0 は「無し」か「見えない」）で表し、性質の表を `CardDb.features` で渡します。

@@ -45,6 +45,15 @@ impl EnergyUnits {
             .sum()
     }
 
+    /// `cards` のうち、`energy_type` として働くエネルギーの個数。
+    pub(crate) fn count_among(&self, cards: &[CardIdx], energy_type: EnergyType) -> u32 {
+        self.0
+            .iter()
+            .filter(|unit| cards.contains(&unit.card) && unit.provides.includes(energy_type))
+            .map(|unit| u32::from(unit.count))
+            .sum()
+    }
+
     /// `first` か `second` として働くエネルギーの個数。両方として働くものは 1 度だけ数える。
     pub(crate) fn count_of_either(&self, first: EnergyType, second: EnergyType) -> u32 {
         self.0

@@ -28,6 +28,8 @@ mod group_tests;
 #[cfg(test)]
 mod mechanism_tests;
 #[cfg(test)]
+mod mega_tests;
+#[cfg(test)]
 mod more_tests;
 mod next_turn;
 #[cfg(test)]
@@ -50,6 +52,10 @@ mod trainers;
 #[cfg(test)]
 mod usage_tests;
 mod wholes;
+#[cfg(test)]
+mod xy_tests;
+#[cfg(test)]
+mod xy_trainer_tests;
 
 use ptcg_engine::{
     Ability, CardTag, ContinuousEffect, Duration, Effect, Expr, NamePartId, PlayerSpec, Skill,

@@ -250,18 +250,6 @@ fn immune(p: &Bound, conditions: &[ConditionImmunity]) -> Result<Vec<Passive>, B
 
 /// ついているあいだ働く効果。ポケモンのどうぐの句の型と合わせて使う。
 pub(crate) const ENERGY_PASSIVES: &[PassivePhrase] = &[
-    // バトルポケモンとベンチポケモンのどちらへのダメージにも働く。自分のポケモンへのダメージには働かない
-    // （公式 Q&A のヒノヤコマ「ヒートダイブ」とダブルターボエネルギー）。
-    PassivePhrase {
-        key: "このカードをつけている{holder}が使うワザの、相手のポケモンへのダメージは「-{n}」される。",
-        build: |p| {
-            let less = ContinuousEffect::DamageDealt {
-                amount: -p.params.signed(0)?,
-                when: FROM_OPPONENT,
-            };
-            holder(p, less)
-        },
-    },
     PassivePhrase {
         key: "このカードをつけている{holder}はねむり・マヒ・こんらんにならず、受けているねむり・マヒ・こんらんは、すべて回復する。",
         build: |p| {

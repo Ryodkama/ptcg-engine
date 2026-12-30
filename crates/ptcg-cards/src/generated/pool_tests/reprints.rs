@@ -208,12 +208,13 @@ fn a_benched_pokemon_is_also_damaged() {
 
 // --- 特性 ---
 
-/// 2 枚あれば、必ず 2 枚を加える。1 枚なら、その 1 枚を加える（公式 Q&A のカイリューEX）。
+/// 2 枚あれば、必ず 2 枚を加える。1 枚なら、その 1 枚を加える（公式 Q&A のカイリューEX）。選べるのは
+/// たねポケモンだけ。
 #[effect_test(
-    "この特性は、このカードを手札からベンチに出したとき、1回使える。自分のトラッシュからポケモン（「カイリューEX」をのぞく）を2枚選び、相手に見せてから、手札に加える。"
+    "この特性は、このカードを手札からベンチに出したとき、1回使える。自分のトラッシュからたねポケモン（「カイリューEX」をのぞく）を2枚選び、相手に見せてから、手札に加える。"
 )]
 fn two_pokemon_return_from_the_discard_pile() {
-    const TEXT: &str = "この特性は、このカードを手札からベンチに出したとき、1回使える。自分のトラッシュからポケモン（「カイリューEX」をのぞく）を2枚選び、相手に見せてから、手札に加える。";
+    const TEXT: &str = "この特性は、このカードを手札からベンチに出したとき、1回使える。自分のトラッシュからたねポケモン（「カイリューEX」をのぞく）を2枚選び、相手に見せてから、手札に加える。";
     let start = |discarded: Vec<CardId>| {
         let mut user = with_ability(TEXT);
         user.name = "カイリューEX".to_owned();
@@ -223,20 +224,26 @@ fn two_pokemon_return_from_the_discard_pile() {
         game.apply(Choice::PlayBasic { card });
         game
     };
-    let mut game = start(vec![HOLDER, LEAF, FIRE, EX, STAGE1]);
+    let mut game = start(vec![HOLDER, LEAF, FIRE, EX, PLAIN, STAGE1]);
     activate(&mut game);
-    assert_eq!(offered(&mut game), sorted(vec![LEAF, EX, STAGE1]));
-    must_pick(&mut game, STAGE1);
+    assert_eq!(offered(&mut game), sorted(vec![LEAF, EX, PLAIN]));
+    must_pick(&mut game, PLAIN);
     must_pick(&mut game, EX);
     main_phase(&mut game);
-    assert_eq!(hand(&game, YOU), sorted(vec![EX, STAGE1]));
-    assert_eq!(discard(&game, YOU), sorted(vec![HOLDER, FIRE, LEAF]));
+    assert_eq!(hand(&game, YOU), sorted(vec![EX, PLAIN]));
+    assert_eq!(
+        discard(&game, YOU),
+        sorted(vec![HOLDER, FIRE, LEAF, STAGE1])
+    );
     let mut one = start(vec![HOLDER, LEAF]);
     activate(&mut one);
     must_pick(&mut one, LEAF);
     main_phase(&mut one);
     assert_eq!(hand(&one, YOU), [LEAF]);
-    assert_eq!(ability_offered(&mut start(vec![HOLDER, FIRE])), None);
+    assert_eq!(
+        ability_offered(&mut start(vec![HOLDER, FIRE, STAGE1])),
+        None
+    );
 }
 
 /// のせる先は別のポケモンだけ。特性の効果を受けないポケモンも選べ、取り除いたダメカンはなくなる（公式 Q&A の

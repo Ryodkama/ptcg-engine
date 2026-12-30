@@ -4,6 +4,7 @@
 //! 効果文のままにする。
 
 mod black_white;
+mod xy;
 
 use crate::Step;
 
@@ -713,27 +714,28 @@ impl Reworded {
 
     /// BW 期の言い回しを読み替えてから、[`Reworded::of`] と同じに読み替える。
     pub(crate) fn of_black_white(text: &str, this: bool) -> Option<Self> {
-        let mut chars: Vec<(char, usize)> = text.chars().zip(0..).collect();
-        let frame = black_white::TRAILING_FRAMES
-            .iter()
-            .find(|(from, _)| text.ends_with(from) && text != *from);
-        if let Some((from, to)) = frame {
-            let start = chars.len().saturating_sub(from.chars().count());
-            chars.truncate(start);
-            // 文頭に移した文は、元の効果文では文末にあるので、位置を持たない（0 とする）
-            chars.splice(0..0, to.chars().map(|c| (c, 0)));
-        }
-        Self::by(text, chars, black_white::RULES, this)
+        Self::by(
+            text,
+            trailing_frame_first(text),
+            &[black_white::RULES],
+            this,
+        )
+    }
+
+    /// XY 期の言い回しを読み替えてから、[`Reworded::of_black_white`] と同じに読み替える。
+    pub(crate) fn of_xy(text: &str, this: bool) -> Option<Self> {
+        let rules = [xy::RULES, black_white::RULES];
+        Self::by(text, trailing_frame_first(text), &rules, this)
     }
 
     /// `chars` を、`rules`、[`RULES`]、[`THIS`] の順に読み替える。
     fn by(
         text: &str,
         mut chars: Vec<(char, usize)>,
-        rules: &[(&str, &str)],
+        rules: &[&[(&str, &str)]],
         this: bool,
     ) -> Option<Self> {
-        let rules = rules.iter().chain(RULES).copied();
+        let rules = rules.iter().copied().flatten().chain(RULES).copied();
         for (from, to) in rules.chain(this.then_some(THIS)) {
             chars = replace(&chars, &parts(from), &parts(to));
         }
@@ -762,6 +764,21 @@ impl Reworded {
             start = end;
         }
     }
+}
+
+/// 効果のあとに書かれた、特性をいつ使えるかの文を、始めに移した文字。
+fn trailing_frame_first(text: &str) -> Vec<(char, usize)> {
+    let mut chars: Vec<(char, usize)> = text.chars().zip(0..).collect();
+    let frame = black_white::TRAILING_FRAMES
+        .iter()
+        .find(|(from, _)| text.ends_with(from) && text != *from);
+    if let Some((from, to)) = frame {
+        let start = chars.len().saturating_sub(from.chars().count());
+        chars.truncate(start);
+        // 文頭に移した文は、元の効果文では文末にあるので、位置を持たない（0 とする）
+        chars.splice(0..0, to.chars().map(|c| (c, 0)));
+    }
+    chars
 }
 
 /// 規則の部分。
@@ -948,7 +965,7 @@ mod tests {
 
     #[test]
     fn every_rule_changes_the_words_and_uses_only_its_own_variables() {
-        let rules = RULES.iter().chain(black_white::RULES);
+        let rules = RULES.iter().chain(black_white::RULES).chain(xy::RULES);
         for (from, to) in rules.copied().chain([THIS]) {
             assert_ne!(from, to);
             let known = parts(from);

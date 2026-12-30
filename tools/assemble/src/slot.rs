@@ -20,6 +20,7 @@ use crate::phrase::BuildError;
 
 mod black_white;
 mod usage;
+mod xy;
 
 /// `{who}`：ポケモンの指定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,6 +192,7 @@ pub(crate) fn groups() -> Vec<(String, CardTag)> {
     owners
         .chain(printed.map(|(label, tag)| (label.to_owned(), tag)))
         .chain(black_white::GROUPS.map(|(label, tag)| (label.to_owned(), tag)))
+        .chain(xy::groups())
         .collect()
 }
 
@@ -662,6 +664,7 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
         }
     }
     cards.extend(black_white::cards());
+    cards.extend(xy::cards());
     cards
 }
 
@@ -866,6 +869,7 @@ fn counts() -> Vec<(String, Count)> {
         }
     }
     counts.extend(black_white::counts());
+    counts.extend(xy::counts());
     counts
 }
 

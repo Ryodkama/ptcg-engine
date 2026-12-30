@@ -141,6 +141,7 @@ EFFECTS = [
     {"PrizesTakenDiscarded": "Any"},
     {"PrizesTakenDiscarded": {"AttackDamage": "OpponentsPokemon"}},
     "NoSupporterEffectsOnPlayer",
+    {"TurnContinuesOnEvolvingInto": 1},
 ]
 """ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
 

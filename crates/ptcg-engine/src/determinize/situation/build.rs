@@ -17,7 +17,7 @@ use crate::applied::{
     AppliedEffects, AppliedKind, Origin, PlayerEffects, PlayerListeners, Recorded,
 };
 use crate::card::CardInstance;
-use crate::catalog::{Ability, CardCatalog, stadium_cards};
+use crate::catalog::{Ability, CardCatalog, CardTag, stadium_cards};
 use crate::damage::DamageCounters;
 use crate::effect::work;
 use crate::history::{Happening, History, KnockOutRecord, UsedAttack, last_own_turn};
@@ -383,7 +383,13 @@ impl<'a> Table<'a> {
         self.public(me, &own.public)?;
         self.own_hand(situation)?;
         let gaps = self.known_piles(me, &own.prizes, &own.deck)?;
-        let seen = sorted(self.cards.iter().map(|(_, card)| card.id()));
+        let mine = self.cards.iter().map(|(_, card)| card);
+        let mine = mine.filter(|card| card.owner() == me).map(CardInstance::id);
+        let catalog = self.catalog;
+        let theirs = situation.opponent.public.field();
+        let given = theirs.flat_map(|pokemon| pokemon.tools.iter().copied());
+        let given = given.filter(|&tool| is_flare_gear(catalog, tool));
+        let seen = sorted(mine.chain(given));
         let placed = seen.len().saturating_add(gaps.count());
         let rest = subtract(sorted(own.deck_list.iter().copied()), seen)
             .map_err(|id| SituationError::MissingCard { owner: me, id })?;
@@ -465,7 +471,16 @@ impl<'a> Table<'a> {
         let card = self.card(player, pokemon.card, &PlayerId::ALL)?;
         let evolved_from = self.open_cards(player, &pokemon.evolved_from)?;
         let energies = self.open_cards(player, &pokemon.energies)?;
-        let tools = self.open_cards(player, &pokemon.tools)?;
+        let mut tools = Vec::new();
+        for &tool in &pokemon.tools {
+            // フレア団ハイパーギアは、相手がつけたカード。
+            let owner = if is_flare_gear(self.catalog, tool) {
+                player.opponent()
+            } else {
+                player
+            };
+            tools.push(self.card(owner, tool, &PlayerId::ALL)?);
+        }
         let entered = pokemon.entered_turn;
         let entered = entered.map(|turn| self.past_turn(turn)).transpose()?;
         let mut made =
@@ -983,4 +998,9 @@ fn size(count: u32) -> Result<usize, SituationError> {
 
 fn following(id: PokemonId) -> PokemonId {
     PokemonId(id.0.saturating_add(1))
+}
+
+/// `id` がフレア団ハイパーギアか。相手のポケモンにつけるので、付いているポケモンの相手のカード。
+fn is_flare_gear(catalog: &dyn CardCatalog, id: CardId) -> bool {
+    catalog.tags(id).contains(CardTag::FlareGear)
 }
