@@ -668,6 +668,8 @@ impl<'a> Scope<'a> {
                     id.and_then(|id| state.catalog().kind(id))
                         == Some(CardKind::BasicEnergy { energy_type })
                 }),
+                EnergyFilter::Named(named) => (pokemon.energies().iter())
+                    .any(|&energy| self.matches(energy, &CardFilter::SameName(named), &[])),
                 EnergyFilter::OfEither(first, second) => values(&|values| {
                     let energy = values.energy();
                     energy.count_of(first) > 0 || energy.count_of(second) > 0

@@ -453,7 +453,7 @@ impl GameState {
                 Happening::Retreated => view.retreated = true,
                 Happening::ToolAttachedFromHand => view.tool_attached_from_hand = true,
                 // 番の終わりまでにほかの行動は無いので、見せない。
-                Happening::AttackCoinTails => {}
+                Happening::AttackCoinTails | Happening::NoMoreReflips => {}
                 Happening::CoinsReflipped(_) => view.coins_reflipped = true,
             }
         }

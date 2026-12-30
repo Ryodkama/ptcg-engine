@@ -30,7 +30,7 @@ pub use passive::{
     ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, DamageCondition,
     DamageReceiver, DamageSize, EnergyFilter, FieldFilter, FieldState, HandCondition,
     KnockOutCondition, Passive, PassiveCondition, PassiveCount, PokemonAction, Position,
-    PrizeCondition, PrizeSource, Recipients, Stacking, TagFilter, Whose,
+    PrizeCondition, PrizeSource, Recipients, ReflipLimit, Stacking, TagFilter, Whose,
 };
 pub(crate) use passive::{AttackerTraits, Reads};
 pub use pokemon::{

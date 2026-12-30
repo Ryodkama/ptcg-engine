@@ -189,7 +189,8 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::NoHeal
         | E::RetreatEnergyToHand
         | E::BasicRetreatEnergyToHand
-        | E::ReflipAttackCoins
+        // 回数の数え方は `signature` で見分ける。
+        | E::ReflipAttackCoins { .. }
         | E::AvoidAttackDamageOnHeads
         | E::SurviveAttackOnHeads
         | E::SurviveAttackThenDiscard
@@ -230,6 +231,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::OnlyTypeInPlay(energy_type) => argument(Argument::Type(energy_type)),
         E::MaxHp(change)
         | E::DamageToOpponentsActive(change)
+        | E::DamageToActive(change)
         | E::DamageToOpponentsBench(change) => amount(change),
         E::NegateSpecialEnergy(units) => amount(units),
         E::AttackCostLessOf { energy_type, count } => Detail {
@@ -330,6 +332,13 @@ fn continuous(effect: ContinuousEffect) -> Detail {
             ..amount(change)
         },
         // 受けるポケモンの場所は `signature` で見分ける。
+        E::DamageToType {
+            amount: change,
+            energy_type,
+        } => Detail {
+            argument: Argument::Type(energy_type),
+            ..amount(change)
+        },
         E::DamageToOpponents {
             amount: change,
             to: _,

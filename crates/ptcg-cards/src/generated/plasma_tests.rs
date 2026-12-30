@@ -27,7 +27,7 @@ const PLASMA_ITEM: CardId = CardId(5);
 const PLASMA_ENERGY: CardId = CardId(6);
 const FIRE: CardId = CardId(7);
 
-const ENERGY_TEXT: &str = "このカードは、ポケモンについているかぎり、無色エネルギー1個ぶんとしてはたらく。このカードを手札からポケモンにつけたとき、そのポケモンのHPを「30」回復する。";
+pub(super) const ENERGY_TEXT: &str = "このカードは、ポケモンについているかぎり、無色エネルギー1個ぶんとしてはたらく。このカードを手札からポケモンにつけたとき、そのポケモンのHPを「30」回復する。";
 
 fn tags() -> CardTags {
     CardTags::new([CardTag::TeamPlasma]).unwrap()

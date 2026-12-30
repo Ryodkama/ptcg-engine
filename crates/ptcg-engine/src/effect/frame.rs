@@ -14,7 +14,7 @@ use crate::attachment::{can_attach, can_pay_hand_cost, hand_cost};
 use crate::card::CardInstance;
 use crate::catalog::{
     AttackerTraits, CardKind, ContinuousEffect, EnergyType, FieldState, Hp, Passive, Position,
-    Recipients, TrainerKind, TriggerWhen, UseCost,
+    Recipients, ReflipLimit, TrainerKind, TriggerWhen, UseCost,
 };
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
@@ -22,7 +22,7 @@ use crate::damage::{self, AttackerEnergy, Attacking, DamageCounters, DamageResul
 use crate::decision::{
     Choice, DecisionKind, EffectPrompt, HandSign, InternalError, Outcome, PendingDecision, Picks,
 };
-use crate::derived::{Derived, EnergyUnits, PokemonDerived, Source, most_more_cards};
+use crate::derived::{CoinReflip, Derived, EnergyUnits, PokemonDerived, Source, most_more_cards};
 use crate::event::Event;
 use crate::history::Happening;
 use crate::ids::{AttackRef, CardIdx, CardName, PlayerId, PokemonId};
@@ -38,7 +38,7 @@ use super::change::may_change;
 use super::custom::{CustomCtx, CustomStage, CustomStep};
 use super::eval::{
     Scope, UsedAttacks, Value, Vars, attached_unit, can_enter_bench, can_skip_stage1,
-    enters_only_by_replacing, field_pokemon, may_leave_hand_to_evolve, opponent_ignores,
+    enters_only_by_replacing, field_pokemon, may_leave_hand_to_evolve, opponent_ignores, same_name,
 };
 use super::purpose::{ChoicePurpose, Purpose, Tracer};
 use super::size::{MAX_WORK, repeated, work};
@@ -271,17 +271,39 @@ fn trace_tasks(tracer: &mut Tracer<'_>, tasks: &[Task]) {
 /// 効果でコインを投げる命令。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 enum FlipOrder {
-    /// 自分が投げる [`Effect::FlipCoins`]。回数は決まっている。
-    Coins { flips: Flips, store: Var },
+    /// [`Effect::FlipCoins`]。回数は決まっている。
+    Coins {
+        #[serde(default = "you")]
+        player: PlayerSpec,
+        flips: Flips,
+        store: Var,
+    },
     /// [`Effect::FlipCoinForEach`]。
     ForEach { pokemon: Var, heads: Var },
 }
 
+/// 相手が投げるコインを投げなおせなかった版の保存では、投げたのは自分。
+fn you() -> PlayerSpec {
+    PlayerSpec::You
+}
+
 impl FlipOrder {
+    /// 自分が投げるか。
+    fn is_own(&self) -> bool {
+        match self {
+            FlipOrder::Coins { player, .. } => *player == PlayerSpec::You,
+            FlipOrder::ForEach { .. } => true,
+        }
+    }
+
     fn effect(&self) -> Effect {
         match self.clone() {
-            FlipOrder::Coins { flips, store } => Effect::FlipCoins {
-                player: PlayerSpec::You,
+            FlipOrder::Coins {
+                player,
+                flips,
+                store,
+            } => Effect::FlipCoins {
+                player,
                 flips,
                 store,
             },
@@ -1140,9 +1162,11 @@ impl EffectFrame {
                 });
             }
             (AskKind::YesNo { .. }, Choice::No) => {}
-            (AskKind::Reflip { coins, .. }, Choice::No) => {
+            (AskKind::Reflip { flip, coins, .. }, Choice::No) => {
                 let [_, tails] = *coins;
-                self.keep_coins(state, tails);
+                if flip.is_own() {
+                    self.keep_coins(state, tails);
+                }
             }
             (AskKind::Option { options }, Choice::Option(index)) => {
                 let effect = options
@@ -1719,34 +1743,25 @@ impl EffectFrame {
                 flips,
                 store,
             } => {
-                let left = match flips {
-                    Flips::Times(times) => Some(self.scope(state).eval(&times)),
-                    Flips::UntilTails => None,
-                };
-                // 投げなおせるのは、自分が投げたコインだけ（リトライバッジの効果文）。
-                if left != Some(0) && player == PlayerSpec::You {
-                    let flips = left.map_or(Flips::UntilTails, |times| {
+                let flips = match flips {
+                    Flips::Times(times) => {
+                        let times = self.scope(state).eval(&times);
                         Flips::Times(Expr::Const(u16::try_from(times).unwrap_or(u16::MAX)))
-                    });
-                    self.may_reflip(state, FlipOrder::Coins { flips, store });
-                }
-                self.tasks.push(Task::Flip {
+                    }
+                    Flips::UntilTails => Flips::UntilTails,
+                };
+                let flip = FlipOrder::Coins {
                     player,
-                    left,
-                    heads: 0,
-                    tails: 0,
+                    flips,
                     store,
-                });
+                };
+                self.may_reflip(state, &flip);
+                self.start_flip(state, flip);
             }
             Effect::FlipCoinForEach { pokemon, heads } => {
-                if !self.vars.pokemon(pokemon).is_empty() {
-                    self.may_reflip(state, FlipOrder::ForEach { pokemon, heads });
-                }
-                self.tasks.push(Task::FlipForEach {
-                    waiting: self.vars.pokemon(pokemon).iter().rev().copied().collect(),
-                    landed: Vec::new(),
-                    store: heads,
-                });
+                let flip = FlipOrder::ForEach { pokemon, heads };
+                self.may_reflip(state, &flip);
+                self.start_flip(state, flip);
             }
             Effect::LookAtDeckTop {
                 player,
@@ -3359,30 +3374,79 @@ impl EffectFrame {
         Some(face)
     }
 
+    /// コインを投げる命令 `flip` を始める。
+    fn start_flip(&mut self, state: &GameState, flip: FlipOrder) {
+        let task = match flip {
+            FlipOrder::Coins {
+                player,
+                flips,
+                store,
+            } => Task::Flip {
+                player,
+                left: match flips {
+                    Flips::Times(times) => Some(self.scope(state).eval(&times)),
+                    Flips::UntilTails => None,
+                },
+                heads: 0,
+                tails: 0,
+                store,
+            },
+            FlipOrder::ForEach { pokemon, heads } => Task::FlipForEach {
+                waiting: self.vars.pokemon(pokemon).iter().rev().copied().collect(),
+                landed: Vec::new(),
+                store: heads,
+            },
+        };
+        self.tasks.push(task);
+    }
+
     /// これから行うコインを投げる命令 `flip` を投げなおす効果があれば、投げ終えたあとに聞く。
-    fn may_reflip(&mut self, state: &GameState, flip: FlipOrder) {
-        if let Some(source) = self.reflip_source(state) {
+    fn may_reflip(&mut self, state: &GameState, flip: &FlipOrder) {
+        let none = match flip {
+            FlipOrder::Coins { flips, .. } => *flips == Flips::Times(Expr::Const(0)),
+            FlipOrder::ForEach { pokemon, .. } => self.vars.pokemon(*pokemon).is_empty(),
+        };
+        if none {
+            return;
+        }
+        if let Some(reflip) = self.reflip_source(state, flip.is_own()) {
             self.tasks.push(Task::Reflip {
-                flip,
-                source,
+                flip: flip.clone(),
+                source: reflip.source,
                 agreed: false,
             });
         }
     }
 
-    /// 今のワザの効果のコインを投げなおさせる、この番にまだ使っていない効果の出どころ。ワザを使っている
-    /// ポケモンが受けている効果だけを見る（公式 Q&A のヤドキング「ひらめきチャレンジ」）。
-    fn reflip_source(&self, state: &GameState) -> Option<CardIdx> {
+    /// 今のワザの効果の、自分（`own`）か相手が投げるコインを投げなおさせる、この番にまだ使える効果。ワザを使っている
+    /// ポケモンが受けている効果だけを見る（公式 Q&A のヤドキング「ひらめきチャレンジ」）。2 つ以上あれば、
+    /// ほかの効果を使えなくすることの少ないもの。
+    fn reflip_source(&self, state: &GameState, own: bool) -> Option<CoinReflip> {
         self.using.as_ref()?;
         let turn = state.turn().filter(|turn| turn.player() == self.owner)?;
         let pokemon = field_pokemon(state, self.pokemon?)?;
-        let used = |source| {
-            let mut happenings = state.history().happenings(Some(turn), pokemon.id());
-            happenings.any(|happening| happening == Happening::CoinsReflipped(source))
-        };
         let values = state.derived().pokemon(pokemon.card())?;
-        let mut sources = values.coin_reflips().iter().copied();
-        sources.find(|&source| !used(source))
+        let reflips = values.coin_reflips().iter().copied();
+        let happenings = state.history().all_happenings(turn);
+        let usable = |reflip: &CoinReflip| {
+            !happenings.clone().any(|happening| match happening {
+                Happening::CoinsReflipped(used) => match reflip.limit {
+                    ReflipLimit::EachCard => used == reflip.source,
+                    ReflipLimit::EachName => (state.card(reflip.source))
+                        .is_some_and(|card| same_name(state, used, card.id())),
+                    ReflipLimit::OnceInAll => true,
+                },
+                Happening::NoMoreReflips => true,
+                Happening::MovedFromBench
+                | Happening::Retreated
+                | Happening::Healed
+                | Happening::ToolAttachedFromHand
+                | Happening::AttackCoinTails => false,
+            })
+        };
+        reflips
+            .filter(|reflip| (own || reflip.any_player) && usable(reflip))
+            .min_by_key(|reflip| reflip.limit)
     }
 
     /// [`Task::Reflip`] を行う。
@@ -3405,10 +3469,21 @@ impl EffectFrame {
         }
         if let Some(pokemon) = self.pokemon {
             let turn = state.turn();
-            let happening = Happening::CoinsReflipped(source);
-            state.history_mut().record(turn, pokemon, happening);
+            let once = field_pokemon(state, pokemon)
+                .and_then(|user| state.derived().pokemon(user.card()))
+                .is_some_and(|values| {
+                    let mut reflips = values.coin_reflips().iter();
+                    reflips.any(|r| r.source == source && r.limit == ReflipLimit::OnceInAll)
+                });
+            let history = state.history_mut();
+            history.record(turn, pokemon, Happening::CoinsReflipped(source));
+            if once {
+                history.record(turn, pokemon, Happening::NoMoreReflips);
+            }
         }
-        self.execute(state, flip.effect())
+        // 投げなおしたコインは、もう投げなおせない。
+        self.start_flip(state, flip);
+        Ok(())
     }
 
     /// コインを投げる命令 `flip` の結果の、オモテとウラの数。

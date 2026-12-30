@@ -3,15 +3,15 @@
 use ptcg_cards::parts::bonus_damage;
 use ptcg_engine::{
     AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect,
-    CounterChange, CounterCondition, DamageCondition, DeckEnd, Destination, Duration, Effect, Expr,
-    FieldFilter, Flips, KnockOutCondition, Passive, PassiveCondition, PassiveCount, PlayerSpec,
-    PokemonFilter, PokemonGroup, PokemonTraits, Position, Recipients, Selection, Stage, Target,
-    TrainerKind, Whose,
+    CounterChange, CounterCondition, DamageCondition, DeckEnd, Destination, Duration, Effect,
+    EnergyFilter, Expr, FieldFilter, Flips, KnockOutCondition, Passive, PassiveCondition,
+    PassiveCount, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTraits, Position, Recipients,
+    Selection, Stage, Target, TrainerKind, Whose,
 };
 
 use super::field::{own_discard, place};
-use super::passive::{PassivePhrase, While, attacker_at, energies, holder};
-use super::usage::{both, draw, look};
+use super::passive::{PassivePhrase, While, attacker_at, energies, holder, own_kind};
+use super::usage::{both, draw, look, own_field};
 use super::{
     BENCH_NOTE, Bound, BuildError, Condition, Follow, Hit, Phrase, Piece, Vars, at_least_one,
     attach_chosen, attach_freely_from, attachable, by_heads, choose_pokemon, copy_attack, damage,
@@ -31,6 +31,21 @@ fn named(p: &Bound) -> Result<CardFilter, BuildError> {
 /// 「」の名前のポケモン。
 fn named_pokemon(p: &Bound) -> Result<PokemonFilter, BuildError> {
     Ok(PokemonFilter::SameName(p.params.card(0)?))
+}
+
+fn more_to_active(p: &Bound) -> Result<ContinuousEffect, BuildError> {
+    Ok(ContinuousEffect::DamageToActive(p.params.signed(0)?))
+}
+
+/// この番、`{field}` が使うワザの、バトルポケモンへのダメージを増やす。
+fn more_to_active_this_turn(p: &Bound, per: Option<PassiveCount>) -> Result<Piece, BuildError> {
+    effect(Effect::ApplyContinuousToPlayer {
+        player: YOU,
+        recipients: own_field(p, 0)?,
+        effect: more_to_active(p)?,
+        duration: Duration::ThisTurn,
+        per,
+    })
 }
 
 /// `target` のポケモンについている、`filter` のエネルギーの枚数。
@@ -75,6 +90,18 @@ fn attach_from_deck(p: &Bound, to: PokemonGroup, vars: &mut Vars) -> Result<Piec
 
 /// 句の型。
 pub(crate) const PHRASES: &[Phrase] = &[
+    // 「バトルポケモン」には、ワザを使ったポケモン自身も含む（公式 Q&A のプラスパワー）。
+    Phrase {
+        key: "この番、{field}が使うワザの、バトルポケモンへのダメージは「+{n}」される。",
+        build: |p, _| more_to_active_this_turn(p, None),
+        follow: Follow::Nothing,
+    },
+    // 枚数は、ダメージを与えるときに数える（公式 Q&A のアイリスとマルマイン）。
+    Phrase {
+        key: "この番、{field}が使うワザの、バトルポケモンへのダメージは、相手がすでにとったサイド1枚につき「+{n}」される。",
+        build: |p, _| more_to_active_this_turn(p, Some(PassiveCount::PrizesTaken(Whose::Opponent))),
+        follow: Follow::Nothing,
+    },
     // --- ダメージ ---
     Phrase {
         key: "次の自分の番、このポケモンが使うワザのダメージは「+{n}」される。",
@@ -558,6 +585,43 @@ pub(crate) const WHILES: &[While] = &[While {
 /// 継続効果の句の型。
 pub(crate) const PASSIVES: &[PassivePhrase] = &[
     PassivePhrase {
+        key: "{field}が使うワザの、バトルポケモンへのダメージは「+{n}」される。",
+        build: |p| {
+            let SlotValue::Field(filter) = p.slot(0)? else {
+                return Err(BuildError::Unsupported("{field} ではない変数を引いた"));
+            };
+            let more = more_to_active(p)?;
+            Ok(vec![Passive::new(Recipients::Field(*filter), more)])
+        },
+    },
+    PassivePhrase {
+        key: "自分の{kind}（「{card_name}」はのぞく）が使うワザの、バトルポケモンへのダメージは「+{n}」される。",
+        build: |p| {
+            let others = Recipients::Field(own_kind(p)?.except_named(p.params.card(0)?));
+            Ok(vec![Passive::new(others, more_to_active(p)?)])
+        },
+    },
+    PassivePhrase {
+        key: "このポケモンが使うワザの、{type}ポケモンへのダメージは「+{n}」される。",
+        build: |p| {
+            Ok(vec![this(ContinuousEffect::DamageToType {
+                amount: p.params.signed(0)?,
+                energy_type: p.params.energy_type(0)?,
+            })])
+        },
+    },
+    PassivePhrase {
+        key: "「{card_name}」がついているおたがいのポケモン全員の弱点は、すべてなくなる。",
+        build: |p| {
+            let named = EnergyFilter::Named(p.params.card(0)?);
+            let both = FieldFilter::new(Whose::Both, Position::Any).with_energy(named);
+            Ok(vec![Passive::new(
+                Recipients::Field(both),
+                ContinuousEffect::NoWeakness,
+            )])
+        },
+    },
+    PassivePhrase {
         key: "このポケモンのタイプは、{type}と{type}の2つになる。",
         build: |p| {
             let add = |index| -> Result<Passive, BuildError> {
@@ -685,6 +749,18 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
 
 /// どうぐの継続効果の句の型。
 pub(crate) const TOOL_PASSIVES: &[PassivePhrase] = &[
+    PassivePhrase {
+        key: "このカードをつけている{holder}が使うワザの、バトルポケモンへのダメージは「+{n}」される。",
+        build: |p| holder(p, more_to_active(p)?),
+    },
+    PassivePhrase {
+        key: "このカードをつけている「{card_name}」が使うワザの、バトルポケモンへのダメージは「+{n}」される。",
+        build: |p| {
+            let named = FieldFilter::new(Whose::Own, Position::Any).named(p.params.card(0)?);
+            let more = this(more_to_active(p)?);
+            Ok(vec![more.only_while(PassiveCondition::Holder(named))])
+        },
+    },
     // ワザを使うのはバトルポケモンなので、つけているポケモンが「ポケモンEX」でなければ、効果を受けるのは相手だけ。
     PassivePhrase {
         key: "このカードをつけている{holder}が使うワザの、バトル場の「ポケモンEX」へのダメージは「+{n}」される。",

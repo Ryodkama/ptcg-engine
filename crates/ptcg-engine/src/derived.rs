@@ -25,8 +25,8 @@ use crate::catalog::{
     CounterCondition, DamageCondition, DamageReceiver, DamageSize, EnergyFilter, EnergyType,
     FieldFilter, FieldState, HandCondition, Hp, KnockOutCondition, Passive, PassiveCondition,
     PassiveCount, PokemonAction, PokemonStats, Position, PrizeCondition, PrizeSource, Provides,
-    ProvidesWhen, Recipients, Resistance, RetreatCost, Stacking, Stage, TagFilter, TrainerKind,
-    UseCost, Weakness, WeaknessModifier, Whose,
+    ProvidesWhen, Recipients, ReflipLimit, Resistance, RetreatCost, Stacking, Stage, TagFilter,
+    TrainerKind, UseCost, Weakness, WeaknessModifier, Whose,
 };
 use crate::condition::{SpecialCondition, SpecialConditions};
 use crate::damage::DamageCounters;
@@ -109,6 +109,15 @@ pub(crate) struct DamageModifier {
     pub(crate) from: Option<AttackerKind>,
     /// 出どころ。
     pub(crate) source: Source,
+}
+
+/// 受けている [`ContinuousEffect::ReflipAttackCoins`]。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CoinReflip {
+    /// 効果の書かれたカード。
+    pub(crate) source: CardIdx,
+    pub(crate) limit: ReflipLimit,
+    pub(crate) any_player: bool,
 }
 
 /// ダメージの修正を使う手順。加算か減算かではなく、どちらのポケモンが受けている効果かで決まる（p.19〜20）。
@@ -602,8 +611,8 @@ impl PokemonDerived {
         capacity.unwrap_or(DEFAULT_TOOL_CAPACITY).into()
     }
 
-    /// ワザの効果のコインを投げなおさせる効果の、出どころのカード。
-    pub(crate) fn coin_reflips(&self) -> &[CardIdx] {
+    /// ワザの効果のコインを投げなおさせる効果。
+    pub(crate) fn coin_reflips(&self) -> &[CoinReflip] {
         self.rare().map_or(&[], |rare| &rare.coin_reflips)
     }
 
@@ -1707,6 +1716,8 @@ fn scaled(
         ContinuousEffect::MaxHp(times(n))
     } else if let ContinuousEffect::DamageToOpponentsActive(n) = entry.effect {
         ContinuousEffect::DamageToOpponentsActive(times(n))
+    } else if let ContinuousEffect::DamageToActive(n) = entry.effect {
+        ContinuousEffect::DamageToActive(times(n))
     } else if let ContinuousEffect::AttackCost(n) = entry.effect {
         ContinuousEffect::AttackCost(few(n))
     } else if let ContinuousEffect::AttackCostOf { attack, amount } = entry.effect {
@@ -2436,6 +2447,9 @@ fn matches(
             EnergyFilter::BasicOf(energy_type) => pokemon.energies.iter().any(|energy| {
                 board.catalog.kind(energy.id) == Some(CardKind::BasicEnergy { energy_type })
             }),
+            EnergyFilter::Named(named) => {
+                (pokemon.energies.iter()).any(|energy| same_name(board, energy.id, named))
+            }
             EnergyFilter::OfEither(first, second) => {
                 let energy = attached_energy(board, pokemon);
                 energy.count_of(first) > 0 || energy.count_of(second) > 0
@@ -2880,7 +2894,7 @@ struct RareLists {
     no_attack_damage_of: Vec<(DamageSize, DamageCondition)>,
     borrowed_attack_damage: Vec<(AttackRef, BaseDamageChange)>,
     no_counters_from_attacks: Vec<AttackerKind>,
-    coin_reflips: Vec<CardIdx>,
+    coin_reflips: Vec<CoinReflip>,
     keeps_conditions: Vec<SpecialCondition>,
     evolves_from_hand_as: Vec<(CardId, CardTag)>,
     turn_continues_on_evolving_into: Vec<CardId>,
@@ -3167,6 +3181,21 @@ impl Received {
                     )
                 });
             }
+            ContinuousEffect::DamageToActive(amount) => {
+                return Some(DamageModifier {
+                    to: Position::Active,
+                    ..modifier(ModifierStep::Attacker, amount, DamageCondition::Always)
+                });
+            }
+            ContinuousEffect::DamageToType {
+                amount,
+                energy_type,
+            } => {
+                return Some(DamageModifier {
+                    receiver: Some(DamageReceiver::OfType(energy_type)),
+                    ..modifier(ModifierStep::Attacker, amount, DamageCondition::Always)
+                });
+            }
             ContinuousEffect::IgnoresOpponentsActiveEffects => {
                 self.ignores_opponents_active_effects = true;
             }
@@ -3266,8 +3295,12 @@ impl Received {
             | ContinuousEffect::CoinsAreTails
             | ContinuousEffect::PrizesToLostZone
             | ContinuousEffect::NegateAbilitiesOutOfPlay(_) => {}
-            ContinuousEffect::ReflipAttackCoins => {
-                self.rare_mut().coin_reflips.push(entry.source.printed_on());
+            ContinuousEffect::ReflipAttackCoins { limit, any_player } => {
+                self.rare_mut().coin_reflips.push(CoinReflip {
+                    source: entry.source.printed_on(),
+                    limit,
+                    any_player,
+                });
             }
             ContinuousEffect::ToolCapacity(count) => {
                 self.tool_capacity = self.tool_capacity.max(Some(count));

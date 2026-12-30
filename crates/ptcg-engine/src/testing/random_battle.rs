@@ -15,8 +15,8 @@ use crate::catalog::{
     AbilityHolder, AbilityLimit, AttackLender, CardCatalog, CardTag, ConditionImmunity,
     ContinuousEffect, CounterChange, CounterCondition, DamageCondition, DeclaredWhen, EnergyType,
     FieldFilter, KnockOutCondition, MovedPokemon, Passive, PassiveCondition, PokemonAction,
-    Position, Provides, Recipients, SpecialEnergyDef, Stage, TrainerKind, Trigger, TriggerPokemon,
-    TriggerWhen, UseCost, UseEffect, UseFrom, Whose,
+    Position, Provides, Recipients, ReflipLimit, SpecialEnergyDef, Stage, TrainerKind, Trigger,
+    TriggerPokemon, TriggerWhen, UseCost, UseEffect, UseFrom, Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::config::{GameConfig, RuleSet};
@@ -1602,7 +1602,10 @@ fn test_cards(prism_stars: &[CardId]) -> TestCatalog {
             RETRY_TOOL,
             [Passive::new(
                 Recipients::This,
-                ContinuousEffect::ReflipAttackCoins,
+                ContinuousEffect::ReflipAttackCoins {
+                    limit: ReflipLimit::EachCard,
+                    any_player: false,
+                },
             )],
         )
         .add_tool(

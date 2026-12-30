@@ -9,8 +9,8 @@ use ptcg_engine::{
     Destination, Duration, Effect, EnergyFilter, EnergyType, EvolveTiming, Expr, FieldFilter,
     FieldState, Flips, HandCondition, Hp, KnockOutCondition, MovedPokemon, Passive,
     PassiveCondition, PassiveCount, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup,
-    PokemonTraits, Position, PrizeChange, PrizeCondition, PrizeSource, Recipients, Selection,
-    SpecialCondition, Stage, SwitchReceiver, TagFilter, Target, TrainerKind, Trigger,
+    PokemonTraits, Position, PrizeChange, PrizeCondition, PrizeSource, Recipients, ReflipLimit,
+    Selection, SpecialCondition, Stage, SwitchReceiver, TagFilter, Target, TrainerKind, Trigger,
     TriggerPokemon, TriggerWhen, UseCost, UseEffect, Var, Whose,
 };
 
@@ -2872,6 +2872,22 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )]))
         },
     },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 自分の{kind}（「{card_name}」はのぞく）が使うワザの、バトルポケモンへのダメージは「+{n}」される。（値 10、「プラズマ団」のポケモン）
+    Entry {
+        key: "このポケモンがいるかぎり、\
+              自分の「プラズマ団」のポケモン（「{card_name}」はのぞく）が使\
+              うワザの、バトルポケモンへのダメージは「+10」される。",
+        build: |p| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(
+                    FieldFilter::new(Whose::Own, Position::Any)
+                        .tagged(TagFilter::With(CardTag::TeamPlasma))
+                        .except_named(p.card(0)?),
+                ),
+                ContinuousEffect::DamageToActive(10),
+            )]))
+        },
+    },
     // 規則 このポケモンがいるかぎり、 ＋ 句 {field}が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 30、自分の「ホップのポケモン」）
     // 規則 注記 この効果は、この特性を持つポケモンが何匹いても、重ならない。
     Entry {
@@ -3003,6 +3019,19 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     FieldFilter::new(Whose::Own, Position::Any).of_stage(Stage::Basic),
                 ),
                 ContinuousEffect::NoRetreatCost,
+            )]))
+        },
+    },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 {field}が使うワザの、バトルポケモンへのダメージは「+{n}」される。（値 20、自分のドラゴンポケモン）
+    Entry {
+        key: "このポケモンがいるかぎり、自分のドラゴンポケモンが使うワザの、\
+              バトルポケモンへのダメージは「+20」される。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(
+                    FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Dragon),
+                ),
+                ContinuousEffect::DamageToActive(20),
             )]))
         },
     },
@@ -3206,6 +3235,17 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     energy_type: EnergyType::Fairy,
                     count: 1,
                 },
+            )]))
+        },
+    },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 {field}が使うワザの、バトルポケモンへのダメージは「+{n}」される。（値 10、自分のポケモン）
+    Entry {
+        key: "このポケモンがいるかぎり、自分のポケモンが使うワザの、\
+              バトルポケモンへのダメージは「+10」される。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                ContinuousEffect::DamageToActive(10),
             )]))
         },
     },
@@ -7559,6 +7599,19 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             Ok(passives(vec![Passive::new(
                 Recipients::This,
                 ContinuousEffect::AvoidAttackDamageOnHeads,
+            )]))
+        },
+    },
+    // 句 このポケモンが使うワザの、{type}ポケモンへのダメージは「+{n}」される。（値 悪、50）
+    Entry {
+        key: "このポケモンが使うワザの、悪ポケモンへのダメージは「+50」される。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::DamageToType {
+                    amount: 50,
+                    energy_type: EnergyType::Darkness,
+                },
             )]))
         },
     },
@@ -13620,6 +13673,21 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     ]),
                 )),
             ))
+        },
+    },
+    // 全体 自分のポケモンのワザでコインを投げたとき使える。そのコインの結果をすべてなくし、はじめからコインを投げなおす。ビクティニが何匹いても、「しょうりのほし」は自分の番に1回しか使えない。
+    Entry {
+        key: "自分のポケモンのワザでコインを投げたとき使える。\
+              そのコインの結果をすべてなくし、はじめからコインを投げなおす。\
+              ビクティニが何匹いても、「しょうりのほし」は自分の番に1回しか使えない。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                ContinuousEffect::ReflipAttackCoins {
+                    limit: ReflipLimit::EachName,
+                    any_player: true,
+                },
+            )]))
         },
     },
     // 規則 自分の番に1回使える。
@@ -26948,6 +27016,22 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     },
                 ]),
             )))
+        },
+    },
+    // 全体 自分の番に、自分のポケモンのワザでコインを投げたとき、1回使える。そのコインの結果をすべてなくし、はじめからコインを投げなおす。「ビクティニ」が何匹いても、「しょうりのほし」は自分の番に1回しか使えない。
+    Entry {
+        key: "自分の番に、自分のポケモンのワザでコインを投げたとき、1回使える。\
+              そのコインの結果をすべてなくし、はじめからコインを投げなおす。\
+              「ビクティニ」が何匹いても、\
+              「しょうりのほし」は自分の番に1回しか使えない。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                ContinuousEffect::ReflipAttackCoins {
+                    limit: ReflipLimit::EachName,
+                    any_player: true,
+                },
+            )]))
         },
     },
     // 全体 自分の番に、自分の別の「{card_name}」が手札から出したポケモンに進化したなら、1回使える。このポケモンから進化するカードを、自分の山札から1枚選び、このポケモンにのせて進化させる。そして山札を切る。

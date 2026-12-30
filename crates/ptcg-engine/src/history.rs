@@ -31,6 +31,8 @@ pub(crate) enum Happening {
     ToolAttachedFromHand,
     /// このカードの効果で、ワザのコインを投げなおした。
     CoinsReflipped(CardIdx),
+    /// この番は、もうワザのコインを投げなおせなくなった。
+    NoMoreReflips,
     /// 使ったワザのダメージや効果で持ち主が投げたコインに、ウラが出た。投げなおしたら、あとの結果で決める。
     AttackCoinTails,
 }
@@ -43,6 +45,7 @@ impl Happening {
             Happening::Healed
             | Happening::ToolAttachedFromHand
             | Happening::CoinsReflipped(_)
+            | Happening::NoMoreReflips
             | Happening::AttackCoinTails => false,
         }
     }
@@ -594,6 +597,16 @@ impl History {
             .iter()
             .filter(move |record| record.pokemon == pokemon && Some(record.turn) == turn)
             .map(|record| record.happening)
+    }
+
+    /// 今の番 `turn` に、どれかのポケモンに起きたこと。
+    pub(crate) fn all_happenings(
+        &self,
+        turn: TurnInfo,
+    ) -> impl Iterator<Item = Happening> + Clone + '_ {
+        let turn = turn.number_nonzero();
+        let records = self.records.iter();
+        (records.filter(move |record| record.turn == turn)).map(|record| record.happening)
     }
 
     /// 今の番 `turn` に、`pokemon` に `happening` が起きたか。

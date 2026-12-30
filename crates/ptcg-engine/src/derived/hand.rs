@@ -111,6 +111,8 @@ impl HandEffect {
             | ContinuousEffect::RecoversFrom(..)
             | ContinuousEffect::DamageDealt { .. }
             | ContinuousEffect::DamageToOpponentsActive(..)
+            | ContinuousEffect::DamageToActive(..)
+            | ContinuousEffect::DamageToType { .. }
             | ContinuousEffect::DamageToOpponentsActiveWithTag { .. }
             | ContinuousEffect::DamageToOpponentsActiveEvolved(..)
             | ContinuousEffect::DamageToOpponentsActiveWithAbility(..)
@@ -139,7 +141,7 @@ impl HandEffect {
             | ContinuousEffect::StaysInDiscard
             | ContinuousEffect::BenchCapacity(..)
             | ContinuousEffect::ToolCapacity(..)
-            | ContinuousEffect::ReflipAttackCoins
+            | ContinuousEffect::ReflipAttackCoins { .. }
             | ContinuousEffect::ConditionCounters { .. }
             | ContinuousEffect::SurviveAttack { .. }
             | ContinuousEffect::SurviveAttackThenDiscard

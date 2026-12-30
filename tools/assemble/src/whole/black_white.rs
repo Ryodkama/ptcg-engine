@@ -2,13 +2,14 @@
 
 use ptcg_cards::parts::{
     AttackText, TrainerText, activated_in_discard, activated_in_hand, activated_when,
-    also_damage_by, before_damage, bonus_damage, effects, stadium_use, times_damage, unprinted,
+    also_damage_by, before_damage, bonus_damage, effects, passives, stadium_use, times_damage,
+    unprinted,
 };
 use ptcg_engine::{
     Ability, AbilityLimit, CardFilter, CardSource, CardTag, Cmp, Cond, ContinuousEffect,
-    DamageCondition, Destination, Effect, Expr, Flips, KnockOutCondition, Passive, PlayerSpec,
-    PokemonFilter, PokemonGroup, Recipients, Selection, Stage, Target, TrainerKind, UseCost,
-    UseEffect, Var,
+    DamageCondition, Destination, Duration, Effect, Expr, FieldFilter, Flips, KnockOutCondition,
+    Passive, PlayerSpec, PokemonFilter, PokemonGroup, Position, Recipients, ReflipLimit, Selection,
+    Stage, Target, TrainerKind, UseCost, UseEffect, Var, Whose,
 };
 
 use super::Whole;
@@ -30,6 +31,16 @@ pub(super) fn collect(from: CardSource, filter: CardFilter, store: Var) -> Effec
         filter,
         store,
     }
+}
+
+/// ビクティニ「しょうりのほし」。
+fn victory_star() -> Ability {
+    let own = FieldFilter::new(Whose::Own, Position::Any);
+    let again = ContinuousEffect::ReflipAttackCoins {
+        limit: ReflipLimit::EachName,
+        any_player: true,
+    };
+    passives(vec![Passive::new(Recipients::Field(own), again)])
 }
 
 pub(super) fn has_bench(player: PlayerSpec) -> Cond {
@@ -115,6 +126,19 @@ fn bonus_if_attached(p: &Bound, count: Expr) -> Result<AttackText, BuildError> {
 
 /// ワザの効果文の全体の型。
 pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
+    Whole {
+        key: "このポケモンをベンチポケモンと入れ替える。次の自分の番、このワザでバトル場に出したポケモンが使うワザの、\
+              バトルポケモンへのダメージは「+{n}」される。",
+        build: |p, v| {
+            let new = v.fresh()?;
+            let more = Effect::ApplyContinuous {
+                target: Target::Chosen(new),
+                effect: ContinuousEffect::DamageToActive(p.params.signed(0)?),
+                duration: Duration::OwnNextTurn,
+            };
+            Ok(effects(Effect::seq([Effect::switch_own_active(new), more])))
+        },
+    },
     Whole {
         key: "相手は山札を{n}枚引く。",
         build: |p, _| Ok(effects(draw(OPPONENT, Expr::Const(p.n(0)?)))),
@@ -365,6 +389,19 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
 
 /// 特性の効果文の全体の型。
 pub(crate) const ABILITIES: &[Whole<Ability>] = &[
+    // 相手が投げたコインも投げなおせる（公式 Q&A のビクティニとカラマネロ）。
+    Whole {
+        key: "自分のポケモンのワザでコインを投げたとき使える。\
+              そのコインの結果をすべてなくし、はじめからコインを投げなおす。\
+              ビクティニが何匹いても、「しょうりのほし」は自分の番に1回しか使えない。",
+        build: |_, _| Ok(victory_star()),
+    },
+    Whole {
+        key: "自分の番に、自分のポケモンのワザでコインを投げたとき、1回使える。\
+              そのコインの結果をすべてなくし、はじめからコインを投げなおす。\
+              「ビクティニ」が何匹いても、「しょうりのほし」は自分の番に1回しか使えない。",
+        build: |_, _| Ok(victory_star()),
+    },
     Whole {
         key: "この特性は、このカードがトラッシュにあるなら、自分の番に1回使える。\
               このカードを、自分の山札の下にもどす。",
@@ -587,6 +624,21 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
         },
     },
     // --- ポケモンのどうぐ ---
+    Whole {
+        key: "この効果は、このカードをつけているポケモンのワザでコインを投げたとき、1回使える。\
+              そのコインの結果をすべてなくし、はじめからコインを投げなおす。\
+              （コインを投げなおす効果は、ほかのカードの効果もふくめ、自分の番ごとに1回だけしか使えない。）",
+        build: |_, _| {
+            let again = ContinuousEffect::ReflipAttackCoins {
+                limit: ReflipLimit::OnceInAll,
+                any_player: true,
+            };
+            Ok(TrainerText::Passives(vec![Passive::new(
+                Recipients::This,
+                again,
+            )]))
+        },
+    },
     Whole {
         key: "このカードをつけているポケモンは、ワザのダメージを受けてきぜつしたとき、トラッシュせずに手札にもどす。\
               ［ポケモン以外のカードは、すべてトラッシュする。］",

@@ -521,7 +521,7 @@ names! {
             ContinuousEffect::CannotPlayPokemonWithAbility { .. },
         TrainersNeedHeads "TrainersNeedHeads" = ContinuousEffect::TrainersNeedHeads,
         ToolCapacity "ToolCapacity" = ContinuousEffect::ToolCapacity(_),
-        ReflipAttackCoins "ReflipAttackCoins" = ContinuousEffect::ReflipAttackCoins,
+        ReflipAttackCoins "ReflipAttackCoins" = ContinuousEffect::ReflipAttackCoins { .. },
         AddTypesOfOwnBench "AddTypesOfOwnBench" = ContinuousEffect::AddTypesOfOwnBench,
         AttackCostNamed "AttackCostNamed" = ContinuousEffect::AttackCostNamed { .. },
         HealsDouble "HealsDouble" = ContinuousEffect::HealsDouble,
@@ -579,6 +579,8 @@ names! {
         IgnoresWeakness "IgnoresWeakness" = ContinuousEffect::IgnoresWeakness,
         NoDamageFromOwnAttacks "NoDamageFromOwnAttacks" = ContinuousEffect::NoDamageFromOwnAttacks,
         KeepsBasicEnergies "KeepsBasicEnergies" = ContinuousEffect::KeepsBasicEnergies,
+        DamageToActive "DamageToActive" = ContinuousEffect::DamageToActive(_),
+        DamageToType "DamageToType" = ContinuousEffect::DamageToType { .. },
     }
 }
 
