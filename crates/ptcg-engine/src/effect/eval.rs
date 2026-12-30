@@ -71,6 +71,10 @@ impl Cmp {
 pub(crate) struct Vars(BTreeMap<Var, Value>);
 
 impl Vars {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub(crate) fn set(&mut self, var: Var, value: Value) {
         self.0.insert(var, value);
     }

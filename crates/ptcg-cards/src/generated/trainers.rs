@@ -1439,34 +1439,30 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     },
                 ])
                 .and_then(Effect::seq([
-                    Effect::seq([
-                        Effect::FlipCoins {
-                            player: PlayerSpec::You,
-                            flips: Flips::Times(n(1)),
-                            store: Var(0),
-                        },
-                        Effect::Draw {
-                            player: PlayerSpec::You,
-                            count: add(
-                                mul(Expr::Heads(Var(0)), n(6)),
-                                mul(Expr::Tails(Var(0)), n(3)),
-                            ),
-                        },
-                    ]),
-                    Effect::seq([
-                        Effect::FlipCoins {
-                            player: PlayerSpec::Opponent,
-                            flips: Flips::Times(n(1)),
-                            store: Var(1),
-                        },
-                        Effect::Draw {
-                            player: PlayerSpec::Opponent,
-                            count: add(
-                                mul(Expr::Heads(Var(1)), n(6)),
-                                mul(Expr::Tails(Var(1)), n(3)),
-                            ),
-                        },
-                    ]),
+                    Effect::FlipCoins {
+                        player: PlayerSpec::You,
+                        flips: Flips::Times(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::FlipCoins {
+                        player: PlayerSpec::Opponent,
+                        flips: Flips::Times(n(1)),
+                        store: Var(1),
+                    },
+                    Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: add(
+                            mul(Expr::Heads(Var(0)), n(6)),
+                            mul(Expr::Tails(Var(0)), n(3)),
+                        ),
+                    },
+                    Effect::Draw {
+                        player: PlayerSpec::Opponent,
+                        count: add(
+                            mul(Expr::Heads(Var(1)), n(6)),
+                            mul(Expr::Tails(Var(1)), n(3)),
+                        ),
+                    },
                 ])),
             )
             .into())
@@ -1768,34 +1764,30 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     Effect::ShuffleToDeckBottom { cards: Var(1) },
                 ])
                 .and_then(Effect::seq([
-                    Effect::seq([
-                        Effect::FlipCoins {
-                            player: PlayerSpec::You,
-                            flips: Flips::Times(n(1)),
-                            store: Var(2),
-                        },
-                        Effect::Draw {
-                            player: PlayerSpec::You,
-                            count: add(
-                                mul(Expr::Heads(Var(2)), n(6)),
-                                mul(Expr::Tails(Var(2)), n(3)),
-                            ),
-                        },
-                    ]),
-                    Effect::seq([
-                        Effect::FlipCoins {
-                            player: PlayerSpec::Opponent,
-                            flips: Flips::Times(n(1)),
-                            store: Var(3),
-                        },
-                        Effect::Draw {
-                            player: PlayerSpec::Opponent,
-                            count: add(
-                                mul(Expr::Heads(Var(3)), n(6)),
-                                mul(Expr::Tails(Var(3)), n(3)),
-                            ),
-                        },
-                    ]),
+                    Effect::FlipCoins {
+                        player: PlayerSpec::You,
+                        flips: Flips::Times(n(1)),
+                        store: Var(2),
+                    },
+                    Effect::FlipCoins {
+                        player: PlayerSpec::Opponent,
+                        flips: Flips::Times(n(1)),
+                        store: Var(3),
+                    },
+                    Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: add(
+                            mul(Expr::Heads(Var(2)), n(6)),
+                            mul(Expr::Tails(Var(2)), n(3)),
+                        ),
+                    },
+                    Effect::Draw {
+                        player: PlayerSpec::Opponent,
+                        count: add(
+                            mul(Expr::Heads(Var(3)), n(6)),
+                            mul(Expr::Tails(Var(3)), n(3)),
+                        ),
+                    },
                 ])),
             )
             .into())
@@ -2196,6 +2188,11 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         build: |_| {
             Ok(stadium_use(
                 UseEffect::new(Effect::seq([
+                    Effect::CollectPokemonMatching {
+                        from: PokemonGroup::Field(PlayerSpec::You),
+                        filter: PokemonFilter::BasicEvolvableIntoStage1,
+                        store: Var(3),
+                    },
                     Effect::ChooseCards {
                         chooser: PlayerSpec::You,
                         from: CardSource::Zone {
@@ -2204,10 +2201,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         },
                         filter: CardFilter::AllOf(vec![
                             CardFilter::PokemonOfStage(Stage::Stage1),
-                            CardFilter::EvolvesFrom(
-                                Target::Field(PlayerSpec::You),
-                                EvolveTiming::ByRule,
-                            ),
+                            CardFilter::EvolvesFrom(Target::Chosen(Var(3)), EvolveTiming::ByRule),
                         ]),
                         selection: Selection::Exactly(n(1)),
                         store: Var(0),

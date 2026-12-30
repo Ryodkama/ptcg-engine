@@ -248,3 +248,28 @@ fn trainers_evolve_a_restored_pokemon() {
         assert_eq!(game.id_of(game.active(YOU).card()), STAGE1, "{text}");
     }
 }
+
+/// 偉大な大樹で進化させられるのは、たねポケモンだけ（公式 Q&A のアーケンとスカイアローブリッジ）。
+#[test]
+fn a_stadium_for_basics_does_not_evolve_a_restored_pokemon() {
+    const TREE: &str = "おたがいのプレイヤーは、自分の番ごとに1回、自分の場のたねポケモン1匹から進化する1進化ポケモンを、自分の山札から1枚選び、そのポケモンにのせて進化させてよい。進化したなら、続けて2進化ポケモンを1枚選び、進化させてよい。そして山札を切る。（最初の自分の番や、出したばかりのたねポケモンは進化させられない。）";
+    const FROM_BASIC: CardId = CardId(7);
+    let basic_line = of_stage(FROM_BASIC, "たたかうよ", Stage::Stage1, Some("たたかう"));
+    let mut cards = cards(TrainerKind::Stadium, TREE);
+    cards.push(CardData::Pokemon(basic_line));
+    let you = side()
+        .active(FIGHTER)
+        .bench(RESTORED)
+        .deck([STAGE1, FROM_BASIC, FIRE])
+        .stadium(CARD);
+    let opponent = side().active(FIGHTER).deck([FIRE; 9]);
+    let mut game = Scenario::new(db(cards))
+        .turn(3)
+        .you(you)
+        .opponent(opponent)
+        .build();
+    game.apply(Choice::UseStadium);
+    assert_eq!(offered(&mut game), [FROM_BASIC]);
+    choose(&mut game, FROM_BASIC);
+    assert_eq!(offered(&mut game), [FIGHTER]);
+}

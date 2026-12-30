@@ -172,22 +172,30 @@ fn discard_down_to(player: PlayerSpec, count: u16, vars: &mut Vars) -> Result<Ef
 /// `player` がコインを 1 回投げ、オモテなら `heads`、ウラなら `tails` だけ引く。
 pub(crate) fn draw_by_coin(
     player: PlayerSpec,
-    [heads, tails]: [u16; 2],
+    counts: [u16; 2],
     vars: &mut Vars,
 ) -> Result<Effect, BuildError> {
     let coin = vars.fresh()?;
-    let count = Expr::Add(
+    Ok(Effect::seq([
+        flip_once(player, coin),
+        draw(player, by_coin(coin, counts)),
+    ]))
+}
+
+fn flip_once(player: PlayerSpec, coin: Var) -> Effect {
+    Effect::FlipCoins {
+        player,
+        flips: Flips::Times(Expr::Const(1)),
+        store: coin,
+    }
+}
+
+/// `coin` の 1 枚がオモテなら `heads`、ウラなら `tails`。
+fn by_coin(coin: Var, [heads, tails]: [u16; 2]) -> Expr {
+    Expr::Add(
         Box::new(mul(Expr::Heads(coin), heads)),
         Box::new(mul(Expr::Tails(coin), tails)),
-    );
-    Ok(Effect::seq([
-        Effect::FlipCoins {
-            player,
-            flips: Flips::Times(Expr::Const(1)),
-            store: coin,
-        },
-        draw(player, count),
-    ]))
+    )
 }
 
 /// 2 つの種類のカードを、それぞれ `count` 枚まで選び、自分の `among` のポケモンに好きなようにつける。
@@ -520,10 +528,12 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "おたがいのプレイヤーは、それぞれコインを1回投げ、オモテなら{n}枚、ウラなら{n}枚、山札を引く。",
         build: |p, v| {
             let counts = [p.n(0)?, p.n(1)?];
-            effect(Effect::seq([
-                draw_by_coin(YOU, counts, v)?,
-                draw_by_coin(OPPONENT, counts, v)?,
-            ]))
+            let coins = [(YOU, v.fresh()?), (OPPONENT, v.fresh()?)];
+            // ワザの効果で使うと、おたがいのコインを合わせて投げなおせるので、先に両方を投げる（公式 Q&A の
+            // ヤミラミ「みわくのひとみ」とイリマ）。
+            let flips = coins.map(|(player, coin)| flip_once(player, coin));
+            let draws = coins.map(|(player, coin)| draw(player, by_coin(coin, counts)));
+            effect(Effect::seq(flips.into_iter().chain(draws)))
         },
         follow: Follow::Nothing,
     },

@@ -644,6 +644,7 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
               （最初の自分の番や、出したばかりのたねポケモンは進化させられない。）",
         build: |_, v| {
             let (stage1, stage2, pokemon) = (v.fresh()?, v.fresh()?, v.fresh()?);
+            let basics = v.fresh()?;
             let field = PokemonGroup::Field(PlayerSpec::You);
             let choose = |stage, base, timing, store| Effect::ChooseCards {
                 chooser: PlayerSpec::You,
@@ -669,10 +670,17 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                 card: stage1,
                 pokemon,
             };
+            // 1 進化ポケモンに進化できる復元ポケモンは、たねポケモンではないので除く（公式 Q&A のアーケンと
+            // スカイアローブリッジ）。
             let evolve = Effect::seq([
+                Effect::CollectPokemonMatching {
+                    from: field,
+                    filter: PokemonFilter::BasicEvolvableIntoStage1,
+                    store: basics,
+                },
                 choose(
                     Stage::Stage1,
-                    Target::Field(PlayerSpec::You),
+                    Target::Chosen(basics),
                     EvolveTiming::ByRule,
                     stage1,
                 ),

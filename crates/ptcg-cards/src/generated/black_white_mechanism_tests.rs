@@ -3,8 +3,8 @@
 use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, Side, YOU, pokemon};
 use ptcg_engine::{
-    CardId, CardTags, Choice, CoinFace, CoinFace::Heads, CoinFace::Tails, DecisionKind, EnergyType,
-    TrainerKind, Weakness, WeaknessModifier,
+    CardId, CardTags, Choice, CoinFace, CoinFace::Heads, CoinFace::Tails, DecisionKind,
+    EffectPrompt, EnergyType, TrainerKind, Weakness, WeaknessModifier, Zone,
 };
 
 use super::more_tests::{
@@ -358,4 +358,129 @@ fn coins_the_opponent_flips_are_flipped_again() {
     assert_eq!(game.waiting().0, OPPONENT);
     choose(&mut game, FIRE);
     assert_main(&mut game, OPPONENT);
+}
+
+// --- 2 回に分けて投げるコインの投げなおし ---
+
+const BORROW: &str = "コインを1回投げオモテなら、自分のベンチポケモンが持っているワザを1つ選び、このワザとして使う。";
+const CRUSH: &str =
+    "コインを1回投げオモテなら、相手のバトルポケモンについているエネルギーを、1個トラッシュする。";
+
+/// [`BORROW`] で、「しょうりのほし」を持つベンチポケモンの、`damage` ダメージの [`CRUSH`] を使える場面。
+fn borrowing(damage: Option<u16>, coins: &[CoinFace]) -> Game {
+    let mut holder = user();
+    holder.attacks.push(attack(None, BORROW));
+    let mut victini = basic(HELPER.0, "ビクティニ", 100);
+    victini.abilities.push(ability(VICTORY));
+    let damage = damage.map(|damage| (damage, None));
+    victini.attacks.push(attack(damage, CRUSH));
+    let you = side().active(USER).bench(HELPER).deck([FIRE; 5]);
+    let opponent = side()
+        .active(pokemon(FIGHTER).energies([FIRE]))
+        .deck([FIRE; 5]);
+    let extra = vec![CardData::Pokemon(victini)];
+    scenario_with(holder, plain_card(), extra, you, opponent)
+        .coins(coins.iter().copied())
+        .build()
+}
+
+/// 選べる最初のワザを選ぶ。
+fn first_attack(game: &mut Game) {
+    let first = game.decision().choices()[0];
+    assert!(matches!(first, Choice::AttackOf { .. }), "{first:?}");
+    game.apply(first);
+}
+
+/// 「このワザとして使う」の前のコインから投げなおし、オモテならワザを選ぶところからやり直す（公式 Q&A の
+/// レパルダス「ねこのて」とナックラー「くだく」、ウツドン「どろろえき」）。ダメージは 1 回だけ与える。
+#[test]
+fn an_attack_used_through_another_is_flipped_again_from_its_first_coin() {
+    for (printed, counters) in [(None, 0), (Some(40), 4)] {
+        let mut again = borrowing(printed, &[Heads, Tails, Heads, Heads]);
+        again.use_attack(0);
+        assert!(asked(&mut again));
+        again.no();
+        first_attack(&mut again);
+        assert!(asked(&mut again));
+        assert_eq!(damage(&mut again), [0, 0]);
+        again.yes();
+        first_attack(&mut again);
+        choose(&mut again, FIRE);
+        assert_main(&mut again, OPPONENT);
+        assert_eq!(damage(&mut again), [counters, 0]);
+        assert_eq!(again.coins_left(), 0);
+        assert!(again.active(OPPONENT).energies().is_empty());
+
+        // 投げなおした最初のコインがウラなら、ワザは終わる。
+        let mut tails = borrowing(printed, &[Heads, Tails, Tails]);
+        tails.use_attack(0);
+        tails.no();
+        first_attack(&mut tails);
+        tails.yes();
+        assert_main(&mut tails, OPPONENT);
+        assert_eq!(damage(&mut tails), [0, 0]);
+
+        // どちらも投げなおさなければ、2 枚目の結果で決まる。
+        let mut kept = borrowing(printed, &[Heads, Tails]);
+        kept.use_attack(0);
+        kept.no();
+        first_attack(&mut kept);
+        kept.no();
+        assert_main(&mut kept, OPPONENT);
+        assert_eq!(damage(&mut kept), [counters, 0]);
+
+        // 最初のコインを投げなおしたら、続くコインは投げなおせない。
+        let mut once = borrowing(printed, &[Tails, Heads, Tails]);
+        once.use_attack(0);
+        once.yes();
+        first_attack(&mut once);
+        assert_main(&mut once, OPPONENT);
+        assert_eq!(once.active(OPPONENT).energies().len(), 1);
+    }
+}
+
+/// おたがいが続けて投げたコインは、合わせて投げなおす（公式 Q&A のヤミラミ「みわくのひとみ」とイリマ）。
+#[test]
+fn coins_both_players_flip_are_flipped_again_together() {
+    const LOOK: &str = "相手のトラッシュにあるサポートを1枚選び、このワザの効果として使う。";
+    const DRAW: &str = "おたがいのプレイヤーは、それぞれ手札をすべて山札にもどして切る。その後、おたがいのプレイヤーは、それぞれコインを1回投げ、オモテなら6枚、ウラなら3枚、山札を引く。";
+    let game = |coins: &[CoinFace]| {
+        let mut holder = user();
+        holder.attacks.push(attack(None, LOOK));
+        let mut victini = basic(HELPER.0, "ビクティニ", 100);
+        victini.abilities.push(ability(VICTORY));
+        let you = side().active(USER).bench(HELPER).deck([FIRE; 9]);
+        let opponent = foe().discard([CARD]).deck([FIRE; 9]);
+        let card = trainer(CARD.0, TrainerKind::Supporter, DRAW);
+        let extra = vec![CardData::Pokemon(victini)];
+        let scenario = scenario_with(holder, card, extra, you, opponent);
+        let mut game = scenario.coins(coins.iter().copied()).build();
+        game.use_attack(0);
+        choose(&mut game, CARD);
+        assert!(asked(&mut game));
+        // 聞くのは、どちらも投げてから。
+        assert_eq!(game.coins_left(), coins.len() - 2);
+        let (_, kind) = game.waiting();
+        assert!(matches!(
+            kind,
+            DecisionKind::EffectChoice {
+                prompt: EffectPrompt::Reflip { heads: 1, tails: 1 },
+                ..
+            }
+        ));
+        game
+    };
+    let hands = |game: &Game| [YOU, OPPONENT].map(|player| game.ids(player, Zone::Hand).len());
+
+    let mut again = game(&[Tails, Heads, Heads, Tails]);
+    again.yes();
+    assert_main(&mut again, OPPONENT);
+    assert_eq!(again.coins_left(), 0);
+    // 相手は、次の番の始めに 1 枚引いている。
+    assert_eq!(hands(&again), [6, 4]);
+
+    let mut kept = game(&[Tails, Heads]);
+    kept.no();
+    assert_main(&mut kept, OPPONENT);
+    assert_eq!(hands(&kept), [3, 7]);
 }
