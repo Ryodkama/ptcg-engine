@@ -66,7 +66,7 @@ fn berry(from: AttackerKind, amount: i16) -> TrainerText {
 }
 
 /// 行える（条件を満たす）ものの中から 1 つを、自分が選んで行う。
-fn one_of(options: &[(Cond, Effect)], offered: &[Effect]) -> Effect {
+pub(super) fn one_of(options: &[(Cond, Effect)], offered: &[Effect]) -> Effect {
     let Some(((possible, effect), rest)) = options.split_first() else {
         return match offered {
             [only] => only.clone(),
@@ -94,7 +94,7 @@ fn discard_one(
 }
 
 /// `from` から 1 枚選んで `to` へ動かす。それができる条件も返す。
-fn move_one(
+pub(super) fn move_one(
     from: CardSource,
     filter: CardFilter,
     to: Destination,

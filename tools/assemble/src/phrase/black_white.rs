@@ -115,14 +115,14 @@ pub(crate) const PHRASES: &[Phrase] = &[
     },
     // --- ついているエネルギー ---
     Phrase {
-        key: "自分のベンチポケモンについているエネルギーを{n}個選び、このポケモンにつけ替える。",
+        key: "自分のベンチポケモンについている{energy}を{n}個選び、このポケモンにつけ替える。",
         build: |p, v| {
             let store = v.fresh()?;
             effect(Effect::seq([
                 Effect::ChooseCards {
                     chooser: YOU,
                     from: CardSource::Attached(Target::Bench(YOU)),
-                    filter: CardFilter::Any,
+                    filter: p.cards(0)?,
                     selection: units(p.n(0)?),
                     store,
                 },

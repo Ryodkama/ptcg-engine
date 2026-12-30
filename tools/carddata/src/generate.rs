@@ -133,6 +133,8 @@ pub(crate) enum SkipReason {
     AncientTrait,
     /// 2 つのタイプを持つポケモン。元データにはタイプが 1 つしか無い
     DualType,
+    /// 進化先のポケモンが対象外のソウルリンク
+    SoulLinkWithoutMega,
 }
 
 impl fmt::Display for SkipReason {
@@ -142,6 +144,7 @@ impl fmt::Display for SkipReason {
             SkipReason::UnsupportedStage => "まだ扱わない進化段階（V-UNION など）",
             SkipReason::AncientTrait => "古代能力を持つポケモン",
             SkipReason::DualType => "2 つのタイプを持つポケモン",
+            SkipReason::SoulLinkWithoutMega => "進化先のポケモンが対象外のソウルリンク",
         };
         f.write_str(text)
     }
@@ -467,11 +470,37 @@ pub(crate) fn generate(
     tag_untagged_set(&mut report.cards);
     check_names(&mut report);
     drop_unresolved_evolutions(&mut report);
+    skip_soul_links_without_mega(&mut report);
     report.inherited_regulations = inherit_regulations(&mut report.cards);
     add_second_halves(&mut report.cards);
     report.cards.sort_by_key(CardData::id);
     report.errors.sort_by_key(|e| e.id);
     Ok(report)
+}
+
+/// 進化先のポケモンが対象外のソウルリンクも、対象外にする。効果文の名前のカードが無いと、効果を登録できない。
+fn skip_soul_links_without_mega(report: &mut Report) {
+    let pokemon: BTreeSet<String> = (report.cards.iter())
+        .filter(|card| matches!(card, CardData::Pokemon(_)))
+        .map(|card| card.name().to_owned())
+        .collect();
+    let before = report.cards.len();
+    (report.cards).retain(|card| soul_link_mega(card).is_none_or(|mega| pokemon.contains(mega)));
+    let skipped = before.saturating_sub(report.cards.len());
+    if skipped > 0 {
+        report
+            .skipped
+            .insert(SkipReason::SoulLinkWithoutMega, skipped);
+    }
+}
+
+/// ソウルリンクの効果文に書かれている、進化先のポケモンの名前。
+fn soul_link_mega(card: &CardData) -> Option<&str> {
+    let CardData::Trainer(trainer) = card else {
+        return None;
+    };
+    let (before, _) = (trainer.text).split_once("」になっても、自分の番は終わらない。")?;
+    before.rsplit_once('「').map(|(_, name)| name)
 }
 
 /// 2 種類を組み合わせて出すスタジアムの、もう 1 種類を足す。公式のデータでは 2 種類が 1 つの ID で、名前、効果文、
@@ -2420,6 +2449,29 @@ mod tests {
             assert_eq!(report.skipped, BTreeMap::from([(reason, 1)]));
             assert!(report.cards.iter().all(|card| card.id() != CardId(2)));
         }
+    }
+
+    /// 進化先が基本データに無いソウルリンクは、効果を登録できないので、数えて除く。
+    #[test]
+    fn soul_links_need_the_pokemon_they_name() {
+        let mut f = Fixture::new();
+        add_mega(&mut f);
+        f.index["grp"]["m_evo"] = json!([15]);
+        f.index["grp"]["ex_old"] = json!([15, 16]);
+        for (id, mega) in [(30, "MリザードンEX"), (31, "MジュカインEX")] {
+            let text = format!(
+                "このカードをつけているポケモンが「{mega}」になっても、自分の番は終わらない。"
+            );
+            let texts = json!({"texts": [text]});
+            f.add_trainer(id, "ソウルリンク", &["tool"], texts);
+        }
+        let report = f.report();
+        assert_eq!(
+            report.skipped,
+            BTreeMap::from([(SkipReason::SoulLinkWithoutMega, 1)])
+        );
+        let kept = |id| report.cards.iter().any(|card| card.id() == CardId(id));
+        assert_eq!([30, 31].map(kept), [true, false]);
     }
 
     /// ID 14 の「リザードンVSTAR」を足す。

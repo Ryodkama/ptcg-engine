@@ -819,6 +819,39 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 このポケモンについているエネルギーをすべてトラッシュし、相手のバトルポケモンをどくとマヒにする。ポケモンチェックのとき、このどくでのせるダメカンの数は{n}個になる。（値 4）
+    Entry {
+        key: "このポケモンについているエネルギーをすべてトラッシュし、\
+              相手のバトルポケモンをどくとマヒにする。\
+              ポケモンチェックのとき、このどくでのせるダメカンの数は4個になる。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Attached(Target::This),
+                        filter: CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                            CardFilter::Pokemon,
+                            CardFilter::AnyTrainer,
+                        ]))),
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]),
+                Effect::ApplyCondition {
+                    target: Target::Active(PlayerSpec::Opponent),
+                    condition: SpecialCondition::Poisoned,
+                    counters: Some(4),
+                },
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Paralyzed,
+                ),
+            ])))
+        },
+    },
     // 全体 このポケモンについているエネルギーをすべてトラッシュし、自分のサイドを{n}枚とる。（値 1）
     Entry {
         key: "このポケモンについているエネルギーをすべてトラッシュし、\
@@ -1365,6 +1398,42 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     to: Destination::Discard,
                 },
             ])))
+        },
+    },
+    // 規則 のぞむなら、 ＋ 句 このポケモンについているエネルギーをすべて、ベンチポケモンに好きなようにつけ替える。
+    Entry {
+        key: "のぞむなら、このポケモンについているすべてのエネルギーを、\
+              ベンチポケモンに好きなようにつけ替えてよい。",
+        build: |_| {
+            Ok(effects(optional(Effect::when(
+                Cond::has_pokemon(PokemonGroup::Bench(PlayerSpec::You), PokemonFilter::Any),
+                Effect::Repeat {
+                    times: Expr::CardsMatching {
+                        from: CardSource::Attached(Target::This),
+                        filter: CardFilter::Any,
+                    },
+                    body: Box::new(Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Attached(Target::This),
+                            filter: CardFilter::Any,
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::ChoosePokemon {
+                            chooser: PlayerSpec::You,
+                            from: PokemonGroup::Bench(PlayerSpec::You),
+                            filter: PokemonFilter::Any,
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(1),
+                        },
+                        Effect::AttachEnergy {
+                            cards: Var(0),
+                            to: Target::Chosen(Var(1)),
+                        },
+                    ])),
+                },
+            ))))
         },
     },
     // 規則 のぞむなら、 ＋ 句 {who}についているエネルギーを{n}個選び、トラッシュする。（値 1、このポケモン）
@@ -2437,6 +2506,26 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 規則 のぞむなら、 ＋ 句 自分のベンチポケモンについている{energy}を{n}個選び、このポケモンにつけ替える。（値 1、鋼エネルギー）
+    Entry {
+        key: "のぞむなら、自分のベンチポケモンについている鋼エネルギーを1個選び、\
+              このポケモンにつけ替えてよい。",
+        build: |_| {
+            Ok(effects(optional(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Bench(PlayerSpec::You)),
+                    filter: CardFilter::EnergyOf(EnergyType::Metal),
+                    selection: Selection::Units(n(1)),
+                    store: Var(0),
+                },
+                Effect::AttachEnergy {
+                    cards: Var(0),
+                    to: Target::This,
+                },
+            ]))))
+        },
+    },
     // 句 {coins}オモテの数ぶん、相手のバトルポケモンについているエネルギーを選び、トラッシュする。（値 ウラが出るまでコインを投げ、）
     Entry {
         key: "ウラが出るまでコインを投げ、オモテの数ぶん、\
@@ -3472,7 +3561,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
-    // 句 自分のベンチポケモンについているエネルギーを{n}個選び、このポケモンにつけ替える。（値 1）
+    // 句 自分のベンチポケモンについている{energy}を{n}個選び、このポケモンにつけ替える。（値 1、エネルギー）
     Entry {
         key: "自分のベンチポケモンについているエネルギーを1個選び、\
               このポケモンにつけ替える。",

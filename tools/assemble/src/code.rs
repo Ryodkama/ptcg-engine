@@ -301,7 +301,13 @@ impl<'a> Writer<'a> {
             ),
             TrainerText::Triggers(triggers) => match triggers.as_slice() {
                 [trigger] => format!("{}.into()", self.trigger(trigger)?),
-                _ => return Err(unsupported(text)),
+                triggers => {
+                    let triggers: Vec<_> = (triggers.iter())
+                        .map(|trigger| self.trigger(trigger))
+                        .collect::<Result<_, _>>()?;
+                    let name = self.registry("TrainerText");
+                    format!("{name}::Triggers(vec![{}])", triggers.join(", "))
+                }
             },
         })
     }

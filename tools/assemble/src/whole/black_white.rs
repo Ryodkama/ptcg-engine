@@ -24,7 +24,7 @@ use crate::slot::special_energy;
 const YOU: PlayerSpec = PlayerSpec::You;
 const OPPONENT: PlayerSpec = PlayerSpec::Opponent;
 
-fn collect(from: CardSource, filter: CardFilter, store: Var) -> Effect {
+pub(super) fn collect(from: CardSource, filter: CardFilter, store: Var) -> Effect {
     Effect::CollectCards {
         from,
         filter,
@@ -32,12 +32,16 @@ fn collect(from: CardSource, filter: CardFilter, store: Var) -> Effect {
     }
 }
 
-fn has_bench(player: PlayerSpec) -> Cond {
+pub(super) fn has_bench(player: PlayerSpec) -> Cond {
     Cond::has_pokemon(PokemonGroup::Bench(player), PokemonFilter::Any)
 }
 
 /// `player` の手札が `count` 枚になるように、多ければ自身が選んでトラッシュし、少なければ山札を引く。
-fn hand_to(player: PlayerSpec, count: u16, vars: &mut Vars) -> Result<Effect, BuildError> {
+pub(super) fn hand_to(
+    player: PlayerSpec,
+    count: u16,
+    vars: &mut Vars,
+) -> Result<Effect, BuildError> {
     let discarded = vars.fresh()?;
     let count = || Box::new(Expr::Const(count));
     let more = Expr::Sub(Box::new(hand(player)), count());
@@ -59,7 +63,7 @@ fn hand_to(player: PlayerSpec, count: u16, vars: &mut Vars) -> Result<Effect, Bu
 }
 
 /// 山札を上から 1 枚ずつ、`filter` のカードが出るまでオモテにし、そのカードを手札に加えて、残りを山札にもどして切る。
-fn reveal_until(filter: &CardFilter, vars: &mut Vars) -> Result<Effect, BuildError> {
+pub(super) fn reveal_until(filter: &CardFilter, vars: &mut Vars) -> Result<Effect, BuildError> {
     let (count, seen, found) = (vars.fresh()?, vars.fresh()?, vars.fresh()?);
     let look = |count| Effect::LookAtDeckTop {
         player: YOU,
@@ -91,7 +95,7 @@ fn reveal_until(filter: &CardFilter, vars: &mut Vars) -> Result<Effect, BuildErr
 }
 
 /// コインを `count` 回投げる。
-fn flip(count: u16, store: Var) -> Effect {
+pub(super) fn flip(count: u16, store: Var) -> Effect {
     Effect::FlipCoins {
         player: YOU,
         flips: Flips::Times(Expr::Const(count)),
@@ -155,11 +159,11 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
     },
     // ウラなら 0 ダメージで、ワザは失敗しない。
     Whole {
-        key: "コインを1回投げオモテなら、このポケモンについている{type}エネルギーの数×{n}ダメージ。",
+        key: "コインを1回投げオモテなら、{count}×{n}ダメージ。",
         build: |p, v| {
             let coin = v.fresh()?;
-            let energies = Expr::EnergiesOf(Target::This, p.params.energy_type(0)?);
-            let count = Expr::Mul(Box::new(Expr::Heads(coin)), Box::new(energies));
+            let held = p.count(0)?.expr(&p.params)?;
+            let count = Expr::Mul(Box::new(Expr::Heads(coin)), Box::new(held));
             Ok(before_damage(flip(1, coin)).and(times_damage(count, p.n(0)?)))
         },
     },

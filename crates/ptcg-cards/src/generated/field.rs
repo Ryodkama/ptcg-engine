@@ -1405,6 +1405,106 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ))))
         },
     },
+    // 全体 のぞむなら、相手のバトルポケモンについている特殊エネルギーを1個、または場に出ているスタジアムのどちらかを選び、トラッシュしてよい。
+    Entry {
+        key: "のぞむなら、相手のバトルポケモンについている特殊エネルギーを1個、\
+              または場に出ているスタジアムのどちらかを選び、トラッシュしてよい。",
+        build: |_| {
+            Ok(effects(optional(Effect::If {
+                cond: Cond::Compare(
+                    Expr::CardsMatching {
+                        from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
+                        filter: CardFilter::AllOf(vec![
+                            CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                                CardFilter::Pokemon,
+                                CardFilter::AnyTrainer,
+                            ]))),
+                            CardFilter::Not(Box::new(CardFilter::BasicEnergy)),
+                        ]),
+                    },
+                    Cmp::Ge,
+                    n(1),
+                ),
+                then: Box::new(Effect::If {
+                    cond: Cond::Compare(
+                        Expr::CardsMatching {
+                            from: CardSource::Stadium,
+                            filter: CardFilter::Any,
+                        },
+                        Cmp::Ge,
+                        n(1),
+                    ),
+                    then: Box::new(Effect::ChooseOne {
+                        chooser: PlayerSpec::You,
+                        options: vec![
+                            Effect::seq([
+                                Effect::ChooseCards {
+                                    chooser: PlayerSpec::You,
+                                    from: CardSource::Attached(Target::Active(
+                                        PlayerSpec::Opponent,
+                                    )),
+                                    filter: CardFilter::AllOf(vec![
+                                        CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                                            CardFilter::Pokemon,
+                                            CardFilter::AnyTrainer,
+                                        ]))),
+                                        CardFilter::Not(Box::new(CardFilter::BasicEnergy)),
+                                    ]),
+                                    selection: Selection::Exactly(n(1)),
+                                    store: Var(0),
+                                },
+                                Effect::MoveCards {
+                                    cards: Var(0),
+                                    to: Destination::Discard,
+                                },
+                            ]),
+                            Effect::seq([
+                                Effect::CollectCards {
+                                    from: CardSource::Stadium,
+                                    filter: CardFilter::Any,
+                                    store: Var(1),
+                                },
+                                Effect::MoveCards {
+                                    cards: Var(1),
+                                    to: Destination::Discard,
+                                },
+                            ]),
+                        ],
+                    }),
+                    otherwise: Some(Box::new(Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Attached(Target::Active(PlayerSpec::Opponent)),
+                            filter: CardFilter::AllOf(vec![
+                                CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                                    CardFilter::Pokemon,
+                                    CardFilter::AnyTrainer,
+                                ]))),
+                                CardFilter::Not(Box::new(CardFilter::BasicEnergy)),
+                            ]),
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::MoveCards {
+                            cards: Var(0),
+                            to: Destination::Discard,
+                        },
+                    ]))),
+                }),
+                otherwise: Some(Box::new(Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Stadium,
+                        filter: CardFilter::Any,
+                        store: Var(1),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(1),
+                        to: Destination::Discard,
+                    },
+                ]))),
+            })))
+        },
+    },
     // 規則 のぞむなら、 ＋ 句 相手のバトルポケモンをベンチポケモンと入れ替える。
     // 規則 注記 バトル場に出すポケモンは相手が選ぶ。
     Entry {
@@ -1444,6 +1544,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             Ok(effects(Effect::seq([
                 Effect::ChooseFaceDownPrize {
                     player: PlayerSpec::Opponent,
+                    store: Var(0),
+                },
+                Effect::ShowPrize {
+                    prize: Var(0),
+                    face_up: false,
+                },
+            ])))
+        },
+    },
+    // 全体 ウラになっている自分のサイドを1枚選び、そのサイドのオモテを見て、もとにもどす。
+    Entry {
+        key: "ウラになっている自分のサイドを1枚選び、そのサイドのオモテを見て、\
+              もとにもどす。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseFaceDownPrize {
+                    player: PlayerSpec::You,
                     store: Var(0),
                 },
                 Effect::ShowPrize {
@@ -1866,6 +1983,25 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     cards: Var(0),
                     to: Destination::Discard,
                 },
+            ])))
+        },
+    },
+    // 全体 相手のトラッシュにあるサポートを1枚選び、このワザの効果として使う。
+    Entry {
+        key: "相手のトラッシュにあるサポートを1枚選び、このワザの効果として使う。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::Opponent,
+                        zone: CardZone::Discard,
+                    },
+                    filter: CardFilter::Trainer(TrainerKind::Supporter),
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::UseTrainerEffect(Var(0)),
             ])))
         },
     },

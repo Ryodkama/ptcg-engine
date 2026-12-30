@@ -197,7 +197,7 @@ fn named_target(p: &Bound, index: usize) -> Result<PokemonFilter, BuildError> {
 }
 
 /// `group` の `filter` のポケモン全員にダメージを与える。
-fn hit_all(
+pub(super) fn hit_all(
     group: PokemonGroup,
     filter: PokemonFilter,
     amount: u16,

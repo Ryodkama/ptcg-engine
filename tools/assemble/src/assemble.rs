@@ -423,6 +423,7 @@ impl Assembler {
                 whole::sword_shield_large::ATTACKS,
                 whole::sword_shield_records::ATTACKS,
                 whole::black_white::ATTACKS,
+                whole::xy::ATTACKS,
             ])
             .map_err(table_error)?,
             whole_abilities: Matcher::of_tables(&[
@@ -441,6 +442,7 @@ impl Assembler {
                 whole::sword_shield_large::ABILITIES,
                 whole::sword_shield_records::ABILITIES,
                 whole::black_white::ABILITIES,
+                whole::xy::ABILITIES,
             ])
             .map_err(table_error)?,
             whole_trainers: Matcher::of_tables(&[
@@ -460,6 +462,7 @@ impl Assembler {
                 whole::sword_shield_large::TRAINERS,
                 whole::sword_shield_records::TRAINERS,
                 whole::black_white::TRAINERS,
+                whole::xy_trainers::TRAINERS,
             ])
             .map_err(table_error)?,
             phrases: Matcher::of_tables(phrase::TABLES).map_err(table_error)?,

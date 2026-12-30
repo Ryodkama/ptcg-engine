@@ -756,16 +756,6 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
         },
     },
     Whole {
-        key: "このポケモンがベンチにいるかぎり、自分の「{card_name}」が使うワザの、\
-              相手のバトルポケモンへのダメージは「+{n}」される。",
-        build: |p, _| {
-            let named = own(Position::Any).named(p.params.card(0)?);
-            let more = ContinuousEffect::DamageToOpponentsActive(p.params.signed(0)?);
-            let passive = Passive::new(Recipients::Field(named), more);
-            Ok(passives(vec![passive.only_while(this_at(Position::Bench))]))
-        },
-    },
-    Whole {
         key: "このポケモンがいるかぎり、相手のバトル場の進化ポケモンのにげるためのエネルギーは、\
               {n}個ぶん多くなる。",
         build: |p, _| {

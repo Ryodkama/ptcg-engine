@@ -517,6 +517,46 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 このポケモンについている{type}エネルギーを{n}個選び、ベンチポケモンにつけ替える。その後、つけ替えたポケモンのHPを「{n}」回復する。（値 フェアリー、1、50）
+    Entry {
+        key: "このポケモンについているフェアリーエネルギーを1個選び、\
+              ベンチポケモンにつけ替える。\
+              その後、つけ替えたポケモンのHPを「50」回復する。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::has_pokemon(PokemonGroup::Bench(PlayerSpec::You), PokemonFilter::Any),
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::This),
+                        filter: CardFilter::EnergyOf(EnergyType::Fairy),
+                        selection: Selection::Units(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::when(
+                        Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                        Effect::seq([
+                            Effect::ChoosePokemon {
+                                chooser: PlayerSpec::You,
+                                from: PokemonGroup::Bench(PlayerSpec::You),
+                                filter: PokemonFilter::Any,
+                                selection: Selection::Exactly(n(1)),
+                                store: Var(1),
+                            },
+                            Effect::AttachEnergy {
+                                cards: Var(0),
+                                to: Target::Chosen(Var(1)),
+                            },
+                            Effect::Heal {
+                                target: Target::Chosen(Var(1)),
+                                amount: n(50),
+                            },
+                        ]),
+                    ),
+                ]),
+            )))
+        },
+    },
     // 規則 このポケモンについている{energy}を{n}個トラッシュし、（値 2、水エネルギー） ＋ 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
     Entry {
         key: "このポケモンについている水エネルギーを2個トラッシュし、\
@@ -1764,6 +1804,37 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         condition: SpecialCondition::Poisoned,
                         counters: Some(2),
                     },
+                ),
+            ])))
+        },
+    },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 {who}を{condition}にする。（値 どく、相手のバトルポケモン）
+    // 規則 （同じコインの）ウラなら、 ＋ 句 {who}を{condition}にする。（値 こんらん、相手のバトルポケモン）
+    Entry {
+        key: "コインを1回投げオモテなら、相手のバトルポケモンをどくにする。\
+              ウラなら、こんらんにする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::seq([
+                    Effect::FlipCoins {
+                        player: PlayerSpec::You,
+                        flips: Flips::Times(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::when(
+                        Cond::heads(Var(0)),
+                        Effect::apply_condition(
+                            Target::Active(PlayerSpec::Opponent),
+                            SpecialCondition::Poisoned,
+                        ),
+                    ),
+                ]),
+                Effect::when(
+                    Cond::Compare(Expr::Tails(Var(0)), Cmp::Ge, n(1)),
+                    Effect::apply_condition(
+                        Target::Active(PlayerSpec::Opponent),
+                        SpecialCondition::Confused,
+                    ),
                 ),
             ])))
         },
@@ -4904,6 +4975,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 },
             ]))
             .and(gx_attack()))
+        },
+    },
+    // 規則 〜なら、：自分のベンチポケモンと相手のベンチポケモンの数が同じ ＋ 句 {who}を{condition}にする。（値 マヒ、相手のバトルポケモン）
+    Entry {
+        key: "自分のベンチポケモンと相手のベンチポケモンが同じ数なら、\
+              相手のバトルポケモンをマヒにする。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::Compare(
+                    Expr::PokemonCount(Target::Bench(PlayerSpec::You)),
+                    Cmp::Eq,
+                    Expr::PokemonCount(Target::Bench(PlayerSpec::Opponent)),
+                ),
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Paralyzed,
+                ),
+            )))
         },
     },
     // 句 {who}のHPを「{n}」回復する。（値 30、自分のベンチポケモン1匹）

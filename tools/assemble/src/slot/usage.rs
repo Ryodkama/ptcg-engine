@@ -111,6 +111,10 @@ pub(super) fn each() -> Vec<(String, Vec<CardFilter>)> {
         ),
         ("進化ポケモンとエネルギー", vec![evolved(), any_energy()]),
         (
+            "サポートと基本エネルギー",
+            vec![trainer(TrainerKind::Supporter), CardFilter::BasicEnergy],
+        ),
+        (
             "「ポケモン」と「ポケモンのどうぐ」と「スタジアム」と「エネルギー」",
             vec![
                 CardFilter::Pokemon,
@@ -135,6 +139,7 @@ pub(super) fn each() -> Vec<(String, Vec<CardFilter>)> {
         "ポケモンとサポート".to_owned(),
         vec![CardFilter::Pokemon, trainer(TrainerKind::Supporter)],
     ));
+    each.extend(super::xy::each());
     for (label, t) in TYPES {
         each.push((
             format!("{label}ポケモンとグッズ"),

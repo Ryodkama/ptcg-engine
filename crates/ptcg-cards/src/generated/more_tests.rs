@@ -93,6 +93,17 @@ pub(super) fn user() -> Pokemon {
 }
 
 pub(super) fn scenario(user: Pokemon, card: CardData, you: Side, opponent: Side) -> Scenario {
+    scenario_with(user, card, Vec::new(), you, opponent)
+}
+
+/// `extra` のカードもある場面。効果文が名前で指すカードを足すのに使う。
+pub(super) fn scenario_with(
+    user: Pokemon,
+    card: CardData,
+    extra: Vec<CardData>,
+    you: Side,
+    opponent: Side,
+) -> Scenario {
     use EnergyType as T;
     let mut fighter = basic(FIGHTER.0, "たたかう", 200);
     fighter.attacks.push(attack(Some((50, None)), ""));
@@ -104,7 +115,7 @@ pub(super) fn scenario(user: Pokemon, card: CardData, you: Side, opponent: Side)
     let mut gifted = basic(GIFTED.0, "とくべつ", 200);
     gifted.abilities.push(ability(NOT_TESTED));
     gifted.attacks.push(attack(Some((50, None)), ""));
-    let cards = vec![
+    let mut cards = vec![
         CardData::Pokemon(fighter),
         CardData::Pokemon(user),
         card,
@@ -142,6 +153,7 @@ pub(super) fn scenario(user: Pokemon, card: CardData, you: Side, opponent: Side)
         trainer(SUPPORTER.0, TrainerKind::Supporter, ""),
         trainer(STADIUM.0, TrainerKind::Stadium, NOT_TESTED),
     ];
+    cards.extend(extra);
     Scenario::new(db(cards)).turn(3).you(you).opponent(opponent)
 }
 

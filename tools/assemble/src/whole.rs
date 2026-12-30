@@ -21,6 +21,8 @@ pub(crate) mod sword_shield_large;
 pub(crate) mod sword_shield_records;
 pub(crate) mod violet;
 pub(crate) mod vstar;
+pub(crate) mod xy;
+pub(crate) mod xy_trainers;
 
 use std::fmt;
 

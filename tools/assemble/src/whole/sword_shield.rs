@@ -169,7 +169,7 @@ fn lasting(target: Target, effect: ContinuousEffect, duration: Duration) -> Effe
 }
 
 /// 次の相手の番、このポケモンはワザのダメージや効果を受けない。
-fn immune_next_turn() -> Effect {
+pub(super) fn immune_next_turn() -> Effect {
     let always = DamageCondition::Always;
     let next = Duration::OpponentsNextTurn;
     Effect::seq([

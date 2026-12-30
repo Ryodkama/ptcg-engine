@@ -3,11 +3,12 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    AttackerKind, BaseDamageChange, CardTag, Cmp, Cond, ConditionImmunity, ContinuousEffect,
-    DamageCondition, DamageSize, Destination, Duration, Effect, EnergyFilter, EnergyType, Expr,
-    FieldFilter, Flips, KnockOutCondition, LastAttacker, PlayerSpec, PokemonAction, PokemonFilter,
-    PokemonGroup, Position, Recipients, SpecialCondition, Stage, TagFilter, Target, TrainerKind,
-    Trigger, TriggerPokemon, TriggerWhen, Var, Whose,
+    AttackerKind, BaseDamageChange, CardFilter, CardSource, CardTag, Cmp, Cond, ConditionImmunity,
+    ContinuousEffect, DamageCondition, DamageSize, Destination, Duration, Effect, EnergyFilter,
+    EnergyType, Expr, FieldFilter, Flips, KnockOutCondition, LastAttacker, PlayerSpec,
+    PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits, Position, Recipients, Selection,
+    SpecialCondition, Stage, TagFilter, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen,
+    Var, Whose,
 };
 
 use super::{continuous, n};
@@ -133,6 +134,58 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         Target::This,
                         ContinuousEffect::Cannot(PokemonAction::Attack),
                         Duration::OwnNextTurn,
+                    ),
+                ),
+            ])))
+        },
+    },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 次の相手の番、このポケモンがワザのダメージを受けてきぜつするとき、このポケモンはきぜつせず、残りHPが「10」の状態で場に残る。
+    Entry {
+        key: "コインを1回投げオモテなら、次の相手の番、\
+              このポケモンがワザのダメージを受けてきぜつするとき、\
+              このポケモンはきぜつせず、残りHPが「10」の状態で場に残る。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::FlipCoins {
+                    player: PlayerSpec::You,
+                    flips: Flips::Times(n(1)),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::heads(Var(0)),
+                    continuous(
+                        Target::This,
+                        ContinuousEffect::SurviveAttack {
+                            full_hp: false,
+                            when: DamageCondition::Always,
+                        },
+                        Duration::OpponentsNextTurn,
+                    ),
+                ),
+            ])))
+        },
+    },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 次の相手の番、このポケモンがワザのダメージを受けてきぜつするとき、このポケモンはきぜつせず、残りHPが「10」の状態で場に残る。
+    Entry {
+        key: "コインを1回投げオモテなら、次の相手の番、\
+              このポケモンがワザのダメージを受けてきぜつする場合、\
+              このポケモンはきぜつせず、残りHPが「10」の状態で場に残る。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::FlipCoins {
+                    player: PlayerSpec::You,
+                    flips: Flips::Times(n(1)),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::heads(Var(0)),
+                    continuous(
+                        Target::This,
+                        ContinuousEffect::SurviveAttack {
+                            full_hp: false,
+                            when: DamageCondition::Always,
+                        },
+                        Duration::OpponentsNextTurn,
                     ),
                 ),
             ])))
@@ -361,6 +414,40 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                 ),
             ])))
+        },
+    },
+    // 全体 次の相手の番、このポケモンが、相手のポケモンからワザのダメージできぜつしたなら、ワザを使ったポケモンについているエネルギーを{n}個選び、トラッシュする。（値 1）
+    Entry {
+        key: "次の相手の番、このポケモンが、\
+              相手のポケモンからワザのダメージできぜつしたなら、\
+              ワザを使ったポケモンについているエネルギーを1個選び、トラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::Listen {
+                target: Target::This,
+                trigger: Box::new(Trigger {
+                    when: TriggerWhen::KnockedOut {
+                        pokemon: TriggerPokemon::This,
+                        when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                    },
+                    effect: Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Attached(Target::AttackUser),
+                            filter: CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                                CardFilter::Pokemon,
+                                CardFilter::AnyTrainer,
+                            ]))),
+                            selection: Selection::Units(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::MoveCards {
+                            cards: Var(0),
+                            to: Destination::Discard,
+                        },
+                    ]),
+                }),
+                duration: Duration::OpponentsNextTurn,
+            }))
         },
     },
     // 全体 次の相手の番、このポケモンがワザのダメージを受けたとき、ワザを使ったポケモンにダメカンを{n}個のせる。（値 10）
@@ -1634,6 +1721,28 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 句 次の相手の番、このワザを受けた{type}または{type}ポケモンは、ワザが使えない。（値 悪、フェアリー）
+    Entry {
+        key: "次の相手の番、このワザを受けた悪またはフェアリーポケモンは、\
+              ワザが使えない。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::Matches(
+                    Target::Active(PlayerSpec::Opponent),
+                    PokemonFilter::AllOf(PokemonTraits {
+                        energy_type: Some(EnergyType::Darkness),
+                        or_type: Some(EnergyType::Fairy),
+                        ..PokemonTraits::default()
+                    }),
+                ),
+                continuous(
+                    Target::Active(PlayerSpec::Opponent),
+                    ContinuousEffect::Cannot(PokemonAction::Attack),
+                    Duration::OpponentsNextTurn,
+                ),
+            )))
+        },
+    },
     // 句 次の相手の番、このワザを受けた{kind}は、ワザが使えない。（値 「ポケモンEX」）
     Entry {
         key: "次の相手の番、このワザを受けた相手の「ポケモンEX」は、ワザが使えない。",
@@ -1983,10 +2092,51 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             }))
         },
     },
+    // 全体 次の相手の番、自分のポケモン全員は、相手の「ポケモンEX」からワザのダメージを受けない。このポケモンがバトル場をはなれたら、この効果はなくなる。
+    Entry {
+        key: "次の相手の番、自分のポケモン全員は、\
+              相手の「ポケモンEX」からワザのダメージを受けない。\
+              このポケモンがバトル場をはなれたら、この効果はなくなる。",
+        build: |_| {
+            Ok(effects(Effect::ApplyContinuousToPlayer {
+                player: PlayerSpec::You,
+                recipients: Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                effect: ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::WithTag(
+                    CardTag::OldEx,
+                )),
+                duration: Duration::OpponentsNextTurnWhileUserActive,
+                per: None,
+            }))
+        },
+    },
     // 全体 次の相手の番の終わりに、このワザを受けたポケモンと、ついているすべてのカードを、トラッシュする。
     Entry {
         key: "次の相手の番の終わりに、このワザを受けたポケモンと、\
               ついているすべてのカードを、トラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::Listen {
+                target: Target::Active(PlayerSpec::Opponent),
+                trigger: Box::new(Trigger {
+                    when: TriggerWhen::EndOfTurn(Whose::Opponent),
+                    effect: Effect::seq([
+                        Effect::CollectPokemon {
+                            target: Target::This,
+                            store: Var(0),
+                        },
+                        Effect::MoveCards {
+                            cards: Var(0),
+                            to: Destination::Discard,
+                        },
+                    ]),
+                }),
+                duration: Duration::OpponentsNextTurn,
+            }))
+        },
+    },
+    // 全体 次の相手の番の終わりに、このワザを受けたポケモンと、ついているすべてのカードを、トラッシュする。
+    Entry {
+        key: "次の相手の番の終わりに、このワザを受けたポケモンと、\
+              ついているカードをすべてトラッシュする。",
         build: |_| {
             Ok(effects(Effect::Listen {
                 target: Target::Active(PlayerSpec::Opponent),

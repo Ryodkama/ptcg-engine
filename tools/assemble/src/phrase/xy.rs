@@ -2,21 +2,22 @@
 
 use ptcg_cards::parts::{bonus_damage, times_damage};
 use ptcg_engine::{
-    AttackerKind, CardFilter, CardSource, CardTag, CardZone, ConditionImmunity, ContinuousEffect,
-    DamageCondition, Destination, Duration, Effect, EnergyFilter, Expr, FieldFilter, Flips,
-    KnockOutCondition, Passive, PassiveCondition, PlayerSpec, PokemonFilter, PokemonGroup,
-    PokemonTraits, Position, Recipients, Selection, TagFilter, Target, TrainerKind, Whose,
+    AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cond, ConditionImmunity,
+    ContinuousEffect, DamageCondition, DeckEnd, Destination, Duration, Effect, EnergyFilter, Expr,
+    FieldFilter, Flips, KnockOutCondition, Passive, PassiveCondition, PlayerSpec, PokemonFilter,
+    PokemonGroup, PokemonTraits, Position, Recipients, Selection, TagFilter, Target, TrainerKind,
+    Whose,
 };
 
 use super::field::{attach_one_to_chosen, on_all, own_discard, place, place_until};
-use super::older::search_by_heads;
+use super::older::{hit_all, search_by_heads};
 use super::passive::{PassivePhrase, While, attacker_at, holder};
-use super::usage::draw;
+use super::usage::{draw, look, single_kind};
 use super::{
-    BENCH_NOTE, Bound, BuildError, Condition, Follow, Hit, Phrase, Piece, at_least_one, by_heads,
-    choose_pokemon, continuous, damage, effect, energy_filter, exactly, flip, hand_of,
-    hit_chosen_by, lasting, look_at_hand, move_chosen, mul, not, only_one, own_deck,
-    shuffled_if_attached, without_printed,
+    BENCH_NOTE, Bound, BuildError, Condition, Follow, Hit, Phrase, Piece, at_least_one,
+    attach_chosen_among, attach_to_one_of, by_heads, choose_pokemon, continuous, damage, effect,
+    energy_filter, exactly, flip, hand_of, hit_chosen_by, lasting, look_at_hand, move_chosen, mul,
+    not, only_one, own_deck, shuffled_if_attached, units, up_to, without_printed,
 };
 use crate::slot::{SlotValue, traits};
 
@@ -50,8 +51,113 @@ fn on_opponent(forbidden: ContinuousEffect, duration: Duration) -> Effect {
     }
 }
 
+/// このポケモン以外の自分のポケモンについているエネルギーを、このポケモンにつけ替える。
+fn gather(p: &Bound, selection: Selection, vars: &mut super::Vars) -> Result<Piece, BuildError> {
+    let cards = vars.fresh()?;
+    effect(Effect::seq([
+        Effect::ChooseCards {
+            chooser: YOU,
+            from: CardSource::Attached(Target::FieldExceptThis(YOU)),
+            filter: energy_filter(p, 0)?,
+            selection,
+            store: cards,
+        },
+        Effect::AttachEnergy {
+            cards,
+            to: Target::This,
+        },
+    ]))
+}
+
 /// 句の型。
 pub(crate) const PHRASES: &[Phrase] = &[
+    Phrase {
+        key: "相手のベンチの{kind}全員にも、それぞれ{n}ダメージ。",
+        build: |p, v| {
+            let bench = PokemonGroup::Bench(OPPONENT);
+            hit_all(bench, single_kind(p, 0)?, p.n(0)?, v)
+        },
+        follow: Follow::Note(BENCH_NOTE),
+    },
+    Phrase {
+        key: "相手のポケモン1匹にのっているダメカンを{n}個選び、相手の別のポケモン1匹にのせ替える。",
+        build: |p, v| {
+            let (source, removed, to) = (v.fresh()?, v.fresh()?, v.fresh()?);
+            let field = PokemonGroup::Field(OPPONENT);
+            let others = Expr::PokemonCount(Target::Bench(OPPONENT));
+            effect(Effect::when(
+                at_least_one(others),
+                Effect::seq([
+                    choose_pokemon(field, PokemonFilter::Damaged, 1, source),
+                    Effect::RemoveDamageCounters {
+                        target: Target::Chosen(source),
+                        count: Expr::Const(p.n(0)?),
+                        store: removed,
+                    },
+                    choose_pokemon(field, PokemonFilter::Other(source), 1, to),
+                    place(Target::Chosen(to), Expr::Count(removed)),
+                ]),
+            ))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "次の相手の番、このポケモンがワザのダメージを受けてきぜつするとき、\
+              このポケモンはきぜつせず、残りHPが「10」の状態で場に残る。",
+        build: |_, _| {
+            let survive = ContinuousEffect::SurviveAttack {
+                full_hp: false,
+                when: DamageCondition::Always,
+            };
+            effect(continuous(
+                Target::This,
+                survive,
+                Duration::OpponentsNextTurn,
+            ))
+        },
+        follow: Follow::Nothing,
+    },
+    // --- トレーナーズ ---
+    // 枚数が足りなければ、あるだけつける（公式 Q&A の鍛冶屋）。
+    Phrase {
+        key: "自分のトラッシュから{cards}を{n}枚選び、自分の{kind}1匹につける。",
+        build: |p, v| {
+            effect(attach_chosen_among(
+                own_discard(),
+                energy_filter(p, 0)?,
+                exactly(p.n(0)?),
+                PokemonGroup::Field(YOU),
+                single_kind(p, 1)?,
+                v,
+            )?)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "自分の山札を上から{n}枚見て、その中から{cards}を{n}枚選び、自分のベンチの{kind}につける。",
+        build: |p, v| {
+            only_one(p.n(1)?)?;
+            let looked = look(DeckEnd::Top, p.n(0)?, energy_filter(p, 0)?, exactly(1), v)?;
+            let (chosen, bench) = (looked.chosen(), PokemonGroup::Bench(YOU));
+            looked.then(attach_to_one_of(chosen, bench, single_kind(p, 1)?, v)?)
+        },
+        follow: Follow::Rest,
+    },
+    Phrase {
+        key: "自分の場のポケモンについている「ポケモンのどうぐ」を{n}枚まで選び、手札にもどす。",
+        build: |p, v| {
+            let tools = CardSource::Tools(Target::Field(YOU));
+            let selection = up_to(p.n(0)?);
+            effect(move_chosen(
+                tools,
+                CardFilter::Any,
+                selection,
+                Destination::Hand,
+                v,
+            )?)
+        },
+        follow: Follow::Nothing,
+    },
     // --- ダメージ ---
     Phrase {
         key: "自分のベンチポケモン{n}匹にも、それぞれ{n}ダメージ。",
@@ -436,6 +542,165 @@ pub(crate) const PHRASES: &[Phrase] = &[
         },
         follow: Follow::Nothing,
     },
+    Phrase {
+        key: "相手のベンチポケモンのタイプの数×{n}ダメージ。",
+        build: |p, _| {
+            let types = Expr::TypesOn(Target::Bench(OPPONENT));
+            damage(None, times_damage(types, p.n(0)?))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "相手のポケモン{n}匹に、そのポケモンについているエネルギーの数×{n}ダメージ。",
+        build: |p, v| {
+            only_one(p.n(0)?)?;
+            let unit = p.n(1)?;
+            let group = PokemonGroup::Field(OPPONENT);
+            without_printed(hit_chosen_by(group, PokemonFilter::Any, 1, v, |target| {
+                Ok(mul(Expr::Energies(target), unit))
+            }))
+        },
+        follow: Follow::Note(BENCH_NOTE),
+    },
+    Phrase {
+        key: "次の相手の番、このワザを受けた{type}または{type}ポケモンは、ワザが使えない。",
+        build: |p, _| {
+            let either = traits(PokemonTraits {
+                energy_type: Some(p.params.energy_type(0)?),
+                or_type: Some(p.params.energy_type(1)?),
+                ..PokemonTraits::default()
+            });
+            let active = Target::Active(OPPONENT);
+            let cannot = ContinuousEffect::Cannot(ptcg_engine::PokemonAction::Attack);
+            effect(Effect::when(
+                Cond::Matches(active, either),
+                continuous(active, cannot, Duration::OpponentsNextTurn),
+            ))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "このポケモンについている「ポケモンのどうぐ」を選び、自分の手札にもどす。",
+        build: |_, v| {
+            effect(move_chosen(
+                CardSource::Tools(Target::This),
+                CardFilter::Any,
+                exactly(1),
+                Destination::Hand,
+                v,
+            )?)
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "相手の{kind}を{n}匹選び、ダメカンを{n}個のせる。",
+        build: |p, v| {
+            only_one(p.n(0)?)?;
+            let target = v.fresh()?;
+            let tagged = PokemonFilter::WithTag(p.tag(0)?);
+            effect(Effect::seq([
+                choose_pokemon(PokemonGroup::Field(OPPONENT), tagged, 1, target),
+                place(Target::Chosen(target), Expr::Const(p.n(1)?)),
+            ]))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "自分のトラッシュから{cards}を{n}枚選び、自分のバトルポケモンにつける。",
+        build: |p, v| {
+            let cards = v.fresh()?;
+            effect(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: YOU,
+                    from: own_discard(),
+                    filter: energy_filter(p, 0)?,
+                    selection: exactly(p.n(0)?),
+                    store: cards,
+                },
+                Effect::AttachEnergy {
+                    cards,
+                    to: Target::Active(YOU),
+                },
+            ]))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "自分のトラッシュから{cards}を{n}枚選び、自分のポケモン（「ポケモンEX」をのぞく）1匹につける。",
+        build: |p, v| {
+            let (cards, pokemon) = (v.fresh()?, v.fresh()?);
+            let others = traits(PokemonTraits {
+                except_tag: Some(CardTag::OldEx),
+                ..PokemonTraits::default()
+            });
+            let field = PokemonGroup::Field(YOU);
+            effect(Effect::when(
+                Cond::has_pokemon(field, others),
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: YOU,
+                        from: own_discard(),
+                        filter: energy_filter(p, 0)?,
+                        selection: exactly(p.n(0)?),
+                        store: cards,
+                    },
+                    choose_pokemon(field, others, 1, pokemon),
+                    Effect::AttachEnergy {
+                        cards,
+                        to: Target::Chosen(pokemon),
+                    },
+                ]),
+            ))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "自分のポケモンについている{energy}を{n}個選び、このポケモンにつけ替える。",
+        build: |p, v| gather(p, units(p.n(0)?), v),
+        follow: Follow::Nothing,
+    },
+    // 選んだエネルギーがついているポケモンのほかに、つけ替えられるポケモンがいるときだけ選べる。
+    Phrase {
+        key: "自分の場のポケモンについている基本エネルギーを{n}個選び、自分の別の{kind}につけ替える。",
+        build: |p, v| {
+            only_one(p.n(0)?)?;
+            let (from, energy, to) = (v.fresh()?, v.fresh()?, v.fresh()?);
+            let field = PokemonGroup::Field(YOU);
+            let another = PokemonFilter::OtherWithTag(from, p.tag(0)?);
+            effect(Effect::seq([
+                choose_pokemon(field, PokemonFilter::Any, 1, from),
+                Effect::when(
+                    Cond::has_pokemon(field, another),
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: YOU,
+                            from: CardSource::Attached(Target::Chosen(from)),
+                            filter: CardFilter::BasicEnergy,
+                            selection: exactly(1),
+                            store: energy,
+                        },
+                        choose_pokemon(field, another, 1, to),
+                        Effect::AttachEnergy {
+                            cards: energy,
+                            to: Target::Chosen(to),
+                        },
+                    ]),
+                ),
+            ]))
+        },
+        follow: Follow::Nothing,
+    },
+    Phrase {
+        key: "自分のベンチのたねポケモン全員のHPを、それぞれ「{n}」回復する。",
+        build: |p, v| {
+            let amount = Expr::Const(p.n(0)?);
+            let basics = PokemonFilter::OfStage(ptcg_engine::Stage::Basic);
+            effect(on_all(PokemonGroup::Bench(YOU), basics, v, |target| {
+                Effect::Heal { target, amount }
+            })?)
+        },
+        follow: Follow::Nothing,
+    },
 ];
 
 /// 「」の名前のカードを指す句の型。
@@ -462,13 +727,52 @@ pub(crate) const NAMED: &[Phrase] = &[
         },
         follow: Follow::Nothing,
     },
+    Phrase {
+        key: "自分の「{card_name}」にのっているダメカンを{n}個選び、自分の別のポケモンにのせ替える。",
+        build: |p, v| {
+            only_one(p.n(0)?)?;
+            let (from, removed, to) = (v.fresh()?, v.fresh()?, v.fresh()?);
+            let field = PokemonGroup::Field(YOU);
+            let named = PokemonFilter::SameName(p.params.card(0)?);
+            effect(Effect::seq([
+                choose_pokemon(field, named, 1, from),
+                Effect::when(
+                    Cond::And(vec![
+                        at_least_one(Expr::DamageCounters(Target::Chosen(from))),
+                        Cond::has_pokemon(field, PokemonFilter::Other(from)),
+                    ]),
+                    Effect::seq([
+                        Effect::RemoveDamageCounters {
+                            target: Target::Chosen(from),
+                            count: Expr::Const(1),
+                            store: removed,
+                        },
+                        choose_pokemon(field, PokemonFilter::Other(from), 1, to),
+                        place(Target::Chosen(to), Expr::Count(removed)),
+                    ]),
+                ),
+            ]))
+        },
+        follow: Follow::Nothing,
+    },
 ];
 
 /// 条件の句の型。
-pub(crate) const CONDITIONS: &[Condition] = &[Condition {
-    key: "相手のバトルポケモンにエネルギーがついていない",
-    build: |_| Ok(not(at_least_one(Expr::Energies(Target::Active(OPPONENT))))),
-}];
+pub(crate) const CONDITIONS: &[Condition] = &[
+    Condition {
+        key: "相手のバトルポケモンにエネルギーがついていない",
+        build: |_| Ok(not(at_least_one(Expr::Energies(Target::Active(OPPONENT))))),
+    },
+    Condition {
+        key: "このポケモンに「基本{type}エネルギー」がついている",
+        build: |p| {
+            Ok(at_least_one(Expr::CardsMatching {
+                from: CardSource::Attached(Target::This),
+                filter: CardFilter::BasicEnergyOf(p.params.energy_type(0)?),
+            }))
+        },
+    },
+];
 
 fn field(filter: FieldFilter, e: ContinuousEffect) -> Vec<Passive> {
     vec![Passive::new(Recipients::Field(filter), e)]
@@ -513,6 +817,18 @@ pub(crate) const WHILES: &[While] = &[
 
 /// 継続効果の句の型。
 pub(crate) const PASSIVES: &[PassivePhrase] = &[
+    PassivePhrase {
+        key: "このポケモンは、特殊状態にならず、受けている特殊状態は、すべて回復する。",
+        build: |_| Ok(no_conditions()),
+    },
+    PassivePhrase {
+        key: "自分の「{card_name}」が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。",
+        build: |p| {
+            let named = FieldFilter::new(Whose::Own, Position::Any).named(p.params.card(0)?);
+            let more = ContinuousEffect::DamageToOpponentsActive(p.params.signed(0)?);
+            Ok(field(named, more))
+        },
+    },
     PassivePhrase {
         key: "{field}は、もとのタイプに加え{type}タイプも持つ。",
         build: |p| {
@@ -608,6 +924,68 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
             Ok(field(bench, immune))
         },
     },
+    PassivePhrase {
+        key: "このポケモンが、相手の{type}ポケモンから受けるワザのダメージは「-{n}」される。",
+        build: |p| {
+            let less = ContinuousEffect::DamageTakenFromOpponents {
+                amount: -p.params.signed(0)?,
+                from: AttackerKind::OfType(p.params.energy_type(0)?),
+            };
+            Ok(vec![Passive::new(Recipients::This, less)])
+        },
+    },
+    PassivePhrase {
+        key: "{type}エネルギーがついている自分の{type}ポケモン全員が、相手のポケモンから受けるワザのダメージは「-{n}」される。",
+        build: |p| {
+            let energy = EnergyFilter::AtLeast {
+                energy_type: p.params.energy_type(0)?,
+                count: 1,
+            };
+            let own = FieldFilter::new(Whose::Own, Position::Any)
+                .of_type(p.params.energy_type(1)?)
+                .with_energy(energy);
+            let less = ContinuousEffect::DamageTaken {
+                amount: -p.params.signed(0)?,
+                when: DamageCondition::OpponentsPokemon,
+            };
+            Ok(field(own, less))
+        },
+    },
+    PassivePhrase {
+        key: "おたがいのポケモン全員（「アクア団」をのぞく）のにげるためのエネルギーは、それぞれ{n}個ぶん多くなる。",
+        build: |p| {
+            let aqua = ptcg_cards::owner_id("アクア団")
+                .ok_or(BuildError::Unsupported("知らない持ち主"))?;
+            let others = FieldFilter::new(Whose::Both, Position::Any)
+                .tagged(TagFilter::Without(CardTag::OwnedBy(aqua)));
+            Ok(field(
+                others,
+                ContinuousEffect::RetreatCost(small(p.n(0)?)?),
+            ))
+        },
+    },
+    PassivePhrase {
+        key: "このポケモンの最大HPは、自分のベンチポケモン{n}匹につき「{n}」大きくなる。",
+        build: |p| {
+            only_one(p.n(0)?)?;
+            let hp =
+                i16::try_from(p.n(1)?).map_err(|_| BuildError::Unsupported("数が大きすぎる"))?;
+            let bench = FieldFilter::new(Whose::Own, Position::Bench);
+            let more = Passive::new(Recipients::This, ContinuousEffect::MaxHp(hp));
+            Ok(vec![more.per(ptcg_engine::PassiveCount::Pokemon(bench))])
+        },
+    },
+    PassivePhrase {
+        key: "自分の{type}ポケモンが使うワザのダメージは、相手のバトルポケモンにかかっている効果を計算しない。",
+        build: |p| {
+            let own = FieldFilter::new(Whose::Own, Position::Any);
+            let typed = own.of_type(p.params.energy_type(0)?);
+            Ok(field(
+                typed,
+                ContinuousEffect::IgnoresOpponentsActiveEffects,
+            ))
+        },
+    },
 ];
 
 /// `{type}` のエネルギーがついている、おたがいのポケモン。
@@ -619,8 +997,23 @@ fn both_with_energy(p: &Bound) -> Result<FieldFilter, BuildError> {
     Ok(FieldFilter::new(Whose::Both, Position::Any).with_energy(energy))
 }
 
+/// 特殊状態にならず、受けている特殊状態は回復する。
+fn no_conditions() -> Vec<Passive> {
+    let all = ConditionImmunity::All;
+    [
+        ContinuousEffect::NoCondition(all),
+        ContinuousEffect::RecoversFrom(all),
+    ]
+    .map(|effect| Passive::new(Recipients::This, effect))
+    .to_vec()
+}
+
 /// どうぐの継続効果の句の型。
 pub(crate) const TOOL_PASSIVES: &[PassivePhrase] = &[
+    PassivePhrase {
+        key: "このカードをつけているポケモンは、特殊状態にならず、受けている特殊状態は、すべて回復する。",
+        build: |_| Ok(no_conditions()),
+    },
     // ソウルリンク。進化したあとのポケモンについているカードの効果で決まる（公式 Q&A のドータクン「はがねのようさい」と
     // ハガネールソウルリンク）。
     PassivePhrase {
