@@ -12792,6 +12792,20 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 句 自分の山札から「{card_name}」を{n}枚選び、相手に見せて、手札に加える。（値 1）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "自分の山札から「{card_name}」を1枚選び、相手に見せてから、\
+              手札に加える。そして山札を切る。",
+        build: |p| {
+            Ok(effects(Effect::search_deck_revealed(
+                CardFilter::SameName(p.card(0)?),
+                Selection::Exactly(n(1)),
+                Destination::Hand,
+                Var(0),
+            )))
+        },
+    },
     // 句 自分の山札から「{card_name}」を{n}枚まで選び、ベンチに出す。（値 2）
     // 規則 そして山札を切る。
     Entry {

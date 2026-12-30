@@ -325,12 +325,14 @@ impl fmt::Display for ParamError {
 }
 
 /// 効果文が「」で書く、カードの種類の言葉。カードの名前ではない。
-const KIND_WORDS: [&str; 7] = [
+const KIND_WORDS: [&str; 9] = [
     "ポケモンのどうぐ",
+    "サポート",
     "スタジアム",
     "特殊エネルギー",
     "ポケモンVMAX",
     "ポケモンV・GX",
+    "ポケモンEX",
     "ポケモンGX",
     "ポケモンGX・EX",
 ];
@@ -703,6 +705,8 @@ mod tests {
         assert_eq!(read("ピカチュウ").as_deref(), Some("ピカチュウ"));
         assert_eq!(read("ピカチュウ』と『ピチュー"), None);
         assert_eq!(read("ポケモンVMAX"), None);
+        assert_eq!(read("ポケモンEX"), None);
+        assert_eq!(read("サポート"), None);
         assert_eq!(
             Template::parse("『{card_name}」"),
             Err(TemplateError::BareCardName)

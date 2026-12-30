@@ -15548,6 +15548,20 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 規則 〜なら、：相手のバトルポケモンが「{card_name}」 ＋ 句 {n}ダメージ追加。（値 50）
+    Entry {
+        key: "相手のバトルポケモンが「{card_name}」なら、\
+              50ダメージを追加。",
+        build: |p| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::Matches(
+                    Target::Active(PlayerSpec::Opponent),
+                    PokemonFilter::SameName(p.card(0)?),
+                ))),
+                n(50),
+            )))
+        },
+    },
     // 規則 〜なら、：相手のバトルポケモンが{kind}（値 「アクア団」のポケモン） ＋ 句 {n}ダメージ追加。（値 40）
     Entry {
         key: "相手のバトルポケモンが「アクア団」のポケモンなら、40ダメージを追加。",

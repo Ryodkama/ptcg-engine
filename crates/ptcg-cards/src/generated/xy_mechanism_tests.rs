@@ -943,3 +943,34 @@ fn the_recoil_ignores_the_weakness_of_the_user() {
     assert_eq!(counters(&mut game, OPPONENT), 14);
     assert_eq!(counters(&mut game, YOU), 2);
 }
+
+/// 種類の言葉の「サポート」を選ぶ文とは別に、名前のカードだけを選ぶ。
+#[effect_test(
+    "自分の山札から「MレックウザEX」を1枚選び、相手に見せてから、手札に加える。そして山札を切る。"
+)]
+fn a_named_mega_pokemon_comes_to_the_hand() {
+    let text = "自分の山札から「MレックウザEX」を1枚選び、相手に見せてから、手札に加える。そして山札を切る。";
+    let extra = [named(EXTRA, "MレックウザEX"), named(OTHER, "レックウザEX")];
+    let you = side().active(USER).deck([EXTRA, FIRE, OTHER, PLAIN]);
+    let mut game = with_extra(attacker(None, text), extra, you, foe());
+    game.use_attack(0);
+    assert_eq!(offered(&mut game), [EXTRA]);
+    choose(&mut game, EXTRA);
+    game.decision();
+    assert!(game.ids(YOU, Zone::Hand).contains(&EXTRA));
+}
+
+#[effect_test("相手のバトルポケモンが「アイアント」なら、50ダメージを追加。")]
+fn a_named_opponent_takes_more_damage() {
+    let text = "相手のバトルポケモンが「アイアント」なら、50ダメージを追加。";
+    let dealt = |target: CardId| {
+        let extra = [named(EXTRA, "アイアント"), named(OTHER, "クイタラン")];
+        let foe = theirs().active(target).bench(EXTRA);
+        let user = attacker(Some(20), text);
+        let mut game = with_extra(user, extra, mine().active(USER), foe);
+        game.use_attack(0);
+        counters(&mut game, OPPONENT) * 10
+    };
+    assert_eq!(dealt(EXTRA), 70);
+    assert_eq!(dealt(OTHER), 20);
+}
