@@ -1540,7 +1540,8 @@ impl Scope<'_> {
             }
             CardFilter::Trainer(wanted) => kind.trainer() == Some(*wanted),
             CardFilter::AnyTrainer => kind.trainer().is_some(),
-            // 2 つのタイプを持つポケモンは、どちらのタイプも、選んだカードと重ならないものにする（公式の記述なし）。
+            // 2 つのタイプを持つポケモンは、どちらのタイプも、選んだカードと重ならないものにする（公式 Q&A の
+            // サニーゴ「みんなあつまれ」）。
             CardFilter::DifferentTypeFromPicked => {
                 let own = card_types(state, id);
                 let mut others = picked.iter().filter_map(|&other| state.card(other));

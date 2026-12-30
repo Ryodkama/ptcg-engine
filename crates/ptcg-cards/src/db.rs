@@ -865,7 +865,10 @@ impl fmt::Display for CardDbError {
         match self {
             CardDbError::Parse(e) => write!(f, "基本データの JSON の形が違う: {e}"),
             CardDbError::UnsupportedVersion(v) => {
-                write!(f, "基本データの版 {v} は読めない（{FORMAT_VERSION} だけ）")
+                write!(
+                    f,
+                    "基本データの版 {v} は読めない（{FORMAT_VERSION} だけ）。carddata で作り直す"
+                )
             }
             CardDbError::DuplicateCardId(id) => write!(f, "カード ID {} が重複している", id.0),
             CardDbError::ZeroHp(id) => write!(f, "カード ID {} の HP が 0", id.0),

@@ -466,7 +466,7 @@ fn both_types_are_counted() {
     assert_eq!(game.damage_counters(OPPONENT).0, 6);
 }
 
-/// 「それぞれちがうタイプ」では、どちらかのタイプが重なるポケモンを一緒に選べない（公式の記述なし）。
+/// 「それぞれちがうタイプ」では、どちらかのタイプが重なるポケモンを一緒に選べない（公式 Q&A のサニーゴ「みんなあつまれ」）。
 #[test]
 fn a_shared_type_is_not_a_different_type() {
     let search = "自分の山札から、それぞれちがうタイプのポケモンを3枚まで選び、相手に見せて、手札に加える。そして山札を切る。";

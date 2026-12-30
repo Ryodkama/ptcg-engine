@@ -117,6 +117,8 @@ pub(crate) struct Report {
     pub(crate) errors: Vec<CardError>,
     /// 同じカードの別の刷りからレギュレーションを写した枚数。
     pub(crate) inherited_regulations: usize,
+    /// 名前、HP、ワザが同じなのに、タイプや弱点などが違うポケモンの説明。
+    pub(crate) differing_prints: Vec<String>,
 }
 
 /// 対象外として生成しなかった理由。
@@ -471,8 +473,56 @@ pub(crate) fn generate(
     report.inherited_regulations = inherit_regulations(&mut report.cards);
     add_second_halves(&mut report.cards);
     report.cards.sort_by_key(CardData::id);
+    report.differing_prints = differing_prints(&report.cards);
     report.errors.sort_by_key(|e| e.id);
     Ok(report)
+}
+
+/// 刷りの違いを比べる値。1 つの項目の名前と、カードごとの値。
+type Compared = (&'static str, fn(&Pokemon) -> String);
+
+/// 名前、HP、ワザ（名前、エネルギー、ダメージ）が同じなのに、タイプや弱点などが違うポケモンの説明。`cards` は ID の昇順。
+///
+/// 公式データの欠けに気づくため。画像で確かめたカード（[`corrections::is_different_print`]）は比べない。
+fn differing_prints(cards: &[CardData]) -> Vec<String> {
+    const COMPARED: [Compared; 6] = [
+        ("タイプ", |p| format!("{:?}", p.pokemon_type)),
+        ("2 つ目のタイプ", |p| format!("{:?}", p.second_type)),
+        ("弱点", |p| format!("{:?}", p.weakness)),
+        ("抵抗力", |p| format!("{:?}", p.resistance)),
+        ("にげるエネルギー", |p| format!("{:?}", p.retreat)),
+        ("古代能力", |p| {
+            format!("{:?}", p.ancient_trait.is_some())
+        }),
+    ];
+    let mut prints: BTreeMap<_, Vec<&Pokemon>> = BTreeMap::new();
+    for card in cards {
+        let CardData::Pokemon(p) = card else {
+            continue;
+        };
+        if corrections::is_different_print(p.id.0) {
+            continue;
+        }
+        let attacks = p.attacks.iter();
+        let attacks: Vec<_> = attacks
+            .map(|a| format!("{} {:?} {:?}", a.name, a.cost, a.damage))
+            .collect();
+        let same = prints.entry((p.name.as_str(), p.hp, attacks)).or_default();
+        same.push(p);
+    }
+    let mut found = Vec::new();
+    for ((name, ..), prints) in &prints {
+        for (item, value) in COMPARED {
+            let mut values: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+            for print in prints {
+                values.entry(value(print)).or_default().push(print.id.0);
+            }
+            if values.len() > 1 {
+                found.push(format!("{name} の{item}: {values:?}"));
+            }
+        }
+    }
+    found
 }
 
 /// 2 種類を組み合わせて出すスタジアムの、もう 1 種類を足す。公式のデータでは 2 種類が 1 つの ID で、名前、効果文、
@@ -842,6 +892,7 @@ impl Sources<'_> {
                 value: value.to_owned(),
             }));
         }
+        corrections::fix_stats(*raw_id, &mut text);
         let misplaced = ability_in_rules(id, &mut text);
         let unlisted_trait = unlisted_trait(id, &mut text);
         let evolves_from = self.evolves_from(*raw_id, &name, stage)?;
@@ -2498,6 +2549,28 @@ mod tests {
         let types = (dual.pokemon_type, dual.second_type);
         assert_eq!(types, (EnergyType::Fire, Some(EnergyType::Water)));
         assert_eq!(pokemon(&report, 2).second_type, None);
+    }
+
+    /// 名前、HP、ワザが同じ刷りで値が違えば知らせる。カードは除かない。画像で確かめたカードは比べない。
+    #[test]
+    fn prints_of_the_same_card_with_different_values_are_reported() {
+        let print = |id: u32, resistance: Value| {
+            let mut f = Fixture::new();
+            f.add_card(id, "ヒトカゲ", "SM1S", &format!("{id:06}_P_X.jpg"));
+            f.index["det"][id.to_string()] = f.index["det"]["1"].clone();
+            f.texts["cards"][id.to_string()] = f.texts["cards"]["1"].clone();
+            f.texts["cards"][id.to_string()]["resistance"] = resistance;
+            let report = f.report();
+            assert!(report.errors.is_empty(), "{:?}", report.errors);
+            assert_eq!(report.cards.len(), 3);
+            report.differing_prints
+        };
+        let grass = || json!({"type": "grass", "value": "－20"});
+        assert!(print(3, Value::Null).is_empty());
+        assert!(print(36_322, grass()).is_empty());
+        let found = print(3, grass());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].starts_with("ヒトカゲ の抵抗力: "), "{found:?}");
     }
 
     /// ID 14 の「リザードンVSTAR」を足す。
