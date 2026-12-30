@@ -105,6 +105,9 @@ pub struct DeclarableAbility {
     /// [`EnergyOfAttached`](crate::DeclaredWhen::EnergyOfAttached)）。2 枚なら、1 枚ずつ分けて並べる。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub energy: Option<u8>,
+    /// BREAK進化ポケモンが引きついだ特性か。並び順は、引きつぐカードの中で数える。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inherited: bool,
 }
 
 /// 前に見えたことのあるカード 1 枚。今は見えない領域にあってもよい。

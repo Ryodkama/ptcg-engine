@@ -177,6 +177,7 @@ const OTHER_ARGUMENTS: &[&str] = &[
     "of_attackers_weakness",
     "restored",
     "mega",
+    "break",
 ];
 
 /// [`ARGUMENT`] の値。
@@ -242,6 +243,7 @@ impl Argument {
             Argument::OfAttackersWeakness => 24,
             Argument::Stage(Stage::Restored) => 25,
             Argument::Stage(Stage::Mega) => 26,
+            Argument::Stage(Stage::Break) => 27,
             Argument::Type(energy_type) => types + energy_type_code(energy_type),
             Argument::Condition(condition) => conditions + condition_code(condition),
             Argument::Trainer(kind) => trainers + trainer_code(kind),
@@ -656,6 +658,7 @@ names! {
         VStar "vstar" = Stage::VStar,
         Restored "restored" = Stage::Restored,
         Mega "mega" = Stage::Mega,
+        Break "break" = Stage::Break,
     }
 }
 

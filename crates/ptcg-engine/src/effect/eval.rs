@@ -315,7 +315,9 @@ impl<'a> Scope<'a> {
         let cards: Vec<CardIdx> = match from {
             &AttackSource::Pokemon(group, filter) => {
                 let pokemon = self.pokemon_group(group, filter).into_iter();
-                pokemon.map(FieldPokemon::card).collect()
+                pokemon
+                    .flat_map(|pokemon| state.text_cards(pokemon))
+                    .collect()
             }
             &AttackSource::EvolvedFrom(target) => {
                 let pokemon = self.targets(target).into_iter();
@@ -530,10 +532,15 @@ impl<'a> Scope<'a> {
                         && self.matches(pokemon.card(), &CardFilter::PokemonOfStage(wanted), &[])
                 }
                 PokemonFilter::Evolvable => {
-                    let stage = (self.state.card(pokemon.card()))
-                        .and_then(|instance| self.state.catalog().stage(instance.id()));
+                    let catalog = self.state.catalog();
+                    let evolves = |id| {
+                        let stage = catalog.stage(id);
+                        matches!(stage, Some(Stage::Basic | Stage::Restored | Stage::Stage1))
+                            || catalog.evolves_into_break(id)
+                    };
+                    let card = self.state.card(pokemon.card());
                     timing_allows(self.state, pokemon)
-                        && matches!(stage, Some(Stage::Basic | Stage::Restored | Stage::Stage1))
+                        && card.is_some_and(|card| evolves(card.id()))
                 }
                 PokemonFilter::DamagedWithTag(tag) => {
                     pokemon.damage_counters().0 > 0 && has_tag(self.state, pokemon.card(), tag)
@@ -707,7 +714,9 @@ impl<'a> Scope<'a> {
                 values.is_some_and(PokemonDerived::abilities_active)
             }
         };
-        active && self.matches(pokemon.card(), &CardFilter::WithSkill(skill), &[])
+        let filter = CardFilter::WithSkill(skill);
+        let mut cards = self.state.text_cards(pokemon);
+        active && cards.any(|card| self.matches(card, &filter, &[]))
     }
 
     /// 残り HP。最大 HP が分からなければ `None`。

@@ -171,7 +171,8 @@ impl<'a> DeckPool<'a> {
         let mut line = vec![basic];
         let mut base = basic;
         let first = [Stage::Stage1, Stage::Mega, Stage::VMax, Stage::VStar];
-        for stages in [&first[..], &[Stage::Stage2]] {
+        // BREAK進化は、どの段階のポケモンからもある。
+        for stages in [&first[..], &[Stage::Stage2], &[Stage::Break]] {
             let candidates: Vec<&Pokemon> = self
                 .db
                 .name_id(base.id)
@@ -182,7 +183,7 @@ impl<'a> DeckPool<'a> {
                 .filter(|p| stages.contains(&p.stage))
                 .collect();
             let Some(&next) = pick(rng, &candidates) else {
-                break;
+                continue;
             };
             line.push(next);
             base = next;

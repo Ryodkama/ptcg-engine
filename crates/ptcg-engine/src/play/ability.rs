@@ -25,9 +25,11 @@ pub(crate) fn ability_choices(state: &GameState, turn: TurnInfo, derived: &Deriv
         };
         // 特性がなくなっているポケモンは使えない（上級ガイド p.46〜47）。どうぐの特性は使える（公式 Q&A の
         // 森の封印石と頂への雪道）。
-        let own = derived.abilities_active().then(|| pokemon.card());
+        let is_active = derived.abilities_active();
+        let own = is_active.then(|| state.text_cards(pokemon));
         for card in own
             .into_iter()
+            .flatten()
             .chain(derived.usable_tools().iter().copied())
         {
             let Some(id) = state.card(card).map(|instance| instance.id()) else {
@@ -38,18 +40,23 @@ pub(crate) fn ability_choices(state: &GameState, turn: TurnInfo, derived: &Deriv
                     continue;
                 };
                 let index = AbilityIndex(index);
-                if within_limit(state, player, pokemon, index, activated, &ability.name)
-                    && usable(
-                        state,
-                        &activated.usage,
-                        User {
-                            player,
-                            pokemon: Some(pokemon.id()),
-                            playing: None,
-                            text: (id, EffectSlot::Ability(index)),
-                        },
-                    )
-                {
+                if within_limit(
+                    state,
+                    player,
+                    (pokemon.id(), card),
+                    index,
+                    activated,
+                    &ability.name,
+                ) && usable(
+                    state,
+                    &activated.usage,
+                    User {
+                        player,
+                        pokemon: Some(pokemon.id()),
+                        playing: None,
+                        text: (id, EffectSlot::Ability(index)),
+                    },
+                ) {
                     choices.push(Choice::UseAbility {
                         pokemon: card,
                         ability: index,
@@ -118,7 +125,7 @@ fn usable_outside_play(
 fn within_limit(
     state: &GameState,
     player: PlayerId,
-    pokemon: &FieldPokemon,
+    (pokemon, card): (PokemonId, CardIdx),
     index: AbilityIndex,
     activated: &Activated,
     name: &str,
@@ -127,7 +134,8 @@ fn within_limit(
     match activated.limit {
         AbilityLimit::Unlimited => true,
         // 1 匹ごとに数える。場を離れて出直したポケモンは番号が変わるので、また使える（p.56、60）。
-        AbilityLimit::OncePerTurn => !used.used(pokemon.id(), pokemon.card(), index),
+        // BREAK進化する前に使った特性は、引きついだあとも、同じ番には使えない（公式 Q&A のゲッコウガBREAK）。
+        AbilityLimit::OncePerTurn => !used.used(pokemon, card, index),
         // 同じ名前の特性は、どのポケモンのものでも番に 1 回（p.57〜58）。
         AbilityLimit::OncePerTurnByName => !used_named(state, player, name),
         AbilityLimit::VstarPower => !state.history().vstar_power_used(player),
@@ -141,11 +149,21 @@ fn used_named(state: &GameState, player: PlayerId, name: &str) -> bool {
 }
 
 impl UsedAbilities {
-    /// この番に、場のポケモン `pokemon`（いちばん上のカードが `card`）が `ability` 番目の特性を使ったか。
+    /// この番に、場のポケモン `pokemon` が、`card` に書かれている `ability` 番目の特性を使ったか。
     pub(crate) fn used(&self, pokemon: PokemonId, card: CardIdx, ability: AbilityIndex) -> bool {
         self.0.iter().any(|record| {
             record.pokemon == Some(pokemon) && record.card == card && record.ability == ability
         })
+    }
+
+    /// 場の `pokemon` のBREAK進化のカードをはがして、`card` がいちばん上になったあとの記録。引きついでいた特性を使って
+    /// いても、また使える（公式 Q&A のゲッコウガBREAKと退化スプレー）。名前で数える特性のために、使ったことは残す。
+    pub(crate) fn forget_inherited(&mut self, pokemon: PokemonId, card: CardIdx) {
+        for record in &mut self.0 {
+            if record.pokemon == Some(pokemon) && record.card == card {
+                record.pokemon = None;
+            }
+        }
     }
 
     /// 場のポケモンのいちばん上のカードが `card` に入れ替わったあとの記録。特性を使った状態も引きつぐので、
@@ -215,7 +233,8 @@ pub(crate) fn is_declared(state: &GameState, pokemon: CardIdx, index: AbilityInd
     })
 }
 
-/// 場か手札かトラッシュのポケモンか、場のポケモンに付いているどうぐ `card` の、`index` 番目の特性を使う。
+/// 場か手札かトラッシュのポケモンか、場のポケモンが引きつぐカードか、場のポケモンに付いているどうぐ `card` の、
+/// `index` 番目の特性を使う。
 pub(crate) fn use_ability(
     state: &mut GameState,
     player: PlayerId,
@@ -235,15 +254,13 @@ pub(crate) fn use_ability(
         .get(usize::from(index.0))
         .and_then(|ability| ability.activated.clone())
         .ok_or(InternalError::NoAbility(index))?;
-    let has_card =
-        |pokemon: &&FieldPokemon| pokemon.card() == card || pokemon.tools().contains(&card);
-    let (user_id, user) = state
-        .zones(player)
-        .field()
-        .find(has_card)
+    let holder = state.holder_of_text(player, card);
+    let is_own = holder.is_some();
+    let has_tool = |pokemon: &&FieldPokemon| pokemon.tools().contains(&card);
+    let (user_id, user) = holder
+        .or_else(|| state.zones(player).field().find(has_tool))
         .map(|user| (user.id(), user.card()))
         .ok_or(ZoneError::NotInPlay(card))?;
-    let is_own = user == card;
     if activated.limit == AbilityLimit::VstarPower {
         state.history_mut().record_vstar_power(player);
     }
@@ -257,7 +274,7 @@ pub(crate) fn use_ability(
         state.emit(Event::AbilityUsed {
             pokemon,
             ability: index,
-            of: (!is_own).then_some(id),
+            of: (user != card).then_some(id),
         });
     }
     start(state, &activated.usage, Origin::Ability(user), player, [])

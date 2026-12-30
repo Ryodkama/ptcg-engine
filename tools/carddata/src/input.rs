@@ -41,6 +41,21 @@ pub(crate) struct Index {
     pub(crate) alt: Records,
 }
 
+impl Index {
+    /// 索引に無いカード `more` を足す。詳細は、もとのものを変えない。
+    pub(crate) fn add(&mut self, more: Index) {
+        self.cards.extend(more.cards);
+        add_records(&mut self.det, more.det);
+    }
+}
+
+/// `more` の記録を足す。もとにある記録は変えない。
+pub(crate) fn add_records(records: &mut Records, more: Records) {
+    for (key, value) in more {
+        records.entry(key).or_insert(value);
+    }
+}
+
 /// 索引の 1 枚：`[カード ID, 名前, エキスパンション記号, 画像ファイル名]`。
 #[derive(Debug, Deserialize)]
 pub(crate) struct IndexCard(

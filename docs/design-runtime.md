@@ -121,6 +121,12 @@ enum Response { One(Choice), Many(Vec<Choice>) }  // Many は apply_many で適�
 - 時間切れは、既定でそのプレイヤーの負けにします。テスト用に、選べる行動からランダムに選んで続ける設定も用意します。
 - 投了、時間切れ、切断のように、ルールの外の理由で決まる負けは、`GameState::forfeit` で相手の勝ちにします。`ptcg-api` の `Game` では `End::Forfeit { loser, reason }` として、ルールで決まった勝ちと区別します（#230）。時間は呼び出す側が測ります。
 - 通信対戦では、`Game` をサーバーだけが持ち、画面とは `View`、`Preview`、`Answer`、`ApplyError` の JSON だけをやり取りします（#230）。
+- BREAK進化ポケモンが引きついだワザと特性は、書かれているカードの番号で表します（#331）。JSON の形は変わらないので `VIEW_FORMAT` は上げませんが、画面は次の所で、番号がポケモンの `evolved_from` の最後のカードを指すことがあるものとして読みます。
+  - 選択肢 `UseAbility { pokemon, ability }` の `pokemon`：下のカードのことがある。`ability` は、そのカードの中の並び順。場のポケモンは、いちばん上のカードと `evolved_from` の両方から探す。
+  - 選択肢 `AttackOf { card, attack }` と `BenchAttack { of, attack, .. }`：`card` と `of` が下のカードのことがある。`attack` は、そのカードの中の並び順。
+  - 出来事 `AbilityUsed` と `AttackUsed`：`pokemon` は、いつもいちばん上のカード。引きついだものなら、`of` に下のカードのカード ID が入る。
+  - 観測の `attack_costs`：BREAK進化のカードのワザ、下のカードのワザの順に続けて並ぶ。
+  - 観測の `weakness`、`resistance`、`retreat_cost` などの今の値は、引きついだあとの値。カードの性質（`null` と 0）ではなく、こちらを出す。
 
 ### 3.3 不正な応答
 
@@ -270,6 +276,7 @@ M3 の 4 デッキ（ドラパルトex、メガルカリオex、メガフシギ�
 - 版 33 で、進化段階の語彙 `mega` と、継続効果 `TurnContinuesOnEvolvingInto` を足しました（#329）。
 - 版 34 で、継続効果の語彙 `EvolveOnEnteredTurnToAny`、`EvolvesFromHandHealingAs`、`EvolvesFromHandInto` を足しました（#344）。
 - 版 35 で、カードの表に 2 つ目のタイプ `second_type` と古代能力の有無 `ancient_trait` の列を、継続効果に `EvolvesFromHandAnyTurn`、`HealsOnEvolving`、`TwoEnergiesFromHand` を足しました（#330）。
+- 版 36 で、進化段階の語彙 `break` を足しました（#331）。行動の `source`（`AttackOf` と `UseAbility`）は、BREAK進化ポケモンが引きついだワザと特性では、下に重なっているカードを指します。
 - 場のカードのために手札から出せないもの（観測の `hand_limits`、#266）は、選べる行動の一覧から分かるので、配列には入れていません。
 - 列の名前、意味、語彙は `encoding_schema` で読めます。並びか意味を変えたら `ENCODING_VERSION` を上げます。並びだけを変えて上げ忘れると、テストが失敗します。
 - カードは、ID の昇順の番号（0 は「無し」か「見えない」）で表し、性質の表を `CardDb.features` で渡します。

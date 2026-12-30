@@ -110,7 +110,7 @@ const RULE_BOX_GROUPS: [CardTag; 7] = [
 ];
 
 /// 名前の形と、その名前のポケモンが必ず持つ区分。検索に出てこない刷りの、データの欠けに気づくため。
-const NAMED_GROUPS: [(NameForm, CardTag); 9] = [
+const NAMED_GROUPS: [(NameForm, CardTag); 10] = [
     (NameForm::Ends("ex"), CardTag::Ex),
     (NameForm::Ends("V"), CardTag::V),
     (NameForm::Ends("VMAX"), CardTag::VMax),
@@ -118,6 +118,7 @@ const NAMED_GROUPS: [(NameForm, CardTag); 9] = [
     (NameForm::Ends("V-UNION"), CardTag::VUnion),
     (NameForm::Ends("GX"), CardTag::Gx),
     (NameForm::Ends("EX"), CardTag::OldEx),
+    (NameForm::Ends("BREAK"), CardTag::Break),
     (NameForm::Starts("かがやく"), CardTag::Radiant),
     (NameForm::Starts("アローラ "), CardTag::Alolan),
 ];
@@ -173,6 +174,12 @@ pub(crate) struct Searched {
     pub(crate) hidden: bool,
 }
 
+/// BREAK進化ポケモンのルールの文が指す、進化する前のポケモンの名前。
+pub(crate) fn break_evolves_from(rule: &str) -> Option<&str> {
+    rule.strip_prefix("BREAK進化する前の")?
+        .strip_suffix("の「ワザ・特性・弱点・抵抗力・にげる」を引きつぐ。")
+}
+
 /// 特別なルールの文 1 つが表す区分。知らない文なら `None`。
 pub(crate) fn rule_groups(rule: &str) -> Option<&'static [CardTag]> {
     let knocked_out = KNOCK_OUT_RULES.iter().find(|(kind, _)| {
@@ -183,6 +190,9 @@ pub(crate) fn rule_groups(rule: &str) -> Option<&'static [CardTag]> {
         return Some(tags);
     }
     // 途中にカードの名前が入る文
+    if break_evolves_from(rule).is_some() {
+        return Some(&[CardTag::Break]);
+    }
     if rule.starts_with("ゲンシ") && rule.ends_with("EXになったとき、自分の番は終わる。")
     {
         return Some(&[CardTag::OldEx, CardTag::MegaEvolution, CardTag::Primal]);
@@ -274,6 +284,7 @@ fn build(tags: BTreeSet<CardTag>, fits: fn(CardTag) -> bool) -> Result<CardTags,
 fn is_search_only(tag: CardTag) -> bool {
     let printed = KNOCK_OUT_RULES.iter().chain(&OTHER_RULES);
     SEARCH_GROUPS.iter().any(|&(_, group)| group == tag)
+        && tag != CardTag::Break
         && !printed.into_iter().any(|(_, tags)| tags.contains(&tag))
 }
 
@@ -301,6 +312,8 @@ mod tests {
     const EX: &str = "ポケモンexがきぜつしたとき、相手はサイドを2枚とる。";
     const MEGA: &str = "メガシンカexがきぜつしたとき、相手はサイドを3枚とる。";
     const RADIANT: &str = "かがやくポケモンは、デッキに1枚しか入れられない。";
+    const BREAK: &str =
+        "BREAK進化する前のメレシーの「ワザ・特性・弱点・抵抗力・にげる」を引きつぐ。";
     const PRISM: &str = "同じ名前の（プリズムスター）のカードは、デッキに1枚しか入れられない。トラッシュには行かず、ロストゾーンに置く。";
 
     fn searched(tags: &[CardTag]) -> Searched {
@@ -324,12 +337,12 @@ mod tests {
     #[test]
     fn printed_rules_and_the_search_must_agree() {
         use CardTag::{
-            Ex, Gx, MegaEvolution, MegaEx, OldEx, Primal, PrismStar, Radiant, RuleBox, TagTeam,
-            Terastal, V, VMax, VStar, VUnion,
+            Break, Ex, Gx, MegaEvolution, MegaEx, OldEx, Primal, PrismStar, Radiant, RuleBox,
+            TagTeam, Terastal, V, VMax, VStar, VUnion,
         };
         let old_ex = "ポケモンEXがきぜつしたとき、相手はサイドを2枚とる。";
         // 文、検索の区分、できるタグ。タグは定義の順
-        let cases: [(&[&str], &[CardTag], &[CardTag]); 16] = [
+        let cases: [(&[&str], &[CardTag], &[CardTag]); 17] = [
             (&[EX], &[Ex], &[Ex, RuleBox]),
             // メガシンカex はポケモンex でもある
             (&[MEGA], &[Ex, MegaEx], &[Ex, MegaEx, RuleBox]),
@@ -390,6 +403,7 @@ mod tests {
             ),
             // サイドの枚数の記載が無いルール（上級ガイド p.49）
             (&[RADIANT], &[Radiant], &[RuleBox, Radiant]),
+            (&[BREAK], &[Break], &[RuleBox, Break]),
             (&[PRISM], &[PrismStar], &[RuleBox, PrismStar]),
             (&[], &[], &[]),
         ];
@@ -432,8 +446,7 @@ mod tests {
         }
     }
 
-    /// 検索だけで分かる区分。ルールを持つかには関わらない（公式 Q&A のチェリム「はるらんまん」）が、
-    /// BREAK進化はルールを持つ。
+    /// 検索だけで分かる区分。ルールを持つかには関わらない（公式 Q&A のチェリム「はるらんまん」）。
     #[test]
     fn search_only_groups_become_tags() {
         for tag in [
@@ -456,10 +469,6 @@ mod tests {
             assert!(is_search_only(tag), "{tag:?}");
             assert_eq!(tags("ヒトカゲ", &[], &[], &searched(&[tag])), Ok(vec![tag]));
         }
-        assert_eq!(
-            tags("ヒトカゲ", &[], &[], &searched(&[CardTag::Break])),
-            Ok(vec![CardTag::RuleBox, CardTag::Break])
-        );
         // 3 つとも持つカード（デオキシス）
         let styles = [
             CardTag::SingleStrike,

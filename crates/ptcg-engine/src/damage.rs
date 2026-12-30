@@ -263,7 +263,8 @@ impl<'a> Attacking<'a> {
                 stage: catalog.stage(id),
                 types,
                 tags: stats.tags,
-                has_ability: !catalog.abilities(id).is_empty(),
+                has_ability: !catalog.abilities(id).is_empty()
+                    || energy.is_some_and(|energy| energy.inherits_ability),
                 has_special_energy: energy.is_some_and(|energy| energy.special),
                 energies: energy.map_or(0, |energy| energy.units),
                 remaining_hp: u32::from(stats.hp.0),
@@ -426,6 +427,9 @@ pub(crate) struct AttackerEnergy {
     special: bool,
     /// ついているエネルギーの個数。
     units: u32,
+    /// BREAK進化ポケモンが、特性を引きついでいるか。場を離れると、引きつぐカードが分からなくなる。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    inherits_ability: bool,
 }
 
 impl AttackerEnergy {
@@ -436,8 +440,16 @@ impl AttackerEnergy {
         Some(Self {
             special: has_special_energy(state, pokemon),
             units: derived.pokemon(attacker)?.energy().total(),
+            inherits_ability: inherits_ability(state, pokemon),
         })
     }
+}
+
+fn inherits_ability(state: &GameState, pokemon: &FieldPokemon) -> bool {
+    let inherited = state
+        .inherited_card(pokemon)
+        .and_then(|card| state.card(card));
+    inherited.is_some_and(|card| !state.catalog().abilities(card.id()).is_empty())
 }
 
 /// ワザを使った場のポケモン `attacker`（いちばん上のカード）の、種類の判定に使う値。場にいなければ `None`。

@@ -63,7 +63,7 @@ fn coins_given_from_outside_play_the_same_game_as_coins_flipped_inside() {
     for (index, rules) in [RuleSet::Official, RuleSet::CabtCompatible]
         .into_iter()
         .cycle()
-        .take(18)
+        .take(36)
         .enumerate()
     {
         let mut rng = ChaCha8Rng::seed_from_u64(u64::try_from(index).unwrap());

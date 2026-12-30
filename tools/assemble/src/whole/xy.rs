@@ -15,7 +15,7 @@ use ptcg_engine::{
 
 use super::Whole;
 use super::black_white::{collect, flip, hand_to, has_bench, reveal_until};
-use super::pool_attacks::{attach, choose, choose_by, move_to, when_heads};
+use super::pool_attacks::{attach, choose, choose_by, move_to, strike_back, when_heads};
 use super::sword_shield::{charge_and_heal, immune_next_turn};
 use crate::phrase::field::{own_discard, place};
 use crate::phrase::usage::draw;
@@ -829,6 +829,46 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             }))
         },
     },
+    // --- BREAK進化ポケモン（#331） ---
+    // マヒにできなくても、山札にもどせる（公式 Q&A のクロバットBREAKと輝くガウン）。
+    Whole {
+        key: "のぞむなら、相手のバトルポケモンを{condition}にしてよい。\
+              その場合、このポケモンと、ついているすべてのカードを、自分の山札にもどして切る。",
+        build: |p, v| {
+            let this = v.fresh()?;
+            let condition =
+                Effect::apply_condition(Target::Active(OPPONENT), p.params.condition(0)?);
+            Ok(effects(optional(Effect::seq([
+                condition,
+                Effect::CollectPokemon {
+                    target: Target::This,
+                    store: this,
+                },
+                return_and_shuffle(YOU, this),
+            ]))))
+        },
+    },
+    Whole {
+        key: "相手のポケモン全員に、弱点・抵抗力の計算をせず、それぞれ{n}ダメージ。\
+              相手の場のポケモンについている「ポケモンのどうぐ」を、すべてトラッシュする。",
+        build: |p, v| {
+            let tools = CardSource::Tools(Target::Field(OPPONENT));
+            Ok(also_damage(Target::Field(OPPONENT), p.n(0)?)
+                .and(damage_weakness(WeaknessRule::Never))
+                .and(unprinted())
+                .and(effects(discard_all(tools, CardFilter::Any, v.fresh()?))))
+        },
+    },
+    Whole {
+        key: "このポケモンについているエネルギーを、すべてトラッシュする。\
+              次の相手の番、このポケモンがワザのダメージを受けたとき、\
+              受けたダメージぶんのダメカンを、ワザを使ったポケモンにのせる。",
+        build: |_, v| {
+            let energies = CardSource::Attached(Target::This);
+            let discard = effects(discard_all(energies, CardFilter::Any, v.fresh()?));
+            Ok(discard.and(strike_back(Expr::CountersReceived)))
+        },
+    },
 ];
 
 /// 手札にもどるので、もとのカードは手札に加わる。
@@ -1080,6 +1120,24 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
                 restored,
                 ContinuousEffect::NoWeakness,
             )]))
+        },
+    },
+    // HPが減っていなくても、特殊状態だけを回復できる（公式 Q&A のフラージェスBREAK）。
+    Whole {
+        key: "自分のバトルポケモンのHPを「{n}」回復し、特殊状態も1つ回復する。\
+              この特性は、自分の番に1回使える。",
+        build: |p, _| {
+            let active = Target::Active(YOU);
+            Ok(activated(UseEffect::new(Effect::seq([
+                Effect::Heal {
+                    target: active,
+                    amount: Expr::Const(p.n(0)?),
+                },
+                Effect::RecoverCondition {
+                    target: active,
+                    condition: None,
+                },
+            ]))))
         },
     },
 ];

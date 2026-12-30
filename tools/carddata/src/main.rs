@@ -1,12 +1,15 @@
 //! 公式のカードデータから、カードの基本データを生成するコマンド。
 //!
 //! ```text
-//! carddata <ptcg-ai-toolkit の data ディレクトリ> [--out <出力>] [--skip-invalid]
+//! carddata <ptcg-ai-toolkit の data ディレクトリ> [--add <足すカードのディレクトリ>] [--out <出力>] [--skip-invalid]
 //! ```
 //!
 //! `pkhof-cards.json`、`card-texts.json`、`evolutions.json`、`regulations.json` を読み、基本データを
 //! JSON で書く（既定は `data/cards.json`）。エラーになったカードがあれば、一覧を出して
 //! 何も書かずに失敗する。`--skip-invalid` を付けると、そのカードを除いて書く。
+//!
+//! `--add` には、ptcg-ai-toolkit の索引に無いカード（BREAK進化ポケモンなど）を `fetch_unlisted.py` が書いた
+//! ディレクトリを渡す。
 
 mod corrections;
 mod generate;
@@ -22,10 +25,9 @@ use ptcg_cards::{CardData, CardDataFile, FORMAT_VERSION, OWNERS, owner_id, owner
 use serde::de::DeserializeOwned;
 
 use crate::generate::{InputError, Report, generate};
-use crate::input::{Evolutions, Index, Regulations, Texts};
+use crate::input::{Evolutions, Index, Regulations, Texts, add_records};
 
-const USAGE: &str =
-    "使い方: carddata <ptcg-ai-toolkit の data ディレクトリ> [--out <出力>] [--skip-invalid]";
+const USAGE: &str = "使い方: carddata <ptcg-ai-toolkit の data ディレクトリ> [--add <足すカードのディレクトリ>] [--out <出力>] [--skip-invalid]";
 const DEFAULT_OUT: &str = "data/cards.json";
 
 /// コマンドの失敗。
@@ -59,6 +61,7 @@ impl fmt::Display for RunError {
 
 struct Args {
     input_dir: PathBuf,
+    add: Option<PathBuf>,
     out: PathBuf,
     skip_invalid: bool,
 }
@@ -75,10 +78,18 @@ fn main() -> ExitCode {
 
 fn run() -> Result<(), RunError> {
     let args = parse_args(std::env::args().skip(1))?;
-    let index: Index = read_json(&args.input_dir.join("pkhof-cards.json"))?;
-    let texts: Texts = read_json(&args.input_dir.join("card-texts.json"))?;
-    let evolutions: Evolutions = read_json(&args.input_dir.join("evolutions.json"))?;
+    let mut index: Index = read_json(&args.input_dir.join("pkhof-cards.json"))?;
+    let mut texts: Texts = read_json(&args.input_dir.join("card-texts.json"))?;
+    let mut evolutions: Evolutions = read_json(&args.input_dir.join("evolutions.json"))?;
     let regulations: Regulations = read_json(&args.input_dir.join("regulations.json"))?;
+
+    if let Some(add) = &args.add {
+        index.add(read_json(&add.join("pkhof-cards.json"))?);
+        let more: Texts = read_json(&add.join("card-texts.json"))?;
+        add_records(&mut texts.cards, more.cards);
+        let more: Evolutions = read_json(&add.join("evolutions.json"))?;
+        add_records(&mut evolutions.cards, more.cards);
+    }
 
     let report = generate(&index, &texts, &evolutions, &regulations).map_err(RunError::Input)?;
     print_report(&report);
@@ -92,6 +103,7 @@ fn run() -> Result<(), RunError> {
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, RunError> {
     let mut input_dir = None;
+    let mut add = None;
     let mut out = PathBuf::from(DEFAULT_OUT);
     let mut skip_invalid = false;
     while let Some(arg) = args.next() {
@@ -101,6 +113,12 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, RunError> 
                     .next()
                     .ok_or_else(|| RunError::Usage("--out の後に出力先が無い".to_owned()))?;
                 out = PathBuf::from(path);
+            }
+            "--add" => {
+                let path = args
+                    .next()
+                    .ok_or_else(|| RunError::Usage("--add の後にディレクトリが無い".to_owned()))?;
+                add = Some(PathBuf::from(path));
             }
             "--skip-invalid" => skip_invalid = true,
             _ if arg.starts_with("--") => {
@@ -114,6 +132,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, RunError> 
         input_dir.ok_or_else(|| RunError::Usage("入力のディレクトリが無い".to_owned()))?;
     Ok(Args {
         input_dir,
+        add,
         out,
         skip_invalid,
     })

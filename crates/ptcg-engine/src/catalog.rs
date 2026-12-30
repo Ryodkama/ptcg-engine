@@ -133,6 +133,11 @@ pub trait CardCatalog: Send + Sync {
         false
     }
 
+    /// `base` の名前のポケモンから進化する、BREAK進化のカードがあるか。デッキに入っているかは見ない。既定では、無い。
+    fn evolves_into_break(&self, _base: CardId) -> bool {
+        false
+    }
+
     /// `id` のポケモンの `attack` 番目のワザの、効果文を反映した定義（docs/design-effects.md 2.2）。
     /// `None` なら、ダメージの表記だけから定義を作る（[`AttackDef::printed`]）。既定では、どのワザも
     /// ダメージの表記だけで決まる。
@@ -313,6 +318,8 @@ pub struct RareTraits {
     pub ancient_trait: bool,
     /// 場からトラッシュに行く代わりに、手札にもどる（[`SpecialEnergyDef::returned_when_discarded`]）。
     pub returned_when_discarded: bool,
+    /// BREAK進化ポケモン（[`Stage::Break`]、[`CardTag::Break`]）。
+    pub break_evolution: bool,
 }
 
 impl RareTraits {
@@ -366,6 +373,7 @@ impl RareTraits {
             never_discarded: tags.contains(CardTag::PrismStar),
             attached_to_opponent: tags.contains(CardTag::FlareGear),
             ancient_trait: tags.contains(CardTag::AncientTrait),
+            break_evolution: tags.contains(CardTag::Break),
             ..self
         }
     }
@@ -394,6 +402,7 @@ impl RareTraits {
             attached_to_opponent: self.attached_to_opponent || other.attached_to_opponent,
             ancient_trait: self.ancient_trait || other.ancient_trait,
             returned_when_discarded: self.returned_when_discarded || other.returned_when_discarded,
+            break_evolution: self.break_evolution || other.break_evolution,
         }
     }
 }
@@ -504,6 +513,9 @@ pub enum Stage {
     /// M進化。ゲンシカイキも含む。1 進化でも 2 進化でもないが、進化ポケモン（公式 Q&A のトレーニングセンター、
     /// しんかのおこう）。このポケモンになったとき、自分の番は終わる（カードのルール）。
     Mega,
+    /// BREAK進化。1 進化でも 2 進化でもないが、進化ポケモン（公式 Q&A のトレーニングセンター、しんかのおこう）。進化する前の
+    /// カードから、ワザや特性などを引きつぐ（カードのルール。`inherit`）。
+    Break,
     /// ポケモン VMAX の V 進化。1 進化でも 2 進化でもないが、進化ポケモン（公式 Q&A のハイパーアロマ、
     /// しんかのおこう）。
     #[serde(rename = "vmax")]
@@ -518,10 +530,11 @@ pub enum Stage {
 
 impl Stage {
     /// 進化ポケモンの進化段階。
-    pub const EVOLVED: [Stage; 5] = [
+    pub const EVOLVED: [Stage; 6] = [
         Stage::Stage1,
         Stage::Stage2,
         Stage::Mega,
+        Stage::Break,
         Stage::VMax,
         Stage::VStar,
     ];
@@ -530,7 +543,12 @@ impl Stage {
     #[must_use]
     pub const fn is_evolved(self) -> bool {
         match self {
-            Stage::Stage1 | Stage::Stage2 | Stage::Mega | Stage::VMax | Stage::VStar => true,
+            Stage::Stage1
+            | Stage::Stage2
+            | Stage::Mega
+            | Stage::Break
+            | Stage::VMax
+            | Stage::VStar => true,
             Stage::Basic | Stage::Restored => false,
         }
     }
@@ -610,6 +628,12 @@ impl Catalog {
         self.1
     }
 
+    /// 対戦のどれかのカードがBREAK進化ポケモンか。盤面を調べるたびに見るので、ほかの性質を写さない。
+    #[inline]
+    pub(crate) fn has_break_evolution(&self) -> bool {
+        self.1.break_evolution
+    }
+
     /// `id` のカードの種類。
     pub(crate) fn kind(&self, id: CardId) -> Option<CardKind> {
         self.0.kind(id)
@@ -650,10 +674,11 @@ impl Catalog {
     }
 
     /// `id` が、効果でベンチに出せるポケモンか化石か。化石を出せるのは、化石を選べる効果だけ。場への出し方を限る特性は
-    /// 見ない（[`enters_only_by_replacing`](crate::effect::enters_only_by_replacing)）。
+    /// 見ない（[`enters_only_by_replacing`](crate::effect::enters_only_by_replacing)）。BREAK進化ポケモンは出せない
+    /// （公式 Q&A のアオギリの切り札、カイリューGX）。
     pub(crate) fn can_be_benched(&self, id: CardId) -> bool {
         let pokemon = self.kind(id).is_some_and(CardKind::is_pokemon) || self.is_fossil(id);
-        pokemon && !self.enters_only_in_setup(id)
+        pokemon && !self.enters_only_in_setup(id) && self.stage(id) != Some(Stage::Break)
     }
 
     /// `id` が、たねポケモンとして場に出せるトレーナーズ（化石）か。場に出ていないときは、トレーナーズとして
@@ -843,6 +868,11 @@ impl Catalog {
     /// `evolution` を `base` に重ねて、1 進化をとばして進化できるか。場への出し方を限る特性は見ない。
     pub(crate) fn can_evolve_skipping_stage1(&self, evolution: CardId, base: CardId) -> bool {
         self.0.can_evolve_skipping_stage1(evolution, base)
+    }
+
+    /// `base` の名前のポケモンから進化する、BREAK進化のカードがあるか。
+    pub(crate) fn evolves_into_break(&self, base: CardId) -> bool {
+        self.0.evolves_into_break(base)
     }
 
     /// `id` のポケモンの `attack` 番目のワザの、カードの定義が持つ定義。

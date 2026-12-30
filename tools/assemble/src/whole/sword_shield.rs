@@ -607,6 +607,51 @@ fn search_with_extra_cost(
     Ok(UseEffect::new(effect).when(deck).into())
 }
 
+/// このポケモンのエネルギーを好きなだけトラッシュし、`count` 回、相手のポケモンを選ぶ。`count` は、トラッシュする前に
+/// 数える。選んだポケモンは、選んだ回数に応じたダメージを受ける。
+fn rain(
+    p: &Bound,
+    v: &mut Vars,
+    count: impl FnOnce(EnergyType, Var) -> Expr,
+) -> Result<AttackText, BuildError> {
+    let (discarded, times, picked) = (v.fresh()?, v.fresh()?, v.fresh()?);
+    let (field, each) = (v.fresh()?, v.fresh()?);
+    let energy = p.params.energy_type(0)?;
+    let times_picked = Expr::TimesPicked {
+        picked,
+        pokemon: each,
+    };
+    let hit = DamageSpec {
+        weakness: WeaknessRule::Never,
+        ..DamageSpec::new(Target::Chosen(each), mul(times_picked, p.n(0)?))
+    };
+    Ok(effects(Effect::seq([
+        choose(
+            THIS_ENERGIES,
+            CardFilter::EnergyOf(energy),
+            Selection::AnyNumber,
+            discarded,
+        ),
+        Effect::SetNumber {
+            value: count(energy, discarded),
+            store: times,
+        },
+        move_to(discarded, Destination::Discard),
+        pick(
+            PokemonGroup::Field(OPPONENT),
+            PokemonFilter::Any,
+            Selection::Repeated(Expr::Count(times)),
+            picked,
+        ),
+        collect(Target::Chosen(picked), field),
+        Effect::ForEachPokemon {
+            pokemon: field,
+            each,
+            body: Box::new(Effect::Damage(hit)),
+        },
+    ])))
+}
+
 /// ワザの効果文の全体の型。
 pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
     // --- 山札 ---
@@ -1083,34 +1128,17 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
         key: "このポケモンについている{type}エネルギーを好きなだけトラッシュし、その枚数ぶん、\
               相手のポケモンを選ぶ（1匹を2回以上選べる）。その後、選んだポケモン全員に、\
               弱点・抵抗力を計算せず、選んだ回数×{n}ダメージ。",
+        build: |p, v| rain(p, v, |_, discarded| Expr::Count(discarded)),
+    },
+    // 「枚数」と違い、1 枚で 2 個ぶんのエネルギーは 2 個と数える（公式 Q&A のアローラ ライチュウ「エレキレイン」）。
+    Whole {
+        key: "このポケモンについている{type}エネルギーを好きなだけトラッシュし、その数ぶん、\
+              相手のポケモンを選ぶ（1匹を2回以上選べる）。その後、選んだポケモン全員に、\
+              弱点・抵抗力を計算せず、選んだ回数×{n}ダメージ。",
         build: |p, v| {
-            let (discarded, picked) = (v.fresh()?, v.fresh()?);
-            let (field, each) = (v.fresh()?, v.fresh()?);
-            let energy = CardFilter::EnergyOf(p.params.energy_type(0)?);
-            let count = Expr::TimesPicked {
-                picked,
-                pokemon: each,
-            };
-            let hit = DamageSpec {
-                weakness: WeaknessRule::Never,
-                ..DamageSpec::new(Target::Chosen(each), mul(count, p.n(0)?))
-            };
-            Ok(effects(Effect::seq([
-                choose(THIS_ENERGIES, energy, Selection::AnyNumber, discarded),
-                move_to(discarded, Destination::Discard),
-                pick(
-                    PokemonGroup::Field(OPPONENT),
-                    PokemonFilter::Any,
-                    Selection::Repeated(Expr::Count(discarded)),
-                    picked,
-                ),
-                collect(Target::Chosen(picked), field),
-                Effect::ForEachPokemon {
-                    pokemon: field,
-                    each,
-                    body: Box::new(Effect::Damage(hit)),
-                },
-            ])))
+            rain(p, v, |energy, discarded| {
+                Expr::EnergiesAmong(discarded, energy)
+            })
         },
     },
     // 2 個以上多くついていてもよい。

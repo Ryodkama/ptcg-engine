@@ -11,8 +11,8 @@ use ptcg_engine::CardId;
 
 use crate::corrections;
 use crate::groups::{
-    SearchGroups, Searched, energy_tags, missing_from_name, pokemon_tags, rule_groups,
-    split_search_only, trainer_tags,
+    SearchGroups, Searched, break_evolves_from, energy_tags, missing_from_name, pokemon_tags,
+    rule_groups, split_search_only, trainer_tags,
 };
 use crate::input::{
     CardText, Detail, Evolution, Evolutions, Index, IndexCard, Records, Regulations, TextAbility,
@@ -55,7 +55,7 @@ const REPRINT_SET: &str = "S8a-P";
 const BASIC_ENERGY_SET: &str = "ENE";
 
 /// まだ扱わない進化段階。対象外として数える。
-const UNSUPPORTED_STAGES: [&str; 3] = ["レベルアップ", "V-UNION", "BREAK進化"];
+const UNSUPPORTED_STAGES: [&str; 2] = ["レベルアップ", "V-UNION"];
 
 /// 公式のページが、枝分かれする系統の進化元をどちらも書くポケモンと、カードに書かれている進化元。
 /// ドクケイルとヌメルゴンは公式 Q&A（ドクケイル「ハザードしんか」、ヌメルゴン「スリップトリップ」）。
@@ -895,7 +895,7 @@ impl Sources<'_> {
         corrections::fix_stats(*raw_id, &mut text);
         let misplaced = ability_in_rules(id, &mut text);
         let unlisted_trait = unlisted_trait(id, &mut text);
-        let evolves_from = self.evolves_from(*raw_id, &name, stage)?;
+        let evolves_from = self.evolves_from(*raw_id, &name, stage, &text.rules)?;
         let prizes = prize_count(&name, &text.rules)?;
         check_owners(
             (text.attacks.iter().map(|a| &a.text)).chain(text.abilities.iter().map(|a| &a.text)),
@@ -1095,6 +1095,7 @@ impl Sources<'_> {
         id: u32,
         name: &str,
         stage: Stage,
+        rules: &[String],
     ) -> Result<Option<String>, CardErrorKind> {
         let evolution: Option<Evolution> = record(self.evolutions, &id.to_string())
             .transpose()
@@ -1109,6 +1110,17 @@ impl Sources<'_> {
                 return match evolution {
                     Some(e) if !e.from.is_empty() => Err(CardErrorKind::BasicWithEvolvesFrom),
                     Some(_) | None => Ok(None),
+                };
+            }
+            // ページの系統には、ゲッコウガGX のような別の名前のポケモンも並ぶので、ルールの文の名前を使う
+            Stage::Break => {
+                let from = rules.iter().find_map(|rule| break_evolves_from(rule));
+                let from = from.ok_or(CardErrorKind::MissingEvolvesFrom)?;
+                let fits = name.strip_suffix("BREAK") == Some(from);
+                return if fits && listed.iter().any(|listed| listed == from) {
+                    Ok(Some(from.to_owned()))
+                } else {
+                    Err(CardErrorKind::EvolvesFromNotInLine(from.to_owned()))
                 };
             }
             Stage::Stage1 | Stage::Mega | Stage::VMax | Stage::VStar => 0,
@@ -1204,6 +1216,9 @@ const ENERGY_AMOUNT: &str = "個ぶんとしてはたら";
 /// 昔の同じ名前のカードを、このカードの代わりに使えないという注意書き（マスターボール）。対戦中の効果ではない。
 const REPRINT_NOTE: &str = "※このカードは、過去の同名のカードで代用できませんのでご注意ください。";
 
+/// 初回製造分のパッケージに入っていることのお知らせの始まり（ポケモンエンタープライズ）。
+const EDITION_NOTICE: &str = "※このカードは、エディションマークがついたパッケージ";
+
 /// カードの絵の作者の名前を訂正するお知らせの始まり（コルニ）。
 const ILLUSTRATOR_NOTICE: &str = "※2018年2月16日発売のデッキビルドBOX「ウルトラムーン」におきまして、本カード券面のイラストレーター名に誤りがございました。";
 
@@ -1238,6 +1253,7 @@ fn effect_text(
         };
         let trimmed = sentence.trim();
         let is_notice = trimmed == REPRINT_NOTE || trimmed.starts_with(ILLUSTRATOR_NOTICE);
+        let is_notice = is_notice || trimmed.starts_with(EDITION_NOTICE);
         if trimmed.is_empty() || is_notice || own_rules.contains(&trimmed) {
             continue;
         }
@@ -1333,6 +1349,7 @@ fn parse_stage(stage: &str, name: &str) -> Result<Option<Stage>, CardErrorKind> 
         "2進化" => Ok(Some(Stage::Stage2)),
         "復元" => Ok(Some(Stage::Restored)),
         "M進化" => Ok(Some(Stage::Mega)),
+        "BREAK進化" => Ok(Some(Stage::Break)),
         "V進化" if name.ends_with("VMAX") => Ok(Some(Stage::VMax)),
         "V進化" if name.ends_with("VSTAR") => Ok(Some(Stage::VStar)),
         _ if UNSUPPORTED_STAGES.contains(&stage) => Ok(None),
@@ -1910,7 +1927,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&file).unwrap(),
-            json!({"v": 14, "cards": [
+            json!({"v": 15, "cards": [
                 {
                     "kind": "pokemon", "id": 1, "name": "ヒトカゲ", "expansion": "SV1S",
                     "regulations": ["extra", "hall_of_fame"], "stage": "basic", "hp": 70,
@@ -2501,6 +2518,48 @@ mod tests {
         assert_eq!(mega.prizes, PrizeCount(2));
         assert!(mega.tags.contains(CardTag::MegaEvolution));
         assert!(mega.tags.contains(CardTag::OldEx));
+    }
+
+    /// ID 15 の「リザードンBREAK」を足す。ページの系統には、進化元でない「リザードンGX」も並ぶ。
+    fn add_break(f: &mut Fixture) {
+        for (id, name, file) in [
+            (15, "リザードンBREAK", "000015_P_B.jpg"),
+            (16, "リザードン", "000016_P_R.jpg"),
+        ] {
+            f.add_card(id, name, "XY9-B", file);
+            f.texts["cards"][id.to_string()] = json!({
+                "weakness": null, "resistance": null, "retreat": 0, "rules": [],
+                "attacks": [{"name": "たたく", "cost": ["void"], "damage": "10", "text": ""}],
+            });
+        }
+        f.texts["cards"]["15"]["rules"] = json!([
+            "BREAK進化する前のリザードンの「ワザ・特性・弱点・抵抗力・にげる」を引きつぐ。"
+        ]);
+        f.index["det"]["15"] = json!(["fire", "BREAK進化", 180, 6, "", [], [["たたく", "10"]]]);
+        f.index["det"]["16"] = json!(["fire", "たね", 150, 6, "", [], [["たたく", "10"]]]);
+        f.index["grp"]["break"] = json!([15]);
+        f.evolutions["cards"]["15"] = json!({
+            "from": ["リザードン", "リザードンGX"],
+            "line": [["リザードン", "リザードンGX"], ["リザードンBREAK"]],
+        });
+    }
+
+    #[test]
+    fn a_break_pokemon_evolves_from_the_pokemon_in_its_rule() {
+        let mut f = Fixture::new();
+        add_break(&mut f);
+        let report = f.report();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let found = pokemon(&report, 15);
+        assert_eq!(found.stage, Stage::Break);
+        assert_eq!(found.evolves_from.as_deref(), Some("リザードン"));
+        assert!(found.tags.contains(CardTag::Break));
+        assert!(found.tags.contains(CardTag::RuleBox));
+
+        // ルールの文と名前が合わない
+        let rule = "BREAK進化する前のリザードの「ワザ・特性・弱点・抵抗力・にげる」を引きつぐ。";
+        f.texts["cards"]["15"]["rules"] = json!([rule]);
+        assert_eq!(f.report().errors.len(), 1);
     }
 
     /// 古代能力は、特性の並びに入れない。名前の読みがなは、ある刷りと無い刷りがあるので除く。
