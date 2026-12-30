@@ -436,6 +436,14 @@ impl History {
         }
     }
 
+    /// `player` が GX ワザを使った記録を消す。
+    pub(crate) fn forget_gx_attack(&mut self, player: PlayerId) {
+        match player {
+            PlayerId::P0 => self.gx_attack[0] = false,
+            PlayerId::P1 => self.gx_attack[1] = false,
+        }
+    }
+
     /// 番 `skipped` をとばすので、1 つ前の同じプレイヤーの番の記録を、その番のものにする。「前の相手の番」は、
     /// とばした番ではなく、行った番を指すため。
     pub(crate) fn move_to_skipped(&mut self, skipped: NonZeroU32) {
