@@ -83,17 +83,20 @@ pub enum AttackPart {
     Effects,
 }
 
-/// 初めに、決まった回数か、ウラが出るまでコインを投げる `effect` を、その命令と残りに分ける。
+/// 初めにコインを投げる `effect` を、その命令と残りに分ける。前に特殊状態にするだけなら、投げる結果は変わらないので、
+/// 初めのコインとみなす。投げる回数は、ダメージを与えても変わらないものだけ。
 fn split_first_flip(effect: Effect) -> Option<(Effect, Effect)> {
     if let Effect::Seq(mut effects) = effect {
-        if effects.is_empty() {
-            return None;
-        }
-        let (flip, rest) = split_first_flip(effects.remove(0))?;
-        effects.insert(0, rest);
+        let mut order = effects.iter();
+        let first = order.position(|effect| !matches!(effect, Effect::ApplyCondition { .. }))?;
+        let (flip, rest) = split_first_flip(effects.remove(first))?;
+        effects.insert(first, rest);
         Some((flip, Effect::Seq(effects)))
     } else if let Effect::FlipCoins { flips, .. } = &effect
-        && matches!(flips, Flips::Times(Expr::Const(_)) | Flips::UntilTails)
+        && matches!(
+            flips,
+            Flips::Times(Expr::Const(_) | Expr::Energies(_)) | Flips::UntilTails
+        )
     {
         Some((effect, Effect::seq([])))
     } else {
@@ -442,6 +445,22 @@ impl Declaring<'_> {
 pub(crate) fn limited_use_left(state: &GameState, player: PlayerId, def: &AttackDef) -> bool {
     !(def.vstar_power && state.history().vstar_power_used(player)
         || def.gx_attack && state.history().gx_attack_used(player))
+}
+
+/// ワザ `undone` を、使わなかったことにする。`player` がそれより前の `kept` で GX ワザを使っていなければ、また使える。
+pub(crate) fn restore_gx_attack(
+    state: &mut GameState,
+    player: PlayerId,
+    kept: &[AttackRef],
+    undone: &[AttackRef],
+) {
+    let has_gx = |attacks: &[AttackRef]| {
+        let mut defs = attacks.iter().filter_map(|&used| attack_def(state, used));
+        defs.any(|def| def.gx_attack)
+    };
+    if has_gx(undone) && !has_gx(kept) {
+        state.history_mut().forget_gx_attack(player);
+    }
 }
 
 /// ワザに書かれている、使える条件を満たすか。
@@ -956,10 +975,11 @@ impl AttackFrame {
         let (vstar_power, gx_attack) =
             def.map_or((false, false), |def| (def.vstar_power, def.gx_attack));
         if vstar_power || gx_attack {
-            self.ctx.resolver.forget_first_coins();
             let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
             let history = state.history_mut();
             if vstar_power {
+                // コインを投げる VSTAR パワーのワザは無いので、もどす手順は持たない。
+                self.ctx.resolver.forget_first_coins();
                 history.record_vstar_power(player);
             }
             if gx_attack {
