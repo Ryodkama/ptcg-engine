@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Result, bail};
 use ptcg_cards::{CardData, CardDb, EnergyType, Pokemon, Stage, Trainer};
-use ptcg_engine::{CardId, CardTag, NameId};
+use ptcg_engine::{CardCatalog, CardId, CardTag, NameId};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
 
@@ -153,7 +153,7 @@ impl<'a> CardPool<'a> {
         let targets = MIN_TARGETS + rng.next_u64() % (MAX_TARGETS - MIN_TARGETS + 1);
         let mut added = 0;
         // 化石は対戦の準備で出せないので、たねポケモンが入るまで続ける。
-        while added < targets || !chosen.iter().any(|p| p.stage == Stage::Basic) {
+        while added < targets || !chosen.iter().any(|p| self.can_start(p)) {
             added += 1;
             let Some(&target) = pick(rng, &self.pokemon) else {
                 break;
@@ -232,7 +232,7 @@ impl<'a> CardPool<'a> {
                 }
             }
         }
-        while deck.cards.len() < MIN_FOR_CARD || !chosen.iter().any(|p| p.stage == Stage::Basic) {
+        while deck.cards.len() < MIN_FOR_CARD || !chosen.iter().any(|p| self.can_start(p)) {
             let Some(&pokemon) = pick(rng, &self.pokemon) else {
                 break;
             };
@@ -256,6 +256,12 @@ impl<'a> CardPool<'a> {
         let missing = DECK_SIZE.saturating_sub(cards.len());
         cards.extend(energies.iter().cycle().take(missing));
         cards
+    }
+
+    /// 対戦の準備でバトル場に出せるたねポケモンか。ほかのポケモンと入れ替えてしか出せないものを除く。
+    fn can_start(&self, pokemon: &Pokemon) -> bool {
+        let mut abilities = self.db.abilities(pokemon.id).iter();
+        pokemon.stage == Stage::Basic && !abilities.any(|a| a.enters_only_by_replacing)
     }
 
     fn stadium_partner(&self, card: CardId) -> Option<CardId> {

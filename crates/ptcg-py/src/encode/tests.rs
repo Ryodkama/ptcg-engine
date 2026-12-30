@@ -441,6 +441,14 @@ fn vocabulary_names_match_the_dictionary() {
                 amount: 50,
                 energy_type: T::Darkness,
             },
+            E::ResistanceMinus(40),
+            E::MaxHpAtRetreatCost {
+                cost: 4,
+                amount: 50,
+            },
+            E::CannotUseGxAttacks,
+            E::CannotPlayFromHand,
+            E::AnyNumberOfEnergiesFromHand,
         ],
     );
     check_names(

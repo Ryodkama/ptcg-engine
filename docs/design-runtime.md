@@ -290,7 +290,8 @@ M3 の 4 デッキ（ドラパルトex、メガルカリオex、メガフシギ�
 - 版 37 で、行動 `PlayTurned`、`globals` の `stadium_turned`（場のスタジアムを、上側を相手に向けて出したか）、継続効果の語彙 `MaxHpIs`、`EnergiesAre`、`TypeIs`、`IgnoresWeakness`、`NoDamageFromOwnAttacks`、`KeepsBasicEnergies`、`AttackCostLessOf` を足しました（#346）。
 - 版 38 で、継続効果の語彙 `DamageToActive`、`DamageToType` を足しました（#342）。
 - 版 39 で、継続効果の語彙 `NoAttackEffectsFrom`、`LessAttackDamageOnHeads`、`AddTag` と、`UseAttacksOf` の引数 `both_fields` を足しました（#342）。
-- 版 40 で、`entities` の領域 `united_with`（組み合わせて 1 匹になっているカードのうち、いちばん上のほかのカード）と、進化段階と効果の引数の語彙 `v_union` を足しました（#195）。
+- 版 40 で、継続効果の語彙 `MaxHpAtRetreatCost`、`ResistanceMinus`、`CannotUseGxAttacks`、`CannotPlayFromHand`、`AnyNumberOfEnergiesFromHand` と、ワザの借り先、相手のワザの条件の語彙を足しました（#344）。
+- 版 41 で、`entities` の領域 `united_with`（組み合わせて 1 匹になっているカードのうち、いちばん上のほかのカード）と、進化段階と効果の引数の語彙 `v_union` を足しました（#195）。
 - 場のカードのために手札から出せないもの（観測の `hand_limits`、#266）は、選べる行動の一覧から分かるので、配列には入れていません。
 - 列の名前、意味、語彙は `encoding_schema` で読めます。並びか意味を変えたら `ENCODING_VERSION` を上げます。並びだけを変えて上げ忘れると、テストが失敗します。
 - カードは、ID の昇順の番号（0 は「無し」か「見えない」）で表し、性質の表を `CardDb.features` で渡します。

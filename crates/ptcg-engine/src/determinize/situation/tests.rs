@@ -249,6 +249,7 @@ fn a_pokemon_not_reached_by_an_effect_on_the_player_is_kept() {
         }),
         except,
         sheltered: Vec::new(),
+        by_gx_attack: false,
         while_user_active: false,
     };
     let mut situation = small_situation();
@@ -274,6 +275,7 @@ fn a_pokemon_not_reached_by_an_effect_on_the_player_is_kept() {
     // 守られているだけのポケモンも、番号のまま残る。
     let sheltered = PlayerEffectSituation {
         sheltered: vec![1],
+        by_gx_attack: false,
         ..effect(vec![0, 1])
     };
     situation.own.public.effects = vec![sheltered.clone()];
@@ -313,6 +315,7 @@ fn an_effect_on_the_player_can_depend_on_the_active_user() {
         }),
         except: Vec::new(),
         sheltered: Vec::new(),
+        by_gx_attack: false,
         while_user_active: true,
     };
     let mut situation = small_situation();

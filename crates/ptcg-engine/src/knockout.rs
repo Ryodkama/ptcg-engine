@@ -174,12 +174,31 @@ pub(crate) struct AttackKnockOut {
     pub(crate) in_active: bool,
     /// ワザを使ったポケモンの効果で、多くとるサイドの枚数。
     pub(crate) more_prizes: u8,
+    /// きぜつするときもバトル場にいるなら、さらに多くとるサイドの枚数。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) more_if_still_active: u8,
     /// ワザを使ったポケモンのカード。タグは持ち主を保存できないので、カードから引く。
     #[serde(default)]
     pub(crate) user_card: Option<CardId>,
     /// きぜつしたポケモンに、ダメージを受ける前はダメカンがのっていなかったか。
     #[serde(default)]
     pub(crate) at_full_hp: bool,
+}
+
+impl AttackKnockOut {
+    /// きぜつするときに決まる、多くとるサイドの枚数を反映する。`in_active` は、今バトル場にいるか。
+    fn settled(self, in_active: bool) -> Self {
+        let more = if in_active {
+            self.more_if_still_active
+        } else {
+            0
+        };
+        Self {
+            more_prizes: self.more_prizes.saturating_add(more),
+            more_if_still_active: 0,
+            ..self
+        }
+    }
 }
 
 /// ワザのダメージを受けても、「きぜつせず、残り HP が 10 で残る」効果で残ったポケモン。
@@ -351,7 +370,8 @@ fn begin(
         }
         let attack = damaged
             .iter()
-            .find_map(|&(damaged, attack)| (damaged == pokemon).then_some(attack));
+            .find_map(|&(damaged, attack)| (damaged == pokemon).then_some(attack))
+            .map(|attack| attack.settled(location.zone == Zone::Active));
         // ポケモンチェックはどちらの番にも含まないので、「前の番にきぜつしていた」に数えない（#142）。
         if turn.phase() == Phase::Turn {
             let types = derived.pokemon(card).map(|p| p.types().to_vec());

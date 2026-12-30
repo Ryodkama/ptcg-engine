@@ -303,6 +303,17 @@ impl<'a> Writer<'a> {
                 self.usage(usage)?
             ),
             TrainerText::Passives(passives) => format!("{}.into()", self.passives(passives)?),
+            TrainerText::PassivesAndTriggers(passives, triggers) => {
+                let triggers: Vec<_> = (triggers.iter())
+                    .map(|trigger| self.trigger(trigger))
+                    .collect::<Result<_, _>>()?;
+                format!(
+                    "{}::PassivesAndTriggers({}, vec![{}])",
+                    self.registry("TrainerText"),
+                    self.passives(passives)?,
+                    triggers.join(", ")
+                )
+            }
             TrainerText::ReplacingStadium { replaces, passives } => format!(
                 "{}::ReplacingStadium {{ replaces: {}, passives: {} }}",
                 self.registry("TrainerText"),
@@ -443,6 +454,15 @@ impl<'a> Writer<'a> {
                 let condition = self.engine("PassiveCondition");
                 let card = self.card(card)?;
                 let _ = write!(code, ".only_while({condition}::StadiumInPlay({card}))");
+            }
+            PassiveCondition::EnergyNamed(card) => {
+                let condition = self.engine("PassiveCondition");
+                let card = self.card(card)?;
+                let _ = write!(code, ".only_while({condition}::EnergyNamed({card}))");
+            }
+            PassiveCondition::OwnFirstTurn | PassiveCondition::OwnFieldNotLarger => {
+                let condition = self.name("PassiveCondition", &condition);
+                let _ = write!(code, ".only_while({condition})");
             }
             PassiveCondition::AnyToolAttached => {
                 let condition = self.engine("PassiveCondition");
@@ -1766,6 +1786,12 @@ impl<'a> Writer<'a> {
                     self.name("PokemonAction", &action)
                 )
             }
+            ContinuousEffect::Can(action) => {
+                format!(
+                    "ContinuousEffect::Can({})",
+                    self.name("PokemonAction", &action)
+                )
+            }
             ContinuousEffect::CannotUseAttack(index) => {
                 format!("ContinuousEffect::CannotUseAttack({})", self.attack(index)?)
             }
@@ -1848,6 +1874,9 @@ impl<'a> Writer<'a> {
                     ),
                     PrizeSource::OfStage(stage) => {
                         format!("PrizeSource::OfStage({})", self.name("Stage", &stage))
+                    }
+                    PrizeSource::ActiveUntilKnockedOut => {
+                        "PrizeSource::ActiveUntilKnockedOut".to_owned()
                     }
                 };
                 format!("ContinuousEffect::MorePrizes {{ count: {count}, from: {from} }}")
@@ -2031,6 +2060,11 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::NoDamageFromOwnAttacks
             | ContinuousEffect::KeepsBasicEnergies
             | ContinuousEffect::MaxHpIs(_)
+            | ContinuousEffect::MaxHpAtRetreatCost { .. }
+            | ContinuousEffect::ResistanceMinus(_)
+            | ContinuousEffect::CannotUseGxAttacks
+            | ContinuousEffect::CannotPlayFromHand
+            | ContinuousEffect::AnyNumberOfEnergiesFromHand
             | ContinuousEffect::HealsDouble
             | ContinuousEffect::HealsOnEvolving
             | ContinuousEffect::EvolvesFromHandAnyTurn
@@ -2145,9 +2179,9 @@ impl<'a> Writer<'a> {
                 self.knock_out_condition(when)?
             ),
             // ほかのカードのワザの形は、かけるときにエンジンが作る。
-            ContinuousEffect::CannotUseAttackOf(_)
-            | ContinuousEffect::AttackDamageOf { .. }
-            | ContinuousEffect::Can(_) => return Err(unsupported(&effect)),
+            ContinuousEffect::CannotUseAttackOf(_) | ContinuousEffect::AttackDamageOf { .. } => {
+                return Err(unsupported(&effect));
+            }
         })
     }
 
@@ -2288,9 +2322,30 @@ impl<'a> Writer<'a> {
             | AttackerKind::BasicExceptColorless
             | AttackerKind::Evolved
             | AttackerKind::WithAbility
-            | AttackerKind::WithSpecialEnergy => self.name("AttackerKind", &kind),
+            | AttackerKind::WithSpecialEnergy
+            | AttackerKind::UsingGxAttack => self.name("AttackerKind", &kind),
             AttackerKind::OfType(energy) => {
                 format!("AttackerKind::OfType({})", self.name("EnergyType", &energy))
+            }
+            AttackerKind::ExceptType(energy) => format!(
+                "AttackerKind::ExceptType({})",
+                self.name("EnergyType", &energy)
+            ),
+            AttackerKind::OfStage(stage) => {
+                format!("AttackerKind::OfStage({})", self.name("Stage", &stage))
+            }
+            AttackerKind::OfTypeWithTag(energy, tag) => format!(
+                "AttackerKind::OfTypeWithTag({}, {})",
+                self.name("EnergyType", &energy),
+                self.tag(tag)?
+            ),
+            AttackerKind::WithBothTags(first, second) => format!(
+                "AttackerKind::WithBothTags({}, {})",
+                self.tag(first)?,
+                self.tag(second)?
+            ),
+            AttackerKind::WithAbilityAndTag(tag) => {
+                format!("AttackerKind::WithAbilityAndTag({})", self.tag(tag)?)
             }
             AttackerKind::OfAnyType(types) => {
                 let types = types.iter().map(|energy| match energy {
@@ -2388,6 +2443,7 @@ impl<'a> Writer<'a> {
             with_tool,
             name_contains,
             skill,
+            evolves_from,
         } = filter;
         let mut code = format!(
             "{}::new({}, {})",
@@ -2445,12 +2501,18 @@ impl<'a> Writer<'a> {
         if let Some(skill) = except_skill {
             let _ = write!(code, ".except_skill({})", self.skill(skill)?);
         }
+        if let Some(card) = evolves_from {
+            let _ = write!(code, ".evolving_from({})", self.card(card)?);
+        }
         if let Some(state) = state {
             self.engine("FieldState");
             let state = match state {
                 FieldState::Undamaged | FieldState::CountersAtLeast(_) => format!("{state:?}"),
                 FieldState::RemainingHpAtMost(hp) => {
                     format!("RemainingHpAtMost({}({}))", self.engine("Hp"), hp.0)
+                }
+                FieldState::DamagedWithHpAtMost(hp) => {
+                    format!("DamagedWithHpAtMost({}({}))", self.engine("Hp"), hp.0)
                 }
                 FieldState::InAnyCondition => "InAnyCondition".to_owned(),
                 FieldState::InCondition(condition) => {
@@ -2474,6 +2536,7 @@ impl<'a> Writer<'a> {
             EnergyFilter::Attached
             | EnergyFilter::NotAttached
             | EnergyFilter::Special
+            | EnergyFilter::Basic
             | EnergyFilter::AtMost(_)
             | EnergyFilter::TotalAtLeast(_) => {
                 format!("EnergyFilter::{energy:?}")

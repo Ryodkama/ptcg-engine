@@ -359,8 +359,11 @@ pub struct RareTraits {
     /// ついているエネルギーのタイプを変える（[`ContinuousEffect::EnergiesAre`]）。
     /// 効果で受けるものは数えない。
     pub changes_energy_types: bool,
-    /// 場のポケモンに広く、ワザの効果を受けなくする（[`ContinuousEffect::NoAttackEffects`]）。
+    /// 場のポケモンに広く、ワザの効果を受けなくする（[`ContinuousEffect::NoAttackEffects`]）。GX ワザの
+    /// 効果だけを受けなくするものも含む。
     pub shelters_field: bool,
+    /// 使うポケモンの残り HP で、ワザのダメージを変える（[`FieldState::DamagedWithHpAtMost`]）。
+    pub strengthens_hurt_user: bool,
 }
 
 impl RareTraits {
@@ -379,7 +382,9 @@ impl RareTraits {
             traits.ability_order_matters |= passive.effect.negates_abilities()
                 || matches!(
                     passive.effect,
-                    ContinuousEffect::NoStadiumEffects | ContinuousEffect::TypesOfOwnBasicEnergy
+                    ContinuousEffect::NoStadiumEffects
+                        | ContinuousEffect::TypesOfOwnBasicEnergy
+                        | ContinuousEffect::TypeIs(_)
                 );
         }
         for passive in others {
@@ -392,12 +397,25 @@ impl RareTraits {
     fn add(
         &mut self,
         Passive {
-            effect, recipients, ..
+            effect,
+            recipients,
+            condition,
+            ..
         }: &Passive,
     ) {
         self.changes_energy_types |= matches!(effect, ContinuousEffect::EnergiesAre(_));
-        self.shelters_field |= matches!(effect, ContinuousEffect::NoAttackEffects(_))
-            && matches!(recipients, Recipients::Field(_));
+        self.shelters_field |= matches!(
+            effect,
+            ContinuousEffect::NoAttackEffects(_)
+                | ContinuousEffect::NoAttackEffectsFromOpponents(AttackerKind::UsingGxAttack)
+        ) && matches!(recipients, Recipients::Field(_));
+        self.strengthens_hurt_user |= matches!(
+            condition,
+            PassiveCondition::Holder(FieldFilter {
+                state: Some(FieldState::DamagedWithHpAtMost(_)),
+                ..
+            })
+        );
         self.makes_coins_tails |= *effect == ContinuousEffect::CoinsAreTails;
         self.changes_supporters |= matches!(effect, ContinuousEffect::SupportersOnlyDraw(_));
         self.shields_player |= *effect == ContinuousEffect::NoSupporterEffectsOnPlayer;
@@ -456,6 +474,7 @@ impl RareTraits {
             break_evolution: self.break_evolution || other.break_evolution,
             changes_energy_types: self.changes_energy_types || other.changes_energy_types,
             shelters_field: self.shelters_field || other.shelters_field,
+            strengthens_hurt_user: self.strengthens_hurt_user || other.strengthens_hurt_user,
         }
     }
 }

@@ -1,7 +1,7 @@
 //! 4 枚を組み合わせて 1 匹になるポケモン V-UNION（#195）。根拠は公式 Q&A のポケモンV-UNION。
 
 use super::*;
-use crate::catalog::{Hp, RetreatCost};
+use crate::catalog::{AttackLender, Hp, RetreatCost};
 use crate::damage::DamageCounters;
 use crate::determinize::PokemonSituation;
 use crate::effect::matches_filter;
@@ -15,6 +15,12 @@ const STRIKER: CardId = CardId(2);
 const FIRE: CardId = CardId(11);
 /// 自分のベンチポケモンを 1 匹、手札にもどすグッズ。
 const BOUNCE: CardId = CardId(21);
+/// 手札からカードを出せなくするスタジアム。
+const NO_HAND: CardId = CardId(51);
+/// トラッシュのたねポケモンのワザを使えるようにするスタジアム。
+const LENDS_DISCARD: CardId = CardId(52);
+/// おたがいの場のポケモンのワザを使えるようにするスタジアム。
+const LENDS_FIELD: CardId = CardId(53);
 /// 「左上」「右上」「左下」「右下」。
 const PARTS: [CardId; 4] = [CardId(31), CardId(32), CardId(33), CardId(34)];
 /// [`PARTS`] とは違う名前の V-UNION。
@@ -37,6 +43,14 @@ fn cards() -> Arc<dyn CardCatalog> {
         },
         move_to(Destination::Hand),
     ]);
+    let no_hand = Passive::new(
+        Recipients::Players(Whose::Both),
+        ContinuousEffect::CannotPlayFromHand,
+    );
+    let lends = |lender| {
+        let everyone = Recipients::Field(FieldFilter::new(Whose::Both, Position::Any));
+        Passive::new(everyone, ContinuousEffect::UseAttacksOf(lender))
+    };
     TestCatalog::new()
         .add_pokemon(PLAIN, TestPokemon::basic(EnergyType::Fire, 100))
         .add_pokemon(
@@ -45,6 +59,12 @@ fn cards() -> Arc<dyn CardCatalog> {
         )
         .add_energy(FIRE, EnergyType::Fire)
         .add_item(BOUNCE, UseEffect::new(bounce))
+        .add_stadium(NO_HAND, [no_hand])
+        .add_stadium(
+            LENDS_DISCARD,
+            [lends(AttackLender::OwnDiscardedBasicsOfAnyKind)],
+        )
+        .add_stadium(LENDS_FIELD, [lends(AttackLender::BothFields)])
         .add_union(&PARTS, &union)
         .add_union(&OTHERS, &union)
         .build()
@@ -402,4 +422,53 @@ fn a_union_in_a_situation_was_already_put_in_play() {
     let seen = info.observe();
     assert_eq!(seen.player(YOU).once_per_game(), [OTHERS[0], PARTS[0]]);
     assert_eq!(seen.player(OPPONENT).once_per_game(), []);
+}
+
+/// 手札からカードを出せない間も、トラッシュから出せる。
+#[test]
+fn a_union_can_enter_while_no_card_can_be_played_from_the_hand() {
+    let you = Side::new()
+        .active(PLAIN)
+        .discard(PARTS)
+        .hand([FIRE])
+        .stadium(NO_HAND);
+    let mut game = table(you);
+    let decision = game.decision();
+    let mut choices = decision.choices().iter();
+    assert!(!choices.any(|choice| matches!(choice, Choice::Attach { .. })));
+    unite(&mut game);
+    assert_eq!(game.bench(YOU, 0).united_with().len(), 3);
+}
+
+/// 場の V-UNION のワザは、いちばん上のカードから 1 回だけ借りられる。トラッシュのカードは、たねポケモンではないので
+/// 借りられない。
+#[test]
+fn attacks_are_lent_only_by_a_union_in_play() {
+    let borrowed = |stadium| {
+        let you = Side::new()
+            .active(PLAIN)
+            .discard(PARTS)
+            .stadium(stadium)
+            .prizes([FIRE; 6]);
+        let union = pokemon(PARTS[0]).united_with(PARTS[1..].to_vec());
+        let opponent = Side::new().active(union).prizes([FIRE; 6]);
+        let mut game = Scenario::new(cards())
+            .you(you.deck([FIRE; 3]))
+            .opponent(opponent.deck([FIRE; 3]))
+            .build();
+        let top = game.active(OPPONENT).card();
+        let decision = game.decision();
+        let choices = decision.choices().iter();
+        let lent = choices.filter_map(|&choice| {
+            if let Choice::AttackOf { card, .. } = choice {
+                Some(card)
+            } else {
+                None
+            }
+        });
+        (lent.collect::<Vec<_>>(), top)
+    };
+    assert_eq!(borrowed(LENDS_DISCARD).0, []);
+    let (lent, top) = borrowed(LENDS_FIELD);
+    assert_eq!(lent, [top]);
 }

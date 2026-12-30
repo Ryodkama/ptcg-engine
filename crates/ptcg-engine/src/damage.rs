@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
 
+use crate::card::CardInstance;
 use crate::catalog::{
     AttackerTraits, CardKind, CardTags, DamageReceiver, EnergyType, Hp, Position, Resistance,
     Stage, Weakness, WeaknessModifier,
@@ -217,6 +218,8 @@ pub(crate) struct Attacking<'a> {
     on_field: Option<(CardIdx, &'a PokemonDerived)>,
     player: PlayerId,
     traits: AttackerTraits<'a>,
+    /// ワザを使い始めたときの HP。無ければ今の値で見る。
+    hp_at_start: Option<AttackerHp>,
 }
 
 impl<'a> Attacking<'a> {
@@ -237,6 +240,7 @@ impl<'a> Attacking<'a> {
             on_field: Some((attacker, values)),
             player: at.player,
             traits: attacker_traits(state, derived, attacker, None).ok_or(gone)?,
+            hp_at_start: None,
         })
     }
 
@@ -269,8 +273,29 @@ impl<'a> Attacking<'a> {
                 energies: energy.map_or(0, |energy| energy.units),
                 remaining_hp: u32::from(stats.hp.0),
                 conditions: &SpecialConditions::NONE,
+                uses_gx_attack: false,
             },
+            hp_at_start: None,
         })
+    }
+
+    /// 使っているワザが GX ワザなら `is_gx` を立てる。
+    pub(crate) fn using_gx_attack(mut self, is_gx: bool) -> Self {
+        self.traits.uses_gx_attack = is_gx;
+        self
+    }
+
+    /// ワザを使い始めたときの HP を `hp` にする。
+    pub(crate) fn starting_at(mut self, hp: Option<AttackerHp>) -> Self {
+        self.hp_at_start = hp;
+        self
+    }
+
+    /// ワザを使い始めたとき、ダメカンがのっていて、残り HP が `most` 以下だったか。
+    fn started_hurt(&self, state: &GameState, derived: &Derived, most: Hp) -> bool {
+        let now = || AttackerHp::now(state, derived, self.on_field?.0);
+        let hp = self.hp_at_start.or_else(now);
+        hp.is_some_and(|hp| hp.damaged && hp.remaining <= u32::from(most.0))
     }
 
     /// 場にいれば、派生値。
@@ -369,6 +394,8 @@ pub(crate) fn attack_damage(
                     && (!m.receiver_with_ability || defender_values.abilities_active())
                     && m.receiver.is_none_or(receives)
                     && m.from.is_none_or(|from| from.matches(traits))
+                    && (m.user_hurt_to)
+                        .is_none_or(|most| attacker.started_hurt(state, derived, most))
             })
             .fold(0_i32, |sum, m| sum.saturating_add(m.amount))
     };
@@ -424,6 +451,56 @@ pub(crate) fn used_up_tools(
     };
     let modifiers = derived.damage_modifiers().iter();
     modifiers.filter_map(used_up).collect()
+}
+
+/// ワザを使い始めたときの、ワザを使うポケモンの HP。ワザの途中で自分にのせたダメカンは、「残りHPが●●以下なら」に
+/// 数えない（公式 Q&A のハッスルベルトとユキメノコ「うらみのといき」）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct AttackerHp {
+    remaining: u32,
+    /// ダメカンがのっているか。
+    damaged: bool,
+}
+
+impl AttackerHp {
+    /// 場のポケモン `attacker`（いちばん上のカード）の今の HP。場にいなければ `None`。
+    pub(crate) fn now(state: &GameState, derived: &Derived, attacker: CardIdx) -> Option<Self> {
+        let at = state.find_pokemon(attacker)?;
+        let (_, pokemon) = state.zones(at.player).find_pokemon(attacker)?;
+        let counters = pokemon.damage_counters();
+        let max_hp = derived.pokemon(attacker)?.max_hp()?;
+        Some(Self {
+            remaining: u32::from(max_hp.0).saturating_sub(counters.damage()),
+            damaged: counters.0 > 0,
+        })
+    }
+}
+
+/// カード `attacker` が前に使ったワザの、場のポケモン全員にかかる効果を、`owner` のポケモンが、今、自分だけに働く
+/// 効果で受けないか。`values` は、そのポケモンの派生値。
+pub(crate) fn guards_itself_later(
+    state: &GameState,
+    values: &PokemonDerived,
+    owner: PlayerId,
+    attacker: CardIdx,
+    by_gx_attack: bool,
+) -> bool {
+    let Some(user) = state.card(attacker).map(CardInstance::owner) else {
+        return false;
+    };
+    let derived = state.derived();
+    let blocks = |traits: AttackerTraits<'_>| {
+        let traits = AttackerTraits {
+            uses_gx_attack: by_gx_attack,
+            ..traits
+        };
+        values.guards_itself_from_attack_of(traits, user, owner)
+    };
+    if let Some(traits) = attacker_traits(state, derived, attacker, None) {
+        return blocks(traits);
+    }
+    let types = printed_types(state, attacker).unwrap_or_default();
+    Attacking::departed(state, attacker, &types, None).is_some_and(|user| blocks(user.traits))
 }
 
 /// ワザのダメージを計算するときの、ワザを使うポケモンのエネルギー。ダメージのあとにトラッシュしたりつけたり
@@ -486,6 +563,7 @@ pub(crate) fn attacker_traits<'a>(
             u32::from(hp.0).saturating_sub(pokemon.damage_counters().damage())
         }),
         conditions: pokemon.conditions(),
+        uses_gx_attack: false,
     })
 }
 

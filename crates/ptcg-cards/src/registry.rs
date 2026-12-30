@@ -27,7 +27,8 @@ pub use attack_text::{
     without_weakness,
 };
 pub use text::{
-    EX_SUFFIXES, NAME_QUOTES, ParamError, Params, Placeholder, Template, TemplateError, normalize,
+    EX_SUFFIXES, NAME_QUOTES, ParamError, Params, Placeholder, Template, TemplateError,
+    name_in_data, normalize,
 };
 
 /// 鍵の空間。
@@ -101,6 +102,8 @@ pub enum TrainerText {
     },
     /// ポケモンのどうぐ：付いているかぎり、出来事に合わせて働く効果（「自分の番の終わりに」）。
     Triggers(Vec<Trigger>),
+    /// ポケモンのどうぐ：付いているかぎり働く効果と、出来事に合わせて働く効果の両方。
+    PassivesAndTriggers(Vec<Passive>, Vec<Trigger>),
 }
 
 impl From<UseEffect> for TrainerText {

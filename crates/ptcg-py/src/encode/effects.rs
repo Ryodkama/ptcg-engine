@@ -222,6 +222,9 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::TurnContinuesOnEvolvingInto(_)
         | E::CannotPlayPokemonWithAbility { except: None }
         | E::NoSupporterEffectsOnPlayer
+        | E::CannotUseGxAttacks
+        | E::CannotPlayFromHand
+        | E::AnyNumberOfEnergiesFromHand
         | E::RetreatNeedsHeads => NOTHING,
         E::AddType(energy_type)
         | E::TypeIs(energy_type)
@@ -353,9 +356,12 @@ fn continuous(effect: ContinuousEffect) -> Detail {
             },
             ..amount(change)
         },
-        // 防ぐのが以上か以下かは `signature` で見分ける。
+        // 防ぐのが以上か以下か、とびとびの値かは `signature` で見分ける。
         E::NoAttackDamageOf {
-            size: DamageSize::AtLeast(damage) | DamageSize::AtMost(damage),
+            size:
+                DamageSize::AtLeast(damage)
+                | DamageSize::AtMost(damage)
+                | DamageSize::Stepped { from: damage, .. },
             when: condition,
         } => Detail {
             when: damage_condition(condition),
@@ -378,6 +384,15 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         E::WeaknessTimes(times) => Detail {
             sets_amount: true,
             ..amount(times)
+        },
+        // にげるためのエネルギーの数は `signature` で見分ける。
+        E::MaxHpAtRetreatCost {
+            cost: _,
+            amount: change,
+        } => amount(change),
+        E::ResistanceMinus(minus) => Detail {
+            sets_amount: true,
+            ..amount(minus)
         },
         E::MaxHpIs(hp) => Detail {
             sets_amount: true,
@@ -415,7 +430,8 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         E::MorePrizes { count, from } => Detail {
             argument: match from {
                 PrizeSource::Any => Argument::None,
-                PrizeSource::Active => Argument::Active,
+                // きぜつするまでバトル場にいるかは `signature` で見分ける。
+                PrizeSource::Active | PrizeSource::ActiveUntilKnockedOut => Argument::Active,
                 // もう 1 つのタグは `signature` で見分ける。
                 PrizeSource::ActiveWithEitherTag(tag, _) => Argument::Tag(tag),
                 PrizeSource::OfStage(stage) => Argument::Stage(stage),
@@ -492,14 +508,22 @@ fn attacker_kind(attacker: AttackerKind) -> Argument {
         AttackerKind::BasicExceptColorless => Argument::BasicExceptColorless,
         AttackerKind::Evolved => Argument::Evolved,
         // ほかのタイプは `signature` で見分ける。
-        AttackerKind::OfType(energy_type) | AttackerKind::OfAnyType([Some(energy_type), ..]) => {
+        AttackerKind::OfType(energy_type)
+        | AttackerKind::OfAnyType([Some(energy_type), ..])
+        // 除くタイプ。
+        | AttackerKind::ExceptType(energy_type) => {
             Argument::Type(energy_type)
         }
         AttackerKind::OfAnyType([None, ..]) => Argument::None,
-        // たねポケモンに限るか、どの名前を除くかは `signature` で見分ける。
+        // たねポケモンに限るか、どの名前を除くか、ほかの条件は `signature` で見分ける。
         AttackerKind::WithTag(tag)
         | AttackerKind::BasicWithTag(tag)
+        | AttackerKind::OfTypeWithTag(_, tag)
+        | AttackerKind::WithBothTags(tag, _)
+        | AttackerKind::WithAbilityAndTag(tag)
         | AttackerKind::WithTagExcept(tag, _) => Argument::Tag(tag),
+        AttackerKind::OfStage(stage) => Argument::Stage(stage),
+        AttackerKind::UsingGxAttack => Argument::GxAttack,
         AttackerKind::InCondition(condition) => Argument::Condition(condition),
         // 除く名前は `signature` で見分ける。
         AttackerKind::WithAbility | AttackerKind::WithAbilityExcept(_) => Argument::WithAbility,
