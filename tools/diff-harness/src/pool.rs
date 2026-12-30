@@ -98,7 +98,7 @@ impl<'a> CardPool<'a> {
         let mut by_name: BTreeMap<NameId, Vec<&Pokemon>> = BTreeMap::new();
         let mut without_line = Vec::new();
         // 進化前が先に決まるように、進化段階の順に見る。
-        let first = [Stage::Basic, Stage::Restored];
+        let first = [Stage::Basic, Stage::Restored, Stage::VUnion];
         for stage in first.into_iter().chain(Stage::EVOLVED) {
             for &pokemon in candidates.iter().filter(|p| p.stage == stage) {
                 let has_line = match db.evolves_from(pokemon.id) {
@@ -170,7 +170,7 @@ impl<'a> CardPool<'a> {
                 } else {
                     EVOLUTION_COPIES
                 };
-                deck.add(pokemon.id, copies);
+                deck.add_pokemon(pokemon, copies);
                 chosen.push(pokemon);
             }
         }
@@ -289,7 +289,7 @@ impl<'a> CardPool<'a> {
             }
         }
         for pokemon in line {
-            deck.add(pokemon.id, BASIC_COPIES);
+            deck.add_pokemon(pokemon, BASIC_COPIES);
             chosen.push(pokemon);
         }
     }
@@ -409,6 +409,16 @@ impl DeckBuilder<'_> {
     fn add(&mut self, card: CardId, count: usize) {
         let count = count.min(self.db.copies_left(&self.cards, card).unwrap_or(0));
         self.cards.extend(std::iter::repeat_n(card, count));
+    }
+
+    /// `pokemon` を `count` 枚まで足す。組み合わせて 1 匹になるカードは、すべての種類を 1 枚ずつ足す。
+    fn add_pokemon(&mut self, pokemon: &Pokemon, count: usize) {
+        if pokemon.union_parts.is_empty() {
+            self.add(pokemon.id, count);
+        }
+        for &part in &pokemon.union_parts {
+            self.add(part, 1);
+        }
     }
 }
 

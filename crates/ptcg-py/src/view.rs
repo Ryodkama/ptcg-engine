@@ -158,6 +158,7 @@ impl<'a> Visible<'a> {
             for pokemon in view.active().into_iter().chain(view.bench()) {
                 add(pokemon.card().as_slice());
                 add(pokemon.evolved_from());
+                add(pokemon.united_with());
                 add(pokemon.energies());
                 add(pokemon.tools());
             }

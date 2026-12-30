@@ -179,6 +179,7 @@ const OTHER_ARGUMENTS: &[&str] = &[
     "mega",
     "break",
     "both_fields",
+    "v_union",
 ];
 
 /// [`ARGUMENT`] の値。
@@ -246,6 +247,7 @@ impl Argument {
             Argument::Stage(Stage::Mega) => 26,
             Argument::Stage(Stage::Break) => 27,
             Argument::AttacksOf(AttackLender::BothFields) => 28,
+            Argument::Stage(Stage::VUnion) => 29,
             Argument::Type(energy_type) => types + energy_type_code(energy_type),
             Argument::Condition(condition) => conditions + condition_code(condition),
             Argument::Trainer(kind) => trainers + trainer_code(kind),
@@ -275,6 +277,7 @@ names! {
         Deck "deck" = Zone::Deck,
         Prizes "prizes" = Zone::Prizes,
         Lost "lost_zone" = Zone::Lost,
+        United "united_with" = Zone::United,
     }
 }
 
@@ -293,6 +296,7 @@ pub(super) enum Zone {
     Deck,
     Prizes,
     Lost,
+    United,
 }
 
 names! {
@@ -675,6 +679,7 @@ names! {
         Restored "restored" = Stage::Restored,
         Mega "mega" = Stage::Mega,
         Break "break" = Stage::Break,
+        VUnion "v_union" = Stage::VUnion,
     }
 }
 

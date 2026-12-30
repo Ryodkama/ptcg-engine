@@ -366,7 +366,7 @@ impl<'a> Scope<'a> {
             let Some(id) = state.card(card).map(CardInstance::id) else {
                 continue;
             };
-            if seen.contains(&id) {
+            if seen.contains(&id) || is_unknown_card(state, card, id) {
                 continue;
             }
             seen.push(id);
@@ -1377,6 +1377,7 @@ fn may_remain(state: &GameState, owner: PlayerId, pokemon: CardIdx) -> bool {
                 pokemon
                     .evolved_from()
                     .iter()
+                    .chain(pokemon.united_with())
                     .copied()
                     .chain([pokemon.card()])
             })
@@ -1585,6 +1586,15 @@ impl Scope<'_> {
                             || state.derived().may_play_card(state, owner, card)
                     })
             }
+            CardFilter::ResistsType(_)
+            | CardFilter::HpAtMost(_)
+            | CardFilter::RetreatCostIs(_)
+            | CardFilter::PokemonWithAbility
+            | CardFilter::WithSkill(_)
+                if is_unknown_card(state, card, id) =>
+            {
+                false
+            }
             CardFilter::ResistsType(wanted) => {
                 let stats = catalog.pokemon(id).filter(|_| kind.is_pokemon());
                 let resistance = stats.and_then(|stats| stats.resistance);
@@ -1690,6 +1700,11 @@ impl Scope<'_> {
             }
         }
     }
+}
+
+/// 場に出ていない `card`（ID は `id`）の、名前とタイプと区分のほかを調べられないか。
+fn is_unknown_card(state: &GameState, card: CardIdx, id: CardId) -> bool {
+    state.catalog().is_unknown_out_of_play(id) && state.find_pokemon(card).is_none()
 }
 
 /// 手札かトラッシュにある `card` の特性が、なくなっているか。場、山札、サイドのカードなら `false`。

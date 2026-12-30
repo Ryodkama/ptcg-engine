@@ -249,8 +249,8 @@ impl PlayerView {
         &self.played
     }
 
-    /// このプレイヤーの、「対戦中、1回しかはたらかない」効果がもう働いたカード。名前が同じカードは、最初に
-    /// 働いた 1 枚だけを出す。公開の情報。
+    /// このプレイヤーの、「対戦中、1回しかはたらかない」効果がもう働いたカードと、組み合わせてもう場に出した
+    /// ポケモン。名前が同じカードは、最初の 1 枚だけを出す。公開の情報。
     #[must_use]
     pub fn once_per_game(&self) -> &[CardId] {
         &self.once_per_game
@@ -329,6 +329,8 @@ impl KnockOutView {
 pub struct PokemonView {
     card: Option<CardView>,
     evolved_from: Vec<CardView>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    united_with: Vec<CardView>,
     energies: Vec<CardView>,
     provided: Vec<ProvidedEnergy>,
     tools: Vec<CardView>,
@@ -376,6 +378,13 @@ impl PokemonView {
     #[must_use]
     pub fn evolved_from(&self) -> &[CardView] {
         &self.evolved_from
+    }
+
+    /// いちばん上のカードと組み合わせて、1 匹のポケモンになっているカード（ポケモン V-UNION）。種類の順で、いちばん上の
+    /// カードが 1 番目の種類。1 枚で 1 匹のポケモンなら空。
+    #[must_use]
+    pub fn united_with(&self) -> &[CardView] {
+        &self.united_with
     }
 
     /// 付いているエネルギー。並びはつけた順。
@@ -756,6 +765,7 @@ impl GameState {
                 .then(|| self.card_view(pokemon.card()))
                 .flatten(),
             evolved_from: known(pokemon.evolved_from()),
+            united_with: known(pokemon.united_with()),
             energies: known(pokemon.energies()),
             provided: self.provided_energies(pokemon, me),
             tools: known(pokemon.tools()),

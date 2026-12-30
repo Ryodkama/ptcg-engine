@@ -3,27 +3,96 @@
 
 use crate::applied::{Origin, Phase};
 use crate::attachment;
+use crate::card::CardInstance;
 use crate::catalog::{Ability, EffectSlot, UseEffect, UseFrom};
 use crate::decision::{Choice, InternalError};
 use crate::effect::{CardSource, Destination, Effect, EffectFrame, can_enter_bench};
 use crate::event::Event;
-use crate::ids::{AbilityIndex, CardId, CardIdx, PlayerId};
+use crate::ids::{AbilityIndex, CardId, CardIdx, NameId, PlayerId};
+use crate::knockout::KnockOutFrame;
 use crate::stack::Frame;
 use crate::state::{GameState, ZoneError};
+use crate::turn::TurnFrame;
 use crate::zones::{FieldPokemon, Location, Zone};
 
 use super::{PlayFrame, User, start, usable};
 
 /// 手番のプレイヤーが、トラッシュのカードで選べる行動。
 pub(crate) fn discard_choices(state: &GameState, player: PlayerId) -> Vec<Choice> {
-    if !state.catalog().traits_in_game().used_from_discard {
+    let traits = state.catalog().traits_in_game();
+    if !traits.used_from_discard && !traits.united_in_discard {
         return Vec::new();
     }
     let cards = state.distinct_cards(state.zones(player).discard(), |_| true);
-    cards
-        .into_iter()
-        .flat_map(|card| choices(state, player, card, UseFrom::Discard))
-        .collect()
+    let mut offered: Vec<Choice> = Vec::new();
+    // 同じ名前の別の刷りは、どちらを代表にしても同じ 1 匹になる。
+    let mut united: Vec<Option<NameId>> = Vec::new();
+    for card in cards {
+        offered.extend(choices(state, player, card, UseFrom::Discard));
+        if traits.united_in_discard && can_unite(state, player, card) {
+            let name = state.card(card).map(CardInstance::id);
+            let name = name.and_then(|id| state.catalog().name_id(id));
+            if !united.contains(&name) {
+                united.push(name);
+                offered.push(Choice::UseInDiscard { card });
+            }
+        }
+    }
+    offered
+}
+
+/// `player` が、トラッシュの `card` を代表にして、組み合わせるポケモンをベンチに出せるか。同じ名前のポケモンは、
+/// 対戦中に 1 回だけ出せる（カードのルールと、公式 Q&A のポケモンV-UNION）。
+fn can_unite(state: &GameState, player: PlayerId, card: CardIdx) -> bool {
+    let Some(id) = state.card(card).map(CardInstance::id) else {
+        return false;
+    };
+    let catalog = state.catalog();
+    let name = catalog.name_id(id);
+    let mut before = state.history().once_per_game(player).iter();
+    state.zones(player).has_room(Zone::Bench)
+        && united_with(state, player, card).is_some()
+        && !before.any(|&before| catalog.name_id(before) == name)
+        && state.derived().may_put_in_play(catalog, player, id)
+}
+
+/// トラッシュの `card` が、組み合わせるポケモンを表す種類で、ほかの種類もトラッシュにそろっていれば、組み合わせる
+/// カード。
+fn united_with(state: &GameState, player: PlayerId, card: CardIdx) -> Option<Vec<CardIdx>> {
+    let catalog = state.catalog();
+    let def = |card: CardIdx| catalog.def_id(state.card(card)?.id());
+    let id = state.card(card)?.id();
+    let (&first, others) = catalog.union_parts(id).split_first()?;
+    if first != id {
+        return None;
+    }
+    let discard = state.zones(player).discard();
+    let part = |&part: &CardId| {
+        let mut same = discard.iter().copied();
+        same.find(|&other| def(other) == catalog.def_id(part))
+    };
+    others.iter().map(part).collect()
+}
+
+/// トラッシュの `card` とほかの種類を組み合わせて、ベンチに出す。
+fn unite(
+    state: &mut GameState,
+    player: PlayerId,
+    card: CardIdx,
+    others: &[CardIdx],
+) -> Result<(), InternalError> {
+    let seen = state.card_view(card).ok_or(ZoneError::UnknownCard(card))?;
+    state.emit(Event::UsedOutsidePlay {
+        player,
+        card: seen,
+        from: UseFrom::Discard,
+        ability: None,
+    });
+    state.unite(player, card, others)?;
+    state.history_mut().record_once_per_game(player, seen.id());
+    state.push_frame(Frame::Turn(TurnFrame::Main));
+    state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
+    Ok(())
 }
 
 /// 番のはじめに引いた `card` を、手札に加える前に使う答え。
@@ -246,12 +315,15 @@ pub(super) fn use_from(
     }
 }
 
-/// トラッシュの `card` の、手札に加えるなどのトレーナーズの効果を使う。
+/// トラッシュの `card` の、手札に加えるなどのトレーナーズの効果を使うか、組み合わせてベンチに出す。
 pub(crate) fn use_in_discard(
     state: &mut GameState,
     player: PlayerId,
     card: CardIdx,
 ) -> Result<(), InternalError> {
+    if let Some(others) = united_with(state, player, card) {
+        return unite(state, player, card, &others);
+    }
     use_from(state, player, card, None, UseFrom::Discard)
 }
 

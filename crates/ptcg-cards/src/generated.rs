@@ -58,6 +58,8 @@ mod status;
 mod trainer_tests;
 mod trainers;
 #[cfg(test)]
+mod union_tests;
+#[cfg(test)]
 mod usage_tests;
 mod wholes;
 #[cfg(test)]

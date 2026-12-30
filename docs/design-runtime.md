@@ -121,6 +121,7 @@ enum Response { One(Choice), Many(Vec<Choice>) }  // Many は apply_many で適�
 - 時間切れは、既定でそのプレイヤーの負けにします。テスト用に、選べる行動からランダムに選んで続ける設定も用意します。
 - 投了、時間切れ、切断のように、ルールの外の理由で決まる負けは、`GameState::forfeit` で相手の勝ちにします。`ptcg-api` の `Game` では `End::Forfeit { loser, reason }` として、ルールで決まった勝ちと区別します（#230）。時間は呼び出す側が測ります。
 - 通信対戦では、`Game` をサーバーだけが持ち、画面とは `View`、`Preview`、`Answer`、`ApplyError` の JSON だけをやり取りします（#230）。
+- 組み合わせて 1 匹になっているポケモン（V-UNION）は、観測の場のポケモンの `united_with` に、`card` のほかのカードを入れます（無ければ書きません）。版 14 の `VIEW_FORMAT` で足しました。画面への見せ方は design-effects.md の 9.5 に書きます（#195）。
 - BREAK進化ポケモンが引きついだワザと特性は、書かれているカードの番号で表します（#331）。JSON の形は変わらないので `VIEW_FORMAT` は上げませんが、画面は次の所で、番号がポケモンの `evolved_from` の最後のカードを指すことがあるものとして読みます。
   - 選択肢 `UseAbility { pokemon, ability }` の `pokemon`：下のカードのことがある。`ability` は、そのカードの中の並び順。場のポケモンは、いちばん上のカードと `evolved_from` の両方から探す。
   - 選択肢 `AttackOf { card, attack }` と `BenchAttack { of, attack, .. }`：`card` と `of` が下のカードのことがある。`attack` は、そのカードの中の並び順。
@@ -289,6 +290,7 @@ M3 の 4 デッキ（ドラパルトex、メガルカリオex、メガフシギ�
 - 版 37 で、行動 `PlayTurned`、`globals` の `stadium_turned`（場のスタジアムを、上側を相手に向けて出したか）、継続効果の語彙 `MaxHpIs`、`EnergiesAre`、`TypeIs`、`IgnoresWeakness`、`NoDamageFromOwnAttacks`、`KeepsBasicEnergies`、`AttackCostLessOf` を足しました（#346）。
 - 版 38 で、継続効果の語彙 `DamageToActive`、`DamageToType` を足しました（#342）。
 - 版 39 で、継続効果の語彙 `NoAttackEffectsFrom`、`LessAttackDamageOnHeads`、`AddTag` と、`UseAttacksOf` の引数 `both_fields` を足しました（#342）。
+- 版 40 で、`entities` の領域 `united_with`（組み合わせて 1 匹になっているカードのうち、いちばん上のほかのカード）と、進化段階と効果の引数の語彙 `v_union` を足しました（#195）。
 - 場のカードのために手札から出せないもの（観測の `hand_limits`、#266）は、選べる行動の一覧から分かるので、配列には入れていません。
 - 列の名前、意味、語彙は `encoding_schema` で読めます。並びか意味を変えたら `ENCODING_VERSION` を上げます。並びだけを変えて上げ忘れると、テストが失敗します。
 - カードは、ID の昇順の番号（0 は「無し」か「見えない」）で表し、性質の表を `CardDb.features` で渡します。

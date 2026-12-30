@@ -84,6 +84,7 @@ fn numbers(info: &InformationSet) -> Vec<CardIdx> {
         for pokemon in zones.field() {
             numbers.push(pokemon.card());
             numbers.extend(pokemon.evolved_from());
+            numbers.extend(pokemon.united_with());
             numbers.extend(pokemon.energies());
             numbers.extend(pokemon.tools());
         }

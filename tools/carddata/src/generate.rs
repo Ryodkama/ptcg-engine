@@ -55,7 +55,7 @@ const REPRINT_SET: &str = "S8a-P";
 const BASIC_ENERGY_SET: &str = "ENE";
 
 /// まだ扱わない進化段階。対象外として数える。
-const UNSUPPORTED_STAGES: [&str; 2] = ["レベルアップ", "V-UNION"];
+const UNSUPPORTED_STAGES: [&str; 1] = ["レベルアップ"];
 
 /// 公式のページが、枝分かれする系統の進化元をどちらも書くポケモンと、カードに書かれている進化元。
 /// ドクケイルとヌメルゴンは公式 Q&A（ドクケイル「ハザードしんか」、ヌメルゴン「スリップトリップ」）。
@@ -82,9 +82,11 @@ const ACE_SPEC_CODE: &str = "ace";
 const SPECIAL_ENERGY_CODE: &str = "esp";
 const ACE_SPEC_ENERGY_CODE: &str = "eace";
 
-/// 2 種類を組み合わせて出すスタジアムで、もう 1 種類の ID を作るために公式のカード ID に足す値。公式のカード ID は
-/// これより小さい。
-const SECOND_HALF_ID_OFFSET: u32 = 1 << 16;
+/// 何種類かを組み合わせて出すカードで、2 種類目からの ID を作るために、公式のカード ID に種類の順番の数だけ足す値。
+/// 公式のカード ID はこれより小さい。
+const PART_ID_OFFSET: u32 = 1 << 16;
+/// ポケモンV-UNION の種類。「左上」「右上」「左下」「右下」の順（公式 Q&A のピカチュウV-UNION）。
+const V_UNION_PARTS: u32 = 4;
 
 /// 古い刷りで、GX ワザに付いている節。使える回数は、VSTAR パワーと同じく、注記から決まる。
 const GX_SECTION: &str = "GXワザ";
@@ -126,7 +128,7 @@ pub(crate) struct Report {
 pub(crate) enum SkipReason {
     /// BW 期より前のカード
     OtherEra,
-    /// V-UNION、レベルアップなど、まだ扱わない進化段階
+    /// レベルアップなど、まだ扱わない進化段階
     UnsupportedStage,
 }
 
@@ -134,7 +136,7 @@ impl fmt::Display for SkipReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = match self {
             SkipReason::OtherEra => "BW 期より前",
-            SkipReason::UnsupportedStage => "まだ扱わない進化段階（V-UNION など）",
+            SkipReason::UnsupportedStage => "まだ扱わない進化段階（レベルアップなど）",
         };
         f.write_str(text)
     }
@@ -224,6 +226,8 @@ pub(crate) enum CardErrorKind {
     AncientTraitMismatch,
     /// 2 つ目のタイプ（[`corrections::second_type`]）が、カード検索の区分と食い違う
     SecondTypeMismatch,
+    /// 進化段階とルールの文の、片方だけがポケモンV-UNION
+    VUnionMismatch,
     UnknownCostIcon(String),
     /// コストの欄にアイコンが無い。エネルギーが要らないワザは void のアイコンを持つ
     EmptyCost,
@@ -322,6 +326,9 @@ impl fmt::Display for CardErrorKind {
             CardErrorKind::UnsupportedAbilitySection(s) => write!(f, "特性でない節 {s:?}"),
             CardErrorKind::AncientTraitMismatch => {
                 f.write_str("古代能力の欄が 1 つでないか、カード検索の区分と食い違う")
+            }
+            CardErrorKind::VUnionMismatch => {
+                f.write_str("進化段階とルールの文の、片方だけがポケモンV-UNION")
             }
             CardErrorKind::SecondTypeMismatch => f.write_str(
                 "2 つ目のタイプがカード検索の区分と食い違う（corrections の SECOND_TYPES に足す）",
@@ -471,7 +478,7 @@ pub(crate) fn generate(
     check_names(&mut report);
     drop_unresolved_evolutions(&mut report);
     report.inherited_regulations = inherit_regulations(&mut report.cards);
-    add_second_halves(&mut report.cards);
+    add_other_parts(&mut report.cards);
     report.cards.sort_by_key(CardData::id);
     report.differing_prints = differing_prints(&report.cards);
     report.errors.sort_by_key(|e| e.id);
@@ -525,20 +532,25 @@ fn differing_prints(cards: &[CardData]) -> Vec<String> {
     found
 }
 
-/// 2 種類を組み合わせて出すスタジアムの、もう 1 種類を足す。公式のデータでは 2 種類が 1 つの ID で、名前、効果文、
-/// レギュレーションも同じ。
-fn add_second_halves(cards: &mut Vec<CardData>) {
-    let second = |card: &CardData| match card {
-        CardData::Trainer(t) => t.stadium_partner.map(|partner| {
+/// 何種類かを組み合わせて出すスタジアムとポケモンの、ほかの種類を足す。公式のデータではすべての種類が 1 つの ID で、
+/// 名前、効果文、レギュレーションも同じ。
+fn add_other_parts(cards: &mut Vec<CardData>) {
+    let others = |card: &CardData| match card {
+        CardData::Trainer(t) => Vec::from_iter(t.stadium_partner.map(|partner| {
             CardData::Trainer(Trainer {
                 id: partner,
                 stadium_partner: Some(t.id),
                 ..t.clone()
             })
-        }),
-        CardData::Pokemon(_) | CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) => None,
+        })),
+        CardData::Pokemon(p) => {
+            let others = p.union_parts.iter().filter(|&&part| part != p.id);
+            let part = |&id| CardData::Pokemon(Pokemon { id, ..p.clone() });
+            others.map(part).collect()
+        }
+        CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) => Vec::new(),
     };
-    let added: Vec<CardData> = cards.iter().filter_map(second).collect();
+    let added: Vec<CardData> = cards.iter().flat_map(others).collect();
     cards.extend(added);
 }
 
@@ -757,7 +769,10 @@ fn without_printing_fields(card: &CardData) -> CardData {
     let mut card = card.clone();
     regulations_mut(&mut card).clear();
     match &mut card {
-        CardData::Pokemon(p) => p.id = CardId(0),
+        CardData::Pokemon(p) => {
+            p.id = CardId(0);
+            p.union_parts.fill(CardId(0));
+        }
         CardData::BasicEnergy(e) => e.id = CardId(0),
         CardData::SpecialEnergy(e) => e.id = CardId(0),
         CardData::Trainer(t) => {
@@ -917,6 +932,16 @@ impl Sources<'_> {
             let listed = ancient_trait.as_ref();
             listed.is_none_or(|listed| attack.text != listed.text)
         });
+        if (stage == Stage::VUnion) != tags.contains(CardTag::VUnion) {
+            return Err(CardErrorKind::VUnionMismatch);
+        }
+        let union_parts = if stage == Stage::VUnion {
+            let offsets = (0..V_UNION_PARTS).map(|part| part.saturating_mul(PART_ID_OFFSET));
+            let parts = offsets.map(|offset| CardId(id.0.saturating_add(offset)));
+            parts.collect()
+        } else {
+            Vec::new()
+        };
         let pokemon = Pokemon {
             id,
             name,
@@ -934,6 +959,7 @@ impl Sources<'_> {
             attacks,
             evolves_from,
             prizes,
+            union_parts,
             tags,
         };
         Ok(Outcome::Card(Box::new(CardData::Pokemon(pokemon))))
@@ -1031,8 +1057,7 @@ impl Sources<'_> {
             fossil,
             attacks,
             abilities: own_abilities,
-            stadium_partner: is_paired
-                .then_some(CardId(id.0.saturating_add(SECOND_HALF_ID_OFFSET))),
+            stadium_partner: is_paired.then_some(CardId(id.0.saturating_add(PART_ID_OFFSET))),
         }))))
     }
 
@@ -1106,7 +1131,7 @@ impl Sources<'_> {
         }
         // line はたねから順なので、進化元は進化段階の 1 つ下の段にある
         let below = match stage {
-            Stage::Basic | Stage::Restored => {
+            Stage::Basic | Stage::Restored | Stage::VUnion => {
                 return match evolution {
                     Some(e) if !e.from.is_empty() => Err(CardErrorKind::BasicWithEvolvesFrom),
                     Some(_) | None => Ok(None),
@@ -1348,6 +1373,7 @@ fn parse_stage(stage: &str, name: &str) -> Result<Option<Stage>, CardErrorKind> 
         "1進化" => Ok(Some(Stage::Stage1)),
         "2進化" => Ok(Some(Stage::Stage2)),
         "復元" => Ok(Some(Stage::Restored)),
+        "V-UNION" => Ok(Some(Stage::VUnion)),
         "M進化" => Ok(Some(Stage::Mega)),
         "BREAK進化" => Ok(Some(Stage::Break)),
         "V進化" if name.ends_with("VMAX") => Ok(Some(Stage::VMax)),
@@ -1890,6 +1916,7 @@ mod tests {
                 }],
                 evolves_from: None,
                 prizes: PrizeCount(1),
+                union_parts: Vec::new(),
                 tags: CardTags::default(),
             }
         );
@@ -1927,7 +1954,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&file).unwrap(),
-            json!({"v": 15, "cards": [
+            json!({"v": 16, "cards": [
                 {
                     "kind": "pokemon", "id": 1, "name": "ヒトカゲ", "expansion": "SV1S",
                     "regulations": ["extra", "hall_of_fame"], "stage": "basic", "hp": 70,
@@ -2060,8 +2087,8 @@ mod tests {
         let mut f = Fixture::new();
         f.add_card(10, "ヒトカゲ", "LL", "000010_P_E.jpg");
         f.add_card(11, "ヒトカゲ", "MPS08", "000011_P_F.jpg");
-        f.add_card(14, "リザードンV-UNION", "SVJL", "000014_P_I.jpg");
-        f.index["det"]["14"] = json!(["fire", "V-UNION", 280, 6, "", [], []]);
+        f.add_card(14, "リザードンLV.X", "SVJL", "000014_P_I.jpg");
+        f.index["det"]["14"] = json!(["fire", "レベルアップ", 280, 6, "", [], []]);
         let report = f.report();
         assert!(report.errors.is_empty());
         assert_eq!(report.cards.len(), 2);
@@ -3517,6 +3544,47 @@ mod tests {
             let error = only_error(&f, 40);
             assert_eq!(error, CardErrorKind::UnknownTrainerRule(rule.to_owned()));
         }
+    }
+
+    #[test]
+    fn a_v_union_becomes_four_cards() {
+        let rules = [
+            "対戦中に1回、自分の番に、自分のトラッシュにある4種類のリザードV-UNIONを組み合わせて、ベンチに出す。",
+            "ポケモンV-UNIONがきぜつしたとき、相手はサイドを3枚とる。",
+        ];
+        let fixture = |stage: &str| {
+            let mut f = Fixture::new();
+            f.index["cards"][1][1] = json!("リザードV-UNION");
+            f.index["grp"]["v"] = json!([2]);
+            f.index["grp"]["vunion"] = json!([2]);
+            f.index["det"]["2"][1] = json!(stage);
+            f.texts["cards"]["2"]["rules"] = json!(rules);
+            f.evolutions["cards"].as_object_mut().unwrap().remove("2");
+            f
+        };
+        let report = fixture("V-UNION").report();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let parts = [2, 65_538, 131_074, 196_610].map(CardId);
+        let first = pokemon(&report, 2);
+        assert_eq!(
+            (first.stage, first.prizes, first.evolves_from.as_deref()),
+            (Stage::VUnion, PrizeCount(3), None)
+        );
+        assert_eq!(first.union_parts, parts);
+        for id in parts {
+            let expected = Pokemon {
+                id,
+                ..first.clone()
+            };
+            assert_eq!(*pokemon(&report, id.0), expected);
+        }
+        assert!(report.cards.is_sorted_by_key(CardData::id));
+
+        // 進化段階とルールの文が食い違えば、分からないのでエラーにする
+        assert_eq!(
+            fixture("たね").error_of_card2(),
+            CardErrorKind::VUnionMismatch
+        );
     }
 
     #[test]

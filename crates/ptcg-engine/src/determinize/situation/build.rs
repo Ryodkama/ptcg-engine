@@ -473,6 +473,11 @@ impl<'a> Table<'a> {
         self.next_pokemon_id = following(id);
         let card = self.card(player, pokemon.card, &PlayerId::ALL)?;
         let evolved_from = self.open_cards(player, &pokemon.evolved_from)?;
+        let others = match pokemon.united_with.as_slice() {
+            [] => self.catalog.union_parts(pokemon.card).get(1..),
+            written => Some(written),
+        };
+        let united_with = self.open_cards(player, others.unwrap_or_default())?;
         let energies = self.open_cards(player, &pokemon.energies)?;
         let mut tools = Vec::new();
         for &tool in &pokemon.tools {
@@ -488,6 +493,9 @@ impl<'a> Table<'a> {
         let entered = entered.map(|turn| self.past_turn(turn)).transpose()?;
         let mut made =
             FieldPokemon::new(card, id, entered).with_cards(&evolved_from, &energies, &tools);
+        for other in united_with {
+            made.unite(other);
+        }
         made.set_devolved(pokemon.devolved);
         made.place_damage_counters(pokemon.damage_counters);
         *made.conditions_mut() = pokemon.conditions;
