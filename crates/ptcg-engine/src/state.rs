@@ -925,6 +925,9 @@ impl GameState {
 
     /// 場を離れるポケモン `pokemon` に付いているフレア団ハイパーギアを、持ち主のトラッシュへ移す。
     fn detach_gears(&mut self, pokemon: CardIdx) -> Result<(), ZoneError> {
+        if !self.catalog.traits_in_game().attached_to_opponent {
+            return Ok(());
+        }
         let holder = PlayerId::ALL
             .into_iter()
             .find_map(|player| self.zones(player).find_pokemon(pokemon));

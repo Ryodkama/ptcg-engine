@@ -295,6 +295,8 @@ pub struct RareTraits {
     pub used_when_drawn: bool,
     /// トラッシュに行く代わりに、ロストゾーンに行く（[`CardTag::PrismStar`]）。
     pub never_discarded: bool,
+    /// 相手のポケモンにつけるどうぐ（[`CardTag::FlareGear`]）。
+    pub attached_to_opponent: bool,
 }
 
 impl RareTraits {
@@ -346,6 +348,7 @@ impl RareTraits {
     pub fn with_tags(self, tags: CardTags) -> Self {
         Self {
             never_discarded: tags.contains(CardTag::PrismStar),
+            attached_to_opponent: tags.contains(CardTag::FlareGear),
             ..self
         }
     }
@@ -362,6 +365,7 @@ impl RareTraits {
             used_from_discard: self.used_from_discard || other.used_from_discard,
             used_when_drawn: self.used_when_drawn || other.used_when_drawn,
             never_discarded: self.never_discarded || other.never_discarded,
+            attached_to_opponent: self.attached_to_opponent || other.attached_to_opponent,
         }
     }
 }

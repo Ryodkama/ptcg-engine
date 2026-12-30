@@ -32,6 +32,9 @@ pub(crate) fn can_attach(state: &GameState, card: CardIdx, pokemon: CardIdx) -> 
 
 /// `card` がフレア団ハイパーギアか。
 pub(crate) fn is_flare_gear(state: &GameState, card: CardIdx) -> bool {
+    if !state.catalog().traits_in_game().attached_to_opponent {
+        return false;
+    }
     let id = state.card(card).map(|card| card.id());
     id.is_some_and(|id| state.catalog().tags(id).contains(CardTag::FlareGear))
 }
@@ -39,6 +42,9 @@ pub(crate) fn is_flare_gear(state: &GameState, card: CardIdx) -> bool {
 /// 場のポケモンに付いているフレア団ハイパーギアのうち、そのポケモンにつけられないものを、持ち主のトラッシュへ
 /// 移す。
 pub(crate) fn discard_unattachable_gears(state: &mut GameState) -> Result<(), ZoneError> {
+    if !state.catalog().traits_in_game().attached_to_opponent {
+        return Ok(());
+    }
     let mut discard: Vec<(CardIdx, CardIdx)> = Vec::new();
     for player in PlayerId::ALL {
         for pokemon in state.zones(player).field() {
