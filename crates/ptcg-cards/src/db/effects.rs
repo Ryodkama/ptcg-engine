@@ -365,7 +365,7 @@ fn attacks_and_abilities(
         let index = AttackIndex(u8::try_from(i).map_err(|_| CardDbError::TooManyEffects(id))?);
         let slot = EffectSlot::Attack(index);
         let fail = |error| CardDbError::Effect { id, slot, error };
-        let (text, mut source) = if normalize(&attack.text).is_empty() {
+        let (text, mut source) = if attack.text.trim().is_empty() {
             (None, EffectSource::NoText)
         } else if let Some((text, source)) = names
             .build(&registry.attacks, &attack.text, attack_names(card))
