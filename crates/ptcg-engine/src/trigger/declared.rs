@@ -29,8 +29,7 @@ pub(crate) struct Opportunity {
     /// 機会を得たときの、いちばん上のカード。カードが変われば、特性も別のものになる。
     #[serde(default)]
     card: Option<CardIdx>,
-    /// つけたエネルギー（[`DeclaredWhen::BasicEnergyAttached`]、[`DeclaredWhen::EnergyOfAttached`]）。1 枚ごとに 1 つの
-    /// 機会にする。
+    /// エネルギーをつけて得た機会なら、つけたエネルギー。1 枚ごとに 1 つの機会にする。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     energy: Option<CardIdx>,
 }
@@ -101,11 +100,7 @@ pub(crate) fn open_attached_opportunities(
         | DeclaredWhen::MovedToBench => false,
     });
     for opportunity in &mut opened {
-        let when = when_of(state, pokemon, opportunity.ability);
-        if let Some(DeclaredWhen::BasicEnergyAttached(_) | DeclaredWhen::EnergyOfAttached(_)) = when
-        {
-            opportunity.energy = Some(attached);
-        }
+        opportunity.energy = Some(attached);
     }
     add(state, opened);
 }
@@ -180,7 +175,7 @@ fn add(state: &mut GameState, opened: Vec<Opportunity>) {
 }
 
 /// 使う特性の機会だけを消す。同じ行動で得たほかの特性は、続けて使える。`one` なら、つけたエネルギー 1 枚ぶんだけを消す
-/// （「●エネルギーをつけるたび、1回使える」）。
+/// （「エネルギーをつけるたび、1回使える」。公式 Q&A のフシギバナ&ツタージャGXとアシレーヌ「ハーモニクス」）。
 fn close(state: &mut GameState, pokemon: PokemonId, ability: AbilityIndex, one: bool) {
     let opportunities = &mut state.triggers_mut().opportunities;
     let mut closed = false;
@@ -378,7 +373,14 @@ pub(crate) fn use_declared(
     } else {
         frame
     };
-    let one = matches!(when, Some(DeclaredWhen::EnergyOfAttached(_)));
+    let one = matches!(
+        when,
+        Some(
+            DeclaredWhen::EnergyAttached
+                | DeclaredWhen::EnergyAttachedNamed(_)
+                | DeclaredWhen::EnergyOfAttached(_)
+        )
+    );
     close(state, id, ability, one);
     state
         .used_abilities_mut()

@@ -16,6 +16,8 @@ const FIRE_NEXT: CardId = CardId(81);
 const WATER_NEXT: CardId = CardId(82);
 /// 水エネルギーをつけるたび、1 枚引ける。
 const DRINKER: CardId = CardId(83);
+/// 手札からエネルギーをつけるたび、山札を 1 枚引ける。
+const EATER: CardId = CardId(84);
 
 /// 基本エネルギーをつけるたび、同じタイプの進化先を山札から選んで進化できるポケモン。
 fn sprouts() -> Arc<dyn CardCatalog> {
@@ -52,6 +54,11 @@ fn sprouts() -> Arc<dyn CardCatalog> {
             DRINKER,
             TestPokemon::basic(EnergyType::Water, 60)
                 .declared(DeclaredWhen::EnergyOfAttached(EnergyType::Water), draw(1)),
+        )
+        .add_pokemon(
+            EATER,
+            TestPokemon::basic(EnergyType::Water, 60)
+                .declared(DeclaredWhen::EnergyAttached, draw(1)),
         )
         .add_pokemon(FIRE_NEXT, next(EnergyType::Fire))
         .add_pokemon(WATER_NEXT, next(EnergyType::Water))
@@ -232,11 +239,10 @@ fn each_attached_energy_is_kept_with_its_opportunity() {
     assert_eq!(abilities(&mut game).len(), 1);
 }
 
-/// 決まったタイプのエネルギーの数だけ使える（公式 Q&A のフシギバナ&ツタージャGX）。
-#[test]
-fn the_ability_is_used_once_per_attached_energy() {
-    let mut game = attached_together(DRINKER, [WATER_ENERGY, FIRE_ENERGY, WATER_ENERGY]);
-    for used in 1..=2 {
+/// `pokemon` に、水 2 枚と炎 1 枚を同時につけると、特性を `times` 回使える。
+fn assert_uses(pokemon: CardId, times: usize) {
+    let mut game = attached_together(pokemon, [WATER_ENERGY, FIRE_ENERGY, WATER_ENERGY]);
+    for used in 1..=times {
         assert_kept(&mut game);
         let open = abilities(&mut game);
         assert_eq!(open.len(), 1);
@@ -245,4 +251,16 @@ fn the_ability_is_used_once_per_attached_energy() {
         assert_eq!(game.state().zones(YOU).hand().len(), used);
     }
     assert!(abilities(&mut game).is_empty());
+}
+
+/// 決まったタイプのエネルギーの数だけ使える（公式 Q&A のフシギバナ&ツタージャGX）。
+#[test]
+fn the_ability_is_used_once_per_attached_energy() {
+    assert_uses(DRINKER, 2);
+}
+
+/// タイプを決めない「エネルギーをつけるたび」の特性も、つけた枚数だけ使える。
+#[test]
+fn the_ability_for_any_energy_is_used_once_per_attached_energy() {
+    assert_uses(EATER, 3);
 }
