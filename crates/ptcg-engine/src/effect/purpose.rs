@@ -543,7 +543,7 @@ impl<'a> Tracer<'a> {
             | Effect::SwapPrizeWithDeckTop { .. } => {}
             Effect::SwapPrize { prize, .. } => self.add_if(self.holds(*prize), Purpose::ToHand),
             // 残りは、後の文が使う。
-            Effect::Exclude { .. } => {}
+            Effect::Exclude { .. } | Effect::KeepMovable { .. } => {}
             Effect::FailAttack => self.ended = true,
             // 切れば、どこに置いたかは残らない。
             Effect::ShuffleDeck { .. } | Effect::ShuffleHandIntoDeck { .. } => {

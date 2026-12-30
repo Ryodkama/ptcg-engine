@@ -1193,6 +1193,7 @@ impl GameState {
             zones.remove(zone, card);
             zones.insert_deck(card, DeckEnd::Bottom);
             if from != to {
+                self.forget_used_in_discard(card, from, to);
                 self.update_known_cards(card, from, sight.watchers, &blind);
             }
             if let Some(instance) = self.core.board.cards.get_mut(card.as_usize()) {
@@ -2288,9 +2289,30 @@ impl GameState {
         watchers: Watchers,
         blind: &[PlayerId],
     ) {
+        self.forget_used_in_discard(card, from, to);
         self.update_known_cards(card, from, watchers.or_seeing(to, facing), blind);
         self.settle_position(card, to, blind);
         self.deduce_prizes(from.player);
+    }
+
+    /// `card` がトラッシュを離れたら、トラッシュで使った特性の記録を消す。もどってくれば、同じ番にまた使える
+    /// （公式 Q&A のタマタマ「ぞうしょく」）。
+    fn forget_used_in_discard(&mut self, card: CardIdx, from: Location, to: Location) {
+        if from.zone != Zone::Discard
+            || to.zone == Zone::Discard
+            || !self.used_abilities().cards().any(|used| used == card)
+        {
+            return;
+        }
+        let Some(id) = self.card(card).map(CardInstance::id) else {
+            return;
+        };
+        let abilities = self.catalog.abilities(id);
+        let used = &mut self.core.board.used_abilities;
+        used.forget_out_of_play(card, |ability| {
+            let ability = abilities.get(usize::from(ability.0));
+            ability.is_some_and(|ability| ability.activated_in_discard.is_some())
+        });
     }
 
     /// 山札の上か下か、サイドに置いた `card` の位置を、移動が見えて、そのカードを知っている側が知る。

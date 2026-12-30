@@ -961,6 +961,13 @@ pub(crate) fn hand_of(player: PlayerSpec) -> CardSource {
     }
 }
 
+/// `choose` で `store` に入れたカードかポケモンのうち、`to`（ポケモンにつけ替えるなら `None`）に動かせるものだけを残す。このポケモンのほかのポケモンは、
+/// ワザの効果を受けないことがあり、動かなかったものは数えない（公式 Q&A のスイクンと、MサーナイトEX
+/// 「ディスペアーレイ」、バクーダEX「ばくふんしゃ」）。
+pub(crate) fn first_movable(choose: Effect, store: Var, to: Option<Destination>) -> Effect {
+    Effect::seq([choose, Effect::KeepMovable { cards: store, to }])
+}
+
 /// `{held}` をトラッシュし、その枚数でダメージが決まる句の部品。
 struct Discarded {
     /// トラッシュするカードを入れる変数。
@@ -984,7 +991,12 @@ impl Discarded {
             cards: store,
             to: Destination::Discard,
         };
-        let (first, then) = if matches!(from, CardSource::Attached(_)) {
+        let (first, then) = if let CardSource::Attached(holder) = from {
+            let first = if holder == Target::This {
+                first
+            } else {
+                first_movable(first, store, Some(Destination::Discard))
+            };
             (first, Some(discard))
         } else {
             (Effect::seq([first, discard]), None)

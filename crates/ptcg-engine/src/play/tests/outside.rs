@@ -26,6 +26,8 @@ const SILENCER: CardId = CardId(6);
 const COLONY: CardId = CardId(7);
 /// 番のはじめに引いたら、山札を 1 枚引ける。
 const HERALD: CardId = CardId(8);
+/// トラッシュにあるなら、山札を 1 枚引ける。
+const DIGGER: CardId = CardId(9);
 const FIRE: CardId = CardId(11);
 /// 山札を 1 枚引くサポート。トラッシュにあるなら、このカード以外の手札を 2 枚トラッシュして、手札に加えられる。
 const MANTLE: CardId = CardId(21);
@@ -106,6 +108,10 @@ fn cards() -> Arc<dyn CardCatalog> {
             PHOENIX,
             basic().activated_from("もえる", UseFrom::Discard, burn),
         )
+        .add_pokemon(
+            DIGGER,
+            basic().activated_from("ほる", UseFrom::Discard, UseEffect::new(draw(1))),
+        )
         .add_pokemon(SILENCER, basic().ability([negate]))
         .add_pokemon(COLONY, basic().ability([colony]))
         .add_energy(FIRE, EnergyType::Fire)
@@ -163,6 +169,23 @@ fn an_ability_in_the_discard_takes_the_card_back_each_time_it_is_there() {
         let hand = Location::new(YOU, Zone::Hand);
         let discard = Location::new(YOU, Zone::Discard);
         game.state_mut().move_card(card, hand, discard).unwrap();
+    }
+}
+
+/// トラッシュに残る特性は番に 1 回だけ使え、カードがトラッシュを離れてもどれば、また使える。
+#[test]
+fn an_ability_that_leaves_the_card_in_the_discard_is_used_once_until_it_moves() {
+    let you = Side::new().active(PLAIN).discard([DIGGER]).deck([FIRE; 4]);
+    for away in [Zone::Hand, Zone::Deck, Zone::LostZone] {
+        let mut game = table(you.clone());
+        let choice = from_discard(&game, 0);
+        game.apply(choice);
+        assert!(!game.offers(choice));
+        let card = game.state().zones(YOU).discard()[0];
+        let (away, discard) = (Location::new(YOU, away), Location::new(YOU, Zone::Discard));
+        game.state_mut().move_card(card, discard, away).unwrap();
+        game.state_mut().move_card(card, away, discard).unwrap();
+        assert!(game.offers(choice), "{away:?}");
     }
 }
 
