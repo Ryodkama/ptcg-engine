@@ -26,7 +26,7 @@ use crate::effect::{
     AttackSource, CardFilter, CardSource, CardZone, Cmp, Cond, Destination, Effect, EvolveTiming,
     Expr, Flips, PlayerSpec, PokemonFilter, PokemonGroup, Selection, Target, Var,
 };
-use crate::ids::CardId;
+use crate::ids::{AttackIndex, CardId};
 use crate::state::GameState;
 use crate::testing::{TestCatalog, TestPokemon};
 
@@ -195,17 +195,21 @@ const VINE: CardId = CardId(71);
 const RECYCLED: CardId = CardId(72);
 /// 自分のサイドをすべて山札にもどして置き直し、相手のトラッシュと山札のカードを相手のサイドに置く。
 const PILE_SUPPORTER: CardId = CardId(73);
+/// [`SCOUT`] の BREAK進化。起動の特性とワザを引きつぐ。ワザは次の自分の番に使えない。
+const BREAK_SCOUT: CardId = CardId(74);
+/// [`BLAZE`] の BREAK進化。待ち受ける特性とワザを引きつぎ、ワザを 2 回続けて使える。
+const BREAK_BLAZE: CardId = CardId(75);
 /// 上下の向きを選んで出すスタジアム。上側のベンチは 3 匹までで、下側のポケモンのワザは弱い。
-const SIDED: CardId = CardId(74);
+const SIDED: CardId = CardId(76);
 /// [`BENT`] に進化する前に、相手にダメカンをのせられる。
-const SPOON: CardId = CardId(75);
+const SPOON: CardId = CardId(77);
 /// [`SPOON`] から進化する。ワザは、相手の場と手札とトラッシュの特性をなくす。
-const BENT: CardId = CardId(76);
+const BENT: CardId = CardId(78);
 /// おたがいの、かかっているワザの効果をなくす。
-const RANGER: CardId = CardId(77);
+const RANGER: CardId = CardId(79);
 
 /// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
-const POOL: [CardId; 72] = [
+const POOL: [CardId; 74] = [
     EMBER,
     BLAZE,
     SCOUT,
@@ -274,6 +278,8 @@ const POOL: [CardId; 72] = [
     VINE,
     RECYCLED,
     PILE_SUPPORTER,
+    BREAK_SCOUT,
+    BREAK_BLAZE,
     SIDED,
     SPOON,
     BENT,
@@ -959,6 +965,35 @@ fn growing_pokemon() -> [(CardId, TestPokemon); 2] {
     ]
 }
 
+/// BREAK進化ポケモン（#331）。
+fn break_pokemon() -> [(CardId, TestPokemon); 2] {
+    use EnergyType::{Colorless, Fire};
+    let twice = ContinuousEffect::AttackTwice { own_only: true };
+    let breaks = |from, hp| {
+        TestPokemon::basic(Fire, hp)
+            .evolves_from(Stage::Break, from)
+            .tags([CardTag::Break, CardTag::RuleBox])
+    };
+    [
+        (
+            BREAK_SCOUT,
+            breaks(SCOUT, 110)
+                .attack(&[Colorless], 40)
+                .effect(Effect::ApplyContinuous {
+                    target: Target::This,
+                    effect: ContinuousEffect::CannotUseAttack(AttackIndex(0)),
+                    duration: Duration::OwnNextTurn,
+                }),
+        ),
+        (
+            BREAK_BLAZE,
+            breaks(BLAZE, 160)
+                .ability([Passive::new(Recipients::This, twice)])
+                .attack(&[Fire], 20),
+        ),
+    ]
+}
+
 /// 進化する前に働く特性と、どこにあるポケモンの特性もなくすワザ（#346）。
 fn bending_pokemon() -> [(CardId, TestPokemon); 2] {
     use EnergyType::{Colorless, Psychic};
@@ -1269,6 +1304,7 @@ fn test_cards(prism_stars: &[CardId]) -> TestCatalog {
         .chain(outside_pokemon())
         .chain(recording_pokemon())
         .chain(growing_pokemon())
+        .chain(break_pokemon())
         .chain(bending_pokemon())
     {
         let pokemon = if prism_stars.contains(&id) {

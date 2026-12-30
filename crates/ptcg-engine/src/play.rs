@@ -389,11 +389,12 @@ fn source_costs(state: &GameState, player: PlayerId, source: CardIdx) -> Vec<Use
             .into_iter()
             .collect();
     }
-    if zones.field().any(|pokemon| pokemon.card() == source) {
-        return state
-            .catalog()
-            .abilities(id)
-            .iter()
+    if let Some(pokemon) = zones.field().find(|pokemon| pokemon.card() == source) {
+        let ids = state
+            .text_cards(pokemon)
+            .filter_map(|card| state.card(card));
+        return ids
+            .flat_map(|card| state.catalog().abilities(card.id()))
             .filter_map(|ability| ability.activated.as_ref()?.usage.cost.clone())
             .collect();
     }

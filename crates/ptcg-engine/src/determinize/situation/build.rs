@@ -932,7 +932,8 @@ impl<'a> Table<'a> {
         let mut opportunities = Vec::with_capacity(abilities.len());
         for open in abilities {
             let holder = of(&self.field, player).get(usize::from(open.pokemon));
-            let holder = holder.and_then(|(id, cards)| Some((*id, *cards.first()?)));
+            let holder = holder
+                .and_then(|(id, cards)| Some((*id, *cards.get(usize::from(open.inherited))?)));
             let (id, card) = holder.ok_or(SituationError::NoSuchPokemon {
                 player,
                 pokemon: open.pokemon,

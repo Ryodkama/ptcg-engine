@@ -1110,6 +1110,31 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 のぞむなら、相手のバトルポケモンを{condition}にしてよい。その場合、このポケモンと、ついているすべてのカードを、自分の山札にもどして切る。（値 マヒ）
+    Entry {
+        key: "のぞむなら、相手のバトルポケモンをマヒにしてよい。\
+              その場合、このポケモンと、ついているすべてのカードを、\
+              自分の山札にもどす。そして山札を切る。",
+        build: |_| {
+            Ok(effects(optional(Effect::seq([
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Paralyzed,
+                ),
+                Effect::CollectPokemon {
+                    target: Target::This,
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::DeckTop,
+                }
+                .and_then(Effect::ShuffleDeck {
+                    player: PlayerSpec::You,
+                }),
+            ]))))
+        },
+    },
     // 規則 のぞむなら、 ＋ 句 自分の山札から{cards}を{n}枚選び、手札に加える。（値 1、好きなカード）
     // 規則 そして山札を切る。
     Entry {
@@ -8134,6 +8159,49 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     },
                 ),
             ])))
+        },
+    },
+    // 句 自分のトラッシュから{cards}を{n}枚選び、自分の{kind}1匹につける。（値 2、エネルギー、闘ポケモン）
+    Entry {
+        key: "自分のトラッシュからエネルギーを2枚選び、自分の闘ポケモン1匹につける。",
+        build: |_| {
+            Ok(effects(Effect::when(
+                Cond::has_pokemon(
+                    PokemonGroup::Field(PlayerSpec::You),
+                    PokemonFilter::OfType(EnergyType::Fighting),
+                ),
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Discard,
+                        },
+                        filter: CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                            CardFilter::Pokemon,
+                            CardFilter::AnyTrainer,
+                        ]))),
+                        selection: Selection::Exactly(n(2)),
+                        store: Var(0),
+                    },
+                    Effect::when(
+                        Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                        Effect::seq([
+                            Effect::ChoosePokemon {
+                                chooser: PlayerSpec::You,
+                                from: PokemonGroup::Field(PlayerSpec::You),
+                                filter: PokemonFilter::OfType(EnergyType::Fighting),
+                                selection: Selection::Exactly(n(1)),
+                                store: Var(1),
+                            },
+                            Effect::AttachEnergy {
+                                cards: Var(0),
+                                to: Target::Chosen(Var(1)),
+                            },
+                        ]),
+                    ),
+                ]),
+            )))
         },
     },
     // 句 自分のトラッシュから{cards}を{n}枚選び、このポケモンにつける。（値 3、エネルギー）
@@ -17547,6 +17615,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     CardFilter::PokemonOfStage(Stage::Stage1),
                     CardFilter::PokemonOfStage(Stage::Stage2),
                     CardFilter::PokemonOfStage(Stage::Mega),
+                    CardFilter::PokemonOfStage(Stage::Break),
                     CardFilter::PokemonOfStage(Stage::VMax),
                     CardFilter::PokemonOfStage(Stage::VStar),
                 ]),

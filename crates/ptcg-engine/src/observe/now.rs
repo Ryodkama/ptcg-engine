@@ -221,8 +221,9 @@ impl PokemonStatsView {
         self.retreat_cost
     }
 
-    /// ワザごとの、必要なエネルギーの数。効果で増減するのは【無】の数だけで、必要なエネルギーがなくなる
-    /// 効果では 0 になるので、内訳はカードの表記から分かる。
+    /// ワザごとの、必要なエネルギーの数。BREAK進化ポケモンが引きついだワザは、自分のカードのワザのあとに並ぶ。
+    /// 効果で増減するのは【無】の数だけで、必要なエネルギーがなくなる効果では 0 になるので、内訳はカードの表記から
+    /// 分かる。
     #[must_use]
     pub fn attack_costs(&self) -> &[u8] {
         &self.attack_costs
@@ -463,11 +464,21 @@ impl GameState {
     pub(super) fn stats_view(&self, pokemon: CardIdx) -> Option<PokemonStatsView> {
         self.turn()?;
         let derived = self.derived().pokemon(pokemon)?;
-        let id = self.card(pokemon)?.id();
-        let attacks = self
-            .catalog()
-            .pokemon(id)
-            .map_or(&[][..], |stats| stats.attacks);
+        let (_, on_field) = PlayerId::ALL
+            .into_iter()
+            .find_map(|player| self.zones(player).find_pokemon(pokemon))?;
+        // 引きついだワザの並び順は、いちばん上のカードのワザの続き。
+        let attacks = self.text_cards(on_field).filter_map(|card| {
+            let id = self.card(card)?.id();
+            Some((id, self.catalog().pokemon(id)?.attacks))
+        });
+        let attacks = attacks.flat_map(|(card, attacks)| {
+            let refs = (0..=u8::MAX).map(move |index| AttackRef {
+                card,
+                attack: AttackIndex(index),
+            });
+            refs.zip(attacks)
+        });
         Some(PokemonStatsView {
             max_hp: derived.max_hp(),
             types: SmallVec::from_slice(derived.types()),
@@ -477,11 +488,7 @@ impl GameState {
             attack_costs: (0..=u8::MAX)
                 .map(AttackIndex)
                 .zip(attacks)
-                .map(|(index, attack)| {
-                    let printed = AttackRef {
-                        card: id,
-                        attack: index,
-                    };
+                .map(|(index, (printed, attack))| {
                     let named = derived.named_cost_change(self.catalog(), printed);
                     derived.attack_cost_count(index, named, &attack.cost)
                 })

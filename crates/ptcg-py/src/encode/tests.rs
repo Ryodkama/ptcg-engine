@@ -194,6 +194,7 @@ fn vocabulary_names_match_the_dictionary() {
             Stage::VStar,
             Stage::Restored,
             Stage::Mega,
+            Stage::Break,
         ],
     );
     check_names(
@@ -502,6 +503,7 @@ fn every_tag_has_its_own_code() {
     for (stage, expected) in [
         (Stage::Restored, "restored"),
         (Stage::Mega, "mega"),
+        (Stage::Break, "break"),
         (Stage::Basic, "basic"),
         (Stage::Stage1, "stage1"),
         (Stage::Stage2, "stage2"),

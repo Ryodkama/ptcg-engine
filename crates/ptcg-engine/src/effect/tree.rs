@@ -766,7 +766,7 @@ pub enum PokemonGroup {
 /// ワザを選ぶ元（[`Effect::ChooseAttack`]）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AttackSource {
-    /// 場のポケモン。いちばん上のカードのワザだけ。
+    /// 場のポケモン。いちばん上のカードのワザと、BREAK進化ポケモンが引きついだワザ。
     Pokemon(PokemonGroup, PokemonFilter),
     /// 変数に入れたカードのうち、条件に合うもの。
     Cards(Var, CardFilter),
@@ -821,7 +821,8 @@ pub enum PokemonFilter {
     /// 今、進化の時期の制限（[`EvolveTiming::ByRule`]）にかからない、この進化段階のポケモン。進化先が
     /// あるかは見ない。
     EvolvableOfStage(Stage),
-    /// 今、進化の時期の制限にかからない、たね・復元・1 進化のポケモン。進化先があるかは見ない。
+    /// 今、進化の時期の制限にかからない、たね・復元・1 進化のポケモンと、その名前から進化する BREAK進化のカードがある
+    /// ポケモン（公式 Q&A のシンカソーダ、ポケモンブリーダーの育成）。進化先が山札やデッキにあるかは見ない。
     Evolvable,
     /// このカードと同じ名前のポケモンに、そのまま進化できるポケモン（「「●●」に進化できるポケモン」）。進化の時期の
     /// 制限は見ない。

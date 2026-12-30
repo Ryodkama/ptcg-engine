@@ -778,7 +778,10 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
             let card = pokemon.card();
             let id = pokemon.id();
             let holder = Some(id);
-            if let Some(instance) = state.card(card) {
+            for of in state.text_cards(pokemon) {
+                let Some(instance) = state.card(of) else {
+                    continue;
+                };
                 for ability in state.catalog().abilities(instance.id()) {
                     let is_active = || {
                         state
@@ -789,7 +792,12 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
                     if ability.triggers.is_empty() || !is_active() {
                         continue;
                     }
-                    listeners.extend(ability.triggers.iter().map(|trigger| Listener {
+                    // 「このカードを手札から出して進化させたとき」は、BREAK進化のカードを出したときには働かない
+                    // （`declared`）。
+                    let of_this_card = TriggerWhen::EvolvedFromHand(TriggerPokemon::This);
+                    let triggers = ability.triggers.iter();
+                    let triggers = triggers.filter(|t| of == card || t.when != of_this_card);
+                    listeners.extend(triggers.map(|trigger| Listener {
                         holder,
                         user: player,
                         origin: Origin::Ability(card),

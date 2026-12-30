@@ -1118,6 +1118,31 @@ impl ContinuousEffect {
         }
         self
     }
+
+    /// 引きついだカード `card` の特性の効果の、並び順で表したワザを、BREAK進化ポケモンでの形にする。引きついだワザの
+    /// 並び順は、自分のカードに書かれている `own` 個のワザの続き。
+    #[must_use]
+    pub(crate) fn with_attacks_inherited(self, card: CardId, own: usize) -> Self {
+        let own = u8::try_from(own).unwrap_or(u8::MAX);
+        let shifted = |attack: AttackIndex| AttackIndex(attack.0.saturating_add(own));
+        if let ContinuousEffect::AttackCostOf { attack, amount } = self {
+            let attack = shifted(attack);
+            return ContinuousEffect::AttackCostOf { attack, amount };
+        }
+        if let ContinuousEffect::AttackCostBecomes {
+            attack,
+            energy_type,
+            count,
+        } = self
+        {
+            return ContinuousEffect::AttackCostBecomes {
+                attack: shifted(attack),
+                energy_type,
+                count,
+            };
+        }
+        self.with_attacks_of(card)
+    }
 }
 
 /// [`ContinuousEffect::DamageToOpponents`] の、ワザのダメージを受けるポケモン。

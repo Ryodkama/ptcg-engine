@@ -142,14 +142,25 @@ fn printed_attack(state: &GameState, attack: AttackRef) -> Option<&Attack> {
     attacks.get(usize::from(attack.attack.0))
 }
 
-/// カード `own` に書かれているワザのうち、`attack` か、それと同じ名前のもの。
-fn own_attack(state: &GameState, own: CardId, attack: AttackRef) -> Option<AttackIndex> {
+/// `pokemon` が持つワザのうち、`attack` か、それと同じ名前のものの並び順。引きついだワザは、いちばん上のカードに
+/// 書かれているワザの続きに数える。
+fn own_attack(state: &GameState, pokemon: &FieldPokemon, attack: AttackRef) -> Option<AttackIndex> {
+    let id = |card| state.card(card).map(CardInstance::id);
+    let own = id(pokemon.card())?;
     if own == attack.card {
         return Some(attack.attack);
     }
+    let inherited = state.inherited_card(pokemon).and_then(id);
+    if inherited == Some(attack.card) {
+        let attacks = state.catalog().attacks(own);
+        let index = attacks.len().saturating_add(attack.attack.0.into());
+        return u8::try_from(index).ok().map(AttackIndex);
+    }
     let name = &printed_attack(state, attack)?.name;
-    let attacks = state.catalog().pokemon(own)?.attacks;
-    let index = attacks.iter().position(|attack| attack.name == *name)?;
+    let attacks = state.catalog().attacks(own);
+    let inherited = inherited.map_or(&[][..], |card| state.catalog().attacks(card));
+    let mut all = attacks.iter().chain(inherited);
+    let index = all.position(|attack| attack.name == *name)?;
     u8::try_from(index).ok().map(AttackIndex)
 }
 
@@ -191,11 +202,10 @@ pub(crate) fn has_spare_of_each(
 
 /// 場のポケモン `pokemon` が、ワザ `attack` を使うのに要るエネルギー。増減する効果を反映する。
 fn cost_of(state: &GameState, pokemon: PokemonId, attack: AttackRef) -> Option<Cost> {
-    let card = field_pokemon(state, pokemon)?.card();
-    let own = state.card(card)?.id();
+    let pokemon = field_pokemon(state, pokemon)?;
     let printed = printed_attack(state, attack)?;
-    let own = own_attack(state, own, attack);
-    let derived = state.derived().pokemon(card)?;
+    let own = own_attack(state, pokemon, attack);
+    let derived = state.derived().pokemon(pokemon.card())?;
     let named = derived.named_cost_change(state.catalog(), attack);
     Some(derived.attack_cost(own, named, &printed.cost, CostBasis::Printed))
 }
@@ -294,20 +304,21 @@ fn bench_attacks(state: &GameState, turn: TurnInfo, pokemon: &FieldPokemon) -> V
     choices
 }
 
-/// 場の `user` が、効果でワザを使えるほかのカード。進化前のカード（下から）、ベンチ、どうぐ、場のたねポケモン、
-/// トラッシュのたねポケモンの順。
+/// 場の `user` が、いちばん上のカードのほかに、ワザを使えるカード。BREAK進化ポケモンが引きつぐカードのあとに、効果で
+/// 使えるカードが、進化前のカード（下から）、ベンチ、どうぐ、場のたねポケモン、トラッシュのたねポケモンの順に続く。
 fn lenders(
     state: &GameState,
     player: PlayerId,
     user: &FieldPokemon,
     derived: &PokemonDerived,
 ) -> Vec<CardIdx> {
-    let mut cards = Vec::new();
+    let mut cards = Vec::from_iter(state.inherited_card(user));
     if derived.may_use_attacks_of(AttackLender::EvolvedFrom) {
         cards.extend(user.evolved_from());
     }
     if derived.may_use_attacks_of(AttackLender::OwnBench) {
-        cards.extend(state.zones(player).bench().iter().map(FieldPokemon::card));
+        let bench = state.zones(player).bench().iter();
+        cards.extend(bench.flat_map(|pokemon| state.text_cards(pokemon)));
     }
     cards.extend(derived.usable_tools());
     let catalog = state.catalog();
@@ -354,8 +365,7 @@ impl Declaring<'_> {
             return false;
         };
         // 「このポケモンが「●●」を使うための」効果は、同じ名前のワザに働く。
-        let own = self.state.card(self.user.card()).map(CardInstance::id);
-        let own = own.and_then(|own| own_attack(self.state, own, attack));
+        let own = own_attack(self.state, self.user, attack);
         let named = (self.derived).named_cost_change(self.state.catalog(), attack);
         let cost = (self.derived).attack_cost(own, named, &printed.cost, CostBasis::Printed);
         let pays = |cost: &Cost| self.derived.energy().pays(cost);
@@ -465,7 +475,7 @@ pub(crate) fn cabt_allows(
 }
 
 /// ワザを 2 回連続で使えるバトルポケモンが、2 回目に使えるワザ。`attacker` は 1 回目のワザを使ったポケモンで、
-/// `own` は、1 回目が自分のカードに書かれているワザか。
+/// `own` は、1 回目が自分のカードに書かれているか、引きついだワザか。
 ///
 /// 1 回目のワザのあとの盤面で判定する。きぜつしたか、バトル場を離れたか、特性がなくなっていれば使えない
 /// （公式 Q&A のカミッチュ「おまつりおんど」）。1 回目がこんらんなどで失敗して、使ったことにならなければ、
@@ -478,11 +488,10 @@ pub(crate) fn second_attack_choices(
 ) -> Vec<Choice> {
     let player = turn.player();
     let derived = state.derived();
-    let Some(twice) = state
-        .zones(player)
-        .active()
+    let active = state.zones(player).active();
+    let Some((active, twice)) = active
         .filter(|active| active.id() == attacker)
-        .and_then(|active| derived.pokemon(active.card())?.attacks_twice())
+        .and_then(|active| Some((active, derived.pokemon(active.card())?.attacks_twice()?)))
     else {
         return Vec::new();
     };
@@ -500,10 +509,13 @@ pub(crate) fn second_attack_choices(
     if !used || (own_only && !own) {
         return Vec::new();
     }
+    let inherited = state.inherited_card(active);
     let mut choices = attack_choices(state, turn, derived);
     choices.retain(|choice| {
+        if let Choice::AttackOf { card, .. } = choice {
+            return !own_only || inherited == Some(*card);
+        }
         matches!(choice, Choice::Attack { .. })
-            || (!own_only && matches!(choice, Choice::AttackOf { .. }))
     });
     choices
 }
@@ -543,6 +555,10 @@ pub(crate) fn declare(
         .or(active)
         .ok_or(InternalError::NoActive(player))?;
     let attacker = state.pokemon_id(card).ok_or(ZoneError::NotInPlay(card))?;
+    let is_own = of.is_none_or(|of| {
+        let user = field_pokemon(state, attacker);
+        user.and_then(|user| state.inherited_card(user)) == Some(of)
+    });
     let of = match of {
         Some(of) => Some(state.card(of).ok_or(ZoneError::UnknownCard(of))?.id()),
         None => None,
@@ -565,7 +581,7 @@ pub(crate) fn declare(
         state.push_frame(Frame::Turn(TurnFrame::End));
         state.push_frame(Frame::Turn(TurnFrame::SecondAttack {
             attacker,
-            own: of.is_none(),
+            own: is_own,
         }));
     }
     // きぜつのあとにバトル場に出たポケモンの特性は、番を終える前に使う（公式 Q&A のテツノブジンex）。

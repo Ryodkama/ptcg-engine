@@ -5141,6 +5141,16 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             }))
         },
     },
+    // 句 {who}に、それぞれダメカンを{n}個のせる。（値 3、相手のポケモン全員）
+    Entry {
+        key: "相手のポケモン全員に、ダメカンをそれぞれ3個ずつのせる。",
+        build: |_| {
+            Ok(effects(Effect::PlaceDamageCounters {
+                target: Target::Field(PlayerSpec::Opponent),
+                count: n(3),
+            }))
+        },
+    },
     // 全体 相手の場のポケモンにのっているダメカンを好きなだけ選び、相手の場のポケモンに好きなようにのせ替える。
     Entry {
         key: "相手の場のポケモンにのっているダメカンを好きなだけ選び、\

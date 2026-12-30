@@ -104,17 +104,22 @@ impl InformationSet {
         let still_open = opportunities.filter_map(|(pokemon, card, ability, energy)| {
             let number = self.field_number(player, pokemon)?;
             let now = self.base.zones(player).field().nth(usize::from(number))?;
+            let card = card.unwrap_or(now.card());
             // 進化したあとのカードは、特性も別のもの。
+            let mut texts = self.base.text_cards(now);
+            if !texts.any(|text| text == card) {
+                return None;
+            }
             let energy = energy.and_then(|energy| {
                 let slot = now.energies().iter().position(|&card| card == energy)?;
                 u8::try_from(slot).ok()
             });
-            card.is_none_or(|card| card == now.card())
-                .then_some(DeclarableAbility {
-                    pokemon: number,
-                    ability,
-                    energy,
-                })
+            Some(DeclarableAbility {
+                pokemon: number,
+                ability,
+                energy,
+                inherited: card != now.card(),
+            })
         });
         still_open.collect()
     }

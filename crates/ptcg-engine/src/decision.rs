@@ -510,7 +510,8 @@ pub enum Choice {
     /// （[`Ability::activated_as_prize`](crate::Ability::activated_as_prize)）、トラッシュにあるときと番のはじめに
     /// 引いたときに使う特性（[`UseFrom`](crate::UseFrom)）がある。
     UseAbility {
-        /// 特性を持つ、場か手札かサイドかトラッシュのポケモン。どうぐに書かれている特性なら、そのどうぐ。
+        /// 特性を持つ、場か手札かサイドかトラッシュのポケモン。どうぐに書かれている特性なら、そのどうぐ。BREAK進化ポケモンが
+        /// 引きついだ特性なら、下に重なっている、引きつぐカード。
         pokemon: CardIdx,
         /// 特性の並び順。
         ability: AbilityIndex,

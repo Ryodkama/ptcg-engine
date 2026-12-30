@@ -11,9 +11,12 @@ pub(super) fn groups() -> Vec<(String, CardTag)> {
         let tag = CardTag::OwnedBy(owner_id(team)?);
         Some((format!("「{team}」のポケモン"), tag))
     });
-    std::iter::once(("M進化ポケモン".to_owned(), CardTag::MegaEvolution))
-        .chain(teams)
-        .collect()
+    let stages = [
+        ("M進化ポケモン", CardTag::MegaEvolution),
+        ("BREAK進化ポケモン", CardTag::Break),
+    ];
+    let stages = stages.map(|(label, tag)| (label.to_owned(), tag));
+    stages.into_iter().chain(teams).collect()
 }
 
 /// 「基本炎エネルギー」。XY 期は「」を付けない。

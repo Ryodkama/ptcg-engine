@@ -1753,6 +1753,30 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         },
     },
     // 句 次の相手の番、このワザを受けたポケモンは、にげられない。
+    // 句 次の自分の番、このワザを受けたポケモンが受けるワザのダメージは「+{n}」される。（値 120）
+    Entry {
+        key: "次の相手の番、このワザを受けたポケモンは、にげられない。\
+              次の自分の番、\
+              このワザを受けたポケモンが受けるワザのダメージは「+120」される。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                continuous(
+                    Target::Active(PlayerSpec::Opponent),
+                    ContinuousEffect::Cannot(PokemonAction::Retreat),
+                    Duration::OpponentsNextTurn,
+                ),
+                continuous(
+                    Target::Active(PlayerSpec::Opponent),
+                    ContinuousEffect::DamageTaken {
+                        amount: 120,
+                        when: DamageCondition::Always,
+                    },
+                    Duration::OwnNextTurn,
+                ),
+            ])))
+        },
+    },
+    // 句 次の相手の番、このワザを受けたポケモンは、にげられない。
     // 句 次の自分の番、このワザを受けたポケモンが受けるワザのダメージは「+{n}」される。（値 90）
     Entry {
         key: "次の相手の番、このワザを受けたポケモンは、にげられない。\
@@ -2070,6 +2094,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     Cond::has_pokemon(
                         PokemonGroup::Active(PlayerSpec::Opponent),
                         PokemonFilter::OfStage(Stage::Mega),
+                    ),
+                    Cond::has_pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::OfStage(Stage::Break),
                     ),
                     Cond::has_pokemon(
                         PokemonGroup::Active(PlayerSpec::Opponent),
@@ -2834,6 +2862,18 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     attack: p.attack(0)?,
                     change: BaseDamageChange::Become(60),
                 },
+                Duration::OwnNextTurn,
+            )))
+        },
+    },
+    // 句 次の自分の番、このポケモンが使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 100）
+    Entry {
+        key: "次の自分の番、このポケモンが使うワザの、\
+              相手のバトルポケモンへのダメージは「+100」される。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::This,
+                ContinuousEffect::DamageToOpponentsActive(100),
                 Duration::OwnNextTurn,
             )))
         },

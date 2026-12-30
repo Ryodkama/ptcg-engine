@@ -945,6 +945,7 @@ fn contradictions_are_told_apart() {
                     pokemon,
                     ability,
                     energy: None,
+                    inherited: false,
                 };
                 s.turn.declarable_abilities.push(open);
             },
