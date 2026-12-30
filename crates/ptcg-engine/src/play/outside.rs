@@ -230,7 +230,9 @@ pub(super) fn use_from(
         }
     };
     match from {
-        UseFrom::Discard | UseFrom::Drawn => start(state, &usage, origin, player, after),
+        UseFrom::Discard | UseFrom::Drawn => {
+            start(state, (usage.effect, usage.cost), origin, player, after)
+        }
         // サイドをとる途中なので、きぜつの確認は、とり終えたあとの手順に任せる。
         UseFrom::Prize => {
             let effect = EffectFrame::new(state, usage.effect, origin)?.used_by(player);

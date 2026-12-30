@@ -18,7 +18,7 @@ use crate::state::GameState;
 use crate::turn::{OncePerTurn, TurnFrame, TurnInfo};
 use crate::zones::{FieldPokemon, Location, Zone};
 
-use super::{PlayFrame, User, start, usable};
+use super::{PlayFrame, User, effect_and_cost, start, usable};
 
 /// 手札のトレーナーズ `card`（種類は `kind`）で選べる行動。
 pub(crate) fn hand_choices(
@@ -378,7 +378,7 @@ pub(crate) fn play(
                     } else {
                         Some(&*usage)
                     };
-                    usage.cloned()
+                    usage.map(effect_and_cost)
                 })
                 .ok_or(InternalError::NoTrainerEffect(id))?;
             let cards = played_together(state, player, card, together)
@@ -392,7 +392,7 @@ pub(crate) fn play(
                 state.mark_used(OncePerTurn::PlaySupporter)?;
             }
             let after = cards.into_iter().map(|card| PlayFrame::Discard { card });
-            start(state, &usage, Origin::Trainer(card), player, after)
+            start(state, usage, Origin::Trainer(card), player, after)
         }
         Some(TrainerKind::Tool) | None => {
             Err(InternalError::UnexpectedChoice(Choice::Play { card }))
@@ -450,11 +450,11 @@ pub(crate) fn stadium_choice(state: &GameState, turn: TurnInfo) -> Option<Choice
 /// `player` が場のスタジアムの効果を使う。スタジアムは場に残る。
 pub(crate) fn use_stadium(state: &mut GameState, player: PlayerId) -> Result<(), InternalError> {
     let (card, usage) = stadium_effect(state)
-        .map(|(card, usage)| (card, usage.clone()))
+        .map(|(card, usage)| (card, effect_and_cost(usage)))
         .ok_or(InternalError::UnexpectedChoice(Choice::UseStadium))?;
     state.mark_stadium_effect_used(card)?;
     state.emit(Event::StadiumUsed { player });
-    start(state, &usage, Origin::Trainer(card), player, [])
+    start(state, usage, Origin::Trainer(card), player, [])
 }
 
 /// 手札のどうぐ `tool` を、場のポケモン `pokemon` につける。

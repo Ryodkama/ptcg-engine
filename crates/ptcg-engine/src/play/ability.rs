@@ -280,7 +280,8 @@ pub(crate) fn use_ability(
             of: (user != card).then_some(id),
         });
     }
-    start(state, &activated.usage, Origin::Ability(user), player, [])
+    let usage = (activated.usage.effect, activated.usage.cost);
+    start(state, usage, Origin::Ability(user), player, [])
 }
 
 /// 手札の `card`（ID は `id`）の `index` 番目の特性を使う。
@@ -308,7 +309,8 @@ fn use_in_hand(
             ability: index,
         });
     }
-    start(state, &usage, Origin::Ability(card), player, [])
+    let usage = (usage.effect, usage.cost);
+    start(state, usage, Origin::Ability(card), player, [])
 }
 
 /// 手札のポケモン `id` を、`player` が、その特性でベンチに出せるか。空きは見ない。

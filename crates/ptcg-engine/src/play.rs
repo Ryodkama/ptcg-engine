@@ -19,8 +19,8 @@ use crate::decision::{
     AbortReason, Choice, DecisionKind, EffectPrompt, InternalError, Outcome, PendingDecision, Picks,
 };
 use crate::effect::{
-    CardFilter, ChoicePurpose, EffectFrame, Purpose, cabt_condition_holds, cabt_skips_check,
-    can_enter_bench, holds_when_playing, may_change,
+    CardFilter, ChoicePurpose, Effect, EffectFrame, Purpose, cabt_condition_holds,
+    cabt_skips_check, can_enter_bench, holds_when_playing, may_change,
 };
 use crate::ids::{AbilityIndex, CardId, CardIdx, PlayerId, PokemonId};
 use crate::knockout::KnockOutFrame;
@@ -490,18 +490,23 @@ fn cost_cards(
         .collect()
 }
 
-/// `usage` を使い始める。コストを払い、効果を解決し、`after` を行い、きぜつを確かめてから、
+/// `usage` のうち、使い始めてからも要る効果とコスト。条件はもう確かめてあるので、写さない。
+fn effect_and_cost(usage: &UseEffect) -> (Effect, Option<UseCost>) {
+    (usage.effect.clone(), usage.cost.clone())
+}
+
+/// 効果 `effect` を、コスト `cost` で使い始める。コストを払い、効果を解決し、`after` を行い、きぜつを確かめてから、
 /// 番の中の行動を選ぶところにもどる。
 fn start(
     state: &mut GameState,
-    usage: &UseEffect,
+    (effect, cost): (Effect, Option<UseCost>),
     origin: Origin,
     player: PlayerId,
     after: impl IntoIterator<Item = PlayFrame>,
 ) -> Result<(), InternalError> {
     // 相手が出したスタジアムの効果も、使う人から見て「自分」と読む。
-    let effect = EffectFrame::new(state, usage.effect.clone(), origin)?.used_by(player);
-    let cost = match usage.cost.clone() {
+    let effect = EffectFrame::new(state, effect, origin)?.used_by(player);
+    let cost = match cost {
         Some(UseCost::DiscardFromHand { filter, count }) => Some(PlayFrame::PayCost {
             source: origin.card(),
             player,
