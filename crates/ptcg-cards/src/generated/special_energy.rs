@@ -944,6 +944,32 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
             })
         },
     },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    Entry {
+        key: "このカードは、無色エネルギー1個ぶんとしてはたらく。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 1)],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    // 句 {holder}についているなら、すべてのタイプのエネルギー{n}個ぶんとしてはたらく。（値 1、たねポケモン）
+    Entry {
+        key: "このカードは、無色エネルギー1個ぶんとしてはたらく。\
+              たねポケモンについているかぎり、\
+              すべてのタイプのエネルギー1個ぶんとしてはたらく。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![
+                    Provision::new(Provides::Type(EnergyType::Colorless), 1),
+                    Provision::new(Provides::AllTypes, 1).only_when([ProvidesWhen::OnBasic]),
+                ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
     // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、2）
     Entry {
         key: "このカードは、無色エネルギー2個ぶんとしてはたらく。",

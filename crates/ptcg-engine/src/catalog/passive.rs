@@ -1301,7 +1301,7 @@ impl AttackerKind {
             AttackerKind::BasicExceptColorless => {
                 basic && !attacker.types.contains(&EnergyType::Colorless)
             }
-            AttackerKind::Evolved => attacker.stage.is_some() && !basic,
+            AttackerKind::Evolved => attacker.stage.is_some_and(Stage::is_evolved),
             AttackerKind::OfType(wanted) => attacker.types.contains(&wanted),
             AttackerKind::OfAnyType(wanted) => {
                 let mut wanted = wanted.iter().flatten();

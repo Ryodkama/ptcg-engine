@@ -292,6 +292,20 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 {field}のにげるためのエネルギーは、それぞれ{n}個ぶん少なくなる。（値 1、おたがいのたねポケモン全員）
+    Entry {
+        key: "おたがいのたねポケモン全員のにげるために必要なエネルギーは、\
+              それぞれ1個ぶん少なくなる。",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::Field(
+                    FieldFilter::new(Whose::Both, Position::Any).of_stage(Stage::Basic),
+                ),
+                ContinuousEffect::RetreatCost(-1),
+            )]
+            .into())
+        },
+    },
     // 句 {field}のにげるためのエネルギーは、それぞれ{n}個ぶん多くなる。（値 1、おたがいのたねポケモン全員）
     Entry {
         key: "おたがいのたねポケモン全員のにげるためのエネルギーは、\
@@ -332,6 +346,22 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         .of_stage(Stage::Basic),
                 ),
                 ContinuousEffect::RetreatCost(1),
+            )]
+            .into())
+        },
+    },
+    // 句 おたがいのどくのポケモン全員は、ポケモンチェックのときにのせるどくのダメカンの数が、それぞれ{n}個ずつ多くなる。（値 2）
+    Entry {
+        key: "おたがいのどくのポケモン全員は、\
+              ポケモンチェックのときにのせるどくのダメカンの数が、\
+              それぞれ2個ずつ多くなる。",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Both, Position::Any)),
+                ContinuousEffect::ConditionCounters {
+                    condition: CounterCondition::Poisoned,
+                    change: CounterChange::More(2),
+                },
             )]
             .into())
         },
@@ -561,6 +591,27 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 おたがいのプレイヤーは、それぞれ、自分のバトルポケモンをベンチポケモンと入れ替える。（入れ替えは相手からおこない、ベンチがいないプレイヤーは、入れ替えをしない。）
+    Entry {
+        key: "おたがいのプレイヤーは、それぞれ、\
+              自分のバトルポケモンをベンチポケモンと入れ替える。\
+              （入れ替えは相手からおこない、ベンチがいないプレイヤーは、\
+              入れ替えをしない。）",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::switch_opponent_active(Var(0)),
+                Effect::switch_own_active(Var(1)),
+            ]))
+            .when(Cond::Or(vec![
+                Cond::has_pokemon(
+                    PokemonGroup::Bench(PlayerSpec::Opponent),
+                    PokemonFilter::Any,
+                ),
+                Cond::has_pokemon(PokemonGroup::Bench(PlayerSpec::You), PokemonFilter::Any),
+            ]))
+            .into())
+        },
+    },
     // 全体 おたがいのプレイヤーは、それぞれ、自分のバトルポケモンをベンチポケモンと入れ替える。（入れ替えは相手から行う。ベンチがいないプレイヤーは入れ替えをしない。）
     Entry {
         key: "おたがいのプレイヤーは、それぞれ、\
@@ -619,6 +670,98 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 おたがいのプレイヤーは、それぞれ、自分の手札を{n}枚にする。（多いなら手札をトラッシュし、少ないなら山札を引く。{n}枚にするのは相手から。）（値 5、5）
+    Entry {
+        key: "おたがいのプレイヤーは、それぞれ、自分の手札を5枚にする。\
+              （多いなら手札をトラッシュし、少ないなら山札を引く。\
+              5枚にするのは相手から。）",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::If {
+                    cond: Cond::Compare(
+                        sub(
+                            Expr::CardsIn {
+                                player: PlayerSpec::Opponent,
+                                zone: CardZone::Hand,
+                            },
+                            n(5),
+                        ),
+                        Cmp::Ge,
+                        n(1),
+                    ),
+                    then: Box::new(Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::Opponent,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::Opponent,
+                                zone: CardZone::Hand,
+                            },
+                            filter: CardFilter::Any,
+                            selection: Selection::Exactly(sub(
+                                Expr::CardsIn {
+                                    player: PlayerSpec::Opponent,
+                                    zone: CardZone::Hand,
+                                },
+                                n(5),
+                            )),
+                            store: Var(0),
+                        },
+                        Effect::MoveCards {
+                            cards: Var(0),
+                            to: Destination::Discard,
+                        },
+                    ])),
+                    otherwise: Some(Box::new(Effect::Draw {
+                        player: PlayerSpec::Opponent,
+                        count: sub(
+                            n(5),
+                            Expr::CardsIn {
+                                player: PlayerSpec::Opponent,
+                                zone: CardZone::Hand,
+                            },
+                        ),
+                    })),
+                },
+                Effect::If {
+                    cond: Cond::Compare(
+                        sub(
+                            Expr::CardsIn {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Hand,
+                            },
+                            n(5),
+                        ),
+                        Cmp::Ge,
+                        n(1),
+                    ),
+                    then: Box::new(Effect::take_cards(
+                        CardZone::Hand,
+                        CardFilter::Any,
+                        Selection::Exactly(sub(
+                            Expr::CardsIn {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Hand,
+                            },
+                            n(5),
+                        )),
+                        Destination::Discard,
+                        Var(1),
+                    )),
+                    otherwise: Some(Box::new(Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: sub(
+                            n(5),
+                            Expr::CardsIn {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Hand,
+                            },
+                        ),
+                    })),
+                },
+            ]))
+            .into())
+        },
+    },
     // 句 おたがいのプレイヤーは、それぞれ、自分の手札をオモテにして、おたがいに見せ合う。
     // 句 自分の山札を{n}枚引く。（値 3）
     Entry {
@@ -652,6 +795,124 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 },
             ]))
             .into())
+        },
+    },
+    // 規則 おたがいのプレイヤーは、自分の番ごとに1回、
+    // 規則 〜してよい。 ＋ 句 {who}のHPを「{n}」回復する。（値 20、自分のベンチポケモン1匹）
+    Entry {
+        key: "おたがいのプレイヤーは、それぞれ、自分の番ごとに1回、\
+              自分のベンチポケモンを1匹選び、HPを「20」回復させてよい。",
+        build: |_| {
+            Ok(stadium_use(UseEffect::new(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Bench(PlayerSpec::You),
+                    filter: PokemonFilter::Damaged,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::Heal {
+                    target: Target::Chosen(Var(0)),
+                    amount: n(20),
+                },
+            ]))))
+        },
+    },
+    // 規則 おたがいのプレイヤーは、自分の番ごとに1回、
+    // 規則 〜してよい。 ＋ 句 自分の手札が{n}枚になるように、山札を引く。（値 7）
+    // 規則 その場合、 ＋ 句 自分の番は終わる。
+    Entry {
+        key: "おたがいのプレイヤーは、それぞれ、自分の番ごとに1回、\
+              自分の手札が7枚になるように、山札を引いてよい。\
+              その場合、自分の番は終わる。",
+        build: |_| {
+            Ok(stadium_use(UseEffect::new(
+                Effect::Draw {
+                    player: PlayerSpec::You,
+                    count: sub(
+                        n(7),
+                        Expr::CardsIn {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Hand,
+                        },
+                    ),
+                }
+                .and_then(Effect::EndTurn),
+            )))
+        },
+    },
+    // 全体 おたがいのプレイヤーは、自分の番ごとに1回、コインを1回投げてよい。オモテなら、自分の山札を{n}枚引く。（値 1）
+    Entry {
+        key: "おたがいのプレイヤーは、それぞれ、自分の番ごとにコインを1回投げてよい。\
+              オモテなら、自分の山札を1枚引く。",
+        build: |_| {
+            Ok(stadium_use(
+                UseEffect::new(Effect::seq([
+                    Effect::FlipCoins {
+                        player: PlayerSpec::You,
+                        flips: Flips::Times(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::when(
+                        Cond::heads(Var(0)),
+                        Effect::Draw {
+                            player: PlayerSpec::You,
+                            count: n(1),
+                        },
+                    ),
+                ]))
+                .when(Cond::Compare(
+                    Expr::CardsMatching {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Deck,
+                        },
+                        filter: CardFilter::Any,
+                    },
+                    Cmp::Ge,
+                    n(1),
+                )),
+            ))
+        },
+    },
+    // 全体 おたがいのプレイヤーは、自分の番ごとに1回、コインを1回投げてよい。オモテなら、自分の手札から復元ポケモンを1枚選び、ベンチに出す。
+    Entry {
+        key: "おたがいのプレイヤーは、それぞれ、自分の番ごとにコインを1回投げてよい。\
+              オモテなら、自分の手札から復元ポケモンを1枚選び、ベンチに出す。",
+        build: |_| {
+            Ok(stadium_use(
+                UseEffect::new(Effect::seq([
+                    Effect::FlipCoins {
+                        player: PlayerSpec::You,
+                        flips: Flips::Times(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::when(
+                        Cond::heads(Var(0)),
+                        Effect::seq([
+                            Effect::ChooseCards {
+                                chooser: PlayerSpec::You,
+                                from: CardSource::Zone {
+                                    player: PlayerSpec::You,
+                                    zone: CardZone::Hand,
+                                },
+                                filter: CardFilter::PokemonOfStage(Stage::Restored),
+                                selection: Selection::Exactly(n(1)),
+                                store: Var(1),
+                            },
+                            Effect::MoveCards {
+                                cards: Var(1),
+                                to: Destination::Bench,
+                            },
+                        ]),
+                    ),
+                ]))
+                .when(Cond::Compare(
+                    Expr::BenchRoom(PlayerSpec::You),
+                    Cmp::Ge,
+                    n(1),
+                )),
+            ))
         },
     },
     // 全体 おたがいのプレイヤーは、それぞれ、自分の番に、たねポケモン（{type}ポケモンをのぞく）をベンチに出すたび、そのポケモンにダメカンを{n}個のせる。（値 悪、2）
@@ -2592,6 +2853,19 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     amount: -1,
                     when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
                 },
+            )]
+            .into())
+        },
+    },
+    // 句 {field}の最大HPは、それぞれ「＋{n}」される。（値 20、おたがいの無色ポケモン全員）
+    Entry {
+        key: "おたがいの無色ポケモン全員の最大HPは、それぞれ「20」大きくなる。",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::Field(
+                    FieldFilter::new(Whose::Both, Position::Any).of_type(EnergyType::Colorless),
+                ),
+                ContinuousEffect::MaxHp(20),
             )]
             .into())
         },
@@ -5903,6 +6177,27 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         },
     },
     // 規則 このカードは、自分の手札を{n}枚トラッシュしなければ使えない。（値 2）
+    // 句 自分の山札から{cards}を{n}枚選び、相手に見せて、手札に加える。（値 1、ポケモン）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "このカードは、自分の手札を2枚トラッシュしなければ使えない。\
+              自分の山札からポケモンを1枚選び、相手に見せてから、手札に加える。\
+              そして山札を切る。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::search_deck_revealed(
+                CardFilter::Pokemon,
+                Selection::Exactly(n(1)),
+                Destination::Hand,
+                Var(0),
+            ))
+            .cost(UseCost::DiscardFromHand {
+                filter: CardFilter::Any,
+                count: 2,
+            })
+            .into())
+        },
+    },
+    // 規則 このカードは、自分の手札を{n}枚トラッシュしなければ使えない。（値 2）
     // 句 自分の山札から{cards}を{n}枚選び、手札に加える。（値 1、好きなカード）
     // 規則 そして山札を切る。
     Entry {
@@ -6367,6 +6662,21 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             })
         },
     },
+    // 句 このカードをつけている「{card_name}」は、エネルギーがついていなくても、ワザを使える。
+    Entry {
+        key: "このカードをつけている「{card_name}」は、\
+              エネルギーがついていなくても、ワザを使える。",
+        build: |p| {
+            Ok(vec![
+                Passive::new(Recipients::This, ContinuousEffect::NoAttackCost).only_while(
+                    PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any).named(p.card(0)?),
+                    ),
+                ),
+            ]
+            .into())
+        },
+    },
     // 句 このカードをつけている{holder}は、このカードに書かれているワザを使える。（値 「いちげき」のポケモン）
     // 規則 注記 ワザを使うためのエネルギーは必要。
     Entry {
@@ -6456,6 +6766,32 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     ),
                 ),
             ]
+            .into())
+        },
+    },
+    // 規則 注記 このカードをつけている「プラズマ団」のポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、
+    // 句 自分の山札から{cards}を{n}枚選び、手札に加える。（値 1、好きなカード）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "このカードをつけている「プラズマ団」のポケモンが、\
+              相手のポケモンからワザのダメージを受けてきぜつしたとき、\
+              自分の山札から好きなカードを1枚選び、手札に加える。そして山札を切る。",
+        build: |_| {
+            Ok(Trigger {
+                when: TriggerWhen::KnockedOut {
+                    pokemon: TriggerPokemon::This,
+                    when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                },
+                effect: Effect::when(
+                    Cond::Matches(Target::This, PokemonFilter::WithTag(CardTag::TeamPlasma)),
+                    Effect::search_deck(
+                        CardFilter::Any,
+                        Selection::Exactly(n(1)),
+                        Destination::Hand,
+                        Var(0),
+                    ),
+                ),
+            }
             .into())
         },
     },
@@ -6785,6 +7121,26 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 このカードをつけている{holder}が受けるワザのダメージは「-{n}」される。（値 20、たねポケモン）
+    Entry {
+        key: "このカードをつけているたねポケモンが受けるワザのダメージは「-20」され\
+              る。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::DamageTaken {
+                        amount: -20,
+                        when: DamageCondition::Always,
+                    },
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any).of_stage(Stage::Basic),
+                )),
+            ]
+            .into())
+        },
+    },
     // 句 このカードをつけている{holder}の弱点は、すべてなくなる。（値 たねポケモン）
     Entry {
         key: "このカードをつけているたねポケモンの弱点は、すべてなくなる。",
@@ -7103,6 +7459,23 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 effect: Effect::PlaceDamageCounters {
                     target: Target::AttackUser,
                     count: n(2),
+                },
+            }
+            .into())
+        },
+    },
+    // 規則 このカードをつけているポケモンが、バトル場で相手のポケモンからワザのダメージを受けたとき、
+    // 句 ワザを使ったポケモンにダメカンを{n}個のせる。（値 6）
+    Entry {
+        key: "このカードをつけているポケモンが、\
+              バトル場で相手のポケモンからワザのダメージを受けたとき、\
+              ワザを使ったポケモンにダメカンを6個のせる。",
+        build: |_| {
+            Ok(Trigger {
+                when: TriggerWhen::DamagedInActiveByOpponent,
+                effect: Effect::PlaceDamageCounters {
+                    target: Target::AttackUser,
+                    count: n(6),
                 },
             }
             .into())
@@ -7486,6 +7859,21 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 ContinuousEffect::DamageTakenThenDiscard {
                     amount: -60,
                     from: AttackerKind::OfType(EnergyType::Metal),
+                },
+            )]
+            .into())
+        },
+    },
+    // 句 このカードをつけているポケモンがきぜつしたとき、相手がとるサイドは{n}枚少なくなる。（値 1）
+    Entry {
+        key: "このカードをつけているポケモンがきぜつしたとき、\
+              相手がとるサイドは1枚少なくなる。",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::PrizesTaken {
+                    amount: -1,
+                    when: KnockOutCondition::Any,
                 },
             )]
             .into())
@@ -7982,6 +8370,11 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         key: "このカードをつけているポケモンの弱点は、すべてなくなる。",
         build: |_| Ok(vec![Passive::new(Recipients::This, ContinuousEffect::NoWeakness)].into()),
     },
+    // 句 このカードをつけている{holder}の最大HPは「＋{n}」される。（値 20、ポケモン）
+    Entry {
+        key: "このカードをつけているポケモンの最大HPは「20」大きくなる。",
+        build: |_| Ok(vec![Passive::new(Recipients::This, ContinuousEffect::MaxHp(20))].into()),
+    },
     // 句 このカードをつけている{holder}の最大HPは「＋{n}」される。（値 30、ポケモン）
     Entry {
         key: "このカードをつけているポケモンの最大HPは「30」大きくなる。",
@@ -8066,6 +8459,21 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 このカードをつけているポケモンは、ワザのダメージを受けてきぜつしたとき、トラッシュせずに手札にもどす。［ポケモン以外のカードは、すべてトラッシュする。］
+    Entry {
+        key: "このカードをつけているポケモンは、ワザのダメージを受けてきぜつしたとき、\
+              トラッシュせずに手札にもどす。\
+              ［ポケモン以外のカードは、すべてトラッシュする。］",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::KnockedOutToHand(KnockOutCondition::AttackDamage(
+                    DamageCondition::Always,
+                )),
+            )]
+            .into())
+        },
+    },
     // 全体 このカードをつけているポケモンは、残りHPが「{n}」以下の相手のポケモンから、ワザのダメージを受けない。（値 40）
     Entry {
         key: "このカードをつけているポケモンは、\
@@ -8108,6 +8516,57 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Recipients::This,
                 ContinuousEffect::UseAttacksOf(AttackLender::EvolvedFrom),
             )]
+            .into())
+        },
+    },
+    // 句 このカードをつけている{holder}が使うワザの、バトル場の「ポケモンEX」へのダメージは「+{n}」される。（値 30、ポケモン（「ポケモンEX」をのぞく））
+    Entry {
+        key: "このカードをつけているポケモン（「ポケモンEX」をのぞく）が使うワザの、\
+              バトル場の「ポケモンEX」へのダメージは「+30」される。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::DamageToOpponentsActiveWithTag {
+                        amount: 30,
+                        tag: CardTag::OldEx,
+                    },
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any)
+                        .tagged(TagFilter::Without(CardTag::OldEx)),
+                )),
+            ]
+            .into())
+        },
+    },
+    // 句 このカードをつけている{holder}は、相手の{attacker}からワザのダメージや効果を受けない。（値 ポケモン（「ポケモンEX」をのぞく）、「プラズマ団」のポケモン）
+    Entry {
+        key: "このカードをつけているポケモン（「ポケモンEX」をのぞく）は、\
+              相手の「プラズマ団」のポケモンからワザのダメージや効果を受けない。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoAttackDamageFromOpponents(AttackerKind::WithTag(
+                        CardTag::TeamPlasma,
+                    )),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any)
+                        .tagged(TagFilter::Without(CardTag::OldEx)),
+                )),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoAttackEffectsFromOpponents(AttackerKind::WithTag(
+                        CardTag::TeamPlasma,
+                    )),
+                )
+                .only_while(PassiveCondition::Holder(
+                    FieldFilter::new(Whose::Own, Position::Any)
+                        .tagged(TagFilter::Without(CardTag::OldEx)),
+                )),
+            ]
             .into())
         },
     },
@@ -9032,6 +9491,24 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 {coins}オモテの数×{n}枚ぶん、自分の山札を引く。（値 2、ウラが出るまでコインを投げ、）
+    Entry {
+        key: "ウラが出るまでコインを投げ続け、オモテの数×2枚ぶん、自分の山札を引く。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::FlipCoins {
+                    player: PlayerSpec::You,
+                    flips: Flips::UntilTails,
+                    store: Var(0),
+                },
+                Effect::Draw {
+                    player: PlayerSpec::You,
+                    count: mul(Expr::Heads(Var(0)), n(2)),
+                },
+            ]))
+            .into())
+        },
+    },
     // 全体 ウラになっている相手のサイド1枚と、相手の手札からオモテを見ないで1枚選び、それぞれオモテを見る。のぞむなら、選んだカードを相手に入れ替えさせる。（対戦が終わるまで、そのサイドはオモテのまま。）
     Entry {
         key: "ウラになっている相手のサイド1枚と、\
@@ -9573,6 +10050,29 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
     // 規則 コインを1回投げオモテなら、 ＋ 句 相手の場のポケモンについている{energy}を{n}個選び、トラッシュする。（値 1、エネルギー）
     Entry {
         key: "コインを1回投げオモテなら、\
+              相手のポケモンについているエネルギーを1個選び、トラッシュする。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::FlipCoins {
+                    player: PlayerSpec::You,
+                    flips: Flips::Times(n(1)),
+                    store: Var(1),
+                },
+                Effect::when(
+                    Cond::heads(Var(1)),
+                    Effect::discard_energy(
+                        Target::Field(PlayerSpec::Opponent),
+                        Selection::Units(n(1)),
+                        Var(0),
+                    ),
+                ),
+            ]))
+            .into())
+        },
+    },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 相手の場のポケモンについている{energy}を{n}個選び、トラッシュする。（値 1、エネルギー）
+    Entry {
+        key: "コインを1回投げオモテなら、\
               相手の場のポケモンについているエネルギーを1個選び、トラッシュする。",
         build: |_| {
             Ok(UseEffect::new(Effect::seq([
@@ -9611,6 +10111,42 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         Selection::Units(n(1)),
                         Var(0),
                     ),
+                ),
+            ]))
+            .into())
+        },
+    },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 相手の手札からオモテを見ないで{n}枚選び、そのカードのオモテを見て、相手の山札にもどして切る。（値 3）
+    Entry {
+        key: "コインを1回投げオモテなら、相手の手札からオモテを見ないで3枚選ぶ。\
+              その後、そのカードを見てから相手の山札にもどし、山札を切る。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::FlipCoins {
+                    player: PlayerSpec::You,
+                    flips: Flips::Times(n(1)),
+                    store: Var(1),
+                },
+                Effect::when(
+                    Cond::heads(Var(1)),
+                    Effect::seq([
+                        Effect::PickUnseen {
+                            player: PlayerSpec::Opponent,
+                            count: n(3),
+                            store: Var(0),
+                        },
+                        Effect::Reveal { cards: Var(0) },
+                        Effect::MoveCards {
+                            cards: Var(0),
+                            to: Destination::DeckTop,
+                        },
+                        Effect::when(
+                            Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                            Effect::ShuffleDeck {
+                                player: PlayerSpec::Opponent,
+                            },
+                        ),
+                    ]),
                 ),
             ]))
             .into())
@@ -9726,6 +10262,31 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 自分のトラッシュから{cards}を{n}枚選び、相手に見せて、山札の上にもどす。（値 1、好きなカード）
+    Entry {
+        key: "コインを1回投げオモテなら、自分のトラッシュから好きなカードを1枚選び、\
+              相手に見せてから、山札の上にもどす。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::FlipCoins {
+                    player: PlayerSpec::You,
+                    flips: Flips::Times(n(1)),
+                    store: Var(1),
+                },
+                Effect::when(
+                    Cond::heads(Var(1)),
+                    Effect::take_cards(
+                        CardZone::Discard,
+                        CardFilter::Any,
+                        Selection::Exactly(n(1)),
+                        Destination::DeckTop,
+                        Var(0),
+                    ),
+                ),
+            ]))
+            .into())
+        },
+    },
     // 規則 コインを1回投げオモテなら、 ＋ 句 自分の場のポケモンを{n}匹選び、そのポケモンと、ついているすべてのカードを、手札にもどす。（値 1）
     Entry {
         key: "コインを1回投げオモテなら、自分のポケモン1匹と、\
@@ -9791,6 +10352,31 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 自分の山札から{cards}を{n}枚選び、相手に見せて、手札に加える。（値 1、サポート）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "コインを1回投げオモテなら、自分の山札から「サポート」を1枚選び、\
+              相手に見せてから、手札に加える。そして山札を切る。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::FlipCoins {
+                    player: PlayerSpec::You,
+                    flips: Flips::Times(n(1)),
+                    store: Var(1),
+                },
+                Effect::when(
+                    Cond::heads(Var(1)),
+                    Effect::search_deck_revealed(
+                        CardFilter::Trainer(TrainerKind::Supporter),
+                        Selection::Exactly(n(1)),
+                        Destination::Hand,
+                        Var(0),
+                    ),
+                ),
+            ]))
+            .into())
+        },
+    },
     // 全体 コインを1回投げオモテなら、自分の山札からたねポケモンを{n}枚選び、ベンチに出す。そして山札を切る。ウラなら、この「{card_name}」はトラッシュせずに、山札の下にもどす。（値 1）
     Entry {
         key: "コインを1回投げオモテなら、自分の山札からたねポケモンを1枚選び、\
@@ -9833,6 +10419,31 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
     Entry {
         key: "コインを1回投げオモテなら、自分の山札からポケモンを1枚選び、\
               相手に見せて、手札に加える。そして山札を切る。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::FlipCoins {
+                    player: PlayerSpec::You,
+                    flips: Flips::Times(n(1)),
+                    store: Var(1),
+                },
+                Effect::when(
+                    Cond::heads(Var(1)),
+                    Effect::search_deck_revealed(
+                        CardFilter::Pokemon,
+                        Selection::Exactly(n(1)),
+                        Destination::Hand,
+                        Var(0),
+                    ),
+                ),
+            ]))
+            .into())
+        },
+    },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 自分の山札から{cards}を{n}枚選び、相手に見せて、手札に加える。（値 1、ポケモン）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "コインを1回投げオモテなら、自分の山札からポケモンを1枚選び、\
+              相手に見せてから、手札に加える。そして山札を切る。",
         build: |_| {
             Ok(UseEffect::new(Effect::seq([
                 Effect::FlipCoins {
@@ -10703,6 +11314,35 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 {who}を{condition}にする。（値 どく、相手のバトルポケモン）
+    // 規則 コインを1回投げオモテなら、 ＋ 句 {who}を{condition}にする。（値 ねむり、相手のバトルポケモン）
+    Entry {
+        key: "相手のバトルポケモンをどくにする。\
+              コインを1回投げオモテなら、さらにそのポケモンをねむりにする。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::apply_condition(
+                    Target::Active(PlayerSpec::Opponent),
+                    SpecialCondition::Poisoned,
+                ),
+                Effect::seq([
+                    Effect::FlipCoins {
+                        player: PlayerSpec::You,
+                        flips: Flips::Times(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::when(
+                        Cond::heads(Var(0)),
+                        Effect::apply_condition(
+                            Target::Active(PlayerSpec::Opponent),
+                            SpecialCondition::Asleep,
+                        ),
+                    ),
+                ]),
+            ]))
+            .into())
+        },
+    },
     // 句 相手のバトルポケモンを{condition}と{condition}にする。（値 やけど、こんらん）
     Entry {
         key: "相手のバトルポケモンをやけどとこんらんにする。",
@@ -10806,6 +11446,32 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             Ok(UseEffect::new(
                 Effect::gust_opponent(Var(0)).and_then(Effect::switch_own_active(Var(1))),
             )
+            .into())
+        },
+    },
+    // 句 相手の場のポケモンについている{energy}を{n}個選び、トラッシュする。（値 1、特殊エネルギー）
+    Entry {
+        key: "相手のポケモンについている特殊エネルギーを1個選び、トラッシュする。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::Field(PlayerSpec::Opponent)),
+                    filter: CardFilter::AllOf(vec![
+                        CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                            CardFilter::Pokemon,
+                            CardFilter::AnyTrainer,
+                        ]))),
+                        CardFilter::Not(Box::new(CardFilter::BasicEnergy)),
+                    ]),
+                    selection: Selection::Units(n(1)),
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+            ]))
             .into())
         },
     },
@@ -11922,6 +12588,59 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 相手の手札を見て、その中の「グッズ」をすべて相手の山札にもどし、山札を切る。その後、もどしたカードの枚数ぶん、このカードの持ち主は山札を引く。
+    Entry {
+        key: "相手の手札を見て、その中の「グッズ」をすべて相手の山札にもどし、\
+              山札を切る。\
+              その後、もどしたカードの枚数ぶん、このカードの持ち主は山札を引く。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::Opponent,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::Reveal { cards: Var(0) },
+                ]),
+                Effect::CollectCards {
+                    from: CardSource::Zone {
+                        player: PlayerSpec::Opponent,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::Trainer(TrainerKind::Item),
+                    store: Var(1),
+                },
+                Effect::SetNumber {
+                    value: Expr::Count(Var(1)),
+                    store: Var(2),
+                },
+                Effect::MoveCards {
+                    cards: Var(1),
+                    to: Destination::DeckTop,
+                },
+                Effect::ShuffleDeck {
+                    player: PlayerSpec::Opponent,
+                },
+                Effect::Draw {
+                    player: PlayerSpec::You,
+                    count: Expr::Count(Var(2)),
+                },
+            ]))
+            .when(Cond::Compare(
+                Expr::CardsIn {
+                    player: PlayerSpec::Opponent,
+                    zone: CardZone::Hand,
+                },
+                Cmp::Ge,
+                n(1),
+            ))
+            .into())
+        },
+    },
     // 句 相手の手札を見る。
     // 規則 その後、 ＋ 句 相手の山札を上から{n}枚見て、もとにもどす。（値 1）
     Entry {
@@ -12307,6 +13026,39 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 自分の手札から2進化ポケモンを1枚選び、そのポケモンへと進化する自分の場のたねポケモンにのせ、1進化をとばして進化させる。
+    // 規則 注記 （最初の自分の番や、出したばかりのポケモンには使えない。）
+    Entry {
+        key: "自分のたねポケモン1匹から進化する1進化の上の2進化ポケモンを、\
+              手札から1枚選び、そのたねポケモンにのせて進化させる。\
+              ［最初の自分の番と、この番出したばかりのたねポケモンには使えない。］",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::SkipsStage1,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::SkipsStage1Into(Var(0)),
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(1),
+                },
+                Effect::Evolve {
+                    card: Var(0),
+                    pokemon: Var(1),
+                },
+            ]))
+            .into())
+        },
+    },
     // 規則 〜なら、：自分のサイドの残り枚数が、相手のサイドの残り枚数より多い ＋ 句 このカードをつけている{holder}が、相手のポケモンから受けるワザのダメージは「-{n}」される。（値 40、ポケモン）
     Entry {
         key: "自分のサイドの残り枚数が、相手のサイドの残り枚数より多いなら、\
@@ -12399,6 +13151,32 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     Effect::PutInPrizes { cards: Var(1) },
                 ])),
             )
+            .into())
+        },
+    },
+    // 全体 自分のサイドをすべてオモテにする。（対戦が終わるまで、そのサイドはオモテのまま。）
+    Entry {
+        key: "自分のサイドをすべてオモテにする。\
+              （対戦が終わるまで、そのサイドはオモテのまま。）",
+        build: |_| {
+            Ok(UseEffect::new(Effect::Repeat {
+                times: Expr::FaceDownPrizes(PlayerSpec::You),
+                body: Box::new(Effect::seq([
+                    Effect::ChooseFaceDownPrize {
+                        player: PlayerSpec::You,
+                        store: Var(0),
+                    },
+                    Effect::ShowPrize {
+                        prize: Var(0),
+                        face_up: true,
+                    },
+                ])),
+            })
+            .when(Cond::Compare(
+                Expr::FaceDownPrizes(PlayerSpec::You),
+                Cmp::Ge,
+                n(1),
+            ))
             .into())
         },
     },
@@ -12567,6 +13345,21 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     CardFilter::Trainer(TrainerKind::Supporter),
                     CardFilter::WithTag(CardTag::SingleStrike),
                 ]),
+                Selection::Exactly(n(1)),
+                Destination::Hand,
+                Var(0),
+            ))
+            .into())
+        },
+    },
+    // 句 自分のトラッシュから{cards}を{n}枚選び、相手に見せて、手札に加える。（値 1、「プラズマ団」のカード）
+    Entry {
+        key: "自分のトラッシュから「プラズマ団」のカードを1枚選び、相手に見せてから、\
+              手札に加える。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::take_cards(
+                CardZone::Discard,
+                CardFilter::WithTag(CardTag::TeamPlasma),
                 Selection::Exactly(n(1)),
                 Destination::Hand,
                 Var(0),
@@ -12874,6 +13667,20 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         ]),
                     ),
                 ]),
+            ))
+            .into())
+        },
+    },
+    // 句 自分のトラッシュから{cards}を{n}枚選び、ベンチに出す。（値 1、たねポケモン）
+    Entry {
+        key: "自分のトラッシュからたねポケモンを1枚選び、ベンチに出す。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::take_cards(
+                CardZone::Discard,
+                CardFilter::BasicPokemon,
+                Selection::Exactly(n(1)),
+                Destination::Bench,
+                Var(0),
             ))
             .into())
         },
@@ -13782,36 +14589,6 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
-    // 句 自分のトラッシュから{cards}を{n}枚選び、相手に見せて、山札にもどして切る。（値 2、サポート）
-    Entry {
-        key: "自分のトラッシュにあるサポートを2枚、相手に見せてから、\
-              山札にもどして切る。",
-        build: |_| {
-            Ok(UseEffect::new(Effect::seq([
-                Effect::ChooseCards {
-                    chooser: PlayerSpec::You,
-                    from: CardSource::Zone {
-                        player: PlayerSpec::You,
-                        zone: CardZone::Discard,
-                    },
-                    filter: CardFilter::Trainer(TrainerKind::Supporter),
-                    selection: Selection::Exactly(n(2)),
-                    store: Var(0),
-                },
-                Effect::MoveCards {
-                    cards: Var(0),
-                    to: Destination::DeckTop,
-                },
-                Effect::when(
-                    Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
-                    Effect::ShuffleDeck {
-                        player: PlayerSpec::You,
-                    },
-                ),
-            ]))
-            .into())
-        },
-    },
     // 全体 自分のトラッシュにあるサポート（「{card_name}」とこのカードの効果でトラッシュされたカードをのぞく）を1枚、相手に見せてから、手札に加える。追加で、このカードを使うときに、自分の手札を{n}枚トラッシュしてよい。その場合、自分の山札を{n}枚引く。（値 1、3）
     Entry {
         key: "自分のトラッシュにあるサポート（「{card_name}」とこのカードの\
@@ -14138,21 +14915,6 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
-    // 句 自分のトラッシュから{cards}を{n}枚選び、相手に見せて、手札に加える。（値 2、基本エネルギー）
-    Entry {
-        key: "自分のトラッシュにある基本エネルギーを2枚、相手に見せてから、\
-              手札に加える。",
-        build: |_| {
-            Ok(UseEffect::new(Effect::take_cards(
-                CardZone::Discard,
-                CardFilter::BasicEnergy,
-                Selection::Exactly(n(2)),
-                Destination::Hand,
-                Var(0),
-            ))
-            .into())
-        },
-    },
     // 句 自分のトラッシュから{cards}を{n}枚選び、相手に見せて、手札に加える。（値 4、基本エネルギー）
     Entry {
         key: "自分のトラッシュにある基本エネルギーを4枚、相手に見せてから、\
@@ -14165,36 +14927,6 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Destination::Hand,
                 Var(0),
             ))
-            .into())
-        },
-    },
-    // 句 自分のトラッシュから{cards}を{n}枚選び、相手に見せて、山札にもどして切る。（値 5、基本エネルギー）
-    Entry {
-        key: "自分のトラッシュにある基本エネルギーを5枚、相手に見せてから、\
-              山札にもどして切る。",
-        build: |_| {
-            Ok(UseEffect::new(Effect::seq([
-                Effect::ChooseCards {
-                    chooser: PlayerSpec::You,
-                    from: CardSource::Zone {
-                        player: PlayerSpec::You,
-                        zone: CardZone::Discard,
-                    },
-                    filter: CardFilter::BasicEnergy,
-                    selection: Selection::Exactly(n(5)),
-                    store: Var(0),
-                },
-                Effect::MoveCards {
-                    cards: Var(0),
-                    to: Destination::DeckTop,
-                },
-                Effect::when(
-                    Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
-                    Effect::ShuffleDeck {
-                        player: PlayerSpec::You,
-                    },
-                ),
-            ]))
             .into())
         },
     },
@@ -14303,6 +15035,54 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Destination::Hand,
                 Var(0),
             ))
+            .into())
+        },
+    },
+    // 全体 自分のバトルポケモンが、相手のポケモンからワザのダメージを受けてきぜつするたび、そのポケモンについている基本エネルギーを1枚選び、このカードをつけているポケモンにつけ替えてよい。
+    Entry {
+        key: "自分のバトルポケモンが、\
+              相手のポケモンからワザのダメージを受けてきぜつしたとき、\
+              そのポケモンについていた基本エネルギーを1枚選び、\
+              このカードをつけているポケモンにつけ替えてよい。",
+        build: |_| {
+            Ok(Trigger {
+                when: TriggerWhen::KnockedOut {
+                    pokemon: TriggerPokemon::Active(Whose::Own),
+                    when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
+                },
+                effect: Effect::seq([
+                    Effect::CollectPokemon {
+                        target: Target::This,
+                        store: Var(0),
+                    },
+                    Effect::when(
+                        Cond::And(vec![
+                            Cond::Matches(Target::EventPokemon, PokemonFilter::Other(Var(0))),
+                            Cond::Compare(
+                                Expr::CardsMatching {
+                                    from: CardSource::Attached(Target::EventPokemon),
+                                    filter: CardFilter::BasicEnergy,
+                                },
+                                Cmp::Ge,
+                                n(1),
+                            ),
+                        ]),
+                        optional(Effect::seq([
+                            Effect::ChooseCards {
+                                chooser: PlayerSpec::You,
+                                from: CardSource::Attached(Target::EventPokemon),
+                                filter: CardFilter::BasicEnergy,
+                                selection: Selection::Exactly(n(1)),
+                                store: Var(1),
+                            },
+                            Effect::AttachEnergy {
+                                cards: Var(1),
+                                to: Target::This,
+                            },
+                        ])),
+                    ),
+                ]),
+            }
             .into())
         },
     },
@@ -14526,6 +15306,17 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 {who}のHPを「{n}」回復する。（値 90、自分のバトルポケモン）
+    Entry {
+        key: "自分のバトルポケモンのHPを「90」回復する。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::Heal {
+                target: Target::Active(PlayerSpec::You),
+                amount: n(90),
+            })
+            .into())
+        },
+    },
     // 句 自分のバトルポケモンの特殊状態を、すべて回復する。
     Entry {
         key: "自分のバトルポケモンの特殊状態を、すべて回復する。",
@@ -14617,6 +15408,34 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
               その後、\
               ベンチに入れ替えたポケモンについているエネルギーを好きなだけ選び、\
               新しいバトルポケモンにつけ替える。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::CollectPokemon {
+                    target: Target::Active(PlayerSpec::You),
+                    store: Var(0),
+                },
+                Effect::switch_own_active(Var(1)).and_then(Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::Chosen(Var(0))),
+                        filter: CardFilter::Any,
+                        selection: Selection::AnyNumber,
+                        store: Var(2),
+                    },
+                    Effect::AttachEnergy {
+                        cards: Var(2),
+                        to: Target::Active(PlayerSpec::You),
+                    },
+                ])),
+            ]))
+            .into())
+        },
+    },
+    // 全体 自分のバトルポケモンをベンチポケモンと入れ替える。その後、ベンチに入れ替えたポケモンについているエネルギーを好きなだけ選び、新しいバトルポケモンにつけ替える。
+    Entry {
+        key: "自分のバトルポケモンをベンチポケモンと入れ替える。\
+              その後、入れ替えたポケモンについているエネルギーを好きなだけ選び、\
+              新しくバトル場に出したポケモンにつけ替える。",
         build: |_| {
             Ok(UseEffect::new(Effect::seq([
                 Effect::CollectPokemon {
@@ -15038,6 +15857,14 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 自分の場のポケモンについている{cards}を{n}個選び、自分の別のポケモンにつけ替える。（値 1、基本エネルギー）
+    Entry {
+        key: "自分のポケモンについている基本エネルギーを1個、\
+              自分の別のポケモンにつけ替える。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::move_energy(CardFilter::BasicEnergy, Var(0), Var(1))).into())
+        },
+    },
     // 全体 自分のポケモンを1匹選び、HPを「{n}」回復する。その後、そのポケモンについているエネルギーを{n}個選び、トラッシュする。（エネルギーが{n}個ついていないポケモンには使えない。）（値 120、2、2）
     Entry {
         key: "自分のポケモンを1匹選び、HPを「120」回復する。\
@@ -15134,6 +15961,38 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         from: CardSource::Attached(Target::Chosen(Var(0))),
                         filter: CardFilter::EnergyOf(EnergyType::Psychic),
                         selection: Selection::Units(n(1)),
+                        store: Var(1),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(1),
+                        to: Destination::Discard,
+                    },
+                ])),
+            ]))
+            .into())
+        },
+    },
+    // 全体 自分のポケモン1匹のHPを、すべて回復する。その後、回復したポケモンについているエネルギーを、すべてトラッシュする。
+    Entry {
+        key: "自分のポケモンを1匹選び、HPをすべて回復する。\
+              その後、そのポケモンについているエネルギーをすべてトラッシュする。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::Damaged,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::Heal {
+                    target: Target::Chosen(Var(0)),
+                    amount: mul(Expr::DamageCounters(Target::Chosen(Var(0))), n(10)),
+                }
+                .and_then(Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Attached(Target::Chosen(Var(0))),
+                        filter: CardFilter::Any,
                         store: Var(1),
                     },
                     Effect::MoveCards {
@@ -15892,6 +16751,21 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 自分の山札から、HPが「{n}」以下の{cards}を{n}枚選び、相手に見せて、手札に加える。（値 90、1、ポケモン）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "自分の山札から、HPが「90」以下のポケモンを1枚選び、\
+              相手に見せてから、手札に加える。そして山札を切る。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::search_deck_revealed(
+                CardFilter::AllOf(vec![CardFilter::Pokemon, CardFilter::HpAtMost(Hp(90))]),
+                Selection::Exactly(n(1)),
+                Destination::Hand,
+                Var(0),
+            ))
+            .into())
+        },
+    },
     // 句 自分の山札から、それぞれちがうタイプの基本エネルギーを2枚まで選び、相手に見せて、どちらか1枚を手札に加え、残りのエネルギーを自分のポケモンにつける。
     // 規則 そして山札を切る。
     Entry {
@@ -15972,6 +16846,29 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     CardFilter::DifferentTypeFromPicked,
                 ]),
                 Selection::AnyNumber,
+                Destination::Hand,
+                Var(0),
+            ))
+            .into())
+        },
+    },
+    // 句 自分の山札から{cards}を{n}枚選び、相手に見せて、手札に加える。（値 1、、にげるためのエネルギーが「3」以上のポケモン）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "自分の山札から、\
+              にげるために必要なエネルギーが「3」以上のポケモンを1枚選び、\
+              相手に見せてから、手札に加える。そして山札を切る。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::search_deck_revealed(
+                CardFilter::AllOf(vec![
+                    CardFilter::Pokemon,
+                    CardFilter::Not(Box::new(CardFilter::AnyOf(vec![
+                        CardFilter::RetreatCostIs(RetreatCost(0)),
+                        CardFilter::RetreatCostIs(RetreatCost(1)),
+                        CardFilter::RetreatCostIs(RetreatCost(2)),
+                    ]))),
+                ]),
+                Selection::Exactly(n(1)),
                 Destination::Hand,
                 Var(0),
             ))
@@ -16148,6 +17045,54 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 自分の山札から「{card_name}」を{n}枚選び、{to}につける。（値 1、自分の「プラズマ団」のポケモン）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "自分の山札から「{card_name}」を1枚選び、\
+              自分の「プラズマ団」のポケモンにつける。そして山札を切る。",
+        build: |p| {
+            Ok(UseEffect::new(Effect::when(
+                Cond::has_pokemon(
+                    PokemonGroup::Field(PlayerSpec::You),
+                    PokemonFilter::WithTag(CardTag::TeamPlasma),
+                ),
+                Effect::seq([
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Deck,
+                            },
+                            filter: CardFilter::SameName(p.card(0)?),
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(0),
+                        },
+                        Effect::when(
+                            Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                            Effect::seq([
+                                Effect::ChoosePokemon {
+                                    chooser: PlayerSpec::You,
+                                    from: PokemonGroup::Field(PlayerSpec::You),
+                                    filter: PokemonFilter::WithTag(CardTag::TeamPlasma),
+                                    selection: Selection::Exactly(n(1)),
+                                    store: Var(1),
+                                },
+                                Effect::AttachEnergy {
+                                    cards: Var(0),
+                                    to: Target::Chosen(Var(1)),
+                                },
+                            ]),
+                        ),
+                    ]),
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
+                ]),
+            ))
+            .into())
+        },
+    },
     // 句 自分の山札から「{card_name}」を{n}枚まで選び、ベンチに出す。（値 2）
     // 規則 そして山札を切る。
     Entry {
@@ -16260,6 +17205,21 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 自分の山札から{cards}を{n}枚選び、相手に見せて、手札に加える。（値 1、「プラズマ団」のポケモン）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "自分の山札から「プラズマ団」のポケモンを1枚選び、相手に見せてから、\
+              手札に加える。そして山札を切る。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::search_deck_revealed(
+                CardFilter::PokemonWithTag(CardTag::TeamPlasma),
+                Selection::Exactly(n(1)),
+                Destination::Hand,
+                Var(0),
+            ))
+            .into())
+        },
+    },
     // 句 自分の山札から{cards}を{n}枚まで選び、相手に見せて、手札に加える。（値 3、「ポケモンV」）
     // 規則 そして山札を切る。
     Entry {
@@ -16284,6 +17244,21 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             Ok(UseEffect::new(Effect::search_deck_revealed(
                 CardFilter::PokemonWithTag(CardTag::Ex),
                 Selection::UpTo(n(3)),
+                Destination::Hand,
+                Var(0),
+            ))
+            .into())
+        },
+    },
+    // 句 自分の山札から{cards}を{n}枚選び、相手に見せて、手札に加える。（値 3、「ポケモンのどうぐ」）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "自分の山札から「ポケモンのどうぐ」を3枚選び、相手に見せてから、\
+              手札に加える。そして山札を切る。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::search_deck_revealed(
+                CardFilter::Trainer(TrainerKind::Tool),
+                Selection::Exactly(n(3)),
                 Destination::Hand,
                 Var(0),
             ))
@@ -16637,6 +17612,21 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 自分の山札から{cards}を{n}枚選び、相手に見せて、手札に加える。（値 1、ポケモン）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "自分の山札からポケモンを1枚選び、相手に見せてから、手札に加える。\
+              そして山札を切る。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::search_deck_revealed(
+                CardFilter::Pokemon,
+                Selection::Exactly(n(1)),
+                Destination::Hand,
+                Var(0),
+            ))
+            .into())
+        },
+    },
     // 句 自分の山札から{cards}を{n}枚選び、相手に見せて、手札に加える。（値 1、ポケモン（「ルールを持つポケモン」をのぞく））
     // 規則 そして山札を切る。
     Entry {
@@ -16688,6 +17678,21 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
     // 規則 そして山札を切る。
     Entry {
         key: "自分の山札から基本エネルギーを1枚選び、相手に見せて、手札に加える。\
+              そして山札を切る。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::search_deck_revealed(
+                CardFilter::BasicEnergy,
+                Selection::Exactly(n(1)),
+                Destination::Hand,
+                Var(0),
+            ))
+            .into())
+        },
+    },
+    // 句 自分の山札から{cards}を{n}枚選び、相手に見せて、手札に加える。（値 1、基本エネルギー）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "自分の山札から基本エネルギーを1枚選び、相手に見せてから、手札に加える。\
               そして山札を切る。",
         build: |_| {
             Ok(UseEffect::new(Effect::search_deck_revealed(
@@ -16819,6 +17824,21 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             Ok(UseEffect::new(Effect::search_deck_revealed(
                 CardFilter::BasicEnergy,
                 Selection::UpTo(n(2)),
+                Destination::Hand,
+                Var(0),
+            ))
+            .into())
+        },
+    },
+    // 句 自分の山札から{cards}を{n}枚選び、相手に見せて、手札に加える。（値 3、基本エネルギー）
+    // 規則 そして山札を切る。
+    Entry {
+        key: "自分の山札から基本エネルギーを3枚選び、相手に見せてから、手札に加える。\
+              そして山札を切る。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::search_deck_revealed(
+                CardFilter::BasicEnergy,
+                Selection::Exactly(n(3)),
                 Destination::Hand,
                 Var(0),
             ))
@@ -17169,24 +18189,6 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             Ok(UseEffect::new(Effect::search_deck(
                 CardFilter::AllOf(vec![
                     CardFilter::BasicPokemon,
-                    CardFilter::DifferentTypeFromPicked,
-                ]),
-                Selection::UpTo(n(3)),
-                Destination::Bench,
-                Var(0),
-            ))
-            .into())
-        },
-    },
-    // 句 自分の山札から{cards}を{n}枚まで選び、ベンチに出す。（値 3、、それぞれちがうタイプのポケモン）
-    // 規則 そして山札を切る。
-    Entry {
-        key: "自分の山札にある、それぞれちがうタイプのポケモンを3枚まで、\
-              ベンチに出す。そして山札を切る。",
-        build: |_| {
-            Ok(UseEffect::new(Effect::search_deck(
-                CardFilter::AllOf(vec![
-                    CardFilter::Pokemon,
                     CardFilter::DifferentTypeFromPicked,
                 ]),
                 Selection::UpTo(n(3)),
@@ -17698,6 +18700,17 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     ),
                 },
             ]))
+            .into())
+        },
+    },
+    // 句 自分の山札を{n}枚引く。（値 2）
+    Entry {
+        key: "自分の山札を2枚引く。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::Draw {
+                player: PlayerSpec::You,
+                count: n(2),
+            })
             .into())
         },
     },
@@ -18838,6 +19851,120 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 自分の山札を上から1枚ずつオモテにして、最初に出た「サポート」を、相手に見せてから手札に加える。その後、オモテにしたカードをすべて山札にもどし、山札を切る。
+    Entry {
+        key: "自分の山札を上から1枚ずつオモテにして、最初に出た「サポート」を、\
+              相手に見せてから手札に加える。\
+              その後、オモテにしたカードをすべて山札にもどし、山札を切る。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::LookAtDeckTop {
+                    player: PlayerSpec::You,
+                    count: n(1),
+                    store: Var(1),
+                },
+                Effect::Repeat {
+                    times: Expr::CardsMatching {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Deck,
+                        },
+                        filter: CardFilter::Any,
+                    },
+                    body: Box::new(Effect::when(
+                        Cond::Not(Box::new(Cond::Compare(
+                            Expr::CountOf(Var(1), CardFilter::Trainer(TrainerKind::Supporter)),
+                            Cmp::Ge,
+                            n(1),
+                        ))),
+                        Effect::seq([
+                            Effect::SetNumber {
+                                value: add(Expr::Count(Var(1)), n(1)),
+                                store: Var(0),
+                            },
+                            Effect::LookAtDeckTop {
+                                player: PlayerSpec::You,
+                                count: Expr::Count(Var(0)),
+                                store: Var(1),
+                            },
+                        ]),
+                    )),
+                },
+                Effect::Reveal { cards: Var(1) },
+                Effect::CollectCards {
+                    from: CardSource::Looked(Var(1)),
+                    filter: CardFilter::Trainer(TrainerKind::Supporter),
+                    store: Var(2),
+                },
+                Effect::MoveCardsRevealed {
+                    cards: Var(2),
+                    to: Destination::Hand,
+                },
+                Effect::ShuffleDeck {
+                    player: PlayerSpec::You,
+                },
+            ]))
+            .when(Cond::Compare(
+                Expr::CardsMatching {
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Deck,
+                    },
+                    filter: CardFilter::Any,
+                },
+                Cmp::Ge,
+                n(1),
+            ))
+            .into())
+        },
+    },
+    // 全体 自分の山札を上から1枚オモテにして、そのカードが基本エネルギーなら、自分のポケモンにつける。基本エネルギーでないなら、もとにもどす。
+    Entry {
+        key: "自分の山札を上から1枚オモテにして、そのカードが基本エネルギーなら、\
+              自分のポケモンにつける。基本エネルギーでないなら、もとにもどす。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::LookAtDeckTop {
+                    player: PlayerSpec::You,
+                    count: n(1),
+                    store: Var(0),
+                },
+                Effect::Reveal { cards: Var(0) },
+                Effect::when(
+                    Cond::Compare(
+                        Expr::CountOf(Var(0), CardFilter::BasicEnergy),
+                        Cmp::Ge,
+                        n(1),
+                    ),
+                    Effect::seq([
+                        Effect::ChoosePokemon {
+                            chooser: PlayerSpec::You,
+                            from: PokemonGroup::Field(PlayerSpec::You),
+                            filter: PokemonFilter::Any,
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(1),
+                        },
+                        Effect::AttachEnergy {
+                            cards: Var(0),
+                            to: Target::Chosen(Var(1)),
+                        },
+                    ]),
+                ),
+            ]))
+            .when(Cond::Compare(
+                Expr::CardsMatching {
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Deck,
+                    },
+                    filter: CardFilter::Any,
+                },
+                Cmp::Ge,
+                n(1),
+            ))
+            .into())
+        },
+    },
     // 全体 自分の山札を上から1枚オモテにして、そのカードが{type}エネルギーなら、自分のベンチポケモンにつける。{type}エネルギーでないなら、相手に見せて、手札に加える。（値 闘、闘）
     Entry {
         key: "自分の山札を上から1枚オモテにして、そのカードが闘エネルギーなら、\
@@ -19488,6 +20615,33 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 自分の山札を上から{n}枚見て、好きな順番に入れ替えて、山札の上にもどす。（値 5）
+    Entry {
+        key: "自分の山札を上から5枚見て、好きな順番に入れ替えて、山札の上にもどす。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::LookAtDeckTop {
+                    player: PlayerSpec::You,
+                    count: n(5),
+                    store: Var(0),
+                },
+                Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Looked(Var(0)),
+                        filter: CardFilter::Any,
+                        selection: Selection::All,
+                        store: Var(1),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(1),
+                        to: Destination::DeckTop,
+                    },
+                ]),
+            ]))
+            .into())
+        },
+    },
     // 全体 自分の山札を上から{n}枚トラッシュし、その中にある基本エネルギーをすべて、自分のベンチの{type}ポケモン1匹につける。（値 6、ドラゴン）
     Entry {
         key: "自分の山札を上から6枚トラッシュし、その中にある基本エネルギーをすべて、\
@@ -19953,6 +21107,25 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 自分の山札を上から{n}枚見て、その中から{cards}を{n}枚選び、相手に見せて、手札に加える。（値 7、1、ポケモン）
+    // 規則 注記 残りのカードは山札にもどして切る。
+    Entry {
+        key: "自分の山札を上から7枚見る。\
+              その中からポケモンを1枚選び、相手に見せてから、手札に加えてよい。\
+              残りのカードは山札にもどし、山札を切る。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::look_and_take_revealed(
+                DeckEnd::Top,
+                n(7),
+                CardFilter::Pokemon,
+                Selection::Exactly(n(1)),
+                Destination::Hand,
+                Var(0),
+                Var(1),
+            ))
+            .into())
+        },
+    },
     // 句 自分の山札を上から{n}枚見て、その中から{cards}を{n}枚まで選び、相手に見せて、手札に加える。（値 7、1、エネルギー）
     // 規則 注記 残りのカードは山札にもどして切る。
     Entry {
@@ -20180,6 +21353,40 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 自分の山札を下から{n}枚見て、その中から「{card_name}」を{n}枚選び、ベンチに出す。（値 7、1）
+    // 規則 注記 残りのカードは山札にもどして切る。
+    Entry {
+        key: "自分の山札を下から7枚見る。\
+              その中から「{card_name}」を1枚選び、ベンチに出してよい。\
+              残りのカードは山札にもどし、山札を切る。",
+        build: |p| {
+            Ok(UseEffect::new(Effect::when(
+                Cond::Compare(Expr::BenchRoom(PlayerSpec::You), Cmp::Ge, n(1)),
+                Effect::seq([
+                    Effect::LookAtDeckBottom {
+                        player: PlayerSpec::You,
+                        count: n(7),
+                        store: Var(0),
+                    },
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Looked(Var(0)),
+                        filter: CardFilter::SameName(p.card(0)?),
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(1),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(1),
+                        to: Destination::Bench,
+                    },
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
+                ]),
+            ))
+            .into())
+        },
+    },
     // 全体 自分の{type}ポケモンを{n}匹まで選び、自分の山札から「基本{type}エネルギー」を1枚ずつつける。そして山札を切る。バトルポケモンにつけた場合、そのポケモンを{condition}にする。（値 悪、2、悪、どく）
     Entry {
         key: "自分の悪ポケモンを2匹まで選び、\
@@ -20302,6 +21509,28 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 句 自分の手札から{cards}を{n}枚トラッシュする。（値 1、「プラズマ団」のカード）
+    // 規則 その後、 ＋ 句 自分の山札を{n}枚引く。（値 4）
+    Entry {
+        key: "自分の手札から「プラズマ団」のカードを1枚選び、トラッシュする。\
+              その後、自分の山札を4枚引く。",
+        build: |_| {
+            Ok(UseEffect::new(
+                Effect::take_cards(
+                    CardZone::Hand,
+                    CardFilter::WithTag(CardTag::TeamPlasma),
+                    Selection::Exactly(n(1)),
+                    Destination::Discard,
+                    Var(0),
+                )
+                .and_then(Effect::Draw {
+                    player: PlayerSpec::You,
+                    count: n(4),
+                }),
+            )
+            .into())
+        },
+    },
     // 全体 自分の手札からポケモンを1枚選び、そのポケモンの名前を相手に伝えてから、ウラにして置く。相手はそのポケモンのHPを答える。ウラにしたポケモンをオモテにして、正解なら、相手は山札を{n}枚引く。不正解なら、自分は山札を{n}枚引く。その後、置いたカードを自分の手札にもどす。（値 4、4）
     Entry {
         key: "自分の手札からポケモンを1枚選び、そのポケモンの名前を相手に伝えてから、\
@@ -20345,6 +21574,59 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     ]),
                 ),
             ]))
+            .into())
+        },
+    },
+    // 全体 自分の手札からポケモンを1枚選び、相手に見せて、山札にもどす。もどした場合、自分の山札からポケモンを1枚選び、相手に見せて、手札に加える。そして山札を切る。
+    Entry {
+        key: "自分の手札からポケモンを1枚選び、相手に見せてから、山札にもどす。\
+              もどした場合、自分の山札からポケモンを1枚選び、相手に見せてから、\
+              手札に加える。そして山札を切る。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::Pokemon,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::MoveCardsRevealed {
+                    cards: Var(0),
+                    to: Destination::DeckTop,
+                },
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Deck,
+                    },
+                    filter: CardFilter::Pokemon,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(1),
+                },
+                Effect::MoveCardsRevealed {
+                    cards: Var(1),
+                    to: Destination::Hand,
+                },
+                Effect::ShuffleDeck {
+                    player: PlayerSpec::You,
+                },
+            ]))
+            .when(Cond::Compare(
+                Expr::CardsMatching {
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::Pokemon,
+                },
+                Cmp::Ge,
+                n(1),
+            ))
             .into())
         },
     },
@@ -20447,6 +21729,23 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     ),
                 ]),
             ))
+            .into())
+        },
+    },
+    // 句 自分の手札が{n}枚になるように、山札を引く。（値 4）
+    Entry {
+        key: "自分の手札が4枚になるように、山札を引く。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::Draw {
+                player: PlayerSpec::You,
+                count: sub(
+                    n(4),
+                    Expr::CardsIn {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                ),
+            })
             .into())
         },
     },
@@ -21275,6 +22574,27 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         },
     },
     // 句 自分の手札をすべて山札にもどして切る。
+    // 規則 その後、 ＋ 句 {count}ぶん、自分の山札を引く。（値 おたがいのベンチポケモンの数）
+    Entry {
+        key: "自分の手札をすべて山札にもどし、山札を切る。\
+              その後、おたがいのベンチポケモンの数ぶん、自分の山札を引く。",
+        build: |_| {
+            Ok(UseEffect::new(
+                Effect::ShuffleHandIntoDeck {
+                    player: PlayerSpec::You,
+                }
+                .and_then(Effect::Draw {
+                    player: PlayerSpec::You,
+                    count: add(
+                        Expr::PokemonCount(Target::Bench(PlayerSpec::You)),
+                        Expr::PokemonCount(Target::Bench(PlayerSpec::Opponent)),
+                    ),
+                }),
+            )
+            .into())
+        },
+    },
+    // 句 自分の手札をすべて山札にもどして切る。
     // 規則 その後、 ＋ 句 コインを1回投げ、オモテなら{n}枚、ウラなら{n}枚、山札を引く。（値 8、3）
     Entry {
         key: "自分の手札をすべて山札にもどして切る。\
@@ -21522,6 +22842,34 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
     Entry {
         key: "自分の手札を好きなだけ選び、好きな順番に入れ替えて、山札の下にもどす。\
               その後、もどした枚数ぶん、山札を引く。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::Any,
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::DeckBottom,
+                },
+                Effect::Draw {
+                    player: PlayerSpec::You,
+                    count: Expr::Count(Var(0)),
+                },
+            ]))
+            .into())
+        },
+    },
+    // 全体 自分の手札を好きなだけ選び、好きな順番に入れ替えて、山札の下にもどす。その後、もどした枚数ぶん、山札を引く。
+    Entry {
+        key: "自分の手札を好きなだけ選び、好きな順番に入れ替えて、山札の下にもどす。\
+              その後、もどした枚数ぶん、自分の山札を引く。",
         build: |_| {
             Ok(UseEffect::new(Effect::seq([
                 Effect::ChooseCards {
@@ -21966,6 +23314,33 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 )),
                 ContinuousEffect::RetreatCost(-2),
             )]
+            .into())
+        },
+    },
+    // 全体 自分の進化しているポケモンを1匹選び、そのポケモンの上から「進化カード」を1枚はがして退化させる。はがしたカードは、手札にもどす。［退化したポケモンは、その番に進化できない。］
+    Entry {
+        key: "進化している自分のポケモンを1匹選び、\
+              そのポケモンの上から「進化カード」を1枚はがして退化させる。\
+              はがしたカードは、手札にもどす。\
+              ［退化したポケモンは、その番に進化できない。］",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::You),
+                    filter: PokemonFilter::Evolved,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::Devolve {
+                    target: Target::Chosen(Var(0)),
+                    to: Destination::Hand,
+                },
+            ]))
+            .when(Cond::has_pokemon(
+                PokemonGroup::Field(PlayerSpec::You),
+                PokemonFilter::Evolved,
+            ))
             .into())
         },
     },

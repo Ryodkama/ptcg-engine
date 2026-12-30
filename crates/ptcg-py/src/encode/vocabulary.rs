@@ -175,6 +175,7 @@ const OTHER_ARGUMENTS: &[&str] = &[
     "own_basics",
     "remaining_hp_at_most",
     "of_attackers_weakness",
+    "restored",
 ];
 
 /// [`ARGUMENT`] の値。
@@ -238,6 +239,7 @@ impl Argument {
             Argument::AttacksOf(AttackLender::OwnBasics) => 22,
             Argument::RemainingHpAtMost => 23,
             Argument::OfAttackersWeakness => 24,
+            Argument::Stage(Stage::Restored) => 25,
             Argument::Type(energy_type) => types + energy_type_code(energy_type),
             Argument::Condition(condition) => conditions + condition_code(condition),
             Argument::Trainer(kind) => trainers + trainer_code(kind),
@@ -639,6 +641,7 @@ names! {
         Stage2 "stage2" = Stage::Stage2,
         VMax "vmax" = Stage::VMax,
         VStar "vstar" = Stage::VStar,
+        Restored "restored" = Stage::Restored,
     }
 }
 

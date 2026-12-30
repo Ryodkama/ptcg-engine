@@ -265,6 +265,7 @@ M3 の 4 デッキ（ドラパルトex、メガルカリオex、メガフシギ�
 - 版 28 で、継続効果の語彙 `NegateToolsExcept`、`TypesOfOwnBasicEnergy`、`AttackAsleepOrParalyzed`、`EnergyFromHandNeedsHeads`、`TurnContinuesAfter`、`KeepsConditionOnHeads`、`DamageToOpponents`、`BasicRetreatEnergyToHand`、`SupporterLimit` と、待ち受けの語彙 `BasicPlayedToBench`、`OwnActiveBenched`、`EnergyOfAttachedFromHand`、`DiscardedFromHandByOpponent`、これらの引数と条件の語彙を足しました（#293）。
 - 版 29 で、判断 `TakenPrizes` を足しました（#313）。
 - 版 30 で、行動 `PlayTogether`、ポケモンの表の列 `moved_from_bench_last_turn` と `retreated`、継続効果 `PrizesTakenDiscarded`、`NoSupporterEffectsOnPlayer` を足しました。効果の表の `while_user_active` は、ポケモンが受けている効果にも付きます（#314）。
+- 版 31 で、進化段階の語彙 `restored` を足しました（#328）。
 - 版 32 で、タグの語彙に `gx_or_old_ex`（「ポケモンGX・EX」）と、ポケモンの表の列 `damaged_in_active`（最後の相手の番に、バトル場でワザのダメージを受けたか）を足しました（#327）。
 - 場のカードのために手札から出せないもの（観測の `hand_limits`、#266）は、選べる行動の一覧から分かるので、配列には入れていません。
 - 列の名前、意味、語彙は `encoding_schema` で読めます。並びか意味を変えたら `ENCODING_VERSION` を上げます。並びだけを変えて上げ忘れると、テストが失敗します。

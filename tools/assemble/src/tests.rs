@@ -1747,7 +1747,9 @@ fn stage_3_parts_written_after_an_effect_are_not_assembled() {
 fn committed_registrations_match_the_phrases() {
     let assembler = assembler();
     let attacks = attack_names();
-    let any_card = |_: &str| Some(FLAMIGO);
+    // 「」に書かれる、カードの名前でない言葉。BW 期の効果文は、トレーナーズの種類にも「」を付ける
+    let kinds = ["サポート", "グッズ", "TAGTEAM"];
+    let any_card = |name: &str| (!kinds.contains(&name)).then_some(FLAMIGO);
     let mut count = 0;
     let mut wholes = Vec::new();
     for registered in generated_attacks() {

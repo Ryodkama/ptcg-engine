@@ -98,10 +98,11 @@ impl<'a> CardPool<'a> {
         let mut by_name: BTreeMap<NameId, Vec<&Pokemon>> = BTreeMap::new();
         let mut without_line = Vec::new();
         // 進化前が先に決まるように、進化段階の順に見る。
-        for stage in std::iter::once(Stage::Basic).chain(Stage::EVOLVED) {
+        let first = [Stage::Basic, Stage::Restored];
+        for stage in first.into_iter().chain(Stage::EVOLVED) {
             for &pokemon in candidates.iter().filter(|p| p.stage == stage) {
                 let has_line = match db.evolves_from(pokemon.id) {
-                    None => stage == Stage::Basic,
+                    None => first.contains(&stage),
                     Some(from) => by_name.contains_key(&from) || fossils.contains_key(&from),
                 };
                 match db.name_id(pokemon.id) {
@@ -276,6 +277,16 @@ impl<'a> CardPool<'a> {
         let fossils = from.and_then(|from| self.fossils.get(&from));
         if let Some(&fossil) = fossils.and_then(|fossils| pick(rng, fossils)) {
             deck.add(fossil, BASIC_COPIES);
+        }
+        if let Some(first) = line.first().filter(|p| p.stage == Stage::Restored) {
+            // 復元ポケモンは、名前を書いたグッズ（化石）の効果で場に出す
+            let quoted = format!("「{}」", first.name);
+            let fossils: Vec<&&Trainer> = (self.trainers.iter())
+                .filter(|t| t.text.contains(&quoted))
+                .collect();
+            if let Some(fossil) = pick(rng, &fossils) {
+                deck.add(fossil.id, BASIC_COPIES);
+            }
         }
         for pokemon in line {
             deck.add(pokemon.id, BASIC_COPIES);

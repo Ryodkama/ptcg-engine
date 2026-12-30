@@ -18,6 +18,7 @@ use ptcg_engine::{
 
 use crate::phrase::BuildError;
 
+mod black_white;
 mod usage;
 
 /// `{who}`：ポケモンの指定。
@@ -189,6 +190,7 @@ pub(crate) fn groups() -> Vec<(String, CardTag)> {
     ];
     owners
         .chain(printed.map(|(label, tag)| (label.to_owned(), tag)))
+        .chain(black_white::GROUPS.map(|(label, tag)| (label.to_owned(), tag)))
         .collect()
 }
 
@@ -659,6 +661,7 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
             }
         }
     }
+    cards.extend(black_white::cards());
     cards
 }
 
@@ -681,6 +684,8 @@ pub(crate) enum Count {
     Hand(PlayerSpec),
     /// すでにとったサイドの枚数。
     PrizesTaken(PlayerSpec),
+    /// おたがいのプレイヤーがすでにとったサイドの枚数。
+    PrizesTakenByBoth,
     /// 対象のポケモンの、にげるためのエネルギーの数。
     RetreatCost(Target),
     /// 対象のポケモンについている「ポケモンのどうぐ」の数。
@@ -860,7 +865,15 @@ fn counts() -> Vec<(String, Count)> {
             ));
         }
     }
+    counts.extend(black_white::counts());
     counts
+}
+
+fn prizes_taken(player: PlayerSpec) -> Expr {
+    Expr::Sub(
+        Box::new(Expr::Const(PRIZES)),
+        Box::new(Expr::PrizesRemaining(player)),
+    )
 }
 
 impl Count {
@@ -879,10 +892,8 @@ impl Count {
                 player,
                 zone: CardZone::Hand,
             },
-            Count::PrizesTaken(player) => Expr::Sub(
-                Box::new(Expr::Const(PRIZES)),
-                Box::new(Expr::PrizesRemaining(player)),
-            ),
+            Count::PrizesTaken(player) => prizes_taken(player),
+            Count::PrizesTakenByBoth => both(prizes_taken),
             Count::RetreatCost(target) => Expr::RetreatCost(target),
             Count::Tools(target) => Expr::CardsMatching {
                 from: CardSource::Tools(target),

@@ -377,10 +377,23 @@ pub(crate) fn or_reworded<T>(
         Err(rejection) if rejection.is_double_definition() => return Err(rejection),
         Err(rejection) => rejection,
     };
-    let new = Reworded::of(text, this).ok_or(rejection)?;
-    let mut made = read(&new.text())?;
-    new.restore(text, steps(&mut made));
-    Ok(made)
+    // 期の言い回しは、ほかの期の表だけでは読めないときに使う
+    let news = [
+        Reworded::of(text, this),
+        Reworded::of_black_white(text, this),
+    ];
+    let mut last = rejection;
+    for new in news.into_iter().flatten() {
+        match read(&new.text()) {
+            Ok(mut made) => {
+                new.restore(text, steps(&mut made));
+                return Ok(made);
+            }
+            Err(rejection) if rejection.is_double_definition() => return Err(rejection),
+            Err(rejection) => last = rejection,
+        }
+    }
+    Err(last)
 }
 
 impl Assembler {
@@ -409,6 +422,7 @@ impl Assembler {
                 whole::sword_shield::small::ATTACKS,
                 whole::sword_shield_large::ATTACKS,
                 whole::sword_shield_records::ATTACKS,
+                whole::black_white::ATTACKS,
             ])
             .map_err(table_error)?,
             whole_abilities: Matcher::of_tables(&[
@@ -427,6 +441,7 @@ impl Assembler {
                 whole::sword_shield::small::ABILITIES,
                 whole::sword_shield_large::ABILITIES,
                 whole::sword_shield_records::ABILITIES,
+                whole::black_white::ABILITIES,
             ])
             .map_err(table_error)?,
             whole_trainers: Matcher::of_tables(&[
@@ -446,6 +461,7 @@ impl Assembler {
                 whole::sword_shield::small::TRAINERS,
                 whole::sword_shield_large::TRAINERS,
                 whole::sword_shield_records::TRAINERS,
+                whole::black_white::TRAINERS,
             ])
             .map_err(table_error)?,
             phrases: Matcher::of_tables(phrase::TABLES).map_err(table_error)?,

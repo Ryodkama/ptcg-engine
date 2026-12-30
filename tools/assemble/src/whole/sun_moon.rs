@@ -271,10 +271,6 @@ fn heal_this(when: TriggerWhen, amount: u16) -> Trigger {
 
 /// ワザの効果文の全体の型。
 pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
-    Whole {
-        key: "相手は山札を{n}枚引く。",
-        build: |p, _| Ok(effects(draw(OPPONENT, Expr::Const(p.n(0)?)))),
-    },
     // --- 失敗する条件 ---
     Whole {
         key: "コインを{n}回投げ、オモテの数ぶん、相手のバトルポケモンについているエネルギーを選び、トラッシュする。\
@@ -482,16 +478,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             };
             let many = compare(Expr::TypesOf(basics), Cmp::Ge, p.n(0)?);
             Ok(before_damage(gather).and(bonus_damage(mul(indicator(&many), p.n(1)?))))
-        },
-    },
-    Whole {
-        key: "相手のバトルポケモンと、ついているすべてのカードを、相手の手札にもどす。",
-        build: |_, v| {
-            let returned = v.fresh()?;
-            Ok(effects(Effect::seq([
-                collect(Target::Active(OPPONENT), returned),
-                move_to(returned, Destination::Hand),
-            ])))
         },
     },
     Whole {
