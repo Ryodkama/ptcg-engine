@@ -496,7 +496,10 @@ fn pokemon_not_reached_by_a_player_effect_must_have_an_issued_id() {
     let cannot = ContinuousEffect::Cannot(PokemonAction::Attack);
     let effect = Passive::new(Recipients::Field(field), cannot);
     let (duration, origin) = (Duration::OpponentsNextTurn, Origin::Attack(active));
-    let except = vec![PokemonId(u32::try_from(gone).unwrap())];
+    let except = Exempt {
+        all: vec![PokemonId(u32::try_from(gone).unwrap())],
+        sheltered: Vec::new(),
+    };
     state
         .apply_player_effect(P1, effect, duration, origin, P0, except)
         .unwrap();

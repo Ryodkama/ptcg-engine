@@ -504,6 +504,9 @@ pub struct PlayerEffectSituation {
     /// 受けたときに場にいて、効果を受けなかったポケモンの番号。
     #[serde(default)]
     pub except: Vec<u8>,
+    /// `except` のうち、場のポケモンに広く働く効果に守られているだけで、守られなくなったら効果を受けるポケモンの番号。
+    #[serde(default)]
+    pub sheltered: Vec<u8>,
     /// 効果を使ったポケモンが、バトル場をはなれたら消えるか。使ったポケモンは、`source` の持ち主の今の
     /// バトルポケモン。退化などで、`source` のカードがそのポケモンに重なっていないこともある。
     #[serde(default)]

@@ -89,3 +89,32 @@ fn a_herb_energy_heals_when_attached() {
     game.decision();
     assert_eq!(game.damage_counters(YOU).0, 2);
 }
+
+/// 相手が自分の番につけたとき、「つけた番の終わり」はその番の終わり（公式 Q&A のブルンゲル「おせっかい」と
+/// 「ダブルアクアエネルギー」、イオルブと「トリプル加速エネルギー」）、「自分の番の終わり」はついているポケモンの
+/// 持ち主の次の番の終わり（公式 Q&A のネイティオと「イグニッションエネルギー」）。
+#[test]
+fn an_energy_attached_by_the_opponent_ends_on_the_written_turn() {
+    let aqua = "このカードは「アクア団」のポケモンにしかつけられず、つけた番の終わりにトラッシュする。 このカードはポケモンについているかぎり、水エネルギー2個ぶんとしてはたらく。 （このカードが「アクア団」のポケモン以外についているなら、トラッシュする。）";
+    let triple = "このカードは、進化ポケモンにしかつけられず、つけた番の終わりにトラッシュする。 このカードはポケモンについているかぎり無色エネルギー3個ぶんとしてはたらく。 （このカードが進化ポケモン以外についているなら、トラッシュする。）";
+    let ignition = "ポケモンについているこのカードは、自分の番の終わりにトラッシュする。このカードは、ポケモンについているかぎり、無色エネルギー1個ぶんとしてはたらく。進化ポケモンについているなら、無色エネルギー3個ぶんとしてはたらく。";
+    for (text, lasts) in [(aqua, false), (triple, false), (ignition, true)] {
+        let mut table = Table::new(text).holder(Water, Stage::Stage1).fighter(
+            "相手のトラッシュからエネルギーを3枚選び、相手のポケモンに好きなようにつける。",
+        );
+        table.holder.name = "アクア団のためす".to_owned();
+        let opponent = Side::new().active(HOLDER).discard([SPECIAL]);
+        let mut game = table.game(Side::new().active(FIGHTER), opponent);
+        game.use_attack(0);
+        while game.waiting() != (OPPONENT, DecisionKind::MainAction) {
+            let first = game.decision().choices()[0];
+            game.apply(first);
+        }
+        let left = |game: &Game| game.active(OPPONENT).energies().len();
+        assert_eq!(left(&game), usize::from(lasts), "{text}");
+        game.end_turn();
+        game.decision();
+        assert_eq!(left(&game), 0, "{text}");
+        assert_eq!(game.ids(OPPONENT, Zone::Discard), [SPECIAL]);
+    }
+}

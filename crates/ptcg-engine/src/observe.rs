@@ -528,6 +528,8 @@ pub struct PlayerEffectView {
     source: Option<EffectSource>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     except: Vec<CardIdx>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    sheltered: Vec<CardIdx>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     while_user_active: bool,
 }
@@ -543,6 +545,12 @@ impl PlayerEffectView {
     #[must_use]
     pub fn except(&self) -> &[CardIdx] {
         &self.except
+    }
+
+    /// [`Self::except`] のうち、場のポケモンに広く働く効果に守られているだけで、守られなくなったら効果を受けるもの。
+    #[must_use]
+    pub fn sheltered(&self) -> &[CardIdx] {
+        &self.sheltered
     }
 
     /// 受けるものと効果。「自分」は、効果を受けているプレイヤー。
@@ -797,6 +805,11 @@ impl GameState {
                     while_user_active: recorded.while_user_active,
                     except: recorded
                         .except
+                        .iter()
+                        .filter_map(|&id| Some(field_pokemon(self, id)?.card()))
+                        .collect(),
+                    sheltered: recorded
+                        .sheltered
                         .iter()
                         .filter_map(|&id| Some(field_pokemon(self, id)?.card()))
                         .collect(),
@@ -1693,6 +1706,7 @@ mod tests {
             period: EffectPeriod::DuringTurn(turn + 1),
             source: Some(EffectSource::Trainer(ITEM)),
             except: Vec::new(),
+            sheltered: Vec::new(),
             while_user_active: false,
         };
         let all = (vec![retreat, listener.clone()], vec![on_player]);

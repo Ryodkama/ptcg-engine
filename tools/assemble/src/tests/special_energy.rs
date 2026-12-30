@@ -161,9 +161,12 @@ fn attach_restrictions_and_the_end_of_turn() {
     let psychic_dark = Provides::TwoTypes(EnergyType::Psychic, EnergyType::Darkness);
     assert_eq!(rocket.provisions, [Provision::new(psychic_dark, 2)]);
     assert_eq!(dragon.attach_to, Some(AttachTo::OfType(EnergyType::Dragon)));
-    assert!(!dragon.discarded_at_end_of_turn);
+    assert_eq!(dragon.discarded_at_end_of_turn, None);
     let discarded = energy(EXAMPLES[4]);
-    assert!(discarded.discarded_at_end_of_turn);
+    assert_eq!(
+        discarded.discarded_at_end_of_turn,
+        Some(ptcg_engine::DiscardTurn::Own)
+    );
     assert_eq!(discarded.attach_to, None);
 }
 

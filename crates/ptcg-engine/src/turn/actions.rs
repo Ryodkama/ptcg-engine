@@ -747,6 +747,7 @@ pub(super) fn answer_new_active(
         )?,
     }
     // おたがいが続けてバトル場に出すときは、先に出たほうを先とする。
+    state.update_sheltered();
     state.update_ability_order();
     // ワザの手順の途中なら、ワザのダメージによるきぜつを見分けられるように、ワザの最後の確認に任せる。
     if state.has_frame(|frame| matches!(frame, Frame::Attack(_))) {

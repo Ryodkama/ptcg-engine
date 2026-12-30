@@ -5,7 +5,7 @@
 //! つけ替えたときにトラッシュする扱い（上級ガイド p.30）と合わせる。フレア団ハイパーギアも、付いている先が
 //! 「ポケモンEX」でなくなったときにトラッシュする（公式 Q&A の「ニンジャごっこ」）。
 
-use crate::catalog::{CardKind, CardTag};
+use crate::catalog::{CardKind, CardTag, DiscardTurn};
 use crate::derived::PokemonDerived;
 use crate::ids::{CardIdx, PlayerId};
 use crate::state::{GameState, ZoneError};
@@ -140,9 +140,9 @@ pub(crate) fn discard_unattachable_energy(state: &mut GameState) -> Result<(), Z
     Ok(())
 }
 
-/// `player` の場のポケモンに付いている、「自分の番の終わりにトラッシュする」エネルギーとどうぐを、すべて
-/// トラッシュする。1 枚でもトラッシュしたら `true`。効果のなくなったカードは残る（どうぐは公式 Q&A の
-/// 「ワザマシン デヴォリューション」と「ジャミングタワー」）。
+/// `player` の番の終わりに、「自分の番の終わりにトラッシュする」どうぐとエネルギーを `player` の場から、「つけた番の
+/// 終わりにトラッシュする」エネルギーを両方の場から、すべてトラッシュする。1 枚でもトラッシュしたら `true`。効果の
+/// なくなったカードは残る（どうぐは公式 Q&A の「ワザマシン デヴォリューション」と「ジャミングタワー」）。
 pub(crate) fn discard_at_end_of_turn(
     state: &mut GameState,
     player: PlayerId,
@@ -183,14 +183,22 @@ fn discard_energies(state: &mut GameState, player: PlayerId) -> Result<bool, Zon
         return Ok(false);
     }
     let catalog = state.catalog();
-    let ends = |&&energy: &&CardIdx| {
-        let def = state.card(energy).map(|card| card.id());
-        def.and_then(|id| catalog.special_energy(id))
-            .is_some_and(|def| def.discarded_at_end_of_turn)
+    let ends = |energy: CardIdx, holder: PlayerId| {
+        let id = state.card(energy).map(|card| card.id());
+        let def = id.and_then(|id| catalog.special_energy(id));
+        match def.and_then(|def| def.discarded_at_end_of_turn) {
+            Some(DiscardTurn::Own) => holder == player,
+            // つけた番を過ぎて残るのは、その番に効果がなくなっていたものだけ（docs/design-cards.md）。
+            Some(DiscardTurn::Attached) => true,
+            None => false,
+        }
     };
     let mut discard: Vec<CardIdx> = Vec::new();
-    for pokemon in state.zones(player).field() {
-        let found: Vec<CardIdx> = pokemon.energies().iter().filter(ends).copied().collect();
+    let field = PlayerId::ALL.into_iter();
+    let field = field.flat_map(|holder| state.zones(holder).field().map(move |on| (holder, on)));
+    for (holder, pokemon) in field {
+        let energies = pokemon.energies().iter().copied();
+        let found: Vec<CardIdx> = energies.filter(|&energy| ends(energy, holder)).collect();
         // 派生値は重いので、あるときだけ求める。
         let negated = !found.is_empty()
             && (state.derived().pokemon(pokemon.card()))

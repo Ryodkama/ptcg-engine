@@ -576,9 +576,26 @@ impl PokemonDerived {
     /// `user` のワザの効果を、`owner` のこのポケモンが受けないか。
     pub(crate) fn blocks_attack_effects(&self, user: PlayerId, owner: PlayerId) -> bool {
         self.receives(|received| {
-            let mut conditions = received.no_attack_effects.iter();
+            let mut guards = received.no_attack_effects.iter();
             user != owner && received.no_opponents_effects
-                || conditions.any(|when| when.holds(user, owner))
+                || guards.any(|(when, _)| when.holds(user, owner))
+        })
+    }
+
+    /// `user` のワザの効果を、`owner` のこのポケモンが、場のポケモンに広く働く効果で受けないか。
+    pub(crate) fn sheltered_from_attacks(&self, user: PlayerId, owner: PlayerId) -> bool {
+        self.receives(|received| {
+            let mut guards = received.no_attack_effects.iter();
+            guards.any(|&(when, spread)| spread && when.holds(user, owner))
+        })
+    }
+
+    /// `user` のワザの効果を、`owner` のこのポケモンが、自分だけに働く効果で受けないか。
+    pub(crate) fn guards_itself_from_attacks(&self, user: PlayerId, owner: PlayerId) -> bool {
+        self.receives(|received| {
+            let mut guards = received.no_attack_effects.iter();
+            user != owner && received.no_opponents_effects
+                || guards.any(|&(when, spread)| !spread && when.holds(user, owner))
         })
     }
 
@@ -1801,10 +1818,11 @@ fn become_types_of_energy(
             }
             let mut attached = TypeList::new();
             for energy in pokemon.energies {
-                if let Some(CardKind::BasicEnergy { energy_type }) = board.catalog.kind(energy.id)
-                    && !attached.contains(&energy_type)
-                {
-                    attached.push(energy_type);
+                if let Some(CardKind::BasicEnergy { energy_type }) = board.catalog.kind(energy.id) {
+                    let energy_type = pokemon.energies_as.unwrap_or(energy_type);
+                    if !attached.contains(&energy_type) {
+                        attached.push(energy_type);
+                    }
                 }
             }
             if !attached.is_empty() {
@@ -2444,8 +2462,12 @@ fn matches(
             EnergyFilter::TotalAtLeast(count) => {
                 attached_energy(board, pokemon).total() >= u32::from(count)
             }
-            EnergyFilter::BasicOf(energy_type) => pokemon.energies.iter().any(|energy| {
-                board.catalog.kind(energy.id) == Some(CardKind::BasicEnergy { energy_type })
+            EnergyFilter::BasicOf(wanted) => pokemon.energies.iter().any(|energy| {
+                matches!(
+                    board.catalog.kind(energy.id),
+                    Some(CardKind::BasicEnergy { energy_type })
+                        if pokemon.energies_as.unwrap_or(energy_type) == wanted
+                )
             }),
             EnergyFilter::Named(named) => {
                 (pokemon.energies.iter()).any(|energy| same_name(board, energy.id, named))
@@ -2847,7 +2869,8 @@ struct Received {
     retreat_coin: Option<Source>,
     no_attack_damage: Vec<DamageCondition>,
     no_attack_damage_from: Vec<(AttackerKind, DamageCondition)>,
-    no_attack_effects: Vec<DamageCondition>,
+    /// 条件と、場のポケモンに広く働く効果（[`Recipients::Field`]）か。
+    no_attack_effects: Vec<(DamageCondition, bool)>,
     no_attack_effects_from: Vec<AttackerKind>,
     no_heal: bool,
     heals_double: bool,
@@ -3164,7 +3187,10 @@ impl Received {
                 self.no_attack_damage_from
                     .push((kind, DamageCondition::OpponentsPokemon));
             }
-            ContinuousEffect::NoAttackEffects(when) => self.no_attack_effects.push(when),
+            ContinuousEffect::NoAttackEffects(when) => {
+                let spread = matches!(entry.recipients, Recipients::Field(_));
+                self.no_attack_effects.push((when, spread));
+            }
             ContinuousEffect::NoTrainerEffects(kind) => self.no_trainer_effects.push(kind),
             ContinuousEffect::NoCondition(immunity) => self.no_conditions.push(immunity),
             ContinuousEffect::RecoversFrom(immunity) => self.recovers.push(immunity),

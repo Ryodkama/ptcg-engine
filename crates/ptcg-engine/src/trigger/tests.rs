@@ -12,9 +12,9 @@ use std::sync::Arc;
 use super::*;
 use crate::applied::{AppliedKind, Duration};
 use crate::catalog::{
-    CardCatalog, ContinuousEffect, DamageCondition, DeclaredWhen, EnergyType, FieldFilter,
-    KnockOutCondition, Passive, PassiveCondition, Position, Provides, Recipients, SpecialEnergyDef,
-    Stage, UseEffect,
+    CardCatalog, ContinuousEffect, DamageCondition, DeclaredWhen, DiscardTurn, EnergyType,
+    FieldFilter, KnockOutCondition, Passive, PassiveCondition, Position, Provides, Recipients,
+    SpecialEnergyDef, Stage, UseEffect,
 };
 use crate::damage::{DamageCounters, DamageSpec};
 use crate::decision::{AbortReason, Choice, DecisionKind, NewActiveReason, Outcome, StepResult};
@@ -1702,7 +1702,7 @@ fn losing_the_energy_at_the_end_of_the_turn_can_knock_out() {
     const ENDS: CardId = CardId(3);
     let energy = SpecialEnergyDef {
         passives: vec![Passive::new(Recipients::This, ContinuousEffect::MaxHp(50))],
-        discarded_at_end_of_turn: true,
+        discarded_at_end_of_turn: Some(DiscardTurn::Own),
         ..SpecialEnergyDef::new(Provides::Type(EnergyType::Colorless), 1)
     };
     let catalog = TestCatalog::new()

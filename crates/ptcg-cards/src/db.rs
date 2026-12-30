@@ -39,7 +39,7 @@ pub use ptcg_engine::EffectSlot;
 pub struct CardDb {
     /// ID の昇順で、重複は無い。
     cards: Vec<CardData>,
-    /// ID から `cards` の位置を引く表。ID がまばらで表が大きくなりすぎるなら `None` で、二分探索する。
+    /// ID から `cards` の位置を引く表。極端に大きい ID があって表が大きくなりすぎるなら `None` で、二分探索する。
     positions: Option<Positions>,
     /// `cards` と同じ並びの、名前の ID など。
     groups: Vec<Groups>,
@@ -87,7 +87,9 @@ struct Positions {
 }
 
 impl Positions {
-    /// カード 1 枚あたりの、表の大きさの上限。
+    /// カードが少なくても表を作る大きさ。今の ID は 12 万より小さいので、どの一覧でも表になる。大きさは 2 MB まで。
+    const ALWAYS_ALLOWED_SLOTS: usize = 1 << 18;
+    /// それより大きい表の、カード 1 枚あたりの上限。
     const MAX_SLOTS_PER_CARD: usize = 16;
 
     /// `cards` は ID の昇順。
@@ -95,7 +97,8 @@ impl Positions {
         let first = cards.first()?.id();
         let slot = |id: CardId| usize::try_from(id.0.checked_sub(first.0)?).ok();
         let len = slot(cards.last()?.id())?.checked_add(1)?;
-        if len > cards.len().saturating_mul(Self::MAX_SLOTS_PER_CARD) {
+        let by_cards = cards.len().saturating_mul(Self::MAX_SLOTS_PER_CARD);
+        if len > by_cards.max(Self::ALWAYS_ALLOWED_SLOTS) {
             return None;
         }
         let mut table = vec![None; len];
@@ -1534,16 +1537,21 @@ mod tests {
             CardDb::from_json(&format!(r#"{{"v": {FORMAT_VERSION}, "cards": [{cards}]}}"#)).unwrap()
         };
         let dense = [7, 9, 10];
+        // 少ないカードで、表にできるいちばん広い並びと、それより 1 つ広い並び。
+        let widest = [1, 500, 1 << 18];
+        let too_wide = [1, 500, (1 << 18) + 1];
         // 表にすると大きすぎる並び。
         let sparse = [0, 5, u32::MAX];
         assert!(load(dense).positions.is_some());
+        assert!(load(widest).positions.is_some());
+        assert!(load(too_wide).positions.is_none());
         assert!(load(sparse).positions.is_none());
-        for ids in [dense, sparse] {
+        for ids in [dense, widest, too_wide, sparse] {
             let db = load(ids);
             for id in ids {
                 assert_eq!(db.get(CardId(id)).map(CardData::id), Some(CardId(id)));
             }
-            for id in [1, 8, 11, u32::MAX - 1] {
+            for id in [2, 8, 11, u32::MAX - 1] {
                 assert_eq!(db.get(CardId(id)), None);
             }
         }
