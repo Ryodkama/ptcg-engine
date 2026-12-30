@@ -310,6 +310,7 @@ pub(super) fn in_pokemon_filter(filter: PokemonFilter, var: Var) -> bool {
         | PokemonFilter::EvolvableOfStage(_)
         | PokemonFilter::Evolvable
         | PokemonFilter::EvolvableIntoTag(_)
+        | PokemonFilter::BasicEvolvableIntoStage1
         | PokemonFilter::EvolvesIntoCard(_)
         | PokemonFilter::WithDamageCounters(_)
         | PokemonFilter::RemainingHpAtMost(_)
@@ -319,6 +320,7 @@ pub(super) fn in_pokemon_filter(filter: PokemonFilter, var: Var) -> bool {
         | PokemonFilter::AllOf(_)
         | PokemonFilter::WithSkill(_)
         | PokemonFilter::SharesTypeWithField(_)
+        | PokemonFilter::SharesTypeWithActive(_)
         | PokemonFilter::WithToolOrSpecialEnergy
         | PokemonFilter::NameContains(_) => false,
     }

@@ -20,7 +20,7 @@ use crate::damage::{AttackerEnergy, DamageCounters, DamageSpec};
 use crate::decision::{Choice, InternalError, Outcome, PendingDecision};
 use crate::derived::{Cost, CostBasis, Derived, PokemonDerived, TwiceWith};
 use crate::effect::{
-    Advance, ChoicePurpose, Cond, Effect, EffectFrame, Expr, PlayerSpec, Target,
+    Advance, ChoicePurpose, Cond, Effect, EffectFrame, Expr, Flips, PlayerSpec, Target,
     cabt_attack_may_change, cabt_condition_holds, field_pokemon, holds_now,
 };
 use crate::event::Event;
@@ -81,6 +81,24 @@ pub enum AttackPart {
     Damage,
     /// [`AttackDef::effects`]。
     Effects,
+}
+
+/// 初めに、決まった回数か、ウラが出るまでコインを投げる `effect` を、その命令と残りに分ける。
+fn split_first_flip(effect: Effect) -> Option<(Effect, Effect)> {
+    if let Effect::Seq(mut effects) = effect {
+        if effects.is_empty() {
+            return None;
+        }
+        let (flip, rest) = split_first_flip(effects.remove(0))?;
+        effects.insert(0, rest);
+        Some((flip, Effect::Seq(effects)))
+    } else if let Effect::FlipCoins { flips, .. } = &effect
+        && matches!(flips, Flips::Times(Expr::Const(_)) | Flips::UntilTails)
+    {
+        Some((effect, Effect::seq([])))
+    } else {
+        None
+    }
 }
 
 impl AttackDef {
@@ -305,7 +323,7 @@ fn bench_attacks(state: &GameState, turn: TurnInfo, pokemon: &FieldPokemon) -> V
 }
 
 /// 場の `user` が、いちばん上のカードのほかに、ワザを使えるカード。BREAK進化ポケモンが引きつぐカードのあとに、効果で
-/// 使えるカードが、進化前のカード（下から）、ベンチ、どうぐ、場のたねポケモン、トラッシュのたねポケモンの順に続く。
+/// 使えるカードが、進化前のカード（下から）、ベンチ、どうぐ、場のたねポケモン、おたがいの場、トラッシュのたねポケモンの順に続く。
 fn lenders(
     state: &GameState,
     player: PlayerId,
@@ -342,6 +360,12 @@ fn lenders(
         let bench = state.zones(player).bench().iter();
         let bench = bench.flat_map(|pokemon| state.text_cards(pokemon));
         cards.extend(bench.chain(discard()).filter(is_gx));
+    }
+    if derived.may_use_attacks_of(AttackLender::BothFields) {
+        for player in [player, player.opponent()] {
+            let field = state.zones(player).field();
+            cards.extend(field.flat_map(|pokemon| state.text_cards(pokemon)));
+        }
     }
     if derived.may_use_attacks_of(AttackLender::OwnDiscardedBasics) {
         let without_rule = |&card: &CardIdx| {
@@ -646,6 +670,13 @@ struct AttackCtx {
     fail_coins: u8,
 }
 
+/// ワザの手順の中の位置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct AttackPlace {
+    stage: AttackStage,
+    next_part: u8,
+}
+
 /// ワザの手順の段階（docs/design-effects.md 2.1）。段階 1 の宣言は、選べる行動
 /// （[`attack_choices`]）と [`declare`] が受け持つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -718,7 +749,12 @@ impl AttackFrame {
                     None => return Ok(self.wait_for_coin(state)),
                 },
                 AttackStage::BeforeDamage | AttackStage::Damage | AttackStage::Effects => {
-                    match self.ctx.resolver.advance(state)? {
+                    let advance = self.ctx.resolver.advance(state)?;
+                    if let Some(place) = self.ctx.resolver.take_restart() {
+                        self.stage = place.stage;
+                        self.ctx.next_part = place.next_part;
+                    }
+                    match advance {
                         Advance::Waiting => {
                             state.push_frame(Frame::Attack(self));
                             return Ok(Progress::Running);
@@ -894,6 +930,10 @@ impl AttackFrame {
     /// 効果で選んだワザ `attack` を、このワザとして使う。書かれている使える条件を満たさなければ、何もせずに
     /// ワザを終える（公式 Q&A のギラティナ「カオスクローラー」）。
     fn copy(&mut self, state: &mut GameState, attack: AttackRef) -> Result<(), InternalError> {
+        self.ctx.resolver.pass(AttackPlace {
+            stage: self.stage,
+            next_part: self.ctx.next_part,
+        });
         self.ctx.resolver.use_attack(attack);
         self.ctx.next_part = 0;
         let user = field_pokemon(state, self.attacker).map(FieldPokemon::card);
@@ -912,14 +952,25 @@ impl AttackFrame {
         }
     }
 
+    /// 今のワザの `part` で行う効果。先に投げたコインは除く。
+    fn part_effect(&self, def: &AttackDef, part: AttackPart) -> Option<Effect> {
+        let effect = def.effect(part)?;
+        if part == AttackPart::Effects && self.ctx.resolver.flipped_early() {
+            split_first_flip(effect.clone()).map_or(Some(effect), |(_, rest)| Some(rest))
+        } else {
+            Some(effect)
+        }
+    }
+
     /// 今のワザが VSTAR パワーか GX ワザなら、使ったと記録する。コインやこんらんで失敗したワザは数えず、相手のポケモンの
     /// ワザを使ったときは、使ったプレイヤーのものに数える（公式 Q&A のオイルかけ、キュウコンV「きゅうびへんげ」）。
-    fn spend_limited_use(&self, state: &mut GameState) -> Result<(), InternalError> {
+    fn spend_limited_use(&mut self, state: &mut GameState) -> Result<(), InternalError> {
         let attack = self.current(state);
         let def = attack.and_then(|attack| attack_def(state, attack));
         let (vstar_power, gx_attack) =
             def.map_or((false, false), |def| (def.vstar_power, def.gx_attack));
         if vstar_power || gx_attack {
+            self.ctx.resolver.forget_first_coins();
             let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
             let history = state.history_mut();
             if vstar_power {
@@ -940,7 +991,7 @@ impl AttackFrame {
             .ok_or(InternalError::NoAttack(self.attack))?;
         while let Some(&part) = def.parts().get(usize::from(self.ctx.next_part)) {
             self.ctx.next_part = self.ctx.next_part.saturating_add(1);
-            if let Some(mut effect) = def.effect(part) {
+            if let Some(mut effect) = self.part_effect(&def, part) {
                 match part {
                     AttackPart::BeforeDamage => {}
                     AttackPart::Damage => {
@@ -948,6 +999,19 @@ impl AttackFrame {
                         // 効果のあとのダメージなら、もう場にいないことがある。
                         if let Some(energy) = self.energy(state) {
                             self.ctx.resolver.remember_energy(Some(energy));
+                        }
+                        // ダメージを与えると前のコインまでもどせないので、続く効果のコインを先に投げる。
+                        if self.ctx.resolver.may_restart()
+                            && def
+                                .parts()
+                                .iter()
+                                .skip(self.ctx.next_part.into())
+                                .any(|&part| part == AttackPart::Effects)
+                            && let Some((flip, _)) =
+                                def.effect(AttackPart::Effects).and_then(split_first_flip)
+                        {
+                            self.ctx.resolver.set_flipped_early();
+                            effect = Effect::seq([flip, effect]);
                         }
                     }
                     AttackPart::Effects => {
@@ -1062,7 +1126,7 @@ impl AttackFrame {
         def.iter()
             .flat_map(|def| {
                 let parts = def.parts().iter().skip(self.ctx.next_part.into());
-                parts.filter_map(|&part| def.effect(part))
+                parts.filter_map(|&part| self.part_effect(def, part))
             })
             .collect()
     }

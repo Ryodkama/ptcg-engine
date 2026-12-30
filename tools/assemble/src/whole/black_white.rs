@@ -2,17 +2,20 @@
 
 use ptcg_cards::parts::{
     AttackText, TrainerText, activated_in_discard, activated_in_hand, activated_when,
-    also_damage_by, before_damage, bonus_damage, effects, stadium_use, times_damage, unprinted,
+    also_damage_by, become_damage, before_damage, bonus_damage, effects, passives, stadium_use,
+    times_damage, unprinted,
 };
 use ptcg_engine::{
-    Ability, AbilityLimit, CardFilter, CardSource, CardTag, Cmp, Cond, ContinuousEffect,
-    DamageCondition, Destination, Effect, Expr, Flips, KnockOutCondition, Passive, PlayerSpec,
-    PokemonFilter, PokemonGroup, Recipients, Selection, Stage, Target, TrainerKind, UseCost,
-    UseEffect, Var,
+    Ability, AbilityLimit, AttackLender, CardFilter, CardSource, CardTag, Cmp, Cond,
+    ContinuousEffect, DamageCondition, Destination, Duration, Effect, Expr, FieldFilter, Flips, Hp,
+    KnockOutCondition, Passive, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTraits, Position,
+    Recipients, ReflipLimit, Selection, Stage, Target, TrainerKind, Trigger, TriggerPokemon,
+    TriggerWhen, UseCost, UseEffect, Var, Whose,
 };
 
 use super::Whole;
 use super::pool_attacks::{attach, choose, choose_by, move_to, when_heads};
+use super::sword_shield_large::bench_this;
 use crate::phrase::field::own_discard;
 use crate::phrase::usage::draw;
 use crate::phrase::{
@@ -30,6 +33,16 @@ pub(super) fn collect(from: CardSource, filter: CardFilter, store: Var) -> Effec
         filter,
         store,
     }
+}
+
+/// ビクティニ「しょうりのほし」。
+fn victory_star() -> Ability {
+    let own = FieldFilter::new(Whose::Own, Position::Any);
+    let again = ContinuousEffect::ReflipAttackCoins {
+        limit: ReflipLimit::EachName,
+        any_player: true,
+    };
+    passives(vec![Passive::new(Recipients::Field(own), again)])
 }
 
 pub(super) fn has_bench(player: PlayerSpec) -> Cond {
@@ -115,6 +128,63 @@ fn bonus_if_attached(p: &Bound, count: Expr) -> Result<AttackText, BuildError> {
 
 /// ワザの効果文の全体の型。
 pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
+    Whole {
+        key: "「{card_name}」から進化する、それぞれちがうタイプのポケモンを、自分の山札から{n}枚選び、\
+              相手に見せて、手札に加える。そして山札を切る。",
+        build: |p, v| {
+            let evolved = CardFilter::EvolvesFromCard(p.params.card(0)?);
+            let different = evolved.and(CardFilter::DifferentTypeFromPicked);
+            let count = exactly(p.n(0)?);
+            let search =
+                Effect::search_deck_revealed(different, count, Destination::Hand, v.fresh()?);
+            Ok(effects(search))
+        },
+    },
+    // 山札が足りなければ、あるだけ引くかトラッシュする。
+    Whole {
+        key: "ジャンケンをして、勝ったプレイヤーは、自身の山札を{n}枚引く。\
+              負けたプレイヤーは、自身の山札を上から{n}枚トラッシュする。",
+        build: |p, v| {
+            let won = v.fresh()?;
+            let (draws, discards) = (p.n(0)?, p.n(1)?);
+            let mut result = |winner, loser| -> Result<Effect, BuildError> {
+                let discard = Effect::DiscardDeckTop {
+                    player: loser,
+                    count: Expr::Const(discards),
+                    store: v.fresh()?,
+                };
+                Ok(Effect::seq([draw(winner, Expr::Const(draws)), discard]))
+            };
+            Ok(effects(Effect::seq([
+                Effect::PlayRockPaperScissors { store: won },
+                Effect::If {
+                    cond: at_least_one(Expr::Count(won)),
+                    then: Box::new(result(YOU, OPPONENT)?),
+                    otherwise: Some(Box::new(result(OPPONENT, YOU)?)),
+                },
+            ])))
+        },
+    },
+    Whole {
+        key: "このポケモンの残りHPが「{n}」以下なら、このワザのダメージは「{n}」になる。",
+        build: |p, _| {
+            let weak = PokemonFilter::RemainingHpAtMost(Hp(p.n(0)?));
+            Ok(become_damage(Cond::Matches(Target::This, weak), p.n(1)?))
+        },
+    },
+    Whole {
+        key: "このポケモンをベンチポケモンと入れ替える。次の自分の番、このワザでバトル場に出したポケモンが使うワザの、\
+              バトルポケモンへのダメージは「+{n}」される。",
+        build: |p, v| {
+            let new = v.fresh()?;
+            let more = Effect::ApplyContinuous {
+                target: Target::Chosen(new),
+                effect: ContinuousEffect::DamageToActive(p.params.signed(0)?),
+                duration: Duration::OwnNextTurn,
+            };
+            Ok(effects(Effect::seq([Effect::switch_own_active(new), more])))
+        },
+    },
     Whole {
         key: "相手は山札を{n}枚引く。",
         build: |p, _| Ok(effects(draw(OPPONENT, Expr::Const(p.n(0)?)))),
@@ -365,6 +435,63 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
 
 /// 特性の効果文の全体の型。
 pub(crate) const ABILITIES: &[Whole<Ability>] = &[
+    // 自分のワザのダメージでも投げる（公式 Q&A のアバゴーラとランドロス）。
+    Whole {
+        key: "このポケモンがワザのダメージを受けるとき、自分はコインを1回投げる。\
+              オモテなら、このポケモンが受けるダメージは「-{n}」される。",
+        build: |p, _| {
+            let less = ContinuousEffect::LessAttackDamageOnHeads(p.n(0)?);
+            Ok(passives(vec![Passive::new(Recipients::This, less)]))
+        },
+    },
+    Whole {
+        key: "このポケモンは、おたがいのポケモンが持つワザをすべて使える。\
+              [ワザを使うためのエネルギーは必要。]",
+        build: |_, _| {
+            let lends = ContinuousEffect::UseAttacksOf(AttackLender::BothFields);
+            Ok(passives(vec![Passive::new(Recipients::This, lends)]))
+        },
+    },
+    // つけられるだけ必ずつけ、タイプが {n} つに足りなければ、あるだけつける（公式 Q&A のホウオウEX）。1 枚も無くても
+    // 使える（公式の記述なし。基本エネルギーが無くても使えるホウオウV の公式 Q&A に合わせる）。
+    Whole {
+        key: "この特性は、このカードがトラッシュにあるなら、自分の番に1回使える。コインを1回投げオモテなら、\
+              自分のトラッシュから、それぞれちがうタイプの基本エネルギー{n}枚を、このカードにつけてベンチに出す。",
+        build: |p, v| {
+            let (coin, energies) = (v.fresh()?, v.fresh()?);
+            let different = CardFilter::BasicEnergy.and(CardFilter::DifferentTypeFromPicked);
+            let card = v.fresh()?;
+            let attach = Effect::AttachEnergy {
+                cards: energies,
+                to: Target::Chosen(card),
+            };
+            let bench = bench_this(
+                card,
+                [
+                    choose(own_discard(), different, exactly(p.n(0)?), energies),
+                    attach,
+                ],
+            );
+            let once = Flips::Times(Expr::Const(1));
+            let revive = when_heads(once, coin, bench.effect);
+            Ok(activated_in_discard(
+                UseEffect::new(revive).when(bench.condition),
+            ))
+        },
+    },
+    // 相手が投げたコインも投げなおせる（公式 Q&A のビクティニとカラマネロ）。
+    Whole {
+        key: "自分のポケモンのワザでコインを投げたとき使える。\
+              そのコインの結果をすべてなくし、はじめからコインを投げなおす。\
+              ビクティニが何匹いても、「しょうりのほし」は自分の番に1回しか使えない。",
+        build: |_, _| Ok(victory_star()),
+    },
+    Whole {
+        key: "自分の番に、自分のポケモンのワザでコインを投げたとき、1回使える。\
+              そのコインの結果をすべてなくし、はじめからコインを投げなおす。\
+              「ビクティニ」が何匹いても、「しょうりのほし」は自分の番に1回しか使えない。",
+        build: |_, _| Ok(victory_star()),
+    },
     Whole {
         key: "この特性は、このカードがトラッシュにあるなら、自分の番に1回使える。\
               このカードを、自分の山札の下にもどす。",
@@ -439,6 +566,26 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
 
 /// トレーナーズの効果文の全体の型。
 pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
+    // つけたエネルギー 1 枚ごとにのせる（公式 Q&A の凍てついた街とテラキオンEX、フライゴン）。
+    Whole {
+        key: "おたがいのプレイヤーは、それぞれ、自分の手札からエネルギーをポケモン\
+              （「プラズマ団」のポケモンをのぞく）につけるたび、そのポケモンにダメカンを{n}個のせる。",
+        build: |p, _| {
+            let target = Target::EventPokemon;
+            let others = PokemonFilter::AllOf(PokemonTraits {
+                except_tag: Some(CardTag::TeamPlasma),
+                ..PokemonTraits::default()
+            });
+            let counters = Effect::PlaceDamageCounters {
+                target,
+                count: Expr::Const(p.n(0)?),
+            };
+            Ok(TrainerText::Triggers(vec![Trigger {
+                when: TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::Field(Whose::Both)),
+                effect: Effect::when(Cond::Matches(target, others), counters),
+            }]))
+        },
+    },
     // もどすポケモンが無ければ使えない。
     Whole {
         key: "自分の手札からポケモンを1枚選び、相手に見せて、山札にもどす。\
@@ -587,6 +734,21 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
         },
     },
     // --- ポケモンのどうぐ ---
+    Whole {
+        key: "この効果は、このカードをつけているポケモンのワザでコインを投げたとき、1回使える。\
+              そのコインの結果をすべてなくし、はじめからコインを投げなおす。\
+              （コインを投げなおす効果は、ほかのカードの効果もふくめ、自分の番ごとに1回だけしか使えない。）",
+        build: |_, _| {
+            let again = ContinuousEffect::ReflipAttackCoins {
+                limit: ReflipLimit::OnceInAll,
+                any_player: true,
+            };
+            Ok(TrainerText::Passives(vec![Passive::new(
+                Recipients::This,
+                again,
+            )]))
+        },
+    },
     Whole {
         key: "このカードをつけているポケモンは、ワザのダメージを受けてきぜつしたとき、トラッシュせずに手札にもどす。\
               ［ポケモン以外のカードは、すべてトラッシュする。］",

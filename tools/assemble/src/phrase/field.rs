@@ -53,6 +53,7 @@ pub(super) fn damaged(filter: PokemonFilter) -> Result<PokemonFilter, BuildError
         | PokemonFilter::EvolvableOfStage(_)
         | PokemonFilter::Evolvable
         | PokemonFilter::EvolvableIntoTag(_)
+        | PokemonFilter::BasicEvolvableIntoStage1
         | PokemonFilter::EvolvesIntoCard(_)
         | PokemonFilter::WithDamageCounters(_)
         | PokemonFilter::RemainingHpAtMost(_)
@@ -62,6 +63,7 @@ pub(super) fn damaged(filter: PokemonFilter) -> Result<PokemonFilter, BuildError
         | PokemonFilter::Evolved
         | PokemonFilter::EvolvedOfType(_)
         | PokemonFilter::SharesTypeWithField(_)
+        | PokemonFilter::SharesTypeWithActive(_)
         | PokemonFilter::WithToolOrSpecialEnergy
         | PokemonFilter::WithSkill(_) => {
             return Err(BuildError::Unsupported("ダメカンの条件を足せない種類"));

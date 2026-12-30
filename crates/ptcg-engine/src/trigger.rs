@@ -23,7 +23,8 @@ use crate::config::RuleSet;
 use crate::damage::DamageCounters;
 use crate::derived::PokemonDerived;
 use crate::effect::{
-    CardFilter, Cond, Effect, Target, field_pokemon, holds_now, matches_filter, same_name,
+    CardFilter, Cond, Effect, Target, field_pokemon, holds_now, matches_filter, pokemon_has_tag,
+    same_name,
 };
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::knockout::{AttackKnockOut, any_knocked_out};
@@ -1105,9 +1106,9 @@ fn is_about(
             is_whose(whose, user, owner) && !is_of_type(state, pokemon, except)
         }
         TriggerPokemon::WithTag(whose, tag) => {
-            let card = field_pokemon(state, pokemon).and_then(|pokemon| state.card(pokemon.card()));
+            let on_field = field_pokemon(state, pokemon);
             is_whose(whose, user, owner)
-                && card.is_some_and(|card| state.catalog().tags(card.id()).contains(tag))
+                && on_field.is_some_and(|pokemon| pokemon_has_tag(state, pokemon, tag))
         }
     }
 }

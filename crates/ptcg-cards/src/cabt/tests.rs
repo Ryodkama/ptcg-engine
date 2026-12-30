@@ -18,7 +18,7 @@ const FIRE: CardId = CardId(4);
 const ITEM: CardId = CardId(5);
 
 /// 表の行ごとの、カード ID、名前、効果文。
-const TEXTS: [(u32, &str, &str); 32] = [
+const TEXTS: [(u32, &str, &str); 33] = [
     (
         45585,
         "せんじがえし",
@@ -215,6 +215,15 @@ const TEXTS: [(u32, &str, &str); 32] = [
         "自分の山札を4枚引く。このカードを使った番の終わりに、\
          自分の手札が5枚以上あるなら、自分の手札をすべてトラッシュする。",
     ),
+    (
+        46040,
+        "偉大な大樹",
+        "おたがいのプレイヤーは、自分の番ごとに1回、\
+         自分の場のたねポケモン1匹から進化する1進化ポケモンを、自分の山札から1枚選び、\
+         そのポケモンにのせて進化させてよい。進化したなら、続けて2進化ポケモンを1枚選び、\
+         進化させてよい。そして山札を切る。\
+         （最初の自分の番や、出したばかりのたねポケモンは進化させられない。）",
+    ),
 ];
 
 /// 名前が `name` の効果の、カード ID、位置、効果文。
@@ -242,7 +251,12 @@ fn card(name: &str, stage: Stage) -> CardData {
             holder.stage = stage;
         }
         EffectSlot::Trainer | EffectSlot::SpecialEnergy | EffectSlot::AncientTrait => {
-            return crate::testing::trainer(id.0, TrainerKind::Item, text);
+            let kind = if name == "偉大な大樹" {
+                TrainerKind::Stadium
+            } else {
+                TrainerKind::Item
+            };
+            return crate::testing::trainer(id.0, kind, text);
         }
     }
     CardData::Pokemon(holder)
@@ -434,6 +448,24 @@ fn trainers_are_played_as_in_cabt() {
             assert_eq!(game.offers(Choice::Play { card }), offered, "{i} {name}");
             if offered {
                 game.play(id);
+                finish(&mut game);
+            }
+        }
+    }
+}
+
+/// C++ 版は、1 進化ポケモンのカードが無いたねポケモンだけでも、山札があれば使わせる（#357）。
+#[test]
+fn a_stadium_is_used_as_in_cabt() {
+    let name = "偉大な大樹";
+    let (id, ..) = effect(name);
+    let of = |deck: &[CardId]| side(PLAIN).deck(deck.iter().copied()).stadium(id);
+    for (you, compat) in [(of(&[FIRE; 5]), true), (of(&[]), false)] {
+        let games = both(|| scenario(card(name, Stage::Basic), you.clone(), side(PLAIN)));
+        for (mut game, offered) in games.into_iter().zip([false, compat]) {
+            assert_eq!(game.offers(Choice::UseStadium), offered);
+            if offered {
+                game.apply(Choice::UseStadium);
                 finish(&mut game);
             }
         }

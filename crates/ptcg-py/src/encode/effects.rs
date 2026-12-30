@@ -189,7 +189,8 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::NoHeal
         | E::RetreatEnergyToHand
         | E::BasicRetreatEnergyToHand
-        | E::ReflipAttackCoins
+        // 回数の数え方は `signature` で見分ける。
+        | E::ReflipAttackCoins { .. }
         | E::AvoidAttackDamageOnHeads
         | E::SurviveAttackOnHeads
         | E::SurviveAttackThenDiscard
@@ -233,6 +234,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::OnlyTypeInPlay(energy_type) => argument(Argument::Type(energy_type)),
         E::MaxHp(change)
         | E::DamageToOpponentsActive(change)
+        | E::DamageToActive(change)
         | E::DamageToOpponentsBench(change) => amount(change),
         E::NegateSpecialEnergy(units) => amount(units),
         E::AttackCostLessOf { energy_type, count } => Detail {
@@ -283,9 +285,11 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         E::NoAttackDamage(condition) | E::NoAttackEffects(condition) => {
             when(damage_condition(condition))
         }
+        E::LessAttackDamageOnHeads(less) => amount(less),
         E::NoAttackDamageFrom(attacker)
         | E::NoAttackDamageFromOpponents(attacker)
-        | E::NoAttackEffectsFromOpponents(attacker) => argument(attacker_kind(attacker)),
+        | E::NoAttackEffectsFromOpponents(attacker)
+        | E::NoAttackEffectsFrom(attacker) => argument(attacker_kind(attacker)),
         E::DamageTakenFromOpponents {
             amount: change,
             from,
@@ -333,6 +337,13 @@ fn continuous(effect: ContinuousEffect) -> Detail {
             ..amount(change)
         },
         // 受けるポケモンの場所は `signature` で見分ける。
+        E::DamageToType {
+            amount: change,
+            energy_type,
+        } => Detail {
+            argument: Argument::Type(energy_type),
+            ..amount(change)
+        },
         E::DamageToOpponents {
             amount: change,
             to: _,
@@ -387,7 +398,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
             sets_amount: true,
             ..amount(hp)
         },
-        E::CannotPlayWithTag(tag) => argument(Argument::Tag(tag)),
+        E::CannotPlayWithTag(tag) | E::AddTag(tag) => argument(Argument::Tag(tag)),
         E::ConditionCounters { condition, change } => {
             let (counters, sets_amount) = match change {
                 CounterChange::Become(counters) => (counters, true),

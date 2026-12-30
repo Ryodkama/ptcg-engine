@@ -1379,6 +1379,7 @@ fn filter_uses_vars(filter: PokemonFilter) -> bool {
         | PokemonFilter::EvolvableOfStage(_)
         | PokemonFilter::Evolvable
         | PokemonFilter::EvolvableIntoTag(_)
+        | PokemonFilter::BasicEvolvableIntoStage1
         | PokemonFilter::EvolvesIntoCard(_)
         | PokemonFilter::Evolved
         | PokemonFilter::EvolvedOfType(_)
@@ -1390,6 +1391,7 @@ fn filter_uses_vars(filter: PokemonFilter) -> bool {
         | PokemonFilter::AllOf(_)
         | PokemonFilter::WithSkill(_)
         | PokemonFilter::SharesTypeWithField(_)
+        | PokemonFilter::SharesTypeWithActive(_)
         | PokemonFilter::WithToolOrSpecialEnergy
         | PokemonFilter::NameContains(_)
         | PokemonFilter::Damaged

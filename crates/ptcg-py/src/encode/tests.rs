@@ -6,8 +6,8 @@ use ptcg_engine::{
     BaseDamageChange, CardCatalog, CardId, CardName, CardTag, CardTags, ConditionImmunity,
     ContinuousEffect, CounterChange, CounterCondition, DamageCondition, DamageMark, DamageReceiver,
     DamageSize, EnergyType, GameConfig, HandSign, KnockOutCondition, NewActiveReason, Picks,
-    PokemonAction, Position, PrizeSource, Purpose, SkillNameId, SpecialCondition, Stage,
-    TrainerKind, TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
+    PokemonAction, Position, PrizeSource, Purpose, ReflipLimit, SkillNameId, SpecialCondition,
+    Stage, TrainerKind, TriggerPokemon, TriggerTiming, TriggerWhen, Whose,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -330,7 +330,10 @@ fn vocabulary_names_match_the_dictionary() {
             },
             E::BenchCapacity(3),
             E::ToolCapacity(2),
-            E::ReflipAttackCoins,
+            E::ReflipAttackCoins {
+                limit: ReflipLimit::EachCard,
+                any_player: false,
+            },
             E::AvoidAttackDamageOnHeads,
             E::SurviveAttackOnHeads,
             E::AttackCostBecomes {
@@ -429,6 +432,14 @@ fn vocabulary_names_match_the_dictionary() {
             E::IgnoresWeakness,
             E::NoDamageFromOwnAttacks,
             E::KeepsBasicEnergies,
+            E::DamageToActive(10),
+            E::NoAttackEffectsFrom(AttackerKind::WithTag(CardTag::OldEx)),
+            E::LessAttackDamageOnHeads(50),
+            E::AddTag(CardTag::TeamPlasma),
+            E::DamageToType {
+                amount: 50,
+                energy_type: T::Darkness,
+            },
             E::ResistanceMinus(40),
             E::MaxHpAtRetreatCost {
                 cost: 4,
@@ -501,6 +512,10 @@ fn every_tag_has_its_own_code() {
         (
             v::Argument::AttacksOf(AttackLender::OwnBasics),
             "own_basics",
+        ),
+        (
+            v::Argument::AttacksOf(AttackLender::BothFields),
+            "both_fields",
         ),
         (v::Argument::RemainingHpAtMost, "remaining_hp_at_most"),
         (v::Argument::OfAttackersWeakness, "of_attackers_weakness"),

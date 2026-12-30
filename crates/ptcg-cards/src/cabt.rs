@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 
 use ptcg_engine::{
     AbilityIndex, AttackIndex, CardFilter, CardId, CardSource, CardTag, CardZone, Cmp, Cond,
-    EffectSlot, EnergyType, Expr, PlayerSpec, PokemonFilter, PokemonGroup, Target,
+    EffectSlot, EnergyType, Expr, PlayerSpec, PokemonFilter, PokemonGroup, Stage, Target,
 };
 
 /// 使う前に確かめる条件の種類。コストと、使える時期や回数は、どれでも確かめる。
@@ -20,6 +20,8 @@ enum Check {
     Deck,
     /// 自分の山札があり、自分のベンチに空きがある。
     DeckAndBenchRoom,
+    /// 自分の山札があり、この番に出したのではない自分のたねポケモンがいる（最初の番をのぞく）。
+    DeckAndBasicInTime,
     /// 自分のベンチポケモンがいる。
     Bench,
     /// このポケモンがバトル場にいる。
@@ -135,6 +137,8 @@ const TABLE: &[(Check, EffectSlot, &[u32])] = &[
     ),
     // ネリネ
     (Check::Deck, TRAINER, &[46834, 46980, 47115, 47153]),
+    // 偉大な大樹
+    (Check::DeckAndBasicInTime, TRAINER, &[46040]),
 ];
 
 static CONDITIONS: LazyLock<BTreeMap<(CardId, EffectSlot), Cond>> = LazyLock::new(|| {
@@ -163,6 +167,13 @@ fn cond(check: Check) -> Cond {
         Check::Nothing => Cond::And(Vec::new()),
         Check::Deck => deck(),
         Check::DeckAndBenchRoom => Cond::And(vec![deck(), at_least(Expr::BenchRoom(you), 1)]),
+        Check::DeckAndBasicInTime => Cond::And(vec![
+            deck(),
+            Cond::has_pokemon(
+                PokemonGroup::Field(you),
+                PokemonFilter::EvolvableOfStage(Stage::Basic),
+            ),
+        ]),
         Check::Bench => at_least(on_bench(you), 1),
         Check::Active => Cond::IsActive(Target::This),
         Check::HandUpToFive => Cond::Compare(cards(CardZone::Hand), Cmp::Le, Expr::Const(5)),

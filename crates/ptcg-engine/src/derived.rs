@@ -25,8 +25,8 @@ use crate::catalog::{
     CounterCondition, DamageCondition, DamageReceiver, DamageSize, EnergyFilter, EnergyType,
     FieldFilter, FieldState, HandCondition, Hp, KnockOutCondition, Passive, PassiveCondition,
     PassiveCount, PokemonAction, PokemonStats, Position, PrizeCondition, PrizeSource, Provides,
-    ProvidesWhen, Recipients, Resistance, RetreatCost, Stacking, Stage, TagFilter, TrainerKind,
-    UseCost, Weakness, WeaknessModifier, Whose,
+    ProvidesWhen, Recipients, ReflipLimit, Resistance, RetreatCost, Stacking, Stage, TagFilter,
+    TrainerKind, UseCost, Weakness, WeaknessModifier, Whose,
 };
 use crate::condition::{SpecialCondition, SpecialConditions};
 use crate::damage::DamageCounters;
@@ -109,6 +109,15 @@ pub(crate) struct DamageModifier {
     pub(crate) from: Option<AttackerKind>,
     /// 出どころ。
     pub(crate) source: Source,
+}
+
+/// 受けている [`ContinuousEffect::ReflipAttackCoins`]。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CoinReflip {
+    /// 効果の書かれたカード。
+    pub(crate) source: CardIdx,
+    pub(crate) limit: ReflipLimit,
+    pub(crate) any_player: bool,
 }
 
 /// ダメージの修正を使う手順。加算か減算かではなく、どちらのポケモンが受けている効果かで決まる（p.19〜20）。
@@ -602,11 +611,10 @@ impl PokemonDerived {
         user: PlayerId,
         owner: PlayerId,
     ) -> bool {
-        user != owner
-            && self.receives(|received| {
-                let mut kinds = received.no_attack_effects_from.iter();
-                kinds.any(|kind| kind.matches(attacker))
-            })
+        self.receives(|received| {
+            let mut kinds = received.no_attack_effects_from.iter();
+            kinds.any(|&(kind, when)| when.holds(user, owner) && kind.matches(attacker))
+        })
     }
 
     /// `user` の特性の効果を、`owner` のこのポケモンが受けないか。
@@ -624,8 +632,18 @@ impl PokemonDerived {
         capacity.unwrap_or(DEFAULT_TOOL_CAPACITY).into()
     }
 
-    /// ワザの効果のコインを投げなおさせる効果の、出どころのカード。
-    pub(crate) fn coin_reflips(&self) -> &[CardIdx] {
+    /// コインがオモテなら受けるワザのダメージを減らす効果の、出どころと減らす大きさ。
+    pub(crate) fn less_damage_coins(&self) -> &[(Source, u16)] {
+        self.rare().map_or(&[], |rare| &rare.less_damage_coins)
+    }
+
+    /// カードに書かれているもののほかに持つタグ。
+    pub(crate) fn added_tag(&self) -> Option<CardTag> {
+        self.rare()?.added_tag
+    }
+
+    /// ワザの効果のコインを投げなおさせる効果。
+    pub(crate) fn coin_reflips(&self) -> &[CoinReflip] {
         self.rare().map_or(&[], |rare| &rare.coin_reflips)
     }
 
@@ -954,6 +972,11 @@ impl Derived {
         self.rules(player).coins_are_tails
     }
 
+    /// `player` が受けている、ワザの効果のコインを投げなおさせる効果。
+    pub(crate) fn coin_reflips(&self, player: PlayerId) -> &[CoinReflip] {
+        &self.rules(player).coin_reflips
+    }
+
     /// ベンチの数を変えているスタジアムの持ち主。
     pub(crate) fn bench_stadium_owner(&self) -> Option<PlayerId> {
         self.bench.stadium_owner
@@ -1213,6 +1236,8 @@ struct Board<'a> {
 /// プレイヤー 1 人の、手札のほかのことについての効果（層 4）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct PlayerRules {
+    /// どのポケモンで投げても、ワザの効果のコインを投げなおせる効果。
+    coin_reflips: Vec<CoinReflip>,
     keeps_deck: bool,
     cannot_take_from_discard: bool,
     keeps_trainers_in_discard: bool,
@@ -1227,8 +1252,15 @@ struct PlayerRules {
 
 impl PlayerRules {
     /// 当てはまる効果なら足して `true`。
-    fn add(&mut self, effect: ContinuousEffect) -> bool {
-        if effect == ContinuousEffect::KeepsDeck {
+    fn add(&mut self, entry: &Entry) -> bool {
+        let effect = entry.effect;
+        if let ContinuousEffect::ReflipAttackCoins { limit, any_player } = effect {
+            self.coin_reflips.push(CoinReflip {
+                source: entry.source.printed_on(),
+                limit,
+                any_player,
+            });
+        } else if effect == ContinuousEffect::KeepsDeck {
             self.keeps_deck = true;
         } else if effect == ContinuousEffect::CannotTakeFromDiscard {
             self.cannot_take_from_discard = true;
@@ -1263,7 +1295,7 @@ struct BenchCapacities {
 }
 
 impl BenchCapacities {
-    fn add(&mut self, board: Board<'_>, entry: &Entry, field: &[OnField<'_>], capacity: u8) {
+    fn add(&mut self, entry: &Entry, field: &[OnField<'_>], capacity: u8) {
         if let Source::Stadium { .. } = entry.source {
             self.stadium_owner = Some(entry.owner);
         }
@@ -1273,7 +1305,7 @@ impl BenchCapacities {
                 Recipients::PlayersWith(whose, tag) => {
                     let mut own = field.iter().filter(|pokemon| pokemon.player == player);
                     whose_matches(whose, entry.owner, player)
-                        && own.any(|pokemon| board.catalog.tags(pokemon.id).contains(tag))
+                        && own.any(|pokemon| pokemon.tags().contains(tag))
                 }
                 Recipients::This | Recipients::Field(_) => false,
             };
@@ -1289,7 +1321,7 @@ fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived
     let mut field = field_pokemon(board);
     let (mut entries, special_energy_in_play) = entries(board, &field);
     let negation = negate_first(board, &mut field, &mut entries);
-    change_energies(board, &mut field, &entries, &negation);
+    change_energies_and_tags(board, &mut field, &entries, &negation);
     let types = layer_two_types(board, &field, &entries, &negation);
     settle_hp_by_retreat_cost(board, &field, &mut entries, &negation, &types);
     let max_hp = layer_two_max_hp(board, &field, &entries, &negation, &types);
@@ -1309,7 +1341,7 @@ fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived
         let ability_active = |card| negation.ability_active(card);
         if let ContinuousEffect::BenchCapacity(capacity) = entry.effect {
             if holds(board, entry, &field, &ability_active, Some(known)) {
-                bench.add(board, entry, &field, capacity);
+                bench.add(entry, &field, capacity);
             }
             continue;
         }
@@ -1326,12 +1358,12 @@ fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived
             continue;
         }
         if let Recipients::Players(whose) = entry.recipients
-            && PlayerRules::default().add(entry.effect)
+            && PlayerRules::default().add(entry)
         {
             if holds(board, entry, &field, &ability_active, Some(known)) {
                 for (player, rules) in PlayerId::ALL.into_iter().zip(&mut rules) {
                     if whose_matches(whose, entry.owner, player) {
-                        rules.add(entry.effect);
+                        rules.add(entry);
                     }
                 }
             }
@@ -1566,8 +1598,8 @@ fn negate_special_energy(
     true
 }
 
-/// 層 1：基本エネルギーが何個ぶんとして働くかと、エネルギーが変わるタイプを決める。
-fn change_energies(
+/// 層 1：基本エネルギーが何個ぶんとして働くか、エネルギーが変わるタイプ、ポケモンに足すタグを決める。
+fn change_energies_and_tags(
     board: Board<'_>,
     field: &mut [OnField<'_>],
     entries: &[Entry],
@@ -1576,7 +1608,9 @@ fn change_energies(
     for entry in entries {
         if !matches!(
             entry.effect,
-            ContinuousEffect::BasicEnergyUnits { .. } | ContinuousEffect::EnergiesAre(_)
+            ContinuousEffect::BasicEnergyUnits { .. }
+                | ContinuousEffect::EnergiesAre(_)
+                | ContinuousEffect::AddTag(_)
         ) {
             continue;
         }
@@ -1590,6 +1624,8 @@ fn change_energies(
                 pokemon.basic_energy_units.push((energy_type, units));
             } else if let ContinuousEffect::EnergiesAre(energy_type) = entry.effect {
                 pokemon.energies_as = Some(energy_type);
+            } else if let ContinuousEffect::AddTag(tag) = entry.effect {
+                pokemon.added_tag = Some(tag);
             }
         }
     }
@@ -1838,6 +1874,8 @@ fn scaled(
         ContinuousEffect::MaxHp(times(n))
     } else if let ContinuousEffect::DamageToOpponentsActive(n) = entry.effect {
         ContinuousEffect::DamageToOpponentsActive(times(n))
+    } else if let ContinuousEffect::DamageToActive(n) = entry.effect {
+        ContinuousEffect::DamageToActive(times(n))
     } else if let ContinuousEffect::AttackCost(n) = entry.effect {
         ContinuousEffect::AttackCost(few(n))
     } else if let ContinuousEffect::AttackCostOf { attack, amount } = entry.effect {
@@ -2018,6 +2056,8 @@ struct OnField<'a> {
     basic_energy_units: SmallVec<[(EnergyType, u8); 1]>,
     /// 付いているエネルギーが、すべてこのタイプになっているか。
     energies_as: Option<EnergyType>,
+    /// [`ContinuousEffect::AddTag`] で持つタグ。
+    added_tag: Option<CardTag>,
 }
 
 impl OnField<'_> {
@@ -2055,7 +2095,8 @@ impl OnField<'_> {
     }
 
     fn tags(&self) -> CardTags {
-        self.stats.map(|stats| stats.tags).unwrap_or_default()
+        let printed = self.stats.map(|stats| stats.tags).unwrap_or_default();
+        self.added_tag.map_or(printed, |tag| printed.with(tag))
     }
 }
 
@@ -2104,6 +2145,7 @@ fn field_pokemon(board: Board<'_>) -> Vec<OnField<'_>> {
             guarded: false,
             basic_energy_units: SmallVec::new(),
             energies_as: None,
+            added_tag: None,
         }
     };
     let mut field: Vec<OnField<'_>> = board.inputs.field.iter().map(on_field).collect();
@@ -2569,6 +2611,7 @@ fn matches(
                         counters.0 > 0 && hp_left_at_most(most)
                     }
                     FieldState::InCondition(condition) => conditions.has(condition),
+                    FieldState::InAnyCondition => !conditions.is_empty(),
                 }
             })
         })
@@ -2596,6 +2639,9 @@ fn matches(
                         if pokemon.energies_as.unwrap_or(energy_type) == wanted
                 )
             }),
+            EnergyFilter::Named(named) => {
+                (pokemon.energies.iter()).any(|energy| same_name(board, energy.id, named))
+            }
             EnergyFilter::OfEither(first, second) => {
                 let energy = attached_energy(board, pokemon);
                 energy.count_of(first) > 0 || energy.count_of(second) > 0
@@ -2998,7 +3044,7 @@ struct Received {
     no_attack_damage_from: Vec<(AttackerKind, DamageCondition)>,
     /// 条件と、場のポケモンに広く働く効果（[`Recipients::Field`]）か。
     no_attack_effects: Vec<(DamageCondition, bool)>,
-    no_attack_effects_from: Vec<AttackerKind>,
+    no_attack_effects_from: Vec<(AttackerKind, DamageCondition)>,
     no_heal: bool,
     heals_double: bool,
     attack_damage: Vec<(AttackIndex, BaseDamageChange)>,
@@ -3034,6 +3080,9 @@ struct Received {
 struct RareLists {
     attack_coins: Vec<Source>,
     avoid_damage_coins: Vec<Source>,
+    less_damage_coins: Vec<(Source, u16)>,
+    /// [`ContinuousEffect::AddTag`]
+    added_tag: Option<CardTag>,
     survive_coins: Vec<Source>,
     /// ワザごとの、変わったあとのエネルギーのタイプと個数。
     attack_cost_becomes: Vec<(AttackIndex, EnergyType, u8)>,
@@ -3044,7 +3093,7 @@ struct RareLists {
     no_attack_damage_of: Vec<(DamageSize, DamageCondition)>,
     borrowed_attack_damage: Vec<(AttackRef, BaseDamageChange)>,
     no_counters_from_attacks: Vec<AttackerKind>,
-    coin_reflips: Vec<CardIdx>,
+    coin_reflips: Vec<CoinReflip>,
     keeps_conditions: Vec<SpecialCondition>,
     evolves_from_hand_as: Vec<(CardId, CardTag)>,
     turn_continues_on_evolving_into: Vec<CardId>,
@@ -3190,7 +3239,12 @@ impl Received {
                     .push((attack, change));
             }
             ContinuousEffect::NoAttackEffectsFromOpponents(kind) => {
-                self.no_attack_effects_from.push(kind);
+                self.no_attack_effects_from
+                    .push((kind, DamageCondition::OpponentsPokemon));
+            }
+            ContinuousEffect::NoAttackEffectsFrom(kind) => {
+                self.no_attack_effects_from
+                    .push((kind, DamageCondition::Always));
             }
             ContinuousEffect::DamageTakenFromOpponents { amount, from } => {
                 let when = DamageCondition::OpponentsPokemon;
@@ -3305,6 +3359,10 @@ impl Received {
             ContinuousEffect::AvoidAttackDamageOnHeads => {
                 self.rare_mut().avoid_damage_coins.push(entry.source);
             }
+            ContinuousEffect::LessAttackDamageOnHeads(less) => {
+                self.rare_mut().less_damage_coins.push((entry.source, less));
+            }
+            ContinuousEffect::AddTag(tag) => self.rare_mut().added_tag = Some(tag),
             ContinuousEffect::SurviveAttackOnHeads => {
                 self.rare_mut().survive_coins.push(entry.source)
             }
@@ -3338,6 +3396,21 @@ impl Received {
                         amount,
                         DamageCondition::OpponentsPokemon,
                     )
+                });
+            }
+            ContinuousEffect::DamageToActive(amount) => {
+                return Some(DamageModifier {
+                    to: Position::Active,
+                    ..modifier(ModifierStep::Attacker, amount, DamageCondition::Always)
+                });
+            }
+            ContinuousEffect::DamageToType {
+                amount,
+                energy_type,
+            } => {
+                return Some(DamageModifier {
+                    receiver: Some(DamageReceiver::OfType(energy_type)),
+                    ..modifier(ModifierStep::Attacker, amount, DamageCondition::Always)
                 });
             }
             ContinuousEffect::IgnoresOpponentsActiveEffects => {
@@ -3441,8 +3514,12 @@ impl Received {
             | ContinuousEffect::CoinsAreTails
             | ContinuousEffect::PrizesToLostZone
             | ContinuousEffect::NegateAbilitiesOutOfPlay(_) => {}
-            ContinuousEffect::ReflipAttackCoins => {
-                self.rare_mut().coin_reflips.push(entry.source.printed_on());
+            ContinuousEffect::ReflipAttackCoins { limit, any_player } => {
+                self.rare_mut().coin_reflips.push(CoinReflip {
+                    source: entry.source.printed_on(),
+                    limit,
+                    any_player,
+                });
             }
             ContinuousEffect::ToolCapacity(count) => {
                 self.tool_capacity = self.tool_capacity.max(Some(count));

@@ -6353,6 +6353,33 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 このポケモンの残りHPが「{n}」以下なら、このワザのダメージは「{n}」になる。（値 50、50）
+    Entry {
+        key: "このポケモンの残りHPが「50」以下なら、\
+              このワザのダメージは「50」になる。",
+        build: |_| {
+            Ok(become_damage(
+                Cond::Matches(Target::This, PokemonFilter::RemainingHpAtMost(Hp(50))),
+                50,
+            ))
+        },
+    },
+    // 全体 このポケモンをベンチポケモンと入れ替える。次の自分の番、このワザでバトル場に出したポケモンが使うワザの、バトルポケモンへのダメージは「+{n}」される。（値 40）
+    Entry {
+        key: "このポケモンをベンチポケモンと入れ替える。\
+              次の自分の番、このワザでバトル場に出したポケモンが使うワザの、\
+              バトルポケモンへのダメージは「+40」される。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::switch_own_active(Var(0)),
+                continuous(
+                    Target::Chosen(Var(0)),
+                    ContinuousEffect::DamageToActive(40),
+                    Duration::OwnNextTurn,
+                ),
+            ])))
+        },
+    },
     // 句 このポケモン以外の、おたがいの場のポケモンの数×{n}ダメージ追加。（値 10）
     Entry {
         key: "このポケモン以外の、おたがいの場のポケモンの数×10ダメージ追加。",
@@ -18266,6 +18293,35 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(gx_attack()))
         },
     },
+    // 句 相手のバトルポケモンと同じタイプの、相手のベンチポケモン全員にも、それぞれ{n}ダメージ。（値 20）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "相手のバトルポケモンと同じタイプの、相手のベンチポケモン全員にも、\
+              それぞれ20ダメージ。［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| {
+            Ok(before_damage(Effect::CollectPokemonMatching {
+                from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                filter: PokemonFilter::SharesTypeWithActive(PlayerSpec::Opponent),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 20)))
+        },
+    },
+    // 句 相手のバトルポケモンと同じタイプの、相手のベンチポケモン全員にも、それぞれ{n}ダメージ。（値 20）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "相手のバトルポケモンと同じタイプの、相手のベンチポケモン全員にも、\
+              それぞれ20ダメージ。［ベンチへのダメージは弱点・抵抗力の計算をしない。\
+              ］",
+        build: |_| {
+            Ok(before_damage(Effect::CollectPokemonMatching {
+                from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                filter: PokemonFilter::SharesTypeWithActive(PlayerSpec::Opponent),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 20)))
+        },
+    },
     // 規則 〜なら、：相手のバトルポケモンに、にげるためのエネルギーがない ＋ 句 {n}ダメージ追加。（値 40）
     Entry {
         key: "相手のバトルポケモンに、にげるために必要なエネルギーがないなら、\
@@ -19483,6 +19539,172 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Expr::RetreatCost(Target::Active(PlayerSpec::Opponent)),
                 60,
             ))
+        },
+    },
+    // 規則 〜なら、：相手のバトルポケモンのタイプと同じタイプの基本エネルギーが、このポケモンについている ＋ 句 {n}ダメージ追加。（値 40）
+    Entry {
+        key: "相手のバトルポケモンのタイプと同じタイプの基本エネルギーが、\
+              このポケモンについているなら、40ダメージを追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::Or(vec![
+                    Cond::And(vec![
+                        Cond::Matches(
+                            Target::Active(PlayerSpec::Opponent),
+                            PokemonFilter::OfType(EnergyType::Grass),
+                        ),
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Attached(Target::This),
+                                filter: CardFilter::BasicEnergyOf(EnergyType::Grass),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                    ]),
+                    Cond::And(vec![
+                        Cond::Matches(
+                            Target::Active(PlayerSpec::Opponent),
+                            PokemonFilter::OfType(EnergyType::Fire),
+                        ),
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Attached(Target::This),
+                                filter: CardFilter::BasicEnergyOf(EnergyType::Fire),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                    ]),
+                    Cond::And(vec![
+                        Cond::Matches(
+                            Target::Active(PlayerSpec::Opponent),
+                            PokemonFilter::OfType(EnergyType::Water),
+                        ),
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Attached(Target::This),
+                                filter: CardFilter::BasicEnergyOf(EnergyType::Water),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                    ]),
+                    Cond::And(vec![
+                        Cond::Matches(
+                            Target::Active(PlayerSpec::Opponent),
+                            PokemonFilter::OfType(EnergyType::Lightning),
+                        ),
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Attached(Target::This),
+                                filter: CardFilter::BasicEnergyOf(EnergyType::Lightning),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                    ]),
+                    Cond::And(vec![
+                        Cond::Matches(
+                            Target::Active(PlayerSpec::Opponent),
+                            PokemonFilter::OfType(EnergyType::Psychic),
+                        ),
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Attached(Target::This),
+                                filter: CardFilter::BasicEnergyOf(EnergyType::Psychic),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                    ]),
+                    Cond::And(vec![
+                        Cond::Matches(
+                            Target::Active(PlayerSpec::Opponent),
+                            PokemonFilter::OfType(EnergyType::Fighting),
+                        ),
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Attached(Target::This),
+                                filter: CardFilter::BasicEnergyOf(EnergyType::Fighting),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                    ]),
+                    Cond::And(vec![
+                        Cond::Matches(
+                            Target::Active(PlayerSpec::Opponent),
+                            PokemonFilter::OfType(EnergyType::Darkness),
+                        ),
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Attached(Target::This),
+                                filter: CardFilter::BasicEnergyOf(EnergyType::Darkness),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                    ]),
+                    Cond::And(vec![
+                        Cond::Matches(
+                            Target::Active(PlayerSpec::Opponent),
+                            PokemonFilter::OfType(EnergyType::Metal),
+                        ),
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Attached(Target::This),
+                                filter: CardFilter::BasicEnergyOf(EnergyType::Metal),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                    ]),
+                    Cond::And(vec![
+                        Cond::Matches(
+                            Target::Active(PlayerSpec::Opponent),
+                            PokemonFilter::OfType(EnergyType::Dragon),
+                        ),
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Attached(Target::This),
+                                filter: CardFilter::BasicEnergyOf(EnergyType::Dragon),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                    ]),
+                    Cond::And(vec![
+                        Cond::Matches(
+                            Target::Active(PlayerSpec::Opponent),
+                            PokemonFilter::OfType(EnergyType::Fairy),
+                        ),
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Attached(Target::This),
+                                filter: CardFilter::BasicEnergyOf(EnergyType::Fairy),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                    ]),
+                    Cond::And(vec![
+                        Cond::Matches(
+                            Target::Active(PlayerSpec::Opponent),
+                            PokemonFilter::OfType(EnergyType::Colorless),
+                        ),
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Attached(Target::This),
+                                filter: CardFilter::BasicEnergyOf(EnergyType::Colorless),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                    ]),
+                ]))),
+                n(40),
+            )))
         },
     },
     // 規則 〜なら、：相手のバトルポケモンの抵抗力が{type}（値 闘） ＋ 句 {n}ダメージ追加。（値 50）
@@ -21899,6 +22121,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             })
             .and(also_damage(Target::Chosen(Var(0)), 30))
             .and(unprinted()))
+        },
+    },
+    // 全体 相手のポケモン1匹に、{n}ダメージ。このワザのダメージは、ベンチでも弱点・抵抗力を計算する。（値 40）
+    Entry {
+        key: "相手のポケモンを1匹選び、40ダメージ。\
+              このワザのダメージは、ベンチポケモンに与えても弱点・抵抗力の計算をする。",
+        build: |_| {
+            Ok(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Field(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 40))
+            .and(unprinted())
+            .and(damage_weakness(WeaknessRule::Always)))
         },
     },
     // 句 相手のポケモン{n}匹に、{n}ダメージ。（値 1、40）

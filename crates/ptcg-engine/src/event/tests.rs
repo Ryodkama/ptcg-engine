@@ -7,8 +7,8 @@ use std::sync::Arc;
 use super::*;
 use crate::catalog::testing::all_basic;
 use crate::catalog::{
-    Attack, CardCatalog, CardKind, CardTags, Damage, EnergyType, Hp, PokemonStats, PrizeCount,
-    RetreatCost, Stage,
+    Attack, CardCatalog, CardKind, CardTags, Damage, EnergyType, Evolutions, Hp, PokemonStats,
+    PrizeCount, RetreatCost, Stage,
 };
 use crate::decision::{Choice, DecisionKind, PendingDecision, StepResult};
 use crate::ids::{CardId, CardIdx, DefId, NameId};
@@ -81,8 +81,8 @@ impl CardCatalog for TestCards {
         (evolution, base) == (STAGE1, BASIC)
     }
 
-    fn evolution_tags(&self, base: CardId) -> Option<CardTags> {
-        (base == BASIC).then(CardTags::default)
+    fn evolutions(&self, base: CardId) -> Option<Evolutions> {
+        (base == BASIC).then(Evolutions::default)
     }
 }
 

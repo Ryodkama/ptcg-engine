@@ -16,6 +16,23 @@ use crate::registry::{
 };
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
+    // 全体 「{card_name}」から進化する、それぞれちがうタイプのポケモンを、自分の山札から{n}枚選び、相手に見せて、手札に加える。そして山札を切る。（値 3）
+    Entry {
+        key: "「{card_name}」から進化する、\
+              それぞれちがうタイプのポケモンを、自分の山札から3枚選び、\
+              相手に見せてから、手札に加える。そして山札を切る。",
+        build: |p| {
+            Ok(effects(Effect::search_deck_revealed(
+                CardFilter::AllOf(vec![
+                    CardFilter::EvolvesFromCard(p.card(0)?),
+                    CardFilter::DifferentTypeFromPicked,
+                ]),
+                Selection::Exactly(n(3)),
+                Destination::Hand,
+                Var(0),
+            )))
+        },
+    },
     // 全体 「{card_name}」から進化するカードを、自分の山札から{n}枚選び、相手に見せて、手札に加える。そして山札を切る。（値 1）
     Entry {
         key: "「{card_name}」から進化するカードを、自分の山札から1枚選び、\
@@ -4565,6 +4582,41 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::Draw {
                     player: PlayerSpec::You,
                     count: Expr::Heads(Var(0)),
+                },
+            ])))
+        },
+    },
+    // 全体 ジャンケンをして、勝ったプレイヤーは、自身の山札を{n}枚引く。負けたプレイヤーは、自身の山札を上から{n}枚トラッシュする。（値 3、3）
+    Entry {
+        key: "ジャンケンをして、勝ったプレイヤーは、自身の山札を3枚引く。\
+              負けたプレイヤーは、自身の山札を上から3枚トラッシュする。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::PlayRockPaperScissors { store: Var(0) },
+                Effect::If {
+                    cond: Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                    then: Box::new(Effect::seq([
+                        Effect::Draw {
+                            player: PlayerSpec::You,
+                            count: n(3),
+                        },
+                        Effect::DiscardDeckTop {
+                            player: PlayerSpec::Opponent,
+                            count: n(3),
+                            store: Var(1),
+                        },
+                    ])),
+                    otherwise: Some(Box::new(Effect::seq([
+                        Effect::Draw {
+                            player: PlayerSpec::Opponent,
+                            count: n(3),
+                        },
+                        Effect::DiscardDeckTop {
+                            player: PlayerSpec::You,
+                            count: n(3),
+                            store: Var(2),
+                        },
+                    ]))),
                 },
             ])))
         },
