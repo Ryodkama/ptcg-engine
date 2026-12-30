@@ -119,6 +119,8 @@ fn choices(state: &GameState, player: PlayerId, card: CardIdx, from: UseFrom) ->
                 && can_bench_itself(state, card, &usage.effect)
                 && usable(state, usage, user)
                 && !(ability.is_some() && negated())
+                && !ability
+                    .is_some_and(|ability| state.used_abilities().used_out_of_play(card, ability))
         })
         .map(|(ability, _)| match (ability, from) {
             (Some(ability), UseFrom::Discard | UseFrom::Drawn | UseFrom::Prize) => {
@@ -139,6 +141,24 @@ fn choices(state: &GameState, player: PlayerId, card: CardIdx, from: UseFrom) ->
 pub(super) fn can_bench_itself(state: &GameState, card: CardIdx, effect: &Effect) -> bool {
     !moves_itself(effect, Destination::Bench)
         || can_enter_bench(state, card, Some(Origin::Ability(card)))
+}
+
+/// `effect` が、いつもこのカード自身を動かすか。動かすなら、もどってきたときにまた使える（公式 Q&A のタマタマ
+/// 「ぞうしょく」）。動かさないことがあるなら、「1回使える」を数える。
+fn collects_itself(effect: &Effect) -> bool {
+    if let Effect::AndThen { first, .. } = effect {
+        collects_itself(first)
+    } else if let Effect::Seq(steps) = effect {
+        steps.iter().any(collects_itself)
+    } else {
+        matches!(
+            effect,
+            Effect::CollectCards {
+                from: CardSource::ThisCard,
+                ..
+            }
+        )
+    }
 }
 
 /// `effect` が、このカード自身を `wanted` に動かすか。
@@ -178,6 +198,13 @@ pub(super) fn use_from(
             Some(ability) => InternalError::NoAbility(ability),
             None => InternalError::NoTrainerEffect(id),
         })?;
+    if let Some(ability) = ability
+        && from == UseFrom::Discard
+        && !collects_itself(&usage.effect)
+    {
+        let used = state.used_abilities_mut();
+        used.record(player, None, card, ability);
+    }
     if let Some(card) = state.card_view(card) {
         state.emit(Event::UsedOutsidePlay {
             player,

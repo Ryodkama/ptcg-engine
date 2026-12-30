@@ -65,6 +65,7 @@ impl HandEffect {
             | ContinuousEffect::DamageToOpponents { .. }
             | ContinuousEffect::NegateSpecialEnergy(..)
             | ContinuousEffect::AddType(..)
+            | ContinuousEffect::AddTag(..)
             | ContinuousEffect::MaxHp(..)
             | ContinuousEffect::NoWeakness
             | ContinuousEffect::WeaknessType(..)
@@ -99,6 +100,7 @@ impl HandEffect {
             | ContinuousEffect::NoAttackDamageOf { .. }
             | ContinuousEffect::NoAttackEffects(..)
             | ContinuousEffect::NoAttackEffectsFromOpponents(..)
+            | ContinuousEffect::NoAttackEffectsFrom(..)
             | ContinuousEffect::RetreatNeedsHeads
             | ContinuousEffect::CannotReturnToHand
             | ContinuousEffect::KeepsCondition(..)
@@ -146,6 +148,7 @@ impl HandEffect {
             | ContinuousEffect::SurviveAttack { .. }
             | ContinuousEffect::SurviveAttackThenDiscard
             | ContinuousEffect::AvoidAttackDamageOnHeads
+            | ContinuousEffect::LessAttackDamageOnHeads(..)
             | ContinuousEffect::SurviveAttackOnHeads
             | ContinuousEffect::KnockedOutToHand(..)
             | ContinuousEffect::KnockedOutToLostZone

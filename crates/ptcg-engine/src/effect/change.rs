@@ -1391,6 +1391,7 @@ fn filter_uses_vars(filter: PokemonFilter) -> bool {
         | PokemonFilter::AllOf(_)
         | PokemonFilter::WithSkill(_)
         | PokemonFilter::SharesTypeWithField(_)
+        | PokemonFilter::SharesTypeWithActive(_)
         | PokemonFilter::WithToolOrSpecialEnergy
         | PokemonFilter::NameContains(_)
         | PokemonFilter::Damaged

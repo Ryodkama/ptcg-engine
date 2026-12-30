@@ -858,6 +858,9 @@ pub enum PokemonFilter {
     /// `PlayerSpec` の場のポケモンのどれかと、同じタイプのポケモン（「相手の場のポケモンと同じタイプの
     /// ポケモン」）。タイプを足す効果を反映したタイプで比べる。
     SharesTypeWithField(PlayerSpec),
+    /// `PlayerSpec` のバトルポケモンと、タイプを 1 つでも共にするポケモン（「相手のバトルポケモンと同じタイプの」。
+    /// 公式 Q&A のオーベム「シンクロノイズ」）。
+    SharesTypeWithActive(PlayerSpec),
     /// 「ポケモンのどうぐ」か特殊エネルギーがついているポケモン。
     WithToolOrSpecialEnergy,
 }

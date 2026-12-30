@@ -4,12 +4,14 @@ use ptcg_cards::parts::bonus_damage;
 use ptcg_engine::{
     AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect,
     CounterChange, CounterCondition, DamageCondition, DeckEnd, Destination, Duration, Effect,
-    EnergyFilter, Expr, FieldFilter, Flips, KnockOutCondition, Passive, PassiveCondition,
-    PassiveCount, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTraits, Position, Recipients,
-    Selection, Stage, Target, TrainerKind, Whose,
+    EnergyFilter, Expr, FieldFilter, FieldState, Flips, KnockOutCondition, Passive,
+    PassiveCondition, PassiveCount, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup,
+    PokemonTraits, Position, PrizeCondition, Recipients, Selection, Stage, Target, TrainerKind,
+    Whose,
 };
 
 use super::field::{own_discard, place};
+use super::older::hit_all;
 use super::passive::{PassivePhrase, While, attacker_at, energies, holder, own_kind};
 use super::usage::{both, draw, look, own_field};
 use super::{
@@ -91,6 +93,14 @@ fn attach_from_deck(p: &Bound, to: PokemonGroup, vars: &mut Vars) -> Result<Piec
 /// 句の型。
 pub(crate) const PHRASES: &[Phrase] = &[
     // 「バトルポケモン」には、ワザを使ったポケモン自身も含む（公式 Q&A のプラスパワー）。
+    Phrase {
+        key: "相手のバトルポケモンと同じタイプの、相手のベンチポケモン全員にも、それぞれ{n}ダメージ。",
+        build: |p, v| {
+            let same = PokemonFilter::SharesTypeWithActive(OPPONENT);
+            hit_all(PokemonGroup::Bench(OPPONENT), same, p.n(0)?, v)
+        },
+        follow: Follow::Note(BENCH_NOTE),
+    },
     Phrase {
         key: "この番、{field}が使うワザの、バトルポケモンへのダメージは「+{n}」される。",
         build: |p, _| more_to_active_this_turn(p, None),
@@ -490,6 +500,18 @@ fn opponents_active(filter: PokemonFilter) -> Cond {
 
 /// 条件の句の型。
 pub(crate) const CONDITIONS: &[Condition] = &[
+    // 相手が 2 つのタイプを持つなら、どちらかと同じならよい（公式 Q&A のキュウコンとルカリオ「デュアルアーマー」）。
+    Condition {
+        key: "相手のバトルポケモンのタイプと同じタイプの基本エネルギーが、このポケモンについている",
+        build: |_| {
+            let each = TYPES.map(|(_, t)| {
+                let basics = attached(Target::This, CardFilter::BasicEnergyOf(t));
+                let same = opponents_active(PokemonFilter::OfType(t));
+                Cond::And(vec![same, at_least_one(basics)])
+            });
+            Ok(Cond::Or(each.to_vec()))
+        },
+    },
     Condition {
         key: "相手のバトルポケモンが抵抗力を持っている",
         build: |_| {
@@ -571,19 +593,62 @@ fn small(n: u16) -> Result<u8, BuildError> {
 }
 
 /// 「〜なら、」の「〜」。
-pub(crate) const WHILES: &[While] = &[While {
-    key: "相手のバトル場にたねポケモンがいる",
-    build: |_| {
-        let active = FieldFilter::new(Whose::Opponent, Position::Active);
-        Ok(PassiveCondition::AtLeast {
-            filter: active.of_stage(Stage::Basic),
-            count: 1,
-        })
+pub(crate) const WHILES: &[While] = &[
+    While {
+        key: "相手のバトル場にたねポケモンがいる",
+        build: |_| {
+            let active = FieldFilter::new(Whose::Opponent, Position::Active);
+            Ok(PassiveCondition::AtLeast {
+                filter: active.of_stage(Stage::Basic),
+                count: 1,
+            })
+        },
     },
-}];
+    While {
+        key: "このポケモンが特殊状態",
+        build: |_| {
+            let own = FieldFilter::new(Whose::Own, Position::Any);
+            Ok(PassiveCondition::Holder(
+                own.in_state(FieldState::InAnyCondition),
+            ))
+        },
+    },
+];
 
 /// 継続効果の句の型。
 pub(crate) const PASSIVES: &[PassivePhrase] = &[
+    // 「相手の」と書いていないので、自分の「ポケモンEX」のワザも受けない（公式 Q&A のスイクンとライボルトEX）。
+    PassivePhrase {
+        key: "このポケモンが使うワザのダメージは「+{n}」される。",
+        build: |p| {
+            let more = ContinuousEffect::DamageDealt {
+                amount: p.params.signed(0)?,
+                when: DamageCondition::Always,
+            };
+            Ok(vec![this(more)])
+        },
+    },
+    PassivePhrase {
+        key: "このポケモンは、「ポケモンEX」からワザのダメージや効果を受けない。",
+        build: |_| {
+            let from = AttackerKind::WithTag(CardTag::OldEx);
+            Ok(vec![
+                this(ContinuousEffect::NoAttackDamageFrom(from)),
+                this(ContinuousEffect::NoAttackEffectsFrom(from)),
+            ])
+        },
+    },
+    PassivePhrase {
+        key: "自分のサイドの残り枚数が{n}枚・{n}枚・{n}枚のとき、このポケモンはワザが使えない。",
+        build: |p| {
+            let idle = |index| -> Result<Passive, BuildError> {
+                let left = PrizeCondition::OwnExactly(small(p.n(index)?)?);
+                Ok(this(ContinuousEffect::Cannot(PokemonAction::Attack))
+                    .only_while(PassiveCondition::Prizes(left)))
+            };
+            Ok(vec![idle(0)?, idle(1)?, idle(2)?])
+        },
+    },
     PassivePhrase {
         key: "{field}が使うワザの、バトルポケモンへのダメージは「+{n}」される。",
         build: |p| {
@@ -749,6 +814,10 @@ pub(crate) const PASSIVES: &[PassivePhrase] = &[
 
 /// どうぐの継続効果の句の型。
 pub(crate) const TOOL_PASSIVES: &[PassivePhrase] = &[
+    PassivePhrase {
+        key: "このカードをつけているポケモンは、「プラズマ団」のポケモンになる。",
+        build: |_| Ok(vec![this(ContinuousEffect::AddTag(CardTag::TeamPlasma))]),
+    },
     PassivePhrase {
         key: "このカードをつけている{holder}が使うワザの、バトルポケモンへのダメージは「+{n}」される。",
         build: |p| holder(p, more_to_active(p)?),

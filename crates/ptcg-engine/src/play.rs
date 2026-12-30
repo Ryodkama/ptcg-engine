@@ -557,7 +557,7 @@ pub(crate) struct UsedAbilities(Vec<AbilityUse>);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct AbilityUse {
     player: PlayerId,
-    /// 使ったポケモン。手札で使ったなら `None`。
+    /// 使ったポケモン。手札かトラッシュで使ったなら `None`。
     pokemon: Option<PokemonId>,
     /// 特性を持っていたカード。進化したポケモンの特性は、別の特性として数える。
     card: CardIdx,
@@ -589,7 +589,13 @@ impl UsedAbilities {
         self.0.iter().map(|used| used.card)
     }
 
-    /// `player` が、場のポケモン `pokemon`（いちばん上のカードが `card`）か、手札の `card` の `ability` 番目の特性を
+    /// 場に無い `card` の `ability` 番目の特性を使ったか。
+    pub(crate) fn used_out_of_play(&self, card: CardIdx, ability: AbilityIndex) -> bool {
+        let mut used = self.0.iter();
+        used.any(|used| used.pokemon.is_none() && used.card == card && used.ability == ability)
+    }
+
+    /// `player` が、場のポケモン `pokemon`（いちばん上のカードが `card`）か、手札かトラッシュの `card` の `ability` 番目の特性を
     /// 使ったと記録する。
     pub(crate) fn record(
         &mut self,

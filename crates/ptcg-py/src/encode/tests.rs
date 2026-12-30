@@ -433,6 +433,9 @@ fn vocabulary_names_match_the_dictionary() {
             E::NoDamageFromOwnAttacks,
             E::KeepsBasicEnergies,
             E::DamageToActive(10),
+            E::NoAttackEffectsFrom(AttackerKind::WithTag(CardTag::OldEx)),
+            E::LessAttackDamageOnHeads(50),
+            E::AddTag(CardTag::TeamPlasma),
             E::DamageToType {
                 amount: 50,
                 energy_type: T::Darkness,
@@ -501,6 +504,10 @@ fn every_tag_has_its_own_code() {
         (
             v::Argument::AttacksOf(AttackLender::OwnBasics),
             "own_basics",
+        ),
+        (
+            v::Argument::AttacksOf(AttackLender::BothFields),
+            "both_fields",
         ),
         (v::Argument::RemainingHpAtMost, "remaining_hp_at_most"),
         (v::Argument::OfAttackersWeakness, "of_attackers_weakness"),

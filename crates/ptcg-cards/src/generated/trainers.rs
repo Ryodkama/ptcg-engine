@@ -1140,6 +1140,31 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 おたがいのプレイヤーは、それぞれ、自分の手札からエネルギーをポケモン（「プラズマ団」のポケモンをのぞく）につけるたび、そのポケモンにダメカンを{n}個のせる。（値 2）
+    Entry {
+        key: "おたがいのプレイヤーは、それぞれ、\
+              自分の手札からエネルギーをポケモン（「プラズマ団」のポケモンをのぞく）に\
+              つけるたび、そのポケモンにダメカンを2個のせる。",
+        build: |_| {
+            Ok(Trigger {
+                when: TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::Field(Whose::Both)),
+                effect: Effect::when(
+                    Cond::Matches(
+                        Target::EventPokemon,
+                        PokemonFilter::AllOf(PokemonTraits {
+                            except_tag: Some(CardTag::TeamPlasma),
+                            ..PokemonTraits::default()
+                        }),
+                    ),
+                    Effect::PlaceDamageCounters {
+                        target: Target::EventPokemon,
+                        count: n(2),
+                    },
+                ),
+            }
+            .into())
+        },
+    },
     // 全体 おたがいのプレイヤーは、それぞれ、自分の手札からエネルギーをポケモン（{type}ポケモンをのぞく）につけるたび、そのポケモンにダメカンを{n}個のせる。（値 超、2）
     Entry {
         key: "おたがいのプレイヤーは、それぞれ、\
@@ -2129,7 +2154,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
               そのコインの結果をすべてなくし、はじめからコインを投げなおしてよい。",
         build: |_| {
             Ok(vec![Passive::new(
-                Recipients::Field(FieldFilter::new(Whose::Both, Position::Any)),
+                Recipients::Players(Whose::Both),
                 ContinuousEffect::ReflipAttackCoins {
                     limit: ReflipLimit::EachCard,
                     any_player: true,
@@ -10315,6 +10340,17 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
     Entry {
         key: "このカードをつけているポケモンの最大HPは「＋100」される。",
         build: |_| Ok(vec![Passive::new(Recipients::This, ContinuousEffect::MaxHp(100))].into()),
+    },
+    // 句 このカードをつけているポケモンは、「プラズマ団」のポケモンになる。
+    Entry {
+        key: "このカードをつけているポケモンは、「プラズマ団」のポケモンになる。",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::AddTag(CardTag::TeamPlasma),
+            )]
+            .into())
+        },
     },
     // 全体 このカードをつけているポケモンは、このカードに書かれているワザを使える。［ワザを使うためのエネルギーは必要。］
     Entry {

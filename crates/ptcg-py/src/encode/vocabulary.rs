@@ -178,6 +178,7 @@ const OTHER_ARGUMENTS: &[&str] = &[
     "restored",
     "mega",
     "break",
+    "both_fields",
 ];
 
 /// [`ARGUMENT`] の値。
@@ -244,6 +245,7 @@ impl Argument {
             Argument::Stage(Stage::Restored) => 25,
             Argument::Stage(Stage::Mega) => 26,
             Argument::Stage(Stage::Break) => 27,
+            Argument::AttacksOf(AttackLender::BothFields) => 28,
             Argument::Type(energy_type) => types + energy_type_code(energy_type),
             Argument::Condition(condition) => conditions + condition_code(condition),
             Argument::Trainer(kind) => trainers + trainer_code(kind),
@@ -581,6 +583,10 @@ names! {
         KeepsBasicEnergies "KeepsBasicEnergies" = ContinuousEffect::KeepsBasicEnergies,
         DamageToActive "DamageToActive" = ContinuousEffect::DamageToActive(_),
         DamageToType "DamageToType" = ContinuousEffect::DamageToType { .. },
+        NoAttackEffectsFrom "NoAttackEffectsFrom" = ContinuousEffect::NoAttackEffectsFrom(_),
+        LessAttackDamageOnHeads "LessAttackDamageOnHeads" =
+            ContinuousEffect::LessAttackDamageOnHeads(_),
+        AddTag "AddTag" = ContinuousEffect::AddTag(_),
     }
 }
 

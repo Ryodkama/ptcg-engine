@@ -1952,6 +1952,16 @@ impl<'a> Writer<'a> {
                 "ContinuousEffect::ReflipAttackCoins {{ limit: {}, any_player: {any_player} }}",
                 self.name("ReflipLimit", &limit)
             ),
+            ContinuousEffect::NoAttackEffectsFrom(kind) => format!(
+                "ContinuousEffect::NoAttackEffectsFrom({})",
+                self.attacker_kind(kind)?
+            ),
+            ContinuousEffect::LessAttackDamageOnHeads(less) => {
+                format!("ContinuousEffect::LessAttackDamageOnHeads({less})")
+            }
+            ContinuousEffect::AddTag(tag) => {
+                format!("ContinuousEffect::AddTag({})", self.tag(tag)?)
+            }
             ContinuousEffect::DamageToActive(more) => {
                 format!("ContinuousEffect::DamageToActive({more})")
             }
@@ -2434,6 +2444,7 @@ impl<'a> Writer<'a> {
                 FieldState::RemainingHpAtMost(hp) => {
                     format!("RemainingHpAtMost({}({}))", self.engine("Hp"), hp.0)
                 }
+                FieldState::InAnyCondition => "InAnyCondition".to_owned(),
                 FieldState::InCondition(condition) => {
                     format!("InCondition({})", self.name("SpecialCondition", &condition))
                 }
@@ -2732,6 +2743,10 @@ impl<'a> Writer<'a> {
             PokemonFilter::WithToolOrSpecialEnergy => {
                 Ok("PokemonFilter::WithToolOrSpecialEnergy".to_owned())
             }
+            PokemonFilter::SharesTypeWithActive(player) => Ok(format!(
+                "PokemonFilter::SharesTypeWithActive({})",
+                self.name("PlayerSpec", &player)
+            )),
             PokemonFilter::SharesTypeWithField(player) => Ok(format!(
                 "PokemonFilter::SharesTypeWithField({})",
                 self.name("PlayerSpec", &player)

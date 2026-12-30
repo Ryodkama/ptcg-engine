@@ -323,7 +323,7 @@ fn bench_attacks(state: &GameState, turn: TurnInfo, pokemon: &FieldPokemon) -> V
 }
 
 /// 場の `user` が、いちばん上のカードのほかに、ワザを使えるカード。BREAK進化ポケモンが引きつぐカードのあとに、効果で
-/// 使えるカードが、進化前のカード（下から）、ベンチ、どうぐ、場のたねポケモン、トラッシュのたねポケモンの順に続く。
+/// 使えるカードが、進化前のカード（下から）、ベンチ、どうぐ、場のたねポケモン、おたがいの場、トラッシュのたねポケモンの順に続く。
 fn lenders(
     state: &GameState,
     player: PlayerId,
@@ -347,6 +347,12 @@ fn lenders(
     if derived.may_use_attacks_of(AttackLender::OwnBasics) {
         let field = state.zones(player).field().map(FieldPokemon::card);
         cards.extend(field.filter(is_basic));
+    }
+    if derived.may_use_attacks_of(AttackLender::BothFields) {
+        for player in [player, player.opponent()] {
+            let field = state.zones(player).field();
+            cards.extend(field.flat_map(|pokemon| state.text_cards(pokemon)));
+        }
     }
     if derived.may_use_attacks_of(AttackLender::OwnDiscardedBasics) {
         let without_rule = |&card: &CardIdx| {
