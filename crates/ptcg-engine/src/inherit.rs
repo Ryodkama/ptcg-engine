@@ -22,6 +22,17 @@ impl GameState {
         self.card_below_break(pokemon)
     }
 
+    /// [`GameState::inherited_card`] と同じ。`pokemon` は、場のポケモンのいちばん上のカード。
+    #[inline]
+    pub(crate) fn inherited_by(&self, pokemon: CardIdx) -> Option<CardIdx> {
+        if !self.catalog().has_break_evolution() {
+            return None;
+        }
+        let mut players = PlayerId::ALL.into_iter();
+        let (_, pokemon) = players.find_map(|player| self.zones(player).find_pokemon(pokemon))?;
+        self.card_below_break(pokemon)
+    }
+
     #[cold]
     fn card_below_break(&self, pokemon: &FieldPokemon) -> Option<CardIdx> {
         let &below = pokemon.evolved_from().last()?;

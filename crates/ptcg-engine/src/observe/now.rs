@@ -6,6 +6,7 @@ use smallvec::SmallVec;
 
 use crate::catalog::{EnergyType, Hp, Resistance, RetreatCost, Weakness};
 use crate::damage::DamageCounters;
+use crate::derived::PokemonDerived;
 use crate::effect::{ChoicePurpose, EffectFrame, field_pokemon};
 use crate::history::Happening;
 use crate::ids::{
@@ -464,37 +465,38 @@ impl GameState {
     pub(super) fn stats_view(&self, pokemon: CardIdx) -> Option<PokemonStatsView> {
         self.turn()?;
         let derived = self.derived().pokemon(pokemon)?;
-        let (_, on_field) = PlayerId::ALL
-            .into_iter()
-            .find_map(|player| self.zones(player).find_pokemon(pokemon))?;
-        // 引きついだワザの並び順は、いちばん上のカードのワザの続き。
-        let attacks = self.text_cards(on_field).filter_map(|card| {
-            let id = self.card(card)?.id();
-            Some((id, self.catalog().pokemon(id)?.attacks))
-        });
-        let attacks = attacks.flat_map(|(card, attacks)| {
-            let refs = (0..=u8::MAX).map(move |index| AttackRef {
-                card,
-                attack: AttackIndex(index),
-            });
-            refs.zip(attacks)
-        });
+        let id = self.card(pokemon)?.id();
+        let mut attack_costs: SmallVec<[u8; 8]> = SmallVec::new();
+        attack_costs.extend(self.attack_costs(derived, id, 0));
+        if let Some(inherited) = self.inherited_by(pokemon).and_then(|card| self.card(card)) {
+            attack_costs.extend(self.attack_costs(derived, inherited.id(), attack_costs.len()));
+        }
         Some(PokemonStatsView {
             max_hp: derived.max_hp(),
             types: SmallVec::from_slice(derived.types()),
             weakness: derived.weakness(),
             resistance: derived.resistance(),
             retreat_cost: derived.retreat_cost(),
-            attack_costs: (0..=u8::MAX)
-                .map(AttackIndex)
-                .zip(attacks)
-                .map(|(index, (printed, attack))| {
-                    let named = derived.named_cost_change(self.catalog(), printed);
-                    derived.attack_cost_count(index, named, &attack.cost)
-                })
-                .collect(),
+            attack_costs,
             abilities_active: derived.abilities_active(),
             tools_active: !derived.tools_negated(),
+        })
+    }
+
+    /// カード `id` のワザごとの、必要なエネルギーの数。`before` は、ポケモンのワザの並びで、前に並ぶワザの数。
+    fn attack_costs(
+        &self,
+        derived: &PokemonDerived,
+        id: CardId,
+        before: usize,
+    ) -> impl Iterator<Item = u8> {
+        let printed = (0..=u8::MAX).map(AttackIndex);
+        let indices = printed.clone().skip(before);
+        let attacks = printed.zip(self.catalog().attacks(id));
+        indices.zip(attacks).map(move |(index, (attack, printed))| {
+            let attack = AttackRef { card: id, attack };
+            let named = derived.named_cost_change(self.catalog(), attack);
+            derived.attack_cost_count(index, named, &printed.cost)
         })
     }
 }

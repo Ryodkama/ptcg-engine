@@ -279,7 +279,7 @@ mod tests {
     }
 
     /// `tools/assemble` のテストは [`generated_attacks`] などだけを今の型と比べるので、対戦で使う登録が
-    /// それと同じでなければならない。
+    /// それと同じでなければならない。1 つの効果文が 2 か所で定義されていないことも確かめる（`Registry::new`）。
     #[test]
     fn the_registry_has_no_other_registrations() {
         fn sorted(keys: impl Iterator<Item = &'static str>) -> Vec<&'static str> {
@@ -287,7 +287,7 @@ mod tests {
             keys.sort_unstable();
             keys
         }
-        let registry = Registry::builtin().unwrap();
+        let registry = Registry::new(&super::REGISTRATIONS).unwrap();
         assert_eq!(
             sorted(registry.attacks.keys()),
             sorted(generated_attacks().map(|entry| entry.key()))
