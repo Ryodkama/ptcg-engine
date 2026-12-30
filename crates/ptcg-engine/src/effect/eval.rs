@@ -315,7 +315,9 @@ impl<'a> Scope<'a> {
         let cards: Vec<CardIdx> = match from {
             &AttackSource::Pokemon(group, filter) => {
                 let pokemon = self.pokemon_group(group, filter).into_iter();
-                pokemon.map(FieldPokemon::card).collect()
+                pokemon
+                    .flat_map(|pokemon| state.text_cards(pokemon))
+                    .collect()
             }
             &AttackSource::EvolvedFrom(target) => {
                 let pokemon = self.targets(target).into_iter();
@@ -707,7 +709,9 @@ impl<'a> Scope<'a> {
                 values.is_some_and(PokemonDerived::abilities_active)
             }
         };
-        active && self.matches(pokemon.card(), &CardFilter::WithSkill(skill), &[])
+        let filter = CardFilter::WithSkill(skill);
+        let mut cards = self.state.text_cards(pokemon);
+        active && cards.any(|card| self.matches(card, &filter, &[]))
     }
 
     /// 残り HP。最大 HP が分からなければ `None`。

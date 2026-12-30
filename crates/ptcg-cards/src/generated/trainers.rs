@@ -2356,6 +2356,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         CardFilter::PokemonOfStage(Stage::Stage1),
                         CardFilter::PokemonOfStage(Stage::Stage2),
                         CardFilter::PokemonOfStage(Stage::Mega),
+                        CardFilter::PokemonOfStage(Stage::Break),
                         CardFilter::PokemonOfStage(Stage::VMax),
                         CardFilter::PokemonOfStage(Stage::VStar),
                     ]),
@@ -3385,6 +3386,12 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Passive::new(
                     Recipients::Field(
                         FieldFilter::new(Whose::Both, Position::Any).of_stage(Stage::Mega),
+                    ),
+                    ContinuousEffect::NegateAbilities,
+                ),
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Both, Position::Any).of_stage(Stage::Break),
                     ),
                     ContinuousEffect::NegateAbilities,
                 ),
@@ -11757,6 +11764,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                             CardFilter::PokemonOfStage(Stage::Stage1),
                             CardFilter::PokemonOfStage(Stage::Stage2),
                             CardFilter::PokemonOfStage(Stage::Mega),
+                            CardFilter::PokemonOfStage(Stage::Break),
                             CardFilter::PokemonOfStage(Stage::VMax),
                             CardFilter::PokemonOfStage(Stage::VStar),
                         ]),
@@ -11796,6 +11804,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                                 CardFilter::PokemonOfStage(Stage::Stage1),
                                 CardFilter::PokemonOfStage(Stage::Stage2),
                                 CardFilter::PokemonOfStage(Stage::Mega),
+                                CardFilter::PokemonOfStage(Stage::Break),
                                 CardFilter::PokemonOfStage(Stage::VMax),
                                 CardFilter::PokemonOfStage(Stage::VStar),
                             ]),
@@ -12200,6 +12209,47 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                             target: Target::Chosen(Var(0)),
                         },
                     ]),
+                ),
+            ]))
+            .into())
+        },
+    },
+    // 規則 コインを1回投げオモテなら、 ＋ 句 {who}のHPを「{n}」回復する。（値 30、自分のポケモン1匹）
+    // 規則 （同じコインの）ウラなら、 ＋ 句 自分の山札を{n}枚引く。（値 3）
+    Entry {
+        key: "コインを1回投げオモテなら、自分のポケモンを1匹選び、\
+              HPを「30」回復する。ウラなら、自分の山札を3枚引く。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::seq([
+                    Effect::FlipCoins {
+                        player: PlayerSpec::You,
+                        flips: Flips::Times(n(1)),
+                        store: Var(1),
+                    },
+                    Effect::when(
+                        Cond::heads(Var(1)),
+                        Effect::seq([
+                            Effect::ChoosePokemon {
+                                chooser: PlayerSpec::You,
+                                from: PokemonGroup::Field(PlayerSpec::You),
+                                filter: PokemonFilter::Damaged,
+                                selection: Selection::Exactly(n(1)),
+                                store: Var(0),
+                            },
+                            Effect::Heal {
+                                target: Target::Chosen(Var(0)),
+                                amount: n(30),
+                            },
+                        ]),
+                    ),
+                ]),
+                Effect::when(
+                    Cond::Compare(Expr::Tails(Var(1)), Cmp::Ge, n(1)),
+                    Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: n(3),
+                    },
                 ),
             ]))
             .into())
@@ -12632,6 +12682,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                             CardFilter::PokemonOfStage(Stage::Stage1),
                             CardFilter::PokemonOfStage(Stage::Stage2),
                             CardFilter::PokemonOfStage(Stage::Mega),
+                            CardFilter::PokemonOfStage(Stage::Break),
                             CardFilter::PokemonOfStage(Stage::VMax),
                             CardFilter::PokemonOfStage(Stage::VStar),
                         ]),
@@ -12712,6 +12763,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         CardFilter::PokemonOfStage(Stage::Stage1),
                         CardFilter::PokemonOfStage(Stage::Stage2),
                         CardFilter::PokemonOfStage(Stage::Mega),
+                        CardFilter::PokemonOfStage(Stage::Break),
                         CardFilter::PokemonOfStage(Stage::VMax),
                         CardFilter::PokemonOfStage(Stage::VStar),
                     ]),
@@ -21635,6 +21687,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                             CardFilter::PokemonOfStage(Stage::Stage1),
                             CardFilter::PokemonOfStage(Stage::Stage2),
                             CardFilter::PokemonOfStage(Stage::Mega),
+                            CardFilter::PokemonOfStage(Stage::Break),
                             CardFilter::PokemonOfStage(Stage::VMax),
                             CardFilter::PokemonOfStage(Stage::VStar),
                         ]),
@@ -21663,6 +21716,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     CardFilter::PokemonOfStage(Stage::Stage1),
                     CardFilter::PokemonOfStage(Stage::Stage2),
                     CardFilter::PokemonOfStage(Stage::Mega),
+                    CardFilter::PokemonOfStage(Stage::Break),
                     CardFilter::PokemonOfStage(Stage::VMax),
                     CardFilter::PokemonOfStage(Stage::VStar),
                 ]),
@@ -21684,6 +21738,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     CardFilter::PokemonOfStage(Stage::Stage1),
                     CardFilter::PokemonOfStage(Stage::Stage2),
                     CardFilter::PokemonOfStage(Stage::Mega),
+                    CardFilter::PokemonOfStage(Stage::Break),
                     CardFilter::PokemonOfStage(Stage::VMax),
                     CardFilter::PokemonOfStage(Stage::VStar),
                 ]),
@@ -21706,6 +21761,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         CardFilter::PokemonOfStage(Stage::Stage1),
                         CardFilter::PokemonOfStage(Stage::Stage2),
                         CardFilter::PokemonOfStage(Stage::Mega),
+                        CardFilter::PokemonOfStage(Stage::Break),
                         CardFilter::PokemonOfStage(Stage::VMax),
                         CardFilter::PokemonOfStage(Stage::VStar),
                     ]),

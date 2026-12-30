@@ -204,7 +204,7 @@ fn rearrange_energies(energies: CardFilter, v: &mut Vars) -> Result<AttackText, 
 }
 
 /// 次の相手の番、このポケモンがワザのダメージを受けたとき、ワザを使ったポケモンにダメカンをのせる。
-fn strike_back(count: Expr) -> AttackText {
+pub(super) fn strike_back(count: Expr) -> AttackText {
     effects(Effect::Listen {
         target: Target::This,
         trigger: Box::new(Trigger {

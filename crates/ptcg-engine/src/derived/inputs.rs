@@ -31,6 +31,8 @@ pub(super) struct Placed {
 pub(super) struct FieldInput {
     pub(super) player: PlayerId,
     pub(super) top: Placed,
+    /// BREAK進化ポケモンなら、ワザや特性などを引きつぐカード。
+    pub(super) inherited: Option<Placed>,
     pub(super) zone: Zone,
     /// つけた順。
     pub(super) energies: SmallVec<[Placed; 2]>,
@@ -207,6 +209,7 @@ impl Inputs {
                 inputs.field.push(FieldInput {
                     player,
                     top,
+                    inherited: state.inherited_card(pokemon).and_then(placed),
                     zone,
                     energies: energies.filter_map(placed).collect(),
                     tools: tools.filter_map(placed).collect(),
@@ -277,7 +280,10 @@ impl Inputs {
         // ほとんどの盤面には無いので、先に確かめる。
         let any = |placed: &[Placed]| placed.iter().any(|card| catalog.reads_counts(card.id));
         let on_field = self.field.iter().any(|pokemon| {
-            catalog.reads_counts(pokemon.top.id) || any(&pokemon.energies) || any(&pokemon.tools)
+            catalog.reads_counts(pokemon.top.id)
+                || any(pokemon.inherited.as_slice())
+                || any(&pokemon.energies)
+                || any(&pokemon.tools)
         });
         let stadium = |(_, card): &(_, Placed)| catalog.reads_counts(card.id);
         let on_player = |on_player: &OnPlayer| on_player.passive.reads_counts();
@@ -323,7 +329,8 @@ impl Inputs {
         };
         for pokemon in &self.field {
             let player = pokemon.player;
-            let abilities = catalog.abilities(pokemon.top.id).iter();
+            let of = std::iter::once(pokemon.top).chain(pokemon.inherited);
+            let abilities = of.flat_map(|placed| catalog.abilities(placed.id));
             let ancient_trait = catalog.ancient_trait(pokemon.top.id);
             for passive in abilities.flat_map(|ability| &ability.passives) {
                 add(player, passive);
@@ -426,6 +433,7 @@ mod tests {
             field: smallvec![FieldInput {
                 player: PlayerId::P0,
                 top,
+                inherited: None,
                 zone: Zone::Active,
                 energies: smallvec![energy],
                 tools: smallvec![],

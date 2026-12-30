@@ -585,11 +585,24 @@ fn check_pokemon(cards: &[CardData]) -> Result<(), CardDbError> {
             (Stage::Basic | Stage::Restored, Some(_)) => {
                 return Err(CardDbError::BasicWithEvolvesFrom(p.id));
             }
-            (Stage::Stage1 | Stage::Stage2 | Stage::Mega | Stage::VMax | Stage::VStar, None) => {
+            (
+                Stage::Stage1
+                | Stage::Stage2
+                | Stage::Mega
+                | Stage::Break
+                | Stage::VMax
+                | Stage::VStar,
+                None,
+            ) => {
                 return Err(CardDbError::MissingEvolvesFrom(p.id));
             }
             (
-                Stage::Stage1 | Stage::Stage2 | Stage::Mega | Stage::VMax | Stage::VStar,
+                Stage::Stage1
+                | Stage::Stage2
+                | Stage::Mega
+                | Stage::Break
+                | Stage::VMax
+                | Stage::VStar,
                 Some(name),
             ) => {
                 if !names.contains(name.as_str()) {
@@ -942,7 +955,7 @@ mod tests {
 
     /// 架空のたね「アカネズミ」（ID 10）、その 1 進化「アカラット」（ID 20）、基本エネルギー（ID 30）。
     fn file() -> Value {
-        json!({"v": 14, "cards": [
+        json!({"v": 15, "cards": [
             {
                 "kind": "pokemon", "id": 20, "name": "アカラット", "expansion": "M1L",
                 "regulations": ["standard", "extra"], "stage": "stage1", "hp": 90,

@@ -7,7 +7,8 @@ use ptcg_engine::{
     DamageCondition, DamageSpec, Destination, Duration, Effect, EnergyFilter, EnergyType, Expr,
     FieldFilter, Flips, Hp, KnockOutCondition, LastAttacker, PlayerSpec, PokemonAction,
     PokemonFilter, PokemonGroup, PokemonTraits, Position, Recipients, RetreatCost, Selection,
-    SpecialCondition, Stage, TagFilter, Target, TrainerKind, Var, WeaknessRule, Whose,
+    SpecialCondition, Stage, TagFilter, Target, TrainerKind, Trigger, TriggerWhen, Var,
+    WeaknessRule, Whose,
 };
 
 use super::{
@@ -2425,6 +2426,38 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             })))
         },
     },
+    // 規則 このポケモンについている{energy}を{n}個トラッシュし、（値 3、エネルギー） ＋ 句 相手のベンチポケモン{n}匹にも、それぞれ{n}ダメージ。（値 2、50）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "このポケモンについているエネルギーを3個トラッシュし、\
+              相手のベンチポケモンを2匹選び、そのポケモンにも、それぞれ50ダメージ。\
+              ［ベンチは弱点・抵抗力の計算をしない。］",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    selection: Selection::Units(n(3)),
+                    store: Var(0),
+                },
+                Effect::seq([
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                        filter: PokemonFilter::Any,
+                        selection: Selection::Exactly(n(2)),
+                        store: Var(1),
+                    },
+                    Effect::Damage(DamageSpec::new(Target::Chosen(Var(1)), n(50))),
+                ]),
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+            ])))
+        },
+    },
     // 規則 このポケモンについている{energy}を{n}個トラッシュし、（値 3、エネルギー） ＋ 句 相手のポケモン{n}匹に、{n}ダメージ。（値 1、220）
     // 規則 注記 ベンチは弱点・抵抗力を計算しない。
     Entry {
@@ -2819,6 +2852,36 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     to: Destination::Discard,
                 },
             ]))))
+        },
+    },
+    // 全体 このポケモンについているエネルギーを、すべてトラッシュする。次の相手の番、このポケモンがワザのダメージを受けたとき、受けたダメージぶんのダメカンを、ワザを使ったポケモンにのせる。
+    Entry {
+        key: "このポケモンについているエネルギーをすべてトラッシュする。\
+              次の相手の番、このポケモンがワザのダメージを受けたとき、\
+              受けたダメージと同じ数ぶんのダメカンを、ワザを使ったポケモンにのせる。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::CollectCards {
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::Any,
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+            ]))
+            .and(effects(Effect::Listen {
+                target: Target::This,
+                trigger: Box::new(Trigger {
+                    when: TriggerWhen::Damaged,
+                    effect: Effect::PlaceDamageCounters {
+                        target: Target::AttackUser,
+                        count: Expr::CountersReceived,
+                    },
+                }),
+                duration: Duration::OpponentsNextTurn,
+            })))
         },
     },
     // 規則 このポケモンについているエネルギーをすべて山札にもどして切り、 ＋ 句 相手のポケモン{n}匹に、{n}ダメージ。（値 1、220）
@@ -3829,6 +3892,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             })))
         },
     },
+    // 句 このポケモンについている{energy}をすべてトラッシュし、その枚数×{n}ダメージ追加。（値 60、炎エネルギー）
+    Entry {
+        key: "このポケモンについている炎エネルギーをすべてトラッシュし、\
+              トラッシュした枚数×60ダメージを追加。",
+        build: |_| {
+            Ok(before_damage(Effect::CollectCards {
+                from: CardSource::Attached(Target::This),
+                filter: CardFilter::EnergyOf(EnergyType::Fire),
+                store: Var(0),
+            })
+            .and(bonus_damage(mul(Expr::Count(Var(0)), n(60))))
+            .and(effects(Effect::MoveCards {
+                cards: Var(0),
+                to: Destination::Discard,
+            })))
+        },
+    },
     // 規則 このポケモンについている{energy}をすべてトラッシュし、（値 炎エネルギー） ＋ 句 相手のベンチポケモン{n}匹に、{n}ダメージ。（値 1、180）
     // 規則 注記 ベンチは弱点・抵抗力を計算しない。
     Entry {
@@ -4189,6 +4269,57 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 cards: Var(0),
                 to: Destination::Discard,
             })))
+        },
+    },
+    // 全体 このポケモンについている{type}エネルギーを好きなだけトラッシュし、その枚数ぶん、相手のポケモンを選ぶ（1匹を2回以上選べる）。その後、選んだポケモン全員に、弱点・抵抗力を計算せず、選んだ回数×{n}ダメージ。（値 鋼、30）
+    Entry {
+        key: "このポケモンについている鋼エネルギーを好きなだけトラッシュし、\
+              トラッシュした数ぶん、\
+              相手のポケモンを選ぶ（同じポケモンを2回以上選んでもよい）。\
+              その後、選んだポケモン全員に、弱点・抵抗力の計算をせず、\
+              選んだ回数×30ダメージ。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Attached(Target::This),
+                    filter: CardFilter::EnergyOf(EnergyType::Metal),
+                    selection: Selection::AnyNumber,
+                    store: Var(0),
+                },
+                Effect::MoveCards {
+                    cards: Var(0),
+                    to: Destination::Discard,
+                },
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Field(PlayerSpec::Opponent),
+                    filter: PokemonFilter::Any,
+                    selection: Selection::Repeated(Expr::Count(Var(0))),
+                    store: Var(1),
+                },
+                Effect::CollectPokemon {
+                    target: Target::Chosen(Var(1)),
+                    store: Var(2),
+                },
+                Effect::ForEachPokemon {
+                    pokemon: Var(2),
+                    each: Var(3),
+                    body: Box::new(Effect::Damage(DamageSpec {
+                        weakness: WeaknessRule::Never,
+                        ..DamageSpec::new(
+                            Target::Chosen(Var(3)),
+                            mul(
+                                Expr::TimesPicked {
+                                    picked: Var(1),
+                                    pokemon: Var(3),
+                                },
+                                n(30),
+                            ),
+                        )
+                    })),
+                },
+            ])))
         },
     },
     // 句 {held}を好きなだけトラッシュし、トラッシュした{type}エネルギーの数×{n}ダメージ追加。（値 鋼、20、このポケモンについている鋼エネルギー）
@@ -4818,6 +4949,25 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "このポケモンにも30ダメージ。\
               相手のベンチポケモン1匹にも、30ダメージ。\
               ［ベンチは弱点・抵抗力を計算しない。］",
+        build: |_| {
+            Ok(before_damage(Effect::ChoosePokemon {
+                chooser: PlayerSpec::You,
+                from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                filter: PokemonFilter::Any,
+                selection: Selection::Exactly(n(1)),
+                store: Var(0),
+            })
+            .and(also_damage(Target::This, 30))
+            .and(also_damage(Target::Chosen(Var(0)), 30)))
+        },
+    },
+    // 句 このポケモンにも{n}ダメージ。（値 30）
+    // 句 相手のベンチポケモン{n}匹にも、{n}ダメージ。（値 1、30）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "このポケモンにも30ダメージ。\
+              相手のベンチポケモンを1匹選び、そのポケモンにも30ダメージ。\
+              ［ベンチは弱点・抵抗力の計算をしない。］",
         build: |_| {
             Ok(before_damage(Effect::ChoosePokemon {
                 chooser: PlayerSpec::You,
@@ -8563,6 +8713,18 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 store: Var(0),
             })
             .and(times_damage(Expr::Heads(Var(0)), 40)))
+        },
+    },
+    // 句 ウラが出るまでコインを投げ、オモテの数×{n}ダメージ追加。（値 40）
+    Entry {
+        key: "ウラが出るまでコインを投げ、オモテの数×40ダメージを追加。",
+        build: |_| {
+            Ok(before_damage(Effect::FlipCoins {
+                player: PlayerSpec::You,
+                flips: Flips::UntilTails,
+                store: Var(0),
+            })
+            .and(bonus_damage(mul(Expr::Heads(Var(0)), n(40)))))
         },
     },
     // 句 ウラが出るまでコインを投げ、オモテの数×{n}ダメージ追加。（値 40）
@@ -14449,6 +14611,16 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     },
     // 句 {count}×{n}ダメージ追加。（値 40、相手がすでにとったサイドの枚数）
     Entry {
+        key: "相手がすでにとったサイドの枚数×40ダメージを追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                sub(n(6), Expr::PrizesRemaining(PlayerSpec::Opponent)),
+                n(40),
+            )))
+        },
+    },
+    // 句 {count}×{n}ダメージ追加。（値 40、相手がすでにとったサイドの枚数）
+    Entry {
         key: "相手がすでにとったサイドの枚数×40ダメージ追加。",
         build: |_| {
             Ok(bonus_damage(mul(
@@ -14547,6 +14719,21 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 ),
                 n(30),
             )))
+        },
+    },
+    // 句 相手の{kind}全員に、それぞれ{n}ダメージ。（値 100、BREAK進化ポケモン）
+    // 規則 注記 ベンチは弱点・抵抗力を計算しない。
+    Entry {
+        key: "相手のBREAK進化ポケモン全員に、それぞれ100ダメージ。\
+              ［ベンチは弱点・抵抗力の計算をしない。］",
+        build: |_| {
+            Ok(before_damage(Effect::CollectPokemonMatching {
+                from: PokemonGroup::Field(PlayerSpec::Opponent),
+                filter: PokemonFilter::WithTag(CardTag::Break),
+                store: Var(0),
+            })
+            .and(also_damage(Target::Chosen(Var(0)), 100))
+            .and(unprinted()))
         },
     },
     // 句 相手の{kind}全員に、それぞれ{n}ダメージ。（値 50、「ポケモンEX」）
@@ -17385,6 +17572,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     ),
                     Cond::has_pokemon(
                         PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::OfStage(Stage::Break),
+                    ),
+                    Cond::has_pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
                         PokemonFilter::OfStage(Stage::VMax),
                     ),
                     Cond::has_pokemon(
@@ -17414,6 +17605,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     Cond::has_pokemon(
                         PokemonGroup::Active(PlayerSpec::Opponent),
                         PokemonFilter::OfStage(Stage::Mega),
+                    ),
+                    Cond::has_pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::OfStage(Stage::Break),
                     ),
                     Cond::has_pokemon(
                         PokemonGroup::Active(PlayerSpec::Opponent),
@@ -17450,6 +17645,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     ),
                     Cond::has_pokemon(
                         PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::OfStage(Stage::Break),
+                    ),
+                    Cond::has_pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
                         PokemonFilter::OfStage(Stage::VMax),
                     ),
                     Cond::has_pokemon(
@@ -17472,6 +17671,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     Cond::has_pokemon(
                         PokemonGroup::Active(PlayerSpec::Opponent),
                         PokemonFilter::OfStage(Stage::Mega),
+                    ),
+                    Cond::has_pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::OfStage(Stage::Break),
                     ),
                     Cond::has_pokemon(
                         PokemonGroup::Active(PlayerSpec::Opponent),
@@ -17516,6 +17719,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     ),
                     Cond::has_pokemon(
                         PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::OfStage(Stage::Break),
+                    ),
+                    Cond::has_pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
                         PokemonFilter::OfStage(Stage::VMax),
                     ),
                     Cond::has_pokemon(
@@ -17544,6 +17751,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     Cond::has_pokemon(
                         PokemonGroup::Active(PlayerSpec::Opponent),
                         PokemonFilter::OfStage(Stage::Mega),
+                    ),
+                    Cond::has_pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::OfStage(Stage::Break),
                     ),
                     Cond::has_pokemon(
                         PokemonGroup::Active(PlayerSpec::Opponent),
@@ -17578,6 +17789,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     ),
                     Cond::has_pokemon(
                         PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::OfStage(Stage::Break),
+                    ),
+                    Cond::has_pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
                         PokemonFilter::OfStage(Stage::VMax),
                     ),
                     Cond::has_pokemon(
@@ -17606,6 +17821,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     Cond::has_pokemon(
                         PokemonGroup::Active(PlayerSpec::Opponent),
                         PokemonFilter::OfStage(Stage::Mega),
+                    ),
+                    Cond::has_pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::OfStage(Stage::Break),
                     ),
                     Cond::has_pokemon(
                         PokemonGroup::Active(PlayerSpec::Opponent),
@@ -17640,6 +17859,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     ),
                     Cond::has_pokemon(
                         PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::OfStage(Stage::Break),
+                    ),
+                    Cond::has_pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
                         PokemonFilter::OfStage(Stage::VMax),
                     ),
                     Cond::has_pokemon(
@@ -17668,6 +17891,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     Cond::has_pokemon(
                         PokemonGroup::Active(PlayerSpec::Opponent),
                         PokemonFilter::OfStage(Stage::Mega),
+                    ),
+                    Cond::has_pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::OfStage(Stage::Break),
                     ),
                     Cond::has_pokemon(
                         PokemonGroup::Active(PlayerSpec::Opponent),
@@ -22055,6 +22282,28 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| Ok(also_damage(Target::Field(PlayerSpec::Opponent), 80).and(unprinted())),
     },
+    // 全体 相手のポケモン全員に、弱点・抵抗力の計算をせず、それぞれ{n}ダメージ。相手の場のポケモンについている「ポケモンのどうぐ」を、すべてトラッシュする。（値 20）
+    Entry {
+        key: "相手のポケモン全員に、弱点・抵抗力の計算をせず、それぞれ20ダメージ。\
+              相手の場のポケモンについている「ポケモンのどうぐ」をすべてトラッシュする\
+              。",
+        build: |_| {
+            Ok(also_damage(Target::Field(PlayerSpec::Opponent), 20)
+                .and(unprinted())
+                .and(without_weakness())
+                .and(effects(Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Tools(Target::Field(PlayerSpec::Opponent)),
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]))))
+        },
+    },
     // 句 {count}×{n}ダメージ。（値 20、相手のポケモン全員についているエネルギーの数）
     Entry {
         key: "相手のポケモン全員についているエネルギーの数×20ダメージ。",
@@ -22154,6 +22403,28 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ]))
             .and(also_damage(Target::Chosen(Var(1)), 150))
             .and(unprinted()))
+        },
+    },
+    // 規則 〜なら、：相手の場に{kind}がいる（値 BREAK進化ポケモン） ＋ 句 {n}ダメージ追加。（値 60）
+    Entry {
+        key: "相手の場にBREAK進化ポケモンがいるなら、60ダメージを追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                min(
+                    sub(
+                        add(
+                            Expr::PokemonMatching {
+                                from: PokemonGroup::Field(PlayerSpec::Opponent),
+                                filter: PokemonFilter::WithTag(CardTag::Break),
+                            },
+                            n(1),
+                        ),
+                        n(1),
+                    ),
+                    n(1),
+                ),
+                n(60),
+            )))
         },
     },
     // 規則 〜なら、：相手の場に{kind}がいる（値 「TAGTEAM」のポケモン） ＋ 句 {n}ダメージ追加。（値 70）
@@ -22613,6 +22884,16 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 句 {count}×{n}ダメージ。（値 30、相手の場のポケモンの数）
+    Entry {
+        key: "相手の場のポケモンの数×30ダメージ。",
+        build: |_| {
+            Ok(times_damage(
+                Expr::PokemonCount(Target::Field(PlayerSpec::Opponent)),
+                30,
+            ))
+        },
+    },
     // 句 {count}×{n}ダメージ追加。（値 20、相手の場の特性を持つポケモンの数）
     Entry {
         key: "相手の場の特性を持つポケモンの数×20ダメージ追加。",
@@ -22686,18 +22967,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     add(
                         add(
                             add(
+                                add(
+                                    Expr::PokemonMatching {
+                                        from: PokemonGroup::Field(PlayerSpec::Opponent),
+                                        filter: PokemonFilter::OfStage(Stage::Stage1),
+                                    },
+                                    Expr::PokemonMatching {
+                                        from: PokemonGroup::Field(PlayerSpec::Opponent),
+                                        filter: PokemonFilter::OfStage(Stage::Stage2),
+                                    },
+                                ),
                                 Expr::PokemonMatching {
                                     from: PokemonGroup::Field(PlayerSpec::Opponent),
-                                    filter: PokemonFilter::OfStage(Stage::Stage1),
-                                },
-                                Expr::PokemonMatching {
-                                    from: PokemonGroup::Field(PlayerSpec::Opponent),
-                                    filter: PokemonFilter::OfStage(Stage::Stage2),
+                                    filter: PokemonFilter::OfStage(Stage::Mega),
                                 },
                             ),
                             Expr::PokemonMatching {
                                 from: PokemonGroup::Field(PlayerSpec::Opponent),
-                                filter: PokemonFilter::OfStage(Stage::Mega),
+                                filter: PokemonFilter::OfStage(Stage::Break),
                             },
                         ),
                         Expr::PokemonMatching {
@@ -23278,6 +23565,27 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     ]))),
                 ),
                 n(40),
+            ))))
+        },
+    },
+    // 句 相手の手札を見て、その中にある{cards}の枚数×{n}ダメージ追加。（値 30、トレーナーズ）
+    Entry {
+        key: "相手の手札を見て、その中のトレーナーズの枚数×30ダメージを追加。",
+        build: |_| {
+            Ok(before_damage(Effect::seq([
+                Effect::CollectCards {
+                    from: CardSource::Zone {
+                        player: PlayerSpec::Opponent,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::Any,
+                    store: Var(0),
+                },
+                Effect::Reveal { cards: Var(0) },
+            ]))
+            .and(bonus_damage(mul(
+                Expr::CountOf(Var(0), CardFilter::AnyTrainer),
+                n(30),
             ))))
         },
     },
@@ -26065,18 +26373,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     add(
                         add(
                             add(
+                                add(
+                                    Expr::PokemonMatching {
+                                        from: PokemonGroup::Bench(PlayerSpec::You),
+                                        filter: PokemonFilter::OfStage(Stage::Stage1),
+                                    },
+                                    Expr::PokemonMatching {
+                                        from: PokemonGroup::Bench(PlayerSpec::You),
+                                        filter: PokemonFilter::OfStage(Stage::Stage2),
+                                    },
+                                ),
                                 Expr::PokemonMatching {
                                     from: PokemonGroup::Bench(PlayerSpec::You),
-                                    filter: PokemonFilter::OfStage(Stage::Stage1),
-                                },
-                                Expr::PokemonMatching {
-                                    from: PokemonGroup::Bench(PlayerSpec::You),
-                                    filter: PokemonFilter::OfStage(Stage::Stage2),
+                                    filter: PokemonFilter::OfStage(Stage::Mega),
                                 },
                             ),
                             Expr::PokemonMatching {
                                 from: PokemonGroup::Bench(PlayerSpec::You),
-                                filter: PokemonFilter::OfStage(Stage::Mega),
+                                filter: PokemonFilter::OfStage(Stage::Break),
                             },
                         ),
                         Expr::PokemonMatching {
@@ -26102,18 +26416,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     add(
                         add(
                             add(
+                                add(
+                                    Expr::PokemonMatching {
+                                        from: PokemonGroup::Bench(PlayerSpec::You),
+                                        filter: PokemonFilter::OfStage(Stage::Stage1),
+                                    },
+                                    Expr::PokemonMatching {
+                                        from: PokemonGroup::Bench(PlayerSpec::You),
+                                        filter: PokemonFilter::OfStage(Stage::Stage2),
+                                    },
+                                ),
                                 Expr::PokemonMatching {
                                     from: PokemonGroup::Bench(PlayerSpec::You),
-                                    filter: PokemonFilter::OfStage(Stage::Stage1),
-                                },
-                                Expr::PokemonMatching {
-                                    from: PokemonGroup::Bench(PlayerSpec::You),
-                                    filter: PokemonFilter::OfStage(Stage::Stage2),
+                                    filter: PokemonFilter::OfStage(Stage::Mega),
                                 },
                             ),
                             Expr::PokemonMatching {
                                 from: PokemonGroup::Bench(PlayerSpec::You),
-                                filter: PokemonFilter::OfStage(Stage::Mega),
+                                filter: PokemonFilter::OfStage(Stage::Break),
                             },
                         ),
                         Expr::PokemonMatching {
@@ -28480,18 +28800,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     add(
                         add(
                             add(
+                                add(
+                                    Expr::PokemonMatching {
+                                        from: PokemonGroup::Field(PlayerSpec::You),
+                                        filter: PokemonFilter::OfStage(Stage::Stage1),
+                                    },
+                                    Expr::PokemonMatching {
+                                        from: PokemonGroup::Field(PlayerSpec::You),
+                                        filter: PokemonFilter::OfStage(Stage::Stage2),
+                                    },
+                                ),
                                 Expr::PokemonMatching {
                                     from: PokemonGroup::Field(PlayerSpec::You),
-                                    filter: PokemonFilter::OfStage(Stage::Stage1),
-                                },
-                                Expr::PokemonMatching {
-                                    from: PokemonGroup::Field(PlayerSpec::You),
-                                    filter: PokemonFilter::OfStage(Stage::Stage2),
+                                    filter: PokemonFilter::OfStage(Stage::Mega),
                                 },
                             ),
                             Expr::PokemonMatching {
                                 from: PokemonGroup::Field(PlayerSpec::You),
-                                filter: PokemonFilter::OfStage(Stage::Mega),
+                                filter: PokemonFilter::OfStage(Stage::Break),
                             },
                         ),
                         Expr::PokemonMatching {
@@ -28517,18 +28843,24 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     add(
                         add(
                             add(
+                                add(
+                                    Expr::PokemonMatching {
+                                        from: PokemonGroup::Field(PlayerSpec::You),
+                                        filter: PokemonFilter::OfStage(Stage::Stage1),
+                                    },
+                                    Expr::PokemonMatching {
+                                        from: PokemonGroup::Field(PlayerSpec::You),
+                                        filter: PokemonFilter::OfStage(Stage::Stage2),
+                                    },
+                                ),
                                 Expr::PokemonMatching {
                                     from: PokemonGroup::Field(PlayerSpec::You),
-                                    filter: PokemonFilter::OfStage(Stage::Stage1),
-                                },
-                                Expr::PokemonMatching {
-                                    from: PokemonGroup::Field(PlayerSpec::You),
-                                    filter: PokemonFilter::OfStage(Stage::Stage2),
+                                    filter: PokemonFilter::OfStage(Stage::Mega),
                                 },
                             ),
                             Expr::PokemonMatching {
                                 from: PokemonGroup::Field(PlayerSpec::You),
-                                filter: PokemonFilter::OfStage(Stage::Mega),
+                                filter: PokemonFilter::OfStage(Stage::Break),
                             },
                         ),
                         Expr::PokemonMatching {
@@ -30443,6 +30775,49 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     ),
                 ),
                 n(70),
+            )))
+        },
+    },
+    // 規則 〜なら、：自分の手札と相手の手札が同じ枚数 ＋ 句 {n}ダメージ追加。（値 80）
+    Entry {
+        key: "自分の手札と相手の手札が同じ枚数なら、80ダメージを追加。",
+        build: |_| {
+            Ok(bonus_damage(mul(
+                sub(
+                    n(1),
+                    min(
+                        add(
+                            min(
+                                sub(
+                                    Expr::CardsIn {
+                                        player: PlayerSpec::You,
+                                        zone: CardZone::Hand,
+                                    },
+                                    Expr::CardsIn {
+                                        player: PlayerSpec::Opponent,
+                                        zone: CardZone::Hand,
+                                    },
+                                ),
+                                n(1),
+                            ),
+                            min(
+                                sub(
+                                    Expr::CardsIn {
+                                        player: PlayerSpec::Opponent,
+                                        zone: CardZone::Hand,
+                                    },
+                                    Expr::CardsIn {
+                                        player: PlayerSpec::You,
+                                        zone: CardZone::Hand,
+                                    },
+                                ),
+                                n(1),
+                            ),
+                        ),
+                        n(1),
+                    ),
+                ),
+                n(80),
             )))
         },
     },

@@ -30,7 +30,7 @@ use crate::catalog::{
 };
 use crate::condition::{SpecialCondition, SpecialConditions};
 use crate::damage::DamageCounters;
-use crate::ids::{AttackIndex, AttackRef, CardId, CardIdx, DefId, PlayerId, SkillNameId};
+use crate::ids::{AttackIndex, AttackRef, CardId, CardIdx, DefId, PlayerId, Skill, SkillNameId};
 use crate::knockout::AttackKnockOut;
 use crate::state::GameState;
 use crate::zones::{DEFAULT_BENCH_CAPACITY, Zone};
@@ -1790,6 +1790,8 @@ struct OnField<'a> {
     /// 化石か。
     is_fossil: bool,
     abilities: &'a [Ability],
+    /// BREAK進化ポケモンなら、引きついだ特性と、それが書かれているカード。
+    inherited: Option<(CardId, &'a [Ability])>,
     /// 特性ではない決まり。化石の「特殊状態にならず、にげられない」か、古代能力。なくならない。
     rules: &'a [Passive],
     /// 効果で場のポケモンが持つようになった特性。ほかのポケモンのものも含む。
@@ -1815,6 +1817,18 @@ impl OnField<'_> {
         granted.filter_map(|(holder, passive)| (*holder == self.card).then_some(passive))
     }
 
+    /// カードに書かれている特性。引きついだものも含む。
+    fn all_abilities(&self) -> impl Iterator<Item = &Ability> {
+        let inherited = self.inherited.map_or(&[][..], |(_, abilities)| abilities);
+        self.abilities.iter().chain(inherited)
+    }
+
+    /// 自分のカードに書かれているか、引きついだ、このワザか特性を持つか。
+    fn has_skill(&self, catalog: &Catalog, skill: Skill) -> bool {
+        catalog.has_skill(self.id, skill)
+            || (self.inherited).is_some_and(|(card, _)| catalog.has_skill(card, skill))
+    }
+
     /// カードのタイプ。
     fn printed_types(&self) -> impl Iterator<Item = EnergyType> {
         self.stats.into_iter().flat_map(|stats| stats.types.iter())
@@ -1822,7 +1836,7 @@ impl OnField<'_> {
 
     /// 自身をきぜつさせる効果の特性を持つか。
     fn knocks_itself_out(&self) -> bool {
-        self.abilities.iter().any(|ability| {
+        self.all_abilities().any(|ability| {
             let cost = ability.activated.as_ref().map(|used| &used.usage.cost);
             matches!(cost, Some(Some(UseCost::KnockOutThis)))
         })
@@ -1839,14 +1853,26 @@ fn field_pokemon(board: Board<'_>) -> Vec<OnField<'_>> {
         let &FieldInput {
             player,
             top: Placed { card, id },
+            inherited,
             zone,
             ref energies,
             ref tools,
             ref condition,
         } = pokemon;
         let kind = catalog.kind(id);
-        let stats = catalog.pokemon(id);
+        let mut stats = catalog.pokemon(id);
         let is_fossil = stats.is_some() && kind.and_then(CardKind::trainer).is_some();
+        let mut printed_retreat = None;
+        if let Some(Placed { id: below, .. }) = inherited {
+            let below_stats = catalog.pokemon(below);
+            if let (Some(stats), Some(below)) = (&mut stats, below_stats) {
+                stats.weakness = below.weakness;
+                stats.resistance = below.resistance;
+            }
+            if let Some(CardKind::Pokemon { retreat, .. }) = catalog.kind(below) {
+                printed_retreat = Some(retreat);
+            }
+        }
         OnField {
             player,
             card,
@@ -1854,7 +1880,9 @@ fn field_pokemon(board: Board<'_>) -> Vec<OnField<'_>> {
             zone,
             stats,
             printed: match kind {
-                Some(CardKind::Pokemon { stage, retreat }) => Some((stage, retreat)),
+                Some(CardKind::Pokemon { stage, retreat }) => {
+                    Some((stage, printed_retreat.unwrap_or(retreat)))
+                }
                 Some(CardKind::Trainer(_)) if is_fossil => Some((Stage::Basic, RetreatCost(0))),
                 Some(
                     CardKind::BasicEnergy { .. } | CardKind::SpecialEnergy | CardKind::Trainer(_),
@@ -1863,6 +1891,7 @@ fn field_pokemon(board: Board<'_>) -> Vec<OnField<'_>> {
             },
             is_fossil,
             abilities: catalog.abilities(id),
+            inherited: inherited.map(|below| (below.id, catalog.abilities(below.id))),
             rules: if is_fossil {
                 catalog.trainer_passives(id)
             } else {
@@ -1939,6 +1968,21 @@ fn entries(board: Board<'_>, field: &[OnField<'_>]) -> (Vec<Entry>, bool) {
                 i,
                 &ability.passives,
             );
+        }
+        if let Some((below, abilities)) = pokemon.inherited {
+            // 効果文の「このワザ」などは、引きついだカードのワザを指す。
+            let own = pokemon.stats.map_or(0, |stats| stats.attacks.len());
+            for (i, ability) in abilities.iter().enumerate() {
+                let passives: Vec<Passive> = ability
+                    .passives
+                    .iter()
+                    .map(|passive| Passive {
+                        effect: passive.effect.with_attacks_inherited(below, own),
+                        ..passive.clone()
+                    })
+                    .collect();
+                push_passives(source, pokemon.player, anchor, below, i, &passives);
+            }
         }
         for (i, passive) in (pokemon.abilities.len()..).zip(pokemon.granted()) {
             let passive = std::slice::from_ref(passive);
@@ -2201,7 +2245,7 @@ fn blocks_entry(
     };
     let protects =
         |passive: &Passive| blocks_opponents_abilities(passive.effect) && covers_itself(passive);
-    let printed = pokemon.abilities.iter().flat_map(|a| &a.passives);
+    let printed = pokemon.all_abilities().flat_map(|a| &a.passives);
     let mut passives = printed.chain(pokemon.granted());
     let by_energy = |energy: &Placed| {
         let def = board.catalog.special_energy(energy.id);
@@ -2267,10 +2311,10 @@ fn matches(
             .is_none_or(|named| same_name(board, pokemon.id, named))
         && filter
             .except_skill
-            .is_none_or(|skill| !board.catalog.has_skill(pokemon.id, skill))
+            .is_none_or(|skill| !pokemon.has_skill(board.catalog, skill))
         && filter
             .skill
-            .is_none_or(|skill| board.catalog.has_skill(pokemon.id, skill))
+            .is_none_or(|skill| pokemon.has_skill(board.catalog, skill))
         && filter.state.is_none_or(|wanted| {
             pokemon
                 .condition
@@ -2470,7 +2514,9 @@ impl Negation {
     fn resolve(board: Board<'_>, field: &[OnField<'_>], entries: &[Entry]) -> Self {
         let has_ability: Vec<CardIdx> = field
             .iter()
-            .filter(|pokemon| !pokemon.abilities.is_empty() || pokemon.granted().next().is_some())
+            .filter(|pokemon| {
+                pokemon.all_abilities().next().is_some() || pokemon.granted().next().is_some()
+            })
             .map(|pokemon| pokemon.card)
             .collect();
         // ほとんどの盤面には、なくす効果が無い。

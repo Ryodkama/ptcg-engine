@@ -2873,6 +2873,10 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     ),
                     Cond::has_pokemon(
                         PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::OfStage(Stage::Break),
+                    ),
+                    Cond::has_pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
                         PokemonFilter::OfStage(Stage::VMax),
                     ),
                     Cond::has_pokemon(

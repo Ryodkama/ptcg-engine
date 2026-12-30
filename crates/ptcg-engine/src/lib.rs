@@ -18,6 +18,7 @@ mod effect;
 mod event;
 mod history;
 mod ids;
+mod inherit;
 mod knockout;
 mod observe;
 mod play;

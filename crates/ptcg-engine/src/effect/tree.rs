@@ -760,7 +760,7 @@ pub enum PokemonGroup {
 /// ワザを選ぶ元（[`Effect::ChooseAttack`]）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AttackSource {
-    /// 場のポケモン。いちばん上のカードのワザだけ。
+    /// 場のポケモン。いちばん上のカードのワザと、BREAK進化ポケモンが引きついだワザ。
     Pokemon(PokemonGroup, PokemonFilter),
     /// 変数に入れたカードのうち、条件に合うもの。
     Cards(Var, CardFilter),

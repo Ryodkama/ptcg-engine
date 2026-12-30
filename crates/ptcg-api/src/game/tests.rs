@@ -497,12 +497,12 @@ fn a_restored_game_continues_the_same_way() {
 fn an_ability_used_in_the_hand_is_seen_by_both_and_can_be_saved() {
     const WING: CardId = CardId(5);
     let json = include_str!("../../examples/json_table/cards.json");
-    let wing = r#"{"v": 14, "cards": [
+    let wing = r#"{"v": 15, "cards": [
   {"kind": "pokemon", "id": 5, "name": "テストどり", "expansion": "SV1S", "regulations": [], "stage": "basic",
    "hp": 60, "type": "colorless", "weakness": null, "resistance": null, "retreat": 1, "attacks": [],
    "abilities": [{"name": "のぞき見", "text": "このカードが手札にあるなら、自分の番に1回使えて、使ったなら、このカードをトラッシュする。自分の山札を上から1枚見て、もとにもどす。"}],
    "evolves_from": null, "prizes": 1},"#;
-    let json = json.replacen(r#"{"v": 14, "cards": ["#, wing, 1);
+    let json = json.replacen(r#"{"v": 15, "cards": ["#, wing, 1);
     let catalog: Arc<dyn CardCatalog> = Arc::new(CardDb::from_json(&json).unwrap());
     let decks = [
         deck(&[(20, BASIC), (20, WING), (20, FIRE)]),

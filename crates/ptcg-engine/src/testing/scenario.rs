@@ -268,6 +268,14 @@ impl Side {
         for (zone, spec) in field.chain(self.bench.iter().map(|spec| (Zone::Bench, spec))) {
             let pokemon = next();
             move_to(state, pokemon, zone);
+            let mut top = pokemon;
+            for _ in &spec.evolved_from {
+                let card = next();
+                state.set_turn(TurnInfo::nth(since, player));
+                state.evolve(card, deck, top).expect("重ねられない");
+                top = card;
+            }
+            let pokemon = top;
             for _ in &spec.energies {
                 let energy = next();
                 state
@@ -313,6 +321,7 @@ impl Side {
 #[must_use]
 pub struct PokemonSpec {
     id: CardId,
+    evolved_from: Vec<CardId>,
     energies: Vec<CardId>,
     tools: Vec<CardId>,
     counters: DamageCounters,
@@ -323,6 +332,7 @@ pub struct PokemonSpec {
 pub fn pokemon(id: CardId) -> PokemonSpec {
     PokemonSpec {
         id,
+        evolved_from: Vec::new(),
         energies: Vec::new(),
         tools: Vec::new(),
         counters: DamageCounters(0),
@@ -337,6 +347,12 @@ impl From<CardId> for PokemonSpec {
 }
 
 impl PokemonSpec {
+    /// 下に重なっているカード。下から順。前の番に進化したことにする。
+    pub fn evolved_from(mut self, cards: impl IntoIterator<Item = CardId>) -> Self {
+        self.evolved_from.extend(cards);
+        self
+    }
+
     /// ついているエネルギー。
     pub fn energies(mut self, cards: impl IntoIterator<Item = CardId>) -> Self {
         self.energies.extend(cards);
@@ -371,7 +387,10 @@ impl PokemonSpec {
     }
 
     fn cards(&self) -> impl Iterator<Item = CardId> + '_ {
-        std::iter::once(self.id)
+        self.evolved_from
+            .iter()
+            .copied()
+            .chain([self.id])
             .chain(self.energies.iter().copied())
             .chain(self.tools.iter().copied())
     }

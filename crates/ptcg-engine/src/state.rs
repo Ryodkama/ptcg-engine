@@ -1751,6 +1751,11 @@ impl GameState {
             .pokemon_id(pokemon)
             .ok_or(ZoneError::NotInPlay(pokemon))?;
         let kept = self.kept_conditions(pokemon);
+        let target = self.zones(at.player).field().find(|p| p.id() == id);
+        let inherited = target.and_then(|target| self.inherited_card(target));
+        if let Some(inherited) = inherited {
+            self.used_abilities_mut().forget_inherited(id, inherited);
+        }
         let zones = self.zones_mut(at.player);
         let removed = zones.pokemon_mut(pokemon).and_then(|p| p.devolve(turn));
         let Some(removed) = removed else {

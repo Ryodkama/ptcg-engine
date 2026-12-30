@@ -313,6 +313,8 @@ pub struct RareTraits {
     pub ancient_trait: bool,
     /// 場からトラッシュに行く代わりに、手札にもどる（[`SpecialEnergyDef::returned_when_discarded`]）。
     pub returned_when_discarded: bool,
+    /// BREAK進化ポケモン（[`Stage::Break`]、[`CardTag::Break`]）。
+    pub break_evolution: bool,
 }
 
 impl RareTraits {
@@ -366,6 +368,7 @@ impl RareTraits {
             never_discarded: tags.contains(CardTag::PrismStar),
             attached_to_opponent: tags.contains(CardTag::FlareGear),
             ancient_trait: tags.contains(CardTag::AncientTrait),
+            break_evolution: tags.contains(CardTag::Break),
             ..self
         }
     }
@@ -394,6 +397,7 @@ impl RareTraits {
             attached_to_opponent: self.attached_to_opponent || other.attached_to_opponent,
             ancient_trait: self.ancient_trait || other.ancient_trait,
             returned_when_discarded: self.returned_when_discarded || other.returned_when_discarded,
+            break_evolution: self.break_evolution || other.break_evolution,
         }
     }
 }
@@ -504,6 +508,9 @@ pub enum Stage {
     /// M進化。ゲンシカイキも含む。1 進化でも 2 進化でもないが、進化ポケモン（公式 Q&A のトレーニングセンター、
     /// しんかのおこう）。このポケモンになったとき、自分の番は終わる（カードのルール）。
     Mega,
+    /// BREAK進化。1 進化でも 2 進化でもないが、進化ポケモン（公式 Q&A のトレーニングセンター、しんかのおこう）。進化する前の
+    /// カードから、ワザや特性などを引きつぐ（カードのルール。`inherit`）。
+    Break,
     /// ポケモン VMAX の V 進化。1 進化でも 2 進化でもないが、進化ポケモン（公式 Q&A のハイパーアロマ、
     /// しんかのおこう）。
     #[serde(rename = "vmax")]
@@ -518,10 +525,11 @@ pub enum Stage {
 
 impl Stage {
     /// 進化ポケモンの進化段階。
-    pub const EVOLVED: [Stage; 5] = [
+    pub const EVOLVED: [Stage; 6] = [
         Stage::Stage1,
         Stage::Stage2,
         Stage::Mega,
+        Stage::Break,
         Stage::VMax,
         Stage::VStar,
     ];
@@ -530,7 +538,12 @@ impl Stage {
     #[must_use]
     pub const fn is_evolved(self) -> bool {
         match self {
-            Stage::Stage1 | Stage::Stage2 | Stage::Mega | Stage::VMax | Stage::VStar => true,
+            Stage::Stage1
+            | Stage::Stage2
+            | Stage::Mega
+            | Stage::Break
+            | Stage::VMax
+            | Stage::VStar => true,
             Stage::Basic | Stage::Restored => false,
         }
     }
