@@ -12,6 +12,7 @@ use crate::data::{CardData, Pokemon, PokemonAttack, SpecialEnergy};
 use crate::testing::{NOT_TESTED, ability, attack, basic, db, energy, trainer};
 
 mod sun_moon;
+mod xy;
 
 const PLAIN_ONE: &str =
     "このカードは、ポケモンについているかぎり、無色エネルギー1個ぶんとしてはたらく。";

@@ -5,19 +5,22 @@
 //! 選べる行動の一覧と、選んだ行動の処理を持つ。一覧と `apply` の検証は同じ一覧から作るので
 //! （docs/design-decisions.md 2 章）、できない行動は一覧に出さないだけでよい。
 
+use crate::applied::Origin;
 use crate::attachment;
 use crate::attack;
 use crate::card::CardInstance;
 use crate::catalog::{CardKind, ContinuousEffect, DeclaredWhen, PokemonAction};
 use crate::decision::{Choice, InternalError, NewActiveReason, Picks};
 use crate::derived::{Derived, PokemonDerived, Source, most_more_cards};
-use crate::effect::{Purpose, attached_unit, enters_only_by_replacing};
+use crate::effect::{
+    Effect, EffectFrame, PlayerSpec, Purpose, attached_unit, enters_only_by_replacing,
+};
 use crate::event::Event;
 use crate::history::Happening;
 use crate::ids::CardIdx;
 use crate::ids::PlayerId;
 use crate::knockout::KnockOutFrame;
-use crate::play;
+use crate::play::{self, PlayWay};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
@@ -277,6 +280,38 @@ pub(crate) fn attach_from_hand(
     state.mark_used(OncePerTurn::AttachEnergy)
 }
 
+/// `target` が手札の `card` に進化する前に使える、特性の効果。
+fn effect_before_evolving(state: &GameState, card: CardIdx, target: CardIdx) -> Option<Effect> {
+    let catalog = state.catalog();
+    let abilities = catalog.abilities(state.card(target)?.id());
+    let mut before = abilities.iter().filter_map(|a| a.before_evolving.as_ref());
+    let into = catalog.name_id(state.card(card)?.id())?;
+    let found = before.find(|before| catalog.name_id(before.into) == Some(into))?;
+    let active = state.derived().pokemon(target)?.abilities_active();
+    active.then(|| found.effect.clone())
+}
+
+/// 手札の `card` を出して、場の `target` を進化させる。
+pub(super) fn evolve_from_hand(
+    state: &mut GameState,
+    player: PlayerId,
+    card: CardIdx,
+    target: CardIdx,
+) -> Result<(), InternalError> {
+    let values = state.derived().pokemon(target);
+    if values
+        .is_some_and(|values| heals_before_evolving(state, values, card) && !values.cannot_heal())
+        && let Some((_, pokemon)) = state.zones(player).find_pokemon(target)
+    {
+        let counters = pokemon.damage_counters();
+        state.heal(target, counters)?;
+    }
+    state.evolve(card, Location::new(player, Zone::Hand), target)?;
+    state.apply_rules_on_evolving(card)?;
+    trigger::evolved_from_hand(state, card, player);
+    Ok(())
+}
+
 /// 選んだ行動をする。トレーナーズを使うときのコインは、もう投げてある。
 fn perform(state: &mut GameState, player: PlayerId, choice: Choice) -> Result<(), InternalError> {
     let unexpected = InternalError::UnexpectedChoice(choice);
@@ -286,21 +321,27 @@ fn perform(state: &mut GameState, player: PlayerId, choice: Choice) -> Result<()
             state.move_card(card, hand, Location::new(player, Zone::Bench))?;
             trigger::open_opportunities(state, card, DeclaredWhen::PlayedToBench);
         }
-        Choice::Play { card } => return play::play(state, player, card, false),
-        Choice::PlayTogether { card } => return play::play(state, player, card, true),
+        Choice::Play { card } => return play::play(state, player, card, PlayWay::Plain),
+        Choice::PlayTogether { card } => {
+            return play::play(state, player, card, PlayWay::Together);
+        }
+        Choice::PlayTurned { card } => return play::play(state, player, card, PlayWay::Turned),
         Choice::AttachTool { tool, to } => play::attach_tool(state, player, tool, to)?,
         Choice::Evolve { card, target } => {
-            let values = state.derived().pokemon(target);
-            if values.is_some_and(|values| {
-                heals_before_evolving(state, values, card) && !values.cannot_heal()
-            }) && let Some((_, pokemon)) = state.zones(player).find_pokemon(target)
-            {
-                let counters = pokemon.damage_counters();
-                state.heal(target, counters)?;
+            if let Some(effect) = effect_before_evolving(state, card, target) {
+                state.reveal(card, player.opponent())?;
+                state.push_frame(Frame::Turn(TurnFrame::Main));
+                state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
+                state.push_frame(Frame::Turn(TurnFrame::Evolve { card, target }));
+                let effect = Effect::Optional {
+                    chooser: PlayerSpec::You,
+                    effect: Box::new(effect),
+                };
+                let frame = EffectFrame::new(state, effect, Origin::Ability(target))?;
+                state.push_frame(Frame::Effect(frame));
+                return Ok(());
             }
-            state.evolve(card, hand, target)?;
-            state.apply_rules_on_evolving(card)?;
-            trigger::evolved_from_hand(state, card, player);
+            evolve_from_hand(state, player, card, target)?;
         }
         Choice::Attach { energy, to }
             if attachment::hand_cost(state, energy) > 0
@@ -446,6 +487,7 @@ pub(super) fn answer_second_attack(
         | Choice::AttachTool { .. }
         | Choice::Play { .. }
         | Choice::PlayTogether { .. }
+        | Choice::PlayTurned { .. }
         | Choice::Retreat
         | Choice::BenchAttack { .. }
         | Choice::UseAbility { .. }
@@ -550,6 +592,7 @@ fn push_retreat(state: &mut GameState, cost: u8) {
 pub(super) fn trainer_to_play(state: &GameState, choice: Choice) -> Option<CardIdx> {
     let (Choice::Play { card }
     | Choice::PlayTogether { card }
+    | Choice::PlayTurned { card }
     | Choice::PlayBasic { card }
     | Choice::AttachTool { tool: card, .. }) = choice
     else {

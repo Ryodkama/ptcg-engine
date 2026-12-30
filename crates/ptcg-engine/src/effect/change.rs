@@ -819,6 +819,10 @@ impl<'a> Walker<'a> {
             // プレイヤーには、場にいるかぎり働く期間ではかけない。
             Effect::ApplyContinuousToPlayer { duration, .. }
             | Effect::ListenForYou { duration, .. } => *duration != Duration::WhileInPlay,
+            Effect::EndAttackEffects { player } => {
+                let player = self.scope.player(*player);
+                self.scope.state.has_attack_effects(player)
+            }
             Effect::ApplyCondition { .. } if self.reading == Reading::CabtAttack => true,
             // 同じ数の、同じ特殊状態なら変わらない。ならない効果を受けていても使える（公式 Q&A の
             // デンジャラス光線：お祭り会場で特殊状態にならないポケモンにも使え、何も起きない）。
@@ -1327,7 +1331,9 @@ fn depends_on_chosen(filter: &CardFilter) -> bool {
             filters.iter().any(depends_on_chosen)
         }
         CardFilter::Not(filter) => depends_on_chosen(filter),
-        CardFilter::NotChosen(_) | CardFilter::PokemonOfTypeAmong(_) => true,
+        CardFilter::NotChosen(_)
+        | CardFilter::PokemonOfTypeAmong(_)
+        | CardFilter::DifferentTypeFrom(_) => true,
         CardFilter::Any
         | CardFilter::Pokemon
         | CardFilter::BasicPokemon

@@ -458,6 +458,9 @@ impl<'a> Table<'a> {
         for idx in self.open_cards(player, &stadium.unwrap_or_default())? {
             of_mut(&mut self.zones, player).insert(Zone::Stadium, idx);
         }
+        if side.stadium_turned {
+            of_mut(&mut self.zones, player).turn_stadium();
+        }
         Ok(())
     }
 

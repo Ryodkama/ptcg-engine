@@ -26,11 +26,11 @@ use crate::ids::{
 
 pub use energy::{AttachTo, Provides, ProvidesWhen, Provision, SpecialEnergyDef};
 pub use passive::{
-    Ability, AbilityHolder, AttackLender, AttackerKind, BaseDamageChange, ConditionImmunity,
-    ContinuousEffect, CounterChange, CounterCondition, DamageCondition, DamageReceiver, DamageSize,
-    EnergyFilter, FieldFilter, FieldState, HandCondition, KnockOutCondition, Passive,
-    PassiveCondition, PassiveCount, PokemonAction, Position, PrizeCondition, PrizeSource,
-    Recipients, Stacking, TagFilter, Whose,
+    Ability, AbilityHolder, AttackLender, AttackerKind, BaseDamageChange, BeforeEvolving,
+    ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, DamageCondition,
+    DamageReceiver, DamageSize, EnergyFilter, FieldFilter, FieldState, HandCondition,
+    KnockOutCondition, Passive, PassiveCondition, PassiveCount, PokemonAction, Position,
+    PrizeCondition, PrizeSource, Recipients, Stacking, TagFilter, Whose,
 };
 pub(crate) use passive::{AttackerTraits, Reads};
 pub use pokemon::{
@@ -222,6 +222,13 @@ pub trait CardCatalog: Send + Sync {
     /// カード。そのスタジアムを出した番でも場に出せる。無いか、知らない ID なら `None`。
     fn stadium_replaces(&self, _id: CardId) -> Option<CardId> {
         None
+    }
+
+    /// `id` のスタジアムを、上下の向きを選んで場に出すか。知らない ID なら `false`。
+    ///
+    /// 継続効果の「自分」は、上側に書かれた効果が向いているプレイヤー。
+    fn stadium_has_sides(&self, _id: CardId) -> bool {
+        false
     }
 
     /// 2 枚を組み合わせて 1 枚のスタジアムとして場に出すカードの、`id` と組み合わせるカード。1 枚で出せるか、
@@ -698,6 +705,11 @@ impl Catalog {
     /// `id` のスタジアムを出すときにトラッシュする、決まった名前のスタジアム。無ければ `None`。
     pub(crate) fn stadium_replaces(&self, id: CardId) -> Option<CardId> {
         self.0.stadium_replaces(id)
+    }
+
+    /// `id` のスタジアムを、上下の向きを選んで場に出すか。
+    pub(crate) fn stadium_has_sides(&self, id: CardId) -> bool {
+        self.0.stadium_has_sides(id)
     }
 
     /// `id` と組み合わせて 1 枚のスタジアムになるカード。1 枚で出せるなら `None`。

@@ -13,7 +13,7 @@ use ptcg_engine::{
 use super::{ability_named, add, continuous, min, mul, n, optional, owned_by, sub};
 use crate::registry::{
     AttackText, Entry, also_damage, alternate_cost, before_damage, bonus_damage, effects,
-    gx_attack, unprinted, usable_when, vstar_power,
+    gx_attack, unprinted, usable_asleep, usable_when, vstar_power,
 };
 
 pub(super) const ATTACKS: &[Entry<AttackText>] = &[
@@ -1372,6 +1372,51 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Target::This,
                 SpecialCondition::Burned,
             )))
+        },
+    },
+    // 句 このワザは、このポケモンが{condition}でも使える。（値 ねむり）
+    // 規則 〜なら、：{who}が{condition}（値 ねむり、このポケモン） ＋ 句 {n}ダメージ追加。（値 30）
+    Entry {
+        key: "このワザは、このポケモンがねむりでも使える。\
+              このポケモンがねむりなら、30ダメージを追加。",
+        build: |_| {
+            Ok(usable_asleep().and(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::InCondition(
+                    Target::This,
+                    Some(SpecialCondition::Asleep),
+                ))),
+                n(30),
+            ))))
+        },
+    },
+    // 句 このワザは、このポケモンが{condition}でも使える。（値 ねむり）
+    // 規則 〜なら、：{who}が{condition}（値 ねむり、このポケモン） ＋ 句 {n}ダメージ追加。（値 90）
+    Entry {
+        key: "このワザは、このポケモンがねむりでも使える。\
+              このポケモンがねむりなら、90ダメージを追加。",
+        build: |_| {
+            Ok(usable_asleep().and(bonus_damage(mul(
+                Expr::Holds(Box::new(Cond::InCondition(
+                    Target::This,
+                    Some(SpecialCondition::Asleep),
+                ))),
+                n(90),
+            ))))
+        },
+    },
+    // 句 このワザは、このポケモンが{condition}なら、使える。（値 ねむり）
+    // 規則 〜なら、：{who}が{condition}でない（値 ねむり、このポケモン） ＋ 句 このワザは失敗。
+    Entry {
+        key: "このワザは、このポケモンがねむりなら、使える。\
+              このポケモンがねむりでないなら、このワザは失敗。",
+        build: |_| {
+            Ok(usable_asleep().and(before_damage(Effect::when(
+                Cond::Not(Box::new(Cond::InCondition(
+                    Target::This,
+                    Some(SpecialCondition::Asleep),
+                ))),
+                Effect::FailAttack,
+            ))))
         },
     },
     // 全体 このワザは、このポケモンが特殊状態なら、このワザを使うためのエネルギーがこのポケモンについていなくても、使える。
@@ -4198,6 +4243,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
     Entry {
         key: "相手のバトルポケモンをねむりにする。\
               このねむりで投げるコインは2回になり、すべてオモテが出ないと回復しない。",
+        build: |_| {
+            Ok(effects(Effect::ApplyCondition {
+                target: Target::Active(PlayerSpec::Opponent),
+                condition: SpecialCondition::Asleep,
+                counters: Some(2),
+            }))
+        },
+    },
+    // 全体 相手のバトルポケモンを{condition}にする。この{condition}で投げるコインは2回になり、すべてオモテが出ないと回復しない。（値 ねむり、ねむり）
+    Entry {
+        key: "相手のバトルポケモンをねむりにする。\
+              ポケモンチェックのとき、このねむりで投げるコインは2回になり、\
+              すべてオモテが出ないと回復しない。",
         build: |_| {
             Ok(effects(Effect::ApplyCondition {
                 target: Target::Active(PlayerSpec::Opponent),

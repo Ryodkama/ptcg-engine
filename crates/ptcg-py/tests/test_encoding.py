@@ -148,6 +148,15 @@ EFFECTS = [
     "EvolvesFromHandAnyTurn",
     "HealsOnEvolving",
     "TwoEnergiesFromHand",
+    {"MaxHpIs": 200},
+    {"EnergiesAre": "fire"},
+    {"TypeIs": "water"},
+    "IgnoresWeakness",
+    "NoDamageFromOwnAttacks",
+    "KeepsBasicEnergies",
+    {"AttackCostLessOf": {"energy_type": "fairy", "count": 1}},
+    {"NegateAbilitiesOutOfPlay": "Any"},
+    {"NegateAbilitiesOutOfPlay": "AnyInDiscard"},
 ]
 """ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
 
@@ -451,6 +460,10 @@ class SameAsTheDictionary(unittest.TestCase):
             "KeepsCondition": [(0, False, "condition:Poisoned", None)],
             "EvolvesFromHandAs": [(0, False, "tag:ex", None)],
             "EvolvesFromHandInto": [(0, False, "stage1", None)],
+            "MaxHpIs": [(200, True, None, None)],
+            "EnergiesAre": [(0, False, "type:fire", None)],
+            "TypeIs": [(0, False, "type:water", None)],
+            "AttackCostLessOf": [(1, False, "type:fairy", None)],
             "DamageToOpponentsActiveWithAbility": [(50, False, "with_ability", None)],
             "DamageTakenThenDiscard": [(-60, False, "type:psychic", None)],
             "CannotPlayPokemonWithAbility": [(0, False, "tag:ex", None)],

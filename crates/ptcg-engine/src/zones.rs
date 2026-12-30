@@ -395,6 +395,9 @@ pub struct PlayerZones {
     /// `stadium` と組み合わせて 1 枚のスタジアムになっているカード。
     #[serde(skip_serializing_if = "Option::is_none")]
     stadium_partner: Option<CardIdx>,
+    /// `stadium` の上側に書かれた効果を、相手に向けているか。上下の向きを選んで出すスタジアムだけ。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    stadium_turned: bool,
     /// 使っている途中のグッズとサポート。
     playing: PlayingCards,
     #[serde(skip_serializing_if = "SmallVec::is_empty")]
@@ -440,6 +443,8 @@ pub(crate) struct UncheckedPlayerZones {
     #[serde(default)]
     stadium_partner: Option<CardIdx>,
     #[serde(default)]
+    stadium_turned: bool,
+    #[serde(default)]
     playing: PlayingCards,
     // 前の版で保存した状態には無い。
     #[serde(default)]
@@ -460,6 +465,7 @@ impl UncheckedPlayerZones {
             trims_first,
             stadium,
             stadium_partner,
+            stadium_turned,
             playing,
             lost_zone,
         } = self;
@@ -474,6 +480,7 @@ impl UncheckedPlayerZones {
             trims_first,
             stadium,
             stadium_partner,
+            stadium_turned,
             playing,
             lost_zone,
         }
@@ -535,6 +542,7 @@ impl Default for PlayerZones {
             trims_first: false,
             stadium: None,
             stadium_partner: None,
+            stadium_turned: false,
             playing: SmallVec::new(),
             lost_zone: SmallVec::new(),
         }
@@ -594,6 +602,17 @@ impl PlayerZones {
     #[must_use]
     pub fn stadium_partner(&self) -> Option<CardIdx> {
         self.stadium_partner
+    }
+
+    /// 場のスタジアムの、上側に書かれた効果を相手に向けているか。
+    #[must_use]
+    pub fn stadium_turned(&self) -> bool {
+        self.stadium_turned
+    }
+
+    /// 場のスタジアムの、上側に書かれた効果を相手に向ける。
+    pub(crate) fn turn_stadium(&mut self) {
+        self.stadium_turned = true;
     }
 
     /// 使っている途中のグッズとサポート。
@@ -745,6 +764,7 @@ impl PlayerZones {
                 }
                 self.stadium = None;
                 self.stadium_partner = None;
+                self.stadium_turned = false;
             }
             Zone::Playing => {
                 let position = index_of(&self.playing, card)?;

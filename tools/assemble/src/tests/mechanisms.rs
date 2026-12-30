@@ -657,6 +657,7 @@ fn used(kind: TrainerKind, text: &str) -> UseEffect {
         | TrainerText::WhenTakenAsPrize(_)
         | TrainerText::Triggers(_)
         | TrainerText::ReplacingStadium { .. }
+        | TrainerText::SidedStadium(_)
         | TrainerText::Fossil(_)
         | TrainerText::Machine { .. } => panic!("使わない：{text}"),
     }

@@ -10,7 +10,7 @@ use super::{
     Activated, CardTag, CardTags, Catalog, EnergyType, Hp, Stage, TrainerKind, UseEffect, UseFrom,
 };
 use crate::condition::{SpecialCondition, SpecialConditions};
-use crate::effect::Cond;
+use crate::effect::{Cond, Effect};
 use crate::ids::{AttackIndex, AttackRef, CardId, NamePartId, PlayerId, Skill, SkillNameId};
 use crate::knockout::AttackKnockOut;
 
@@ -66,6 +66,9 @@ pub struct Ability {
     /// 「ダストオキシン」）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activated_when_drawn: Option<UseEffect>,
+    /// 「手札から「●●」を出して、このポケモンが進化するとき、1回使える。進化する前に、〜」の効果。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_evolving: Option<BeforeEvolving>,
     /// 「この効果は、この特性を持つポケモンが何匹いても、重ならない」。同じ出来事に合わせて働く
     /// [`Ability::triggers`] は、持ち主ごとに 1 匹ぶんだけ働く。
     #[serde(default)]
@@ -81,6 +84,16 @@ impl Ability {
             UseFrom::Prize => self.activated_as_prize.as_ref(),
         }
     }
+}
+
+/// 手札から出すカードで進化する前に使う効果。使ったあとで進化し、きぜつは進化のあとに確かめる（公式 Q&A の
+/// フーディンEX「スプーンまげ」）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BeforeEvolving {
+    /// この名前のポケモンに進化するとき。
+    pub into: CardId,
+    /// 進化する前の効果。
+    pub effect: Effect,
 }
 
 /// 出どころが場にあるかぎり働く効果 1 つ。
@@ -639,8 +652,13 @@ pub enum ContinuousEffect {
     /// 層 1：ついている特殊エネルギーの効果がなくなり、無色エネルギーこの個数ぶんとして働く。スタジアムだけが
     /// 持つ。つけられるポケモンの制限は残る（公式の資料に記述なし）。
     NegateSpecialEnergy(u8),
+    /// 層 1：ついているエネルギーが、すべてこのタイプになる。個数と、特殊エネルギーのほかの効果は変わらない
+    /// （公式 Q&A のリザードン「エナジーバーン」）。
+    EnergiesAre(EnergyType),
     /// 層 2：タイプに `EnergyType` を足す。
     AddType(EnergyType),
+    /// 層 2：カードのタイプの代わりに、このタイプになる。タイプを足す効果は、そのあとに働く。
+    TypeIs(EnergyType),
     /// 層 2：もとのタイプに加え、持ち主のベンチポケモン全員のタイプを持つ。ベンチポケモンのタイプは
     /// [`ContinuousEffect::AddType`] を反映したもので、この効果どうしは参照しない（ベンチ全員ぶんを足すので、
     /// 参照しても増えない）。
@@ -650,6 +668,9 @@ pub enum ContinuousEffect {
     TypesOfOwnBasicEnergy,
     /// 層 2：最大 HP を増減する。
     MaxHp(i16),
+    /// 層 2：最大 HP がこの値になる。増減は、そのあとに足す（公式 Q&A のパンプジン「ビッグぼっちゃ」と
+    /// トレーニングセンター）。
+    MaxHpIs(u16),
     /// 層 2：弱点がなくなる。
     NoWeakness,
     /// 層 2：弱点がこのタイプだけになる。弱点の計算のしかたはカードのまま（公式 Q&A のポリゴン
@@ -690,6 +711,14 @@ pub enum ContinuousEffect {
     },
     /// 層 3：ワザに必要なエネルギーが、この個数ぶん少なくなる。どのタイプのエネルギーを減らしてもよい。
     AttackCostLess(u8),
+    /// 層 3：ワザに必要な、このタイプのエネルギーがこの個数ぶん少なくなる。ほかのタイプと【無】の指定は減らない
+    /// （公式 Q&A のフラージェス「やすらぐかおり」、サンダーマウンテン）。
+    AttackCostLessOf {
+        /// 減らすタイプ。
+        energy_type: EnergyType,
+        /// 減らす個数。
+        count: u8,
+    },
     /// 層 3：ワザに必要なエネルギーがなくなる。
     NoAttackCost,
     /// 層 3：ワザに必要な【無】エネルギーがなくなる。
@@ -857,6 +886,13 @@ pub enum ContinuousEffect {
     },
     /// 層 5：使うワザのダメージで、抵抗力を計算しない（ダメージ計算の手順 4）。
     IgnoresResistance,
+    /// 層 3：このポケモンが使うワザのダメージは、弱点の計算をしない。
+    IgnoresWeakness,
+    /// 層 4：自身が使うワザのダメージを受けない。ダメカンをのせる効果は受ける（公式 Q&A のプロテクトキューブ）。
+    NoDamageFromOwnAttacks,
+    /// 層 4：ついている基本エネルギーが、相手のワザ、特性、グッズ、サポートのトラッシュする効果を受けない。
+    /// ロストゾーンには置かれる（公式 Q&A のメレシー「エナジーキーパー」）。
+    KeepsBasicEnergies,
     /// 層 5：使うワザのダメージで、相手のバトルポケモンにかかっている効果を計算しない（ダメージ計算の
     /// 手順 5 と 6、上級ガイド p.20〜21）。ベンチへのダメージには働かない。
     IgnoresOpponentsActiveEffects,
@@ -1104,6 +1140,18 @@ pub enum AbilityHolder {
     ExceptType(EnergyType),
     /// このワザか特性が書かれたポケモンを除くポケモン（「特性（「●●」をのぞく）」）。
     ExceptSkill(Skill),
+    /// このタグのポケモン（「「ポケモンGX・EX」の特性（「●●」をのぞく）」）。このワザか特性が書かれたポケモンを除く。
+    TaggedExceptSkill {
+        /// 特性がなくなるポケモンのタグ。
+        tag: CardTag,
+        /// 除くポケモンに書かれたワザか特性。
+        except: Skill,
+    },
+    /// どのポケモンも。
+    Any,
+    /// トラッシュにあるポケモンだけ。[`AbilityHolder::Any`] のワザの効果を受けたあと、かかっている効果を
+    /// なくしたときに残る（公式 Q&A のゲッコウガ「かげぬい」と「ポケモンレンジャー」）。
+    AnyInDiscard,
 }
 
 /// [`ContinuousEffect::NoAttackDamageOf`] の、ダメージの大きさ。

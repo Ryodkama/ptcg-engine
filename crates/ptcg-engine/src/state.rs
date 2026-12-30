@@ -711,6 +711,11 @@ impl GameState {
     /// 「みきわめ」）。
     fn clear_attack_effects(&mut self, pokemon: PokemonId, card: CardIdx) {
         self.clear_conditions(pokemon, card, &[]);
+        self.end_attack_effects_on(pokemon, card);
+    }
+
+    /// 場のポケモン `pokemon`（いちばん上のカード `card`）が受けているワザの効果をなくす。特殊状態は残る。
+    pub(crate) fn end_attack_effects_on(&mut self, pokemon: PokemonId, card: CardIdx) {
         let cleared = self.core.board.effects.remove_attack_effects(pokemon);
         self.report_cleared(cleared, pokemon, card);
     }
@@ -2855,6 +2860,11 @@ impl GameState {
             if partner_id != self.wanted_partner(player) {
                 violations.push(InvariantViolation::WrongStadiumPartner { player, partner });
             }
+            let stadium = zones.stadium().and_then(|card| self.card(card));
+            let has_sides = |stadium: &CardInstance| self.catalog.stadium_has_sides(stadium.id());
+            if zones.stadium_turned() && !stadium.is_some_and(has_sides) {
+                violations.push(InvariantViolation::StadiumWithoutSides(player));
+            }
             let capacity = zones.bench_capacity();
             if usize::from(capacity) > MAX_BENCH {
                 violations.push(InvariantViolation::InvalidBenchCapacity { player, capacity });
@@ -3367,6 +3377,8 @@ pub enum InvariantViolation {
     NotStadium(CardIdx),
     /// 場にスタジアムが 2 枚以上ある。
     TwoStadiums,
+    /// 上下の向きの無いスタジアムか、スタジアムの無い置き場が、相手に向けて出したことになっている。
+    StadiumWithoutSides(PlayerId),
     /// 2 枚を組み合わせるスタジアムが 1 枚だけで場にあるか、組み合わせるカードでないカードと一緒にある。
     WrongStadiumPartner {
         /// スタジアムを出したプレイヤー。

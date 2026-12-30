@@ -432,7 +432,7 @@ pub(crate) fn discarded_by_effect(
     let owner = instance.owner();
     let negated = || {
         let derived = state.derived();
-        derived.negates_out_of_play(state.catalog(), owner, instance.id())
+        derived.negates_out_of_play(state.catalog(), owner, instance.id(), Zone::Discard)
     };
     if counts && opponents_turn && owner != player && !negated() {
         state.push_trigger_event(event);
@@ -654,8 +654,10 @@ fn of_discarded_pokemon(state: &GameState, occasion: Occasion) -> Vec<Pending> {
 /// 場のスタジアムの、出来事に合わせて働く効果。効果を使うのは出来事のポケモンの持ち主で、「このポケモン」は
 /// 出来事のポケモン。
 fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pending> {
-    let Occasion::Event(event) = occasion else {
-        return Vec::new();
+    let event = match occasion {
+        Occasion::Event(event) => event,
+        Occasion::Checkup => return stadium_at_checkup(state),
+        Occasion::EndOfTurn => return Vec::new(),
     };
     let (TriggerEvent::BasicPutOnBench { pokemon, owner, .. }
     | TriggerEvent::Benched { pokemon, owner, .. }
@@ -724,6 +726,29 @@ fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pend
                 event: occasion.facts(),
                 attached_to: occasion.attached_to(state),
             })
+        })
+        .collect()
+}
+
+/// 場のスタジアムの、ポケモンチェックのたびに働く効果。使うのはスタジアムの持ち主。
+fn stadium_at_checkup(state: &GameState) -> Vec<Pending> {
+    let stadiums = PlayerId::ALL.into_iter();
+    let stadiums = stadiums.filter_map(|player| Some((player, state.zones(player).stadium()?)));
+    let triggers = stadiums.flat_map(|(owner, stadium)| {
+        let id = state.card(stadium).map(|card| card.id());
+        let triggers = id.map(|id| state.catalog().trainer_triggers(id));
+        let triggers = triggers.unwrap_or_default().iter();
+        triggers.map(move |trigger| (owner, stadium, trigger))
+    });
+    triggers
+        .filter(|(.., trigger)| trigger.when == TriggerWhen::Checkup)
+        .map(|(owner, stadium, trigger)| Pending {
+            origin: Origin::Trainer(stadium),
+            holder: None,
+            effect: trigger.effect.clone(),
+            user: Some(owner),
+            event: Occasion::Checkup.facts(),
+            attached_to: None,
         })
         .collect()
 }

@@ -224,6 +224,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         Effect::Evolve { card, pokemon } => Use::reading(*card == var || *pokemon == var),
         Effect::ShuffleDeck { .. }
         | Effect::ShuffleHandIntoDeck { .. }
+        | Effect::EndAttackEffects { .. }
         | Effect::ApplyContinuousToPlayer { .. }
         | Effect::ListenForYou { .. }
         | Effect::EndTurn
@@ -327,7 +328,9 @@ pub(super) fn in_card_filter(filter: &CardFilter, var: Var) -> bool {
         CardFilter::EvolvesFrom(target, _) | CardFilter::PokemonOfBasicEnergyOn(target) => {
             in_target(*target, var)
         }
-        CardFilter::NotChosen(read) | CardFilter::PokemonOfTypeAmong(read) => *read == var,
+        CardFilter::NotChosen(read)
+        | CardFilter::PokemonOfTypeAmong(read)
+        | CardFilter::DifferentTypeFrom(read) => *read == var,
         CardFilter::AllOf(filters) | CardFilter::AnyOf(filters) => {
             filters.iter().any(|filter| in_card_filter(filter, var))
         }

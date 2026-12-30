@@ -80,6 +80,7 @@ impl CardEffects {
             | TrainerText::WhenDrawn(_)
             | TrainerText::WhenTakenAsPrize(_)
             | TrainerText::ReplacingStadium { .. }
+            | TrainerText::SidedStadium(_)
             | TrainerText::Triggers(_)
             | TrainerText::Fossil(_)
             | TrainerText::Machine { .. } => None,
@@ -103,6 +104,7 @@ impl CardEffects {
                 | TrainerText::WhenTakenAsPrize(_)
                 | TrainerText::Passives(_)
                 | TrainerText::ReplacingStadium { .. }
+                | TrainerText::SidedStadium(_)
                 | TrainerText::Triggers(_)
                 | TrainerText::Fossil(_)
                 | TrainerText::Machine { .. },
@@ -116,6 +118,7 @@ impl CardEffects {
             Some(
                 TrainerText::Passives(passives)
                 | TrainerText::ReplacingStadium { passives, .. }
+                | TrainerText::SidedStadium(passives)
                 | TrainerText::UseWithPassives(_, passives)
                 | TrainerText::Fossil(passives)
                 | TrainerText::Machine { passives, .. },
@@ -144,6 +147,7 @@ impl CardEffects {
                 | TrainerText::StadiumUse(_)
                 | TrainerText::Passives(_)
                 | TrainerText::ReplacingStadium { .. }
+                | TrainerText::SidedStadium(_)
                 | TrainerText::Fossil(_)
                 | TrainerText::Machine { .. },
             )
@@ -158,6 +162,11 @@ impl CardEffects {
         } else {
             None
         }
+    }
+
+    /// 上下の向きを選んで場に出すスタジアムか。
+    pub(crate) fn stadium_has_sides(&self) -> bool {
+        matches!(self.trainer, Some(TrainerText::SidedStadium(_)))
     }
 
     pub(crate) fn discarded_at_end_of_turn(&self) -> bool {
@@ -509,9 +518,9 @@ fn trainer(
             | TrainerText::UseAndFromDiscard { .. } => {
                 matches!(t.trainer_kind, TrainerKind::Item | TrainerKind::Supporter)
             }
-            TrainerText::StadiumUse(_) | TrainerText::ReplacingStadium { .. } => {
-                t.trainer_kind == TrainerKind::Stadium
-            }
+            TrainerText::StadiumUse(_)
+            | TrainerText::ReplacingStadium { .. }
+            | TrainerText::SidedStadium(_) => t.trainer_kind == TrainerKind::Stadium,
             TrainerText::Passives(_) => {
                 matches!(t.trainer_kind, TrainerKind::Stadium | TrainerKind::Tool)
             }
@@ -533,7 +542,8 @@ fn trainer(
                                 ))
                         ) || trigger.when == TriggerWhen::EvolvedFromHand(both)
                             || trigger.when == TriggerWhen::EnergyAttachedFromHand(both);
-                        from_field == on_field
+                        // ポケモンチェックは、どちらも聞く。
+                        from_field == on_field || trigger.when == TriggerWhen::Checkup
                     })
             }
             TrainerText::Machine { .. } => {

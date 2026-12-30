@@ -20,8 +20,9 @@ use super::{
 };
 use crate::registry::{
     Entry, activated_as_prize, activated_in_discard, activated_in_hand, activated_in_hand_once,
-    activated_when, activated_when_drawn, active_in_setup, benched_from_hand, benched_only_by,
-    declared, declared_and_triggered, only_by_replacing, passives, triggered, triggered_once,
+    activated_when, activated_when_drawn, active_in_setup, before_evolving, benched_from_hand,
+    benched_only_by, declared, declared_and_triggered, only_by_replacing, passives, triggered,
+    triggered_once,
 };
 
 pub(super) const ABILITIES: &[Entry<Ability>] = &[
@@ -1667,6 +1668,28 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )]))
         },
     },
+    // 全体 このポケモンがいるかぎり、おたがいの場・手札・トラッシュにあるたねポケモンの特性は、すべてなくなる。
+    Entry {
+        key: "このポケモンがいるかぎり、\
+              おたがいの場・手札・トラッシュにあるたねポケモンの特性は、\
+              すべてなくなる。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Both, Position::Any).of_stage(Stage::Basic),
+                    ),
+                    ContinuousEffect::NegateAbilities,
+                ),
+                Passive::new(
+                    Recipients::Players(Whose::Both),
+                    ContinuousEffect::NegateAbilitiesOutOfPlay(AbilityHolder::OfStage(
+                        Stage::Basic,
+                    )),
+                ),
+            ]))
+        },
+    },
     // 全体 このポケモンがいるかぎり、このカードの持ち主とその手札は、相手が手札からサポートを出して使ったとき、その効果を受けない。
     Entry {
         key: "このポケモンがいるかぎり、このカードの持ち主とその手札は、\
@@ -2907,6 +2930,20 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )]))
         },
     },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 自分のたねポケモンについている基本エネルギーは、相手のワザ・特性・トレーナーズのトラッシュする効果を受けない。
+    Entry {
+        key: "このポケモンがいるかぎり、\
+              自分のたねポケモンについている基本エネルギーは、\
+              相手のワザ・特性・トレーナーズのトラッシュする効果を受けない。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(
+                    FieldFilter::new(Whose::Own, Position::Any).of_stage(Stage::Basic),
+                ),
+                ContinuousEffect::KeepsBasicEnergies,
+            )]))
+        },
+    },
     // 規則 このポケモンがいるかぎり、 ＋ 句 {field}が、相手のポケモンから受けるワザのダメージは「-{n}」される。（値 20、自分のたねポケモン全員）
     Entry {
         key: "このポケモンがいるかぎり、自分のたねポケモン全員が、\
@@ -3135,6 +3172,20 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         .tagged(TagFilter::Without(CardTag::RuleBox)),
                 ),
                 ContinuousEffect::NoAttackDamage(DamageCondition::OpponentsPokemon),
+            )]))
+        },
+    },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 {field}がワザを使うためのエネルギーは、それぞれフェアリーエネルギー{n}個ぶん少なくなる。（値 1、自分のポケモン）
+    Entry {
+        key: "このポケモンがいるかぎり、自分のポケモンが使うワザに必要なエネルギーは、\
+              それぞれフェアリーエネルギー1個ぶん少なくなる。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                ContinuousEffect::AttackCostLessOf {
+                    energy_type: EnergyType::Fairy,
+                    count: 1,
+                },
             )]))
         },
     },
@@ -3439,6 +3490,17 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 )
                 .once(),
             ]))
+        },
+    },
+    // 規則 このポケモンがいるかぎり、 ＋ 句 自分の場の「{card_name}」の最大HPは「{n}」になる。（値 130）
+    Entry {
+        key: "このポケモンがいるかぎり、\
+              自分の場の「{card_name}」の最大HPは「130」になる。",
+        build: |p| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Own, Position::Any).named(p.card(0)?)),
+                ContinuousEffect::MaxHpIs(130),
+            )]))
         },
     },
     // 規則 このポケモンがいるかぎり、 ＋ 句 自分の場の{kind}（「{card_name}」をのぞく）全員の最大HPは、それぞれ「＋{n}」される。（値 50、「いちげき」のポケモン）
@@ -5068,6 +5130,39 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                             .except_skill(ability_named(p.card_name(0)?)?),
                     ),
                     ContinuousEffect::NegateAbilities,
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Active,
+                ))),
+            ]))
+        },
+    },
+    // 全体 このポケモンがバトル場にいるかぎり、相手の場・手札・トラッシュにある「ポケモンGX・EX」の特性（「いてつくひとみ」をのぞく）は、すべてなくなる。
+    Entry {
+        key: "このポケモンがバトル場にいるかぎり、\
+              相手の場・手札・トラッシュにある「ポケモンGX・EX」の特性（「いてつく\
+              ひとみ」をのぞく）は、すべてなくなる。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Opponent, Position::Any)
+                            .tagged(TagFilter::With(CardTag::GxOrOldEx))
+                            .except_skill(ability_named("いてつくひとみ")?),
+                    ),
+                    ContinuousEffect::NegateAbilities,
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Active,
+                ))),
+                Passive::new(
+                    Recipients::Players(Whose::Opponent),
+                    ContinuousEffect::NegateAbilitiesOutOfPlay(AbilityHolder::TaggedExceptSkill {
+                        tag: CardTag::GxOrOldEx,
+                        except: ability_named("いてつくひとみ")?,
+                    }),
                 )
                 .only_while(PassiveCondition::Holder(FieldFilter::new(
                     Whose::Own,
@@ -6707,6 +6802,38 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 全体 このポケモンがベンチにいるかぎり、自分の「{card_name}（GXをふくむ）」が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 20）
+    Entry {
+        key: "このポケモンがベンチにいるかぎり、\
+              自分の「{card_name}（GXをふくむ）」が使うワザの、\
+              相手のバトルポケモンへのダメージは「+20」される。",
+        build: |p| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Own, Position::Any).named(p.card(0)?),
+                    ),
+                    ContinuousEffect::DamageToOpponentsActive(20),
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Bench,
+                ))),
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Own, Position::Any)
+                            .except_named(p.card(0)?)
+                            .named(p.gx_card(0)?),
+                    ),
+                    ContinuousEffect::DamageToOpponentsActive(20),
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Bench,
+                ))),
+            ]))
+        },
+    },
     // 規則 このポケモンがベンチにいるかぎり、 ＋ 句 {field}が、相手のポケモンから受けるワザのダメージは「-{n}」される。（値 30、自分の「ダイゴのポケモン」全員）
     // 規則 注記 この効果は、この特性を持つポケモンが何匹いても、重ならない。
     Entry {
@@ -7537,6 +7664,26 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )]))
         },
     },
+    // 句 このポケモンが使うワザのダメージは、弱点・抵抗力を計算しない。
+    Entry {
+        key: "このポケモンが使うワザのダメージは、弱点・抵抗力の計算をしない。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(Recipients::This, ContinuousEffect::IgnoresWeakness),
+                Passive::new(Recipients::This, ContinuousEffect::IgnoresResistance),
+            ]))
+        },
+    },
+    // 句 このポケモンが使うワザのダメージは、弱点・抵抗力を計算しない。
+    Entry {
+        key: "このポケモンが使うワザのダメージは、弱点・抵抗力を計算しない。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(Recipients::This, ContinuousEffect::IgnoresWeakness),
+                Passive::new(Recipients::This, ContinuousEffect::IgnoresResistance),
+            ]))
+        },
+    },
     // 句 このポケモンが使うワザのダメージは、抵抗力と、相手のバトルポケモンにかかっている効果を計算しない。
     Entry {
         key: "このポケモンが使うワザのダメージは、抵抗力と、\
@@ -7954,6 +8101,26 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     ),
                 ),
             ]))
+        },
+    },
+    // 句 このポケモンについているエネルギーは、すべて{type}タイプになる。（値 悪）
+    Entry {
+        key: "このポケモンについているエネルギーは、すべて悪タイプになる。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::EnergiesAre(EnergyType::Darkness),
+            )]))
+        },
+    },
+    // 句 このポケモンについているエネルギーは、すべて{type}タイプになる。（値 炎）
+    Entry {
+        key: "このポケモンについているエネルギーは、すべて炎タイプになる。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::EnergiesAre(EnergyType::Fire),
+            )]))
         },
     },
     // 規則 自分の番に何回でも使える。
@@ -8491,6 +8658,25 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
         build: |_| {
             Ok(passives(vec![
                 Passive::new(Recipients::This, ContinuousEffect::NoRetreatCost).only_while(
+                    PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any).with_energy(
+                            EnergyFilter::AtLeast {
+                                energy_type: EnergyType::Grass,
+                                count: 1,
+                            },
+                        ),
+                    ),
+                ),
+            ]))
+        },
+    },
+    // 規則 〜なら、：このポケモンに{type}エネルギーがついている（値 草） ＋ 句 このポケモンの最大HPは「{n}」になる。（値 200）
+    Entry {
+        key: "このポケモンに草エネルギーがついているなら、\
+              このポケモンの最大HPは「200」になる。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(Recipients::This, ContinuousEffect::MaxHpIs(200)).only_while(
                     PassiveCondition::Holder(
                         FieldFilter::new(Whose::Own, Position::Any).with_energy(
                             EnergyFilter::AtLeast {
@@ -10823,6 +11009,35 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 全体 この特性は、手札から「{card_name}」を出して、このポケモンが進化するとき、1回使える。進化する前に、相手のバトルポケモンにダメカンを{n}個のせ、相手のベンチポケモン1匹にもダメカンを{n}個のせる。（値 2、3）
+    Entry {
+        key: "この特性は、手札から「{card_name}」を出して、\
+              このポケモンが進化するとき、1回使える。\
+              進化する前に、相手のバトルポケモンにダメカンを2個のせ、\
+              相手のベンチポケモン1匹にもダメカンを3個のせる。",
+        build: |p| {
+            Ok(before_evolving(
+                p.card(0)?,
+                Effect::seq([
+                    Effect::PlaceDamageCounters {
+                        target: Target::Active(PlayerSpec::Opponent),
+                        count: n(2),
+                    },
+                    Effect::ChoosePokemon {
+                        chooser: PlayerSpec::You,
+                        from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                        filter: PokemonFilter::Any,
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::PlaceDamageCounters {
+                        target: Target::Chosen(Var(0)),
+                        count: n(3),
+                    },
+                ]),
+            ))
+        },
+    },
     // 全体 この特性は、自分の手札から「プラズマエネルギー」をこのポケモンにつけるたび、1回使える。相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。
     Entry {
         key: "この特性は、\
@@ -10846,6 +11061,68 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 Effect::apply_condition(
                     Target::Active(PlayerSpec::Opponent),
                     SpecialCondition::Asleep,
+                ),
+            )))
+        },
+    },
+    // 全体 自分の番に、自分の手札から基本エネルギーをこのポケモンにつけたとき、1回使える。つけたエネルギーと同じタイプの、このポケモンから進化するカードを、自分の山札から1枚選び、このポケモンにのせて進化させる。そして山札を切る。
+    Entry {
+        key: "この特性は、自分の手札から基本エネルギーをこのポケモンにつけたとき、\
+              1回使える。\
+              つけたエネルギーと同じタイプの、このポケモンから進化するカードを、\
+              自分の山札から1枚選び、このポケモンにのせて進化させる。\
+              そして山札を切る。",
+        build: |_| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::BasicEnergyAttached(Var(0)),
+                Effect::seq([
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Deck,
+                            },
+                            filter: CardFilter::AllOf(vec![
+                                CardFilter::EvolvesFrom(Target::This, EvolveTiming::AnyTime),
+                                CardFilter::PokemonOfTypeAmong(Var(0)),
+                            ]),
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(1),
+                        },
+                        Effect::CollectPokemon {
+                            target: Target::This,
+                            store: Var(2),
+                        },
+                        Effect::when(
+                            Cond::Compare(Expr::Count(Var(1)), Cmp::Ge, n(1)),
+                            Effect::Evolve {
+                                card: Var(1),
+                                pokemon: Var(2),
+                            },
+                        ),
+                    ]),
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
+                ]),
+            )))
+        },
+    },
+    // 全体 自分の番に、自分の手札から{type}エネルギーをこのポケモンにつけるたび、1回使える。自分の山札から「{card_name}」を{n}枚選び、ベンチに出す。そして山札を切る。（値 水、1）
+    Entry {
+        key: "この特性は、自分の手札から水エネルギーをこのポケモンにつけるたび、\
+              1回使える。\
+              自分の山札から「{card_name}」を1枚選び、ベンチに出す。\
+              そして山札を切る。",
+        build: |p| {
+            Ok(declared(Declared::new(
+                DeclaredWhen::EnergyOfAttached(EnergyType::Water),
+                Effect::search_deck(
+                    CardFilter::SameName(p.card(0)?),
+                    Selection::UpTo(n(1)),
+                    Destination::Bench,
+                    Var(0),
                 ),
             )))
         },
@@ -11821,6 +12098,17 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 規則 〜なら、：相手のサイドの残り枚数が{n}枚以下（値 3） ＋ 句 このポケモンの最大HPは「{n}」になる。（値 200）
+    Entry {
+        key: "相手のサイドの残り枚数が3枚以下なら、\
+              このポケモンの最大HPは「200」になる。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(Recipients::This, ContinuousEffect::MaxHpIs(200))
+                    .only_while(PassiveCondition::Prizes(PrizeCondition::OpponentsAtMost(3))),
+            ]))
+        },
+    },
     // 規則 自分の番に1回使える。 ＋ 規則 〜なら、：相手のサイドの残り枚数が{n}枚以下（値 4）
     // 句 自分のトラッシュから{cards}を{n}枚選び、このポケモンにつける。（値 1、「基本闘エネルギー」）
     Entry {
@@ -12700,6 +12988,288 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     PokemonGroup::Active(PlayerSpec::You),
                     PokemonFilter::WithSkill(ability_named("おまつりおんど")?),
                 )),
+            ))
+        },
+    },
+    // 全体 自分のバトルポケモンについている基本エネルギーを1枚選び、自分のトラッシュにある別のタイプの基本エネルギー1枚とつけ替える。この特性は、自分の番に1回使える。
+    Entry {
+        key: "自分のバトルポケモンについている基本エネルギーを1枚選び、\
+              自分のトラッシュにある別のタイプの基本エネルギー1枚とつけ替える。\
+              この特性は、自分の番に1回使える。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Attached(Target::Active(PlayerSpec::You)),
+                        filter: CardFilter::BasicEnergy,
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Discard,
+                        },
+                        filter: CardFilter::AllOf(vec![
+                            CardFilter::BasicEnergy,
+                            CardFilter::DifferentTypeFrom(Var(0)),
+                        ]),
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(1),
+                    },
+                    Effect::when(
+                        Cond::Compare(Expr::Count(Var(1)), Cmp::Ge, n(1)),
+                        Effect::seq([
+                            Effect::MoveCards {
+                                cards: Var(0),
+                                to: Destination::Discard,
+                            },
+                            Effect::AttachEnergy {
+                                cards: Var(1),
+                                to: Target::Active(PlayerSpec::You),
+                            },
+                        ]),
+                    ),
+                ]))
+                .when(Cond::Or(vec![
+                    Cond::And(vec![
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Attached(Target::Active(PlayerSpec::You)),
+                                filter: CardFilter::BasicEnergyOf(EnergyType::Grass),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Zone {
+                                    player: PlayerSpec::You,
+                                    zone: CardZone::Discard,
+                                },
+                                filter: CardFilter::AllOf(vec![
+                                    CardFilter::BasicEnergy,
+                                    CardFilter::Not(Box::new(CardFilter::BasicEnergyOf(
+                                        EnergyType::Grass,
+                                    ))),
+                                ]),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                    ]),
+                    Cond::And(vec![
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Attached(Target::Active(PlayerSpec::You)),
+                                filter: CardFilter::BasicEnergyOf(EnergyType::Fire),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Zone {
+                                    player: PlayerSpec::You,
+                                    zone: CardZone::Discard,
+                                },
+                                filter: CardFilter::AllOf(vec![
+                                    CardFilter::BasicEnergy,
+                                    CardFilter::Not(Box::new(CardFilter::BasicEnergyOf(
+                                        EnergyType::Fire,
+                                    ))),
+                                ]),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                    ]),
+                    Cond::And(vec![
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Attached(Target::Active(PlayerSpec::You)),
+                                filter: CardFilter::BasicEnergyOf(EnergyType::Water),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Zone {
+                                    player: PlayerSpec::You,
+                                    zone: CardZone::Discard,
+                                },
+                                filter: CardFilter::AllOf(vec![
+                                    CardFilter::BasicEnergy,
+                                    CardFilter::Not(Box::new(CardFilter::BasicEnergyOf(
+                                        EnergyType::Water,
+                                    ))),
+                                ]),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                    ]),
+                    Cond::And(vec![
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Attached(Target::Active(PlayerSpec::You)),
+                                filter: CardFilter::BasicEnergyOf(EnergyType::Lightning),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Zone {
+                                    player: PlayerSpec::You,
+                                    zone: CardZone::Discard,
+                                },
+                                filter: CardFilter::AllOf(vec![
+                                    CardFilter::BasicEnergy,
+                                    CardFilter::Not(Box::new(CardFilter::BasicEnergyOf(
+                                        EnergyType::Lightning,
+                                    ))),
+                                ]),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                    ]),
+                    Cond::And(vec![
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Attached(Target::Active(PlayerSpec::You)),
+                                filter: CardFilter::BasicEnergyOf(EnergyType::Psychic),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Zone {
+                                    player: PlayerSpec::You,
+                                    zone: CardZone::Discard,
+                                },
+                                filter: CardFilter::AllOf(vec![
+                                    CardFilter::BasicEnergy,
+                                    CardFilter::Not(Box::new(CardFilter::BasicEnergyOf(
+                                        EnergyType::Psychic,
+                                    ))),
+                                ]),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                    ]),
+                    Cond::And(vec![
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Attached(Target::Active(PlayerSpec::You)),
+                                filter: CardFilter::BasicEnergyOf(EnergyType::Fighting),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Zone {
+                                    player: PlayerSpec::You,
+                                    zone: CardZone::Discard,
+                                },
+                                filter: CardFilter::AllOf(vec![
+                                    CardFilter::BasicEnergy,
+                                    CardFilter::Not(Box::new(CardFilter::BasicEnergyOf(
+                                        EnergyType::Fighting,
+                                    ))),
+                                ]),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                    ]),
+                    Cond::And(vec![
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Attached(Target::Active(PlayerSpec::You)),
+                                filter: CardFilter::BasicEnergyOf(EnergyType::Darkness),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Zone {
+                                    player: PlayerSpec::You,
+                                    zone: CardZone::Discard,
+                                },
+                                filter: CardFilter::AllOf(vec![
+                                    CardFilter::BasicEnergy,
+                                    CardFilter::Not(Box::new(CardFilter::BasicEnergyOf(
+                                        EnergyType::Darkness,
+                                    ))),
+                                ]),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                    ]),
+                    Cond::And(vec![
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Attached(Target::Active(PlayerSpec::You)),
+                                filter: CardFilter::BasicEnergyOf(EnergyType::Metal),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Zone {
+                                    player: PlayerSpec::You,
+                                    zone: CardZone::Discard,
+                                },
+                                filter: CardFilter::AllOf(vec![
+                                    CardFilter::BasicEnergy,
+                                    CardFilter::Not(Box::new(CardFilter::BasicEnergyOf(
+                                        EnergyType::Metal,
+                                    ))),
+                                ]),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                    ]),
+                    Cond::And(vec![
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Attached(Target::Active(PlayerSpec::You)),
+                                filter: CardFilter::BasicEnergyOf(EnergyType::Fairy),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                        Cond::Compare(
+                            Expr::CardsMatching {
+                                from: CardSource::Zone {
+                                    player: PlayerSpec::You,
+                                    zone: CardZone::Discard,
+                                },
+                                filter: CardFilter::AllOf(vec![
+                                    CardFilter::BasicEnergy,
+                                    CardFilter::Not(Box::new(CardFilter::BasicEnergyOf(
+                                        EnergyType::Fairy,
+                                    ))),
+                                ]),
+                            },
+                            Cmp::Ge,
+                            n(1),
+                        ),
+                    ]),
+                ])),
             ))
         },
     },
@@ -14391,6 +14961,20 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     n(1),
                 )),
             ))
+        },
+    },
+    // 全体 自分の手札からこのポケモンにエネルギーをつけるたび、このポケモンのHPを「{n}」回復する。（値 20）
+    Entry {
+        key: "自分の手札からこのポケモンにエネルギーをつけるたび、\
+              このポケモンのHPを「20」回復する。",
+        build: |_| {
+            Ok(triggered(Trigger {
+                when: TriggerWhen::EnergyAttachedFromHand(TriggerPokemon::This),
+                effect: Effect::Heal {
+                    target: Target::This,
+                    amount: n(20),
+                },
+            }))
         },
     },
     // 全体 自分の手札からこのポケモンにエネルギーをつけるたび、このポケモンの特殊状態をすべて回復する。

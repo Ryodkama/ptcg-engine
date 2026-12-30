@@ -7,11 +7,11 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 
-use ptcg_cards::parts::{NAME_QUOTES, Template};
+use ptcg_cards::parts::{EX_SUFFIXES, NAME_QUOTES, Template};
 use ptcg_engine::CardId;
 
 use crate::cards::{AttackCases, UsageCases, UsageDef, UsageHolder};
-use crate::code::{CodeError, Uses, Writer};
+use crate::code::{CodeError, EX_METHODS, Uses, Writer};
 use crate::describe::describe;
 use crate::{Assembler, Rejection, Rule, Scope, Step};
 
@@ -407,7 +407,7 @@ fn read(
     };
     let cards: Vec<_> = names.iter().map(|name| card_of(name)).collect();
     let ex_cards: Vec<_> = (names.iter())
-        .map(|name| card_of(&format!("{name}ex")))
+        .map(|name| EX_SUFFIXES.map(|suffix| card_of(&format!("{name}{suffix}"))))
         .collect();
     let mut writer = Writer::new(&names, &cards, attacks).with_ex_cards(&ex_cards);
     let entry = write(&mut writer)
@@ -505,9 +505,12 @@ fn file(module: Module, entries: &[(String, Entry)]) -> String {
         for comment in &entry.comments {
             let _ = writeln!(out, "// {comment}");
         }
-        let params = if ["p.attack(", "p.card(", "p.ex_card(", "p.card_name("]
-            .iter()
-            .any(|p| entry.code.contains(p))
+        let by_name = ["attack", "card", "card_name"]
+            .into_iter()
+            .chain(EX_METHODS);
+        let params = if by_name
+            .map(|method| format!("p.{method}("))
+            .any(|call| entry.code.contains(&call))
         {
             "p"
         } else {

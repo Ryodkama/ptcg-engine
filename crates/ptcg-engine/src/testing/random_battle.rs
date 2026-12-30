@@ -12,11 +12,11 @@ use rand_chacha::rand_core::{Rng, SeedableRng};
 
 use crate::applied::Duration;
 use crate::catalog::{
-    AbilityLimit, AttackLender, CardCatalog, CardTag, ConditionImmunity, ContinuousEffect,
-    CounterChange, CounterCondition, DamageCondition, DeclaredWhen, EnergyType, FieldFilter,
-    KnockOutCondition, MovedPokemon, Passive, PassiveCondition, PokemonAction, Position, Provides,
-    Recipients, SpecialEnergyDef, Stage, TrainerKind, Trigger, TriggerPokemon, TriggerWhen,
-    UseCost, UseEffect, UseFrom, Whose,
+    AbilityHolder, AbilityLimit, AttackLender, CardCatalog, CardTag, ConditionImmunity,
+    ContinuousEffect, CounterChange, CounterCondition, DamageCondition, DeclaredWhen, EnergyType,
+    FieldFilter, KnockOutCondition, MovedPokemon, Passive, PassiveCondition, PokemonAction,
+    Position, Provides, Recipients, SpecialEnergyDef, Stage, TrainerKind, Trigger, TriggerPokemon,
+    TriggerWhen, UseCost, UseEffect, UseFrom, Whose,
 };
 use crate::condition::SpecialCondition;
 use crate::config::{GameConfig, RuleSet};
@@ -195,9 +195,17 @@ const VINE: CardId = CardId(71);
 const RECYCLED: CardId = CardId(72);
 /// 自分のサイドをすべて山札にもどして置き直し、相手のトラッシュと山札のカードを相手のサイドに置く。
 const PILE_SUPPORTER: CardId = CardId(73);
+/// 上下の向きを選んで出すスタジアム。上側のベンチは 3 匹までで、下側のポケモンのワザは弱い。
+const SIDED: CardId = CardId(74);
+/// [`BENT`] に進化する前に、相手にダメカンをのせられる。
+const SPOON: CardId = CardId(75);
+/// [`SPOON`] から進化する。ワザは、相手の場と手札とトラッシュの特性をなくす。
+const BENT: CardId = CardId(76);
+/// おたがいの、かかっているワザの効果をなくす。
+const RANGER: CardId = CardId(77);
 
 /// 回す対戦の材料にするポケモン、トレーナーズ、特殊エネルギー。
-const POOL: [CardId; 68] = [
+const POOL: [CardId; 72] = [
     EMBER,
     BLAZE,
     SCOUT,
@@ -266,10 +274,14 @@ const POOL: [CardId; 68] = [
     VINE,
     RECYCLED,
     PILE_SUPPORTER,
+    SIDED,
+    SPOON,
+    BENT,
+    RANGER,
 ];
-const BASICS: [CardId; 20] = [
+const BASICS: [CardId; 21] = [
     EMBER, SCOUT, WARD, MARTYR, TENDER, GUARD, SPARK, MIMIC, SWIMMER, HOARDER, BURR, LUCKY, SNIPER,
-    DRIFTER, RISER, GAOLER, CHANGER, HIDER, CLINGER, SPROUT,
+    DRIFTER, RISER, GAOLER, CHANGER, HIDER, CLINGER, SPROUT, SPOON,
 ];
 
 fn counters_on(target: Target, count: u16) -> Effect {
@@ -947,6 +959,41 @@ fn growing_pokemon() -> [(CardId, TestPokemon); 2] {
     ]
 }
 
+/// 進化する前に働く特性と、どこにあるポケモンの特性もなくすワザ（#346）。
+fn bending_pokemon() -> [(CardId, TestPokemon); 2] {
+    use EnergyType::{Colorless, Psychic};
+    let negate = |recipients, effect| Effect::ApplyContinuousToPlayer {
+        player: PlayerSpec::Opponent,
+        recipients,
+        effect,
+        duration: Duration::UntilEndOfOpponentsNextTurn,
+        per: None,
+    };
+    let field = Recipients::Field(FieldFilter::new(Whose::Own, Position::Any));
+    let outside = ContinuousEffect::NegateAbilitiesOutOfPlay(AbilityHolder::Any);
+    [
+        (
+            SPOON,
+            TestPokemon::basic(Psychic, 70)
+                .retreat(1)
+                .before_evolving("まげる", BENT, counters_on(opponent_active(), 3))
+                .attack(&[Colorless], 10)
+                .usable_asleep(),
+        ),
+        (
+            BENT,
+            TestPokemon::basic(Psychic, 120)
+                .evolves_from(Stage::Stage1, SPOON)
+                .retreat(1)
+                .attack(&[Colorless, Colorless], 40)
+                .effect(Effect::seq([
+                    negate(field, ContinuousEffect::NegateAbilities),
+                    negate(Recipients::Players(Whose::Own), outside),
+                ])),
+        ),
+    ]
+}
+
 /// 自分のサイドを置き直し、相手のサイドを、相手のトラッシュと山札から 1 枚ずつ増やす。
 fn pile_prizes() -> UseEffect {
     let (you, opponent) = (PlayerSpec::You, PlayerSpec::Opponent);
@@ -1222,6 +1269,7 @@ fn test_cards(prism_stars: &[CardId]) -> TestCatalog {
         .chain(outside_pokemon())
         .chain(recording_pokemon())
         .chain(growing_pokemon())
+        .chain(bending_pokemon())
     {
         let pokemon = if prism_stars.contains(&id) {
             pokemon.tags([CardTag::PrismStar])
@@ -1477,6 +1525,29 @@ fn test_cards(prism_stars: &[CardId]) -> TestCatalog {
             },
         )
         .add_supporter(PILE_SUPPORTER, pile_prizes())
+        .add_sided_stadium(
+            SIDED,
+            [
+                Passive::new(
+                    Recipients::Players(Whose::Own),
+                    ContinuousEffect::BenchCapacity(3),
+                ),
+                Passive::new(
+                    Recipients::Field(FieldFilter::new(Whose::Opponent, Position::Any)),
+                    ContinuousEffect::DamageDealt {
+                        amount: -20,
+                        when: DamageCondition::Always,
+                    },
+                ),
+            ],
+        )
+        .add_item(
+            RANGER,
+            UseEffect::new(Effect::seq(
+                [PlayerSpec::You, PlayerSpec::Opponent]
+                    .map(|player| Effect::EndAttackEffects { player }),
+            )),
+        )
         .add_tool_trigger(
             MISS_TOOL,
             TriggerWhen::EndOfTurn(Whose::Own),

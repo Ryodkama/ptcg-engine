@@ -298,6 +298,7 @@ impl Agent<'_> {
             | Choice::PrizeSlot(_)
             | Choice::Play { .. }
             | Choice::PlayTogether { .. }
+            | Choice::PlayTurned { .. }
             | Choice::AttachTool { .. }
             | Choice::Retreat
             | Choice::Attack { .. }

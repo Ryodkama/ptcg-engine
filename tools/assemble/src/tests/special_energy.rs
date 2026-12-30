@@ -13,7 +13,7 @@ use ptcg_engine::{
 use super::usage::trainer;
 use super::{assembler, card_of};
 use crate::phrase::energy::{ENERGIES, ENERGY_PASSIVES, ENERGY_PHRASES};
-use crate::phrase::sun_moon_energy;
+use crate::phrase::{sun_moon_energy, xy_energy};
 use crate::usage::UsageAssembly;
 use crate::{CardContext, Rejection};
 
@@ -86,6 +86,8 @@ const EXAMPLES: &[&str] = &[
     "このカードは無色エネルギー1個ぶんとしてはたらく。このカードは、2進化ポケモンについているかぎり、すべてのタイプのエネルギー1個ぶんとしてはたらき、自分の場に2進化ポケモンが3匹以上いるなら、すべてのタイプのエネルギー4個ぶんとしてはたらく。",
     "このカードは無色エネルギー1個ぶんとしてはたらく。このカードは、場からトラッシュされるとき、トラッシュせず、手札にもどす。",
     "このカードは、無色エネルギー1個ぶんとしてはたらく。このカードを手札からバトルポケモンにつけたとき、このカードをつけたポケモンをベンチポケモンと入れ替える。",
+    "このカードは水ポケモンにしかつけられず、ついているかぎり水エネルギー1個ぶんとしてはたらく。 このカードをつけている水ポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、トラッシュせずに手札にもどす。（ポケモン以外のカードは、すべてトラッシュする。） （このカードが水ポケモン以外についているなら、トラッシュする。）",
+    "このカードは「アクア団」のポケモンにしかつけられず、つけた番の終わりにトラッシュする。 このカードはポケモンについているかぎり、水エネルギー2個ぶんとしてはたらく。 （このカードが「アクア団」のポケモン以外についているなら、トラッシュする。）",
 ];
 
 #[test]
@@ -99,9 +101,11 @@ fn every_special_energy_phrase_has_an_example() {
     let keys = ENERGIES
         .iter()
         .chain(sun_moon_energy::ENERGIES)
+        .chain(xy_energy::ENERGIES)
         .map(|p| p.key);
     for key in keys
         .chain(ENERGY_PASSIVES.iter().map(|p| p.key))
+        .chain(xy_energy::ENERGY_PASSIVES.iter().map(|p| p.key))
         .chain(ENERGY_PHRASES.iter().map(|p| p.key))
         .chain(sun_moon_energy::ENERGY_PHRASES.iter().map(|p| p.key))
     {

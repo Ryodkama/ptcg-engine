@@ -105,7 +105,7 @@ fn choices(state: &GameState, player: PlayerId, card: CardIdx, from: UseFrom) ->
     let stuck = from == UseFrom::Discard && state.derived().cannot_take_from_discard(player);
     let negated = || {
         from == UseFrom::Discard
-            && (state.derived()).negates_out_of_play(state.catalog(), player, id)
+            && (state.derived()).negates_out_of_play(state.catalog(), player, id, Zone::Discard)
     };
     usages(state, id, from)
         .filter(|&(ability, usage)| {

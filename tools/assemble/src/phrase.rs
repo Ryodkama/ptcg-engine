@@ -37,6 +37,8 @@ pub(crate) mod sun_moon_energy;
 pub(crate) mod sun_moon_passive;
 pub(crate) mod usage;
 pub(crate) mod xy;
+pub(crate) mod xy_energy;
+pub(crate) mod xy_mechanisms;
 
 /// 句の型の表。ワザ、特性、トレーナーズのどれでも使う。
 pub(crate) const TABLES: &[&[Phrase]] = &[
@@ -50,6 +52,7 @@ pub(crate) const TABLES: &[&[Phrase]] = &[
     sun_moon::PHRASES,
     black_white::PHRASES,
     xy::PHRASES,
+    xy_mechanisms::PHRASES,
 ];
 
 /// 条件の句の型の表。
@@ -662,6 +665,7 @@ fn only_pokemon(filter: &CardFilter) -> bool {
         | CardFilter::SkipsStage1
         | CardFilter::SkipsStage1AnyTime
         | CardFilter::PokemonOfTypeAmong(_) => true,
+        CardFilter::DifferentTypeFrom(_) => false,
         CardFilter::AllOf(filters) => filters.iter().any(only_pokemon),
         CardFilter::AnyOf(filters) => filters.iter().all(only_pokemon),
         CardFilter::Any
@@ -749,7 +753,8 @@ pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, Build
         | CardFilter::PokemonOfBasicEnergyOn(_)
         | CardFilter::SkipsStage1
         | CardFilter::SkipsStage1AnyTime
-        | CardFilter::PokemonOfTypeAmong(_) => {
+        | CardFilter::PokemonOfTypeAmong(_)
+        | CardFilter::DifferentTypeFrom(_) => {
             Err(BuildError::Unsupported("つけられるのはエネルギーだけ"))
         }
     }
@@ -1402,7 +1407,8 @@ fn only_trainers(filter: &CardFilter) -> bool {
         | CardFilter::PokemonOfBasicEnergyOn(_)
         | CardFilter::SkipsStage1
         | CardFilter::SkipsStage1AnyTime
-        | CardFilter::PokemonOfTypeAmong(_) => false,
+        | CardFilter::PokemonOfTypeAmong(_)
+        | CardFilter::DifferentTypeFrom(_) => false,
     }
 }
 

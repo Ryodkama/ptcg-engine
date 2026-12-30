@@ -3,12 +3,12 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    AttackerKind, BaseDamageChange, CardFilter, CardSource, CardTag, Cmp, Cond, ConditionImmunity,
-    ContinuousEffect, DamageCondition, DamageSize, Destination, Duration, Effect, EnergyFilter,
-    EnergyType, Expr, FieldFilter, Flips, KnockOutCondition, LastAttacker, PlayerSpec,
-    PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits, Position, Recipients, Selection,
-    SpecialCondition, Stage, TagFilter, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen,
-    Var, Whose,
+    AbilityHolder, AttackerKind, BaseDamageChange, CardFilter, CardSource, CardTag, Cmp, Cond,
+    ConditionImmunity, ContinuousEffect, DamageCondition, DamageSize, Destination, Duration,
+    Effect, EnergyFilter, EnergyType, Expr, FieldFilter, Flips, KnockOutCondition, LastAttacker,
+    PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits, Position, Recipients,
+    Selection, SpecialCondition, Stage, TagFilter, Target, TrainerKind, Trigger, TriggerPokemon,
+    TriggerWhen, Var, Whose,
 };
 
 use super::{continuous, n};
@@ -1506,6 +1506,18 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 句 次の相手の番、このワザを受けたポケモンは、ワザを使うためのエネルギーが、無色エネルギー{n}個ぶん多くなる。（値 1）
+    Entry {
+        key: "次の相手の番、このワザを受けたポケモンが使うワザに必要なエネルギーは、\
+              無色エネルギー1個ぶん多くなる。",
+        build: |_| {
+            Ok(effects(continuous(
+                Target::Active(PlayerSpec::Opponent),
+                ContinuousEffect::AttackCost(1),
+                Duration::OpponentsNextTurn,
+            )))
+        },
+    },
     // 句 次の相手の番、このワザを受けたポケモンが使うワザのダメージは「+{n}」される。（値 30）
     Entry {
         key: "次の相手の番、\
@@ -2629,6 +2641,30 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(gx_attack()))
         },
     },
+    // 全体 次の相手の番の終わりまで、相手の場・手札・トラッシュのカードに書かれている特性は、すべてなくなる。（新しく場に出したカードもふくむ。）
+    Entry {
+        key: "次の相手の番の終わりまで、\
+              相手の場・手札・トラッシュのカードに書かれている特性は、すべてなくなる。\
+              （新しく場に出したカードもふくむ。）",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ApplyContinuousToPlayer {
+                    player: PlayerSpec::Opponent,
+                    recipients: Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                    effect: ContinuousEffect::NegateAbilities,
+                    duration: Duration::UntilEndOfOpponentsNextTurn,
+                    per: None,
+                },
+                Effect::ApplyContinuousToPlayer {
+                    player: PlayerSpec::Opponent,
+                    recipients: Recipients::Players(Whose::Own),
+                    effect: ContinuousEffect::NegateAbilitiesOutOfPlay(AbilityHolder::Any),
+                    duration: Duration::UntilEndOfOpponentsNextTurn,
+                    per: None,
+                },
+            ])))
+        },
+    },
     // 句 次の自分の番、このポケモンの「{card_name}」のダメージは「+{n}」される。（値 100）
     Entry {
         key: "次の自分の番、\
@@ -3329,6 +3365,23 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                             target: Target::This,
                         },
                     ),
+                }),
+                duration: Duration::OwnNextTurn,
+            }))
+        },
+    },
+    // 句 次の自分の番、このワザを受けたポケモンは、ワザのダメージを受けたらきぜつする。
+    Entry {
+        key: "次の自分の番、このワザを受けたポケモンは、\
+              ワザのダメージを受けたらきぜつする。",
+        build: |_| {
+            Ok(effects(Effect::Listen {
+                target: Target::Active(PlayerSpec::Opponent),
+                trigger: Box::new(Trigger {
+                    when: TriggerWhen::Damaged,
+                    effect: Effect::KnockOut {
+                        target: Target::This,
+                    },
                 }),
                 duration: Duration::OwnNextTurn,
             }))

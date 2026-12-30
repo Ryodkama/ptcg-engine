@@ -184,6 +184,7 @@ fn mergeable_card(choice: Choice) -> Option<CardIdx> {
         | Choice::Attach { energy: card, .. }
         | Choice::Play { card }
         | Choice::PlayTogether { card }
+        | Choice::PlayTurned { card }
         | Choice::AttachTool { tool: card, .. }
         // 場のポケモンは手札に無いので、まとめる対象にならない。
         | Choice::UseAbility { pokemon: card, .. } => Some(card),
@@ -218,6 +219,7 @@ fn with_card(choice: Choice, card: CardIdx) -> Choice {
         Choice::Attach { to, .. } => Choice::Attach { energy: card, to },
         Choice::Play { .. } => Choice::Play { card },
         Choice::PlayTogether { .. } => Choice::PlayTogether { card },
+        Choice::PlayTurned { .. } => Choice::PlayTurned { card },
         Choice::AttachTool { to, .. } => Choice::AttachTool { tool: card, to },
         Choice::UseAbility { ability, .. } => Choice::UseAbility {
             pokemon: card,

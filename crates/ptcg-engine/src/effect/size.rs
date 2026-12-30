@@ -120,6 +120,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::AttachTool { .. }
         | Effect::ApplyContinuous { .. }
         | Effect::GrantAbility { .. }
+        | Effect::EndAttackEffects { .. }
         | Effect::ApplyContinuousToPlayer { .. }
         | Effect::ApplyCondition { .. }
         | Effect::RecoverCondition { .. }
@@ -273,6 +274,7 @@ fn of_filter(filter: &CardFilter, depth: u32) -> Option<u64> {
         | CardFilter::SkipsStage1
         | CardFilter::SkipsStage1AnyTime
         | CardFilter::PokemonOfTypeAmong(_)
+        | CardFilter::DifferentTypeFrom(_)
         | CardFilter::EvolvesFromCard(_)
         | CardFilter::EvolvesFromNameContains(_)
         | CardFilter::DifferentNameFromPicked

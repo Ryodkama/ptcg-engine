@@ -317,9 +317,10 @@ pub(crate) fn attack_damage(
     };
     let weakness = calculates_weakness.then(|| {
         let defender = Defender {
-            weakness: defender_values
-                .weakness()
-                .filter(|_| spec.weakness != WeaknessRule::NoWeakness),
+            weakness: defender_values.weakness().filter(|_| {
+                spec.weakness != WeaknessRule::NoWeakness
+                    && !(attacker.values()).is_some_and(PokemonDerived::ignores_weakness)
+            }),
             resistance: defender_values
                 .resistance()
                 .filter(|_| {
@@ -373,7 +374,9 @@ pub(crate) fn attack_damage(
         (
             total(target, ModifierStep::Defender),
             defender_values.blocks_attack_damage(user, at.player)
-                || defender_values.blocks_attack_damage_from(traits, user, at.player),
+                || defender_values.blocks_attack_damage_from(traits, user, at.player)
+                || (defender_values.no_damage_from_own_attacks()
+                    && attacker.on_field.is_some_and(|(card, _)| card == target)),
         )
     };
     let steps = Steps {

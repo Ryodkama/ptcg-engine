@@ -1556,15 +1556,9 @@ impl Scope<'_> {
             }
             CardFilter::Trainer(wanted) => kind.trainer() == Some(*wanted),
             CardFilter::AnyTrainer => kind.trainer().is_some(),
-            // 2 つのタイプを持つポケモンは、どちらのタイプも、選んだカードと重ならないものにする（公式 Q&A の
-            // サニーゴ「みんなあつまれ」）。
-            CardFilter::DifferentTypeFromPicked => {
-                let own = card_types(state, id);
-                let mut others = picked.iter().filter_map(|&other| state.card(other));
-                !others.any(|other| {
-                    let mut others = card_types(state, other.id()).into_iter();
-                    others.any(|other| own.contains(&other))
-                })
+            CardFilter::DifferentTypeFromPicked => differs_in_type(state, id, picked),
+            CardFilter::DifferentTypeFrom(cards) => {
+                differs_in_type(state, id, self.vars.cards(*cards))
             }
             CardFilter::AllOf(filters) => filters
                 .iter()
@@ -1643,8 +1637,10 @@ fn ability_negated_out_of_play(state: &GameState, card: CardIdx) -> bool {
         let owner = instance.owner();
         let zones = state.zones(owner);
         let derived = state.derived();
-        derived.negates_out_of_play(state.catalog(), owner, instance.id())
-            && (zones.hand().contains(&card) || zones.discard().contains(&card))
+        let negated =
+            |zone| derived.negates_out_of_play(state.catalog(), owner, instance.id(), zone);
+        (zones.hand().contains(&card) && negated(Zone::Hand))
+            || (zones.discard().contains(&card) && negated(Zone::Discard))
     })
 }
 
@@ -1677,6 +1673,17 @@ fn enters_by(state: &GameState, card: CardIdx, source: Option<Origin>) -> bool {
     id(card)
         .zip(id(by))
         .is_some_and(|(id, by)| state.catalog().benched_by_ability_of(id, by))
+}
+
+/// `id` のタイプが、`others` のどれとも違うか。2 つのタイプを持つポケモンは、どちらのタイプも重ならないとき（公式
+/// Q&A のサニーゴ「みんなあつまれ」）。タイプの無いカードは、どのカードとも違うとする。
+fn differs_in_type(state: &GameState, id: CardId, others: &[CardIdx]) -> bool {
+    let own = card_types(state, id);
+    let mut others = others.iter().filter_map(|&other| state.card(other));
+    !others.any(|other| {
+        let mut types = card_types(state, other.id()).into_iter();
+        types.any(|other| own.contains(&other))
+    })
 }
 
 /// カードのタイプ。ポケモンのタイプか、基本エネルギーのタイプ。ほかのカードには無い。

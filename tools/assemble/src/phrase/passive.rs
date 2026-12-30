@@ -163,7 +163,7 @@ pub(super) fn this_on_bench(effect: ContinuousEffect) -> Passive {
 }
 
 /// `{field}` のポケモンが受ける。
-fn field(p: &Bound, effect: ContinuousEffect) -> Result<Vec<Passive>, BuildError> {
+pub(super) fn field(p: &Bound, effect: ContinuousEffect) -> Result<Vec<Passive>, BuildError> {
     let SlotValue::Field(filter) = p.slot(0)? else {
         return Err(BuildError::Unsupported("{field} ではない変数を引いた"));
     };

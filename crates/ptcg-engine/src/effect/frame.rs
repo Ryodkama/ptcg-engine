@@ -2193,6 +2193,13 @@ impl EffectFrame {
                     self.mark_performed();
                 }
             }
+            Effect::EndAttackEffects { player } => {
+                let player = self.player(player);
+                if state.has_attack_effects(player) {
+                    state.end_attack_effects(player, &shielded);
+                    self.mark_performed();
+                }
+            }
             Effect::ApplyCondition {
                 target,
                 condition,
@@ -2758,6 +2765,7 @@ impl EffectFrame {
             | Effect::UseTrainerEffect(_)
             | Effect::ApplyContinuous { .. }
             | Effect::GrantAbility { .. }
+            | Effect::EndAttackEffects { .. }
             | Effect::ApplyContinuousToPlayer { .. }
             | Effect::ApplyCondition { .. }
             | Effect::RecoverConditions { .. }
@@ -3001,7 +3009,23 @@ impl EffectFrame {
                     .card(card)
                     .is_some_and(|card| card.owner() != self.owner)
         };
-        is_basic().is_some_and(|basic| values.keeps_energy(basic, returning)) && of_opponent()
+        if is_basic().is_some_and(|basic| values.keeps_energy(basic, returning)) && of_opponent() {
+            return true;
+        }
+        let by_effect = || match self.origin {
+            Origin::Attack(_) | Origin::Ability(_) => true,
+            Origin::Trainer(used) => trainer_kind(state, used).is_some(),
+            Origin::Tool(_) | Origin::Energy(_) => false,
+        };
+        let is_opponents = || {
+            let card = state.card(card);
+            card.is_some_and(|card| card.owner() != self.owner)
+        };
+        !returning
+            && values.keeps_basic_energies()
+            && is_basic() == Some(true)
+            && by_effect()
+            && is_opponents()
     }
 
     /// 効果を使ったプレイヤーの手札か山札かトラッシュの `card` を、そのプレイヤーの場の `target` にのせて進化させる。
@@ -4340,6 +4364,10 @@ fn reaches_field(effect: &Effect) -> bool {
 /// `player` が受けて場のポケモンに働く `effect` を、今受けるポケモン。場所と特殊状態は変わりうるので、今当てはまる
 /// ものだけにする。
 fn receivers_now(state: &GameState, player: PlayerId, effect: &Effect) -> Vec<CardIdx> {
+    let zones = state.zones(player);
+    if let Effect::EndAttackEffects { .. } = effect {
+        return zones.field().map(FieldPokemon::card).collect();
+    }
     let Effect::ApplyContinuousToPlayer {
         recipients: Recipients::Field(filter),
         ..
@@ -4347,7 +4375,6 @@ fn receivers_now(state: &GameState, player: PlayerId, effect: &Effect) -> Vec<Ca
     else {
         return Vec::new();
     };
-    let zones = state.zones(player);
     let active = zones
         .active()
         .into_iter()

@@ -68,6 +68,7 @@ pub(crate) fn used_by(state: &GameState, player: PlayerId, choice: Choice) -> Op
     match choice {
         Choice::Play { card }
         | Choice::PlayTogether { card }
+        | Choice::PlayTurned { card }
         | Choice::AttachTool { tool: card, .. } => id(card).map(Use::Played),
         Choice::UseAbility { pokemon, ability } => id(pokemon).map(|c| Use::Ability(c, ability)),
         Choice::UseStadium => PlayerId::ALL

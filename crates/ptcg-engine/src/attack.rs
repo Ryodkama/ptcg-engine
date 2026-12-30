@@ -57,6 +57,8 @@ pub struct AttackDef {
     pub gx_attack: bool,
     /// 「このワザは、このポケモンがベンチにいても使える」か。
     pub usable_from_bench: bool,
+    /// 「このワザは、このポケモンがねむりでも使える」か。
+    pub usable_asleep: bool,
 }
 
 /// ワザの段階 3〜5 を行う順。
@@ -377,7 +379,8 @@ impl Declaring<'_> {
         }
         // ねむり・マヒのポケモンはワザを宣言できない（上級ガイド p.4）。
         let by_rule = (!self.user.conditions().restricts(PokemonAction::Attack)
-            || self.derived.may_attack_asleep_or_paralyzed())
+            || self.derived.may_attack_asleep_or_paralyzed()
+            || (def.usable_asleep && self.user.conditions().has(SpecialCondition::Asleep)))
             && (!self.turn.is_first_players_first_turn()
                 || def.first_turn == FirstTurn::Allowed
                 || self.derived.may_attack_on_first_turn());

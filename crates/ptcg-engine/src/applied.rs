@@ -8,7 +8,7 @@ use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::{ContinuousEffect, Passive, Recipients, Trigger};
+use crate::catalog::{AbilityHolder, ContinuousEffect, Passive, Recipients, Trigger};
 use crate::effect::Effect;
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::state::{GameState, ZoneError};
@@ -397,6 +397,22 @@ impl PlayerEffects {
         effects.any(|effect| effect == ContinuousEffect::CoinsAreTails)
     }
 
+    /// `player` が受けている効果のうち、ワザによるものを消す。場の外の特性をなくす効果は、トラッシュにだけ残る
+    /// （[`AbilityHolder::AnyInDiscard`]）。
+    fn remove_attack_effects(&mut self, player: PlayerId) {
+        self.0.retain_mut(|applied| {
+            if applied.player != player || !matches!(applied.origin, Origin::Attack(_)) {
+                return true;
+            }
+            let effect = &mut applied.effect.effect;
+            let out_of_play = matches!(effect, ContinuousEffect::NegateAbilitiesOutOfPlay(_));
+            if out_of_play {
+                *effect = ContinuousEffect::NegateAbilitiesOutOfPlay(AbilityHolder::AnyInDiscard);
+            }
+            out_of_play
+        });
+    }
+
     /// 消えていない効果の、バトル場にいるはずのポケモン。
     pub(crate) fn needed_active(&self) -> impl Iterator<Item = PokemonId> + '_ {
         self.0.iter().filter_map(|effect| effect.while_active)
@@ -509,6 +525,38 @@ impl PlayerListeners {
 }
 
 impl GameState {
+    /// `player` と、その場のポケモン（`except` をのぞく）にかかっているワザの効果をなくす。
+    pub(crate) fn end_attack_effects(&mut self, player: PlayerId, except: &[CardIdx]) {
+        let field: Vec<(PokemonId, CardIdx)> = (self.zones(player).field())
+            .map(|pokemon| (pokemon.id(), pokemon.card()))
+            .filter(|(_, card)| !except.contains(card))
+            .collect();
+        for (pokemon, card) in field {
+            self.end_attack_effects_on(pokemon, card);
+        }
+        self.player_effects_mut().remove_attack_effects(player);
+        self.player_listeners_mut().0.retain(|listener| {
+            listener.player != player || !matches!(listener.origin, Origin::Attack(_))
+        });
+    }
+
+    /// `player` か、その場のポケモンに、[`GameState::end_attack_effects`] でなくせる効果がかかっているか。
+    pub(crate) fn has_attack_effects(&self, player: PlayerId) -> bool {
+        let by_attack = |origin| matches!(origin, Origin::Attack(_));
+        let mut on_player = self.player_effects().0.iter();
+        let mut listeners = self.player_listeners().0.iter();
+        let mut on_pokemon = self.effects().0.iter();
+        let left = ContinuousEffect::NegateAbilitiesOutOfPlay(AbilityHolder::AnyInDiscard);
+        on_player.any(|applied| {
+            applied.player == player && by_attack(applied.origin) && applied.effect.effect != left
+        }) || listeners.any(|listener| listener.player == player && by_attack(listener.origin))
+            || on_pokemon.any(|applied| {
+                by_attack(applied.origin)
+                    && !matches!(applied.kind, AppliedKind::Ability(_))
+                    && (self.zones(player).field()).any(|pokemon| pokemon.id() == applied.pokemon)
+            })
+    }
+
     /// `player` が使った `origin` の効果のリスナーを、`duration` の間働かせる。働かせたら `true`。
     /// 場にいるかぎり働く期間と、働く番が来ない期間では働かせない。
     ///

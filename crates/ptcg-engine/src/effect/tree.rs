@@ -540,6 +540,12 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         per: Option<PassiveCount>,
     },
+    /// `player` と、その場のポケモンにかかっているワザの効果を、すべてなくす。特殊状態、ワザの効果で持った特性、
+    /// 前の番に使ったワザの記録で決まる制限は残る（公式 Q&A の「ポケモンレンジャー」）。
+    EndAttackEffects {
+        /// 効果を受けているプレイヤー。
+        player: PlayerSpec,
+    },
     /// `target` のバトルポケモンを特殊状態 `condition` にする。ベンチのポケモンはならない
     /// （あそびかた「特殊状態」）。
     ApplyCondition {
@@ -1022,6 +1028,9 @@ pub enum CardFilter {
     /// 変数に入れた基本エネルギーのどれかと、同じタイプのポケモン（「つけたエネルギーと同じタイプの」）。ポケモンのタイプは
     /// カードのタイプで比べる。
     PokemonOfTypeAmong(Var),
+    /// 変数に入れたカードのどれとも、タイプが違うカード（「別のタイプの基本エネルギー」）。比べるタイプは
+    /// [`CardFilter::DifferentTypeFromPicked`] と同じ。
+    DifferentTypeFrom(Var),
     /// 抵抗力がこのタイプのポケモン。
     ResistsType(EnergyType),
     /// 対象のポケモンのどれかについている基本エネルギーと、同じタイプのポケモン。ポケモンのタイプはカードの
@@ -1432,6 +1441,7 @@ impl Effect {
             | Effect::ShufflePrizes { player }
             | Effect::PutDeckTopInPrizes { player, .. }
             | Effect::WinGame { player }
+            | Effect::EndAttackEffects { player }
             | Effect::ApplyContinuousToPlayer { player, .. } => Recipient::Player(*player),
             Effect::ListenForYou { .. } => Recipient::Player(PlayerSpec::You),
             Effect::PlaceDamageCounters { target, .. }
@@ -2191,7 +2201,8 @@ impl CardFilter {
             | CardFilter::PokemonOfBasicEnergyOn(_)
             | CardFilter::SkipsStage1
             | CardFilter::SkipsStage1AnyTime
-            | CardFilter::PokemonOfTypeAmong(_) => false,
+            | CardFilter::PokemonOfTypeAmong(_)
+            | CardFilter::DifferentTypeFrom(_) => false,
         }
     }
 
@@ -2233,7 +2244,8 @@ impl CardFilter {
             | CardFilter::PokemonOfBasicEnergyOn(_)
             | CardFilter::SkipsStage1
             | CardFilter::SkipsStage1AnyTime
-            | CardFilter::PokemonOfTypeAmong(_) => false,
+            | CardFilter::PokemonOfTypeAmong(_)
+            | CardFilter::DifferentTypeFrom(_) => false,
         }
     }
 

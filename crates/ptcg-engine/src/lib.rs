@@ -38,15 +38,15 @@ pub use attack::{AttackDef, AttackOrder, AttackPart};
 pub use card::CardInstance;
 pub use catalog::{
     Ability, AbilityHolder, AbilityLimit, Activated, AttachTo, AttachedTo, Attack, AttackLender,
-    AttackerKind, BaseDamageChange, CardCatalog, CardKind, CardTag, CardTags, CardTagsError,
-    ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, Damage, DamageCondition,
-    DamageMark, DamageReceiver, DamageSize, Declared, DeclaredWhen, EffectSlot, EnergyFilter,
-    EnergyType, FieldFilter, FieldState, FirstTurn, HandCondition, Hp, KnockOutCondition,
-    MovedPokemon, NamedPokemon, Passive, PassiveCondition, PassiveCount, PokemonAction,
-    PokemonStats, PokemonTypes, Position, PrizeCondition, PrizeCount, PrizeSource, Provides,
-    ProvidesWhen, Provision, RareTraits, Recipients, Resistance, RetreatCost, SpecialEnergyDef,
-    Stacking, Stage, TagFilter, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost,
-    UseEffect, UseFrom, Weakness, WeaknessModifier, Whose,
+    AttackerKind, BaseDamageChange, BeforeEvolving, CardCatalog, CardKind, CardTag, CardTags,
+    CardTagsError, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, Damage,
+    DamageCondition, DamageMark, DamageReceiver, DamageSize, Declared, DeclaredWhen, EffectSlot,
+    EnergyFilter, EnergyType, FieldFilter, FieldState, FirstTurn, HandCondition, Hp,
+    KnockOutCondition, MovedPokemon, NamedPokemon, Passive, PassiveCondition, PassiveCount,
+    PokemonAction, PokemonStats, PokemonTypes, Position, PrizeCondition, PrizeCount, PrizeSource,
+    Provides, ProvidesWhen, Provision, RareTraits, Recipients, Resistance, RetreatCost,
+    SpecialEnergyDef, Stacking, Stage, TagFilter, TrainerKind, Trigger, TriggerPokemon,
+    TriggerWhen, UseCost, UseEffect, UseFrom, Weakness, WeaknessModifier, Whose,
 };
 pub use condition::{SpecialCondition, SpecialConditions};
 pub use config::{ChanceMode, GameConfig, RuleSet};

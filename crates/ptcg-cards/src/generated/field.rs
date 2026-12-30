@@ -4467,6 +4467,68 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 草炎水雷超闘悪鋼フェアリードラゴンの中からタイプを1つ選ぶ。次の自分の番の終わりまで、このポケモンは選ばれたタイプになる。
+    Entry {
+        key: "草炎水雷超闘悪鋼フェアリードラゴンの中からタイプを1つ選ぶ。\
+              次の自分の番の終わりまで、このポケモンは選ばれたタイプになる。",
+        build: |_| {
+            Ok(effects(Effect::ChooseOne {
+                chooser: PlayerSpec::You,
+                options: vec![
+                    continuous(
+                        Target::This,
+                        ContinuousEffect::TypeIs(EnergyType::Grass),
+                        Duration::UntilEndOfOwnNextTurn,
+                    ),
+                    continuous(
+                        Target::This,
+                        ContinuousEffect::TypeIs(EnergyType::Fire),
+                        Duration::UntilEndOfOwnNextTurn,
+                    ),
+                    continuous(
+                        Target::This,
+                        ContinuousEffect::TypeIs(EnergyType::Water),
+                        Duration::UntilEndOfOwnNextTurn,
+                    ),
+                    continuous(
+                        Target::This,
+                        ContinuousEffect::TypeIs(EnergyType::Lightning),
+                        Duration::UntilEndOfOwnNextTurn,
+                    ),
+                    continuous(
+                        Target::This,
+                        ContinuousEffect::TypeIs(EnergyType::Psychic),
+                        Duration::UntilEndOfOwnNextTurn,
+                    ),
+                    continuous(
+                        Target::This,
+                        ContinuousEffect::TypeIs(EnergyType::Fighting),
+                        Duration::UntilEndOfOwnNextTurn,
+                    ),
+                    continuous(
+                        Target::This,
+                        ContinuousEffect::TypeIs(EnergyType::Darkness),
+                        Duration::UntilEndOfOwnNextTurn,
+                    ),
+                    continuous(
+                        Target::This,
+                        ContinuousEffect::TypeIs(EnergyType::Metal),
+                        Duration::UntilEndOfOwnNextTurn,
+                    ),
+                    continuous(
+                        Target::This,
+                        ContinuousEffect::TypeIs(EnergyType::Fairy),
+                        Duration::UntilEndOfOwnNextTurn,
+                    ),
+                    continuous(
+                        Target::This,
+                        ContinuousEffect::TypeIs(EnergyType::Dragon),
+                        Duration::UntilEndOfOwnNextTurn,
+                    ),
+                ],
+            }))
+        },
+    },
     // 規則 注記 ［対戦中、自分はGXワザを1回しか使えない。］
     Entry {
         key: "［対戦中、自分はGXワザを1回しか使えない。］",

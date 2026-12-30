@@ -55,6 +55,8 @@ mod trainers;
 mod usage_tests;
 mod wholes;
 #[cfg(test)]
+mod xy_mechanism_tests;
+#[cfg(test)]
 mod xy_tests;
 #[cfg(test)]
 mod xy_trainer_tests;

@@ -230,9 +230,15 @@ impl Inputs {
                     );
             }
             let stadium = zones.stadium().and_then(placed);
+            // 効果文の「自分」は、上側に書かれた効果が向いているプレイヤー。
+            let toward = if zones.stadium_turned() {
+                player.opponent()
+            } else {
+                player
+            };
             inputs
                 .stadiums
-                .extend(stadium.map(|stadium| (player, stadium)));
+                .extend(stadium.map(|stadium| (toward, stadium)));
             let effects = state.effects_on_player(player, phase);
             inputs
                 .on_players

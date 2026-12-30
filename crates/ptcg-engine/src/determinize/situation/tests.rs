@@ -1194,7 +1194,10 @@ fn what_the_opponent_knows_of_my_cards_is_kept() {
             let (instances, _) = state.cards_and_zones_mut();
             let instance = &mut instances[card.as_usize()];
             let known = instance.is_known_by(them);
-            let placed = instance.is_placed_by(them);
+            // 自分が位置を知らないカードは、相手が位置を知っているかも、自分には分からない。
+            let placed = [me, them]
+                .iter()
+                .all(|&player| instance.is_placed_by(player));
             instance.forget_position(them);
             instance.set_known(them, !known);
             assert_eq!(state.check_invariants(), Ok(()));
