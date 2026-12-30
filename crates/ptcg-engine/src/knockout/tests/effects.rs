@@ -218,6 +218,7 @@ fn knock_out(game: &mut Game, target: CardIdx, by_attack: bool) {
         more_if_still_active: 0,
         user_card: None,
         at_full_hp: false,
+        lost_by: None,
     };
     let damaged: Vec<_> = by_attack
         .then(|| (game.state().pokemon_id(target).unwrap(), attack))
@@ -575,6 +576,7 @@ fn a_saved_trash_frame_with_a_duplicated_pokemon_is_inconsistent() {
         pokemon,
         prizes: 1,
         to_hand: false,
+        attached_lost: false,
         lost_by: None,
         no_prizes: false,
         prizes_discarded: false,

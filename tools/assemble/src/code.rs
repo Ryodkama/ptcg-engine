@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
 
 use ptcg_cards::parts::{AttackText, TextPart, TrainerText, normalize};
-use ptcg_cards::{NAME_PARTS, OWNERS, SKILL_NAMES};
+use ptcg_cards::{OWNERS, SKILL_NAMES, name_part_word};
 use ptcg_engine::{
     Ability, AbilityHolder, AbilityLimit, Activated, AttachTo, AttachedTo, AttackIndex,
     AttackSource, AttackerKind, BeforeEvolving, CardFilter, CardId, CardSource, CardTag, CardZone,
@@ -280,6 +280,12 @@ impl<'a> Writer<'a> {
             TrainerText::StadiumUse(usage) => {
                 format!("{}({})", self.registry("stadium_use"), self.usage(usage)?)
             }
+            TrainerText::StadiumUseWithPassives(usage, passives) => format!(
+                "{}::StadiumUseWithPassives(Box::new({}), {})",
+                self.registry("TrainerText"),
+                self.usage(usage)?,
+                self.passives(passives)?
+            ),
             TrainerText::UseWithPassives(usage, passives) => format!(
                 "{}::UseWithPassives(Box::new({}), {})",
                 self.registry("TrainerText"),
@@ -460,7 +466,9 @@ impl<'a> Writer<'a> {
                 let card = self.card(card)?;
                 let _ = write!(code, ".only_while({condition}::EnergyNamed({card}))");
             }
-            PassiveCondition::OwnFirstTurn | PassiveCondition::OwnFieldNotLarger => {
+            PassiveCondition::OwnFirstTurn
+            | PassiveCondition::OwnFieldNotLarger
+            | PassiveCondition::OwnFieldSmaller => {
                 let condition = self.name("PassiveCondition", &condition);
                 let _ = write!(code, ".only_while({condition})");
             }
@@ -521,6 +529,15 @@ impl<'a> Writer<'a> {
                 let condition = self.engine("PassiveCondition");
                 let card = self.card(card)?;
                 let _ = write!(code, ".only_while({condition}::PlayedThisTurn({card}))");
+            }
+            PassiveCondition::HolderWhilePrizes(filter, prizes) => {
+                let condition = self.engine("PassiveCondition");
+                let filter = self.field_filter(filter)?;
+                let prizes = self.name("PrizeCondition", &prizes);
+                let _ = write!(
+                    code,
+                    ".only_while({condition}::HolderWhilePrizes({filter}, {prizes}))"
+                );
             }
             PassiveCondition::Prizes(prizes) => {
                 let condition = self.engine("PassiveCondition");
@@ -743,6 +760,9 @@ impl<'a> Writer<'a> {
                 self.registry("damage_weakness"),
                 self.name("WeaknessRule", &rule)
             ),
+            TextPart::AimedAt(target) => {
+                format!("{}({})", self.registry("aimed_at"), self.target(target))
+            }
             TextPart::Unprinted => format!("{}()", self.registry("unprinted")),
             TextPart::UsableWhen(cond) => {
                 format!("{}({})", self.registry("usable_when"), self.cond(cond)?)
@@ -1295,6 +1315,10 @@ impl<'a> Writer<'a> {
                 self.name("PlayerSpec", player),
                 self.expr(count)?
             ),
+            Effect::PutDeckTopOnBottom { player } => format!(
+                "Effect::PutDeckTopOnBottom {{ player: {} }}",
+                self.name("PlayerSpec", player)
+            ),
             Effect::PutInPrizes { cards } => {
                 format!("Effect::PutInPrizes {{ cards: {} }}", self.var(*cards))
             }
@@ -1543,6 +1567,7 @@ impl<'a> Writer<'a> {
             ),
             Expr::Count(var) => format!("Expr::Count({})", self.var(*var)),
             Expr::TypesOf(var) => format!("Expr::TypesOf({})", self.var(*var)),
+            Expr::PrintedHpOf(var) => format!("Expr::PrintedHpOf({})", self.var(*var)),
             Expr::EnergiesAmong(var, energy) => format!(
                 "Expr::EnergiesAmong({}, {})",
                 self.var(*var),
@@ -1673,6 +1698,10 @@ impl<'a> Writer<'a> {
             Cond::VstarPowerUsed(player) => {
                 format!("Cond::VstarPowerUsed({})", self.name("PlayerSpec", player))
             }
+            Cond::GxAttackedLastTurn(player) => format!(
+                "Cond::GxAttackedLastTurn({})",
+                self.name("PlayerSpec", player)
+            ),
             Cond::GxAttackUsed(player) => {
                 format!("Cond::GxAttackUsed({})", self.name("PlayerSpec", player))
             }
@@ -1905,6 +1934,10 @@ impl<'a> Writer<'a> {
             ),
             ContinuousEffect::MaxHp(more) => format!("ContinuousEffect::MaxHp({more})"),
             ContinuousEffect::RetreatCost(more) => format!("ContinuousEffect::RetreatCost({more})"),
+            ContinuousEffect::NoOwnersTrainerEffects(kind) => format!(
+                "ContinuousEffect::NoOwnersTrainerEffects({})",
+                self.name("TrainerKind", &kind)
+            ),
             ContinuousEffect::NoTrainerEffects(kind) => format!(
                 "ContinuousEffect::NoTrainerEffects({})",
                 self.name("TrainerKind", &kind)
@@ -2047,6 +2080,7 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::NoOpponentsAbilityEffects
             | ContinuousEffect::CountersCannotMove
             | ContinuousEffect::StaysInDiscard
+            | ContinuousEffect::StadiumIgnoresTrainers
             | ContinuousEffect::KnockedOutToLostZone
             | ContinuousEffect::PrizesToLostZone
             | ContinuousEffect::NoEnergyFromHand
@@ -2057,6 +2091,8 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::DamageToOpponentsBench(_)
             | ContinuousEffect::IgnoresResistance
             | ContinuousEffect::IgnoresWeakness
+            | ContinuousEffect::DiscardedToHand
+            | ContinuousEffect::KnocksOutToLostZone
             | ContinuousEffect::NoDamageFromOwnAttacks
             | ContinuousEffect::KeepsBasicEnergies
             | ContinuousEffect::MaxHpIs(_)
@@ -2148,6 +2184,10 @@ impl<'a> Writer<'a> {
             ContinuousEffect::BasicEnergyUnits { energy_type, units } => format!(
                 "ContinuousEffect::BasicEnergyUnits {{ energy_type: {}, units: {units} }}",
                 self.name("EnergyType", &energy_type)
+            ),
+            ContinuousEffect::WeaknessNotCalculated(energy) => format!(
+                "ContinuousEffect::WeaknessNotCalculated({})",
+                self.name("EnergyType", &energy)
             ),
             ContinuousEffect::WeaknessType(energy) => format!(
                 "ContinuousEffect::WeaknessType({})",
@@ -2584,6 +2624,7 @@ impl<'a> Writer<'a> {
         let PokemonTraits {
             energy_type,
             or_type,
+            third_type,
             except_type,
             name_part,
             stage,
@@ -2595,16 +2636,22 @@ impl<'a> Writer<'a> {
             except_name,
             except_this,
             with_tool,
+            without_tool,
             with_ability,
             energy,
             tool,
             damaged,
             remaining_hp,
+            max_hp_at_least,
+            retreat_cost,
+            same_name_as_field,
+            damaged_or_in_condition,
         } = traits;
         let mut fields = Vec::new();
         for (field, energy) in [
             ("energy_type", energy_type),
             ("or_type", or_type),
+            ("third_type", third_type),
             ("except_type", except_type),
         ] {
             if let Some(energy) = energy {
@@ -2637,8 +2684,10 @@ impl<'a> Writer<'a> {
             ("evolved", evolved),
             ("except_this", except_this),
             ("with_tool", with_tool),
+            ("without_tool", without_tool),
             ("with_ability", with_ability),
             ("damaged", damaged),
+            ("damaged_or_in_condition", damaged_or_in_condition),
         ] {
             if set {
                 fields.push(format!("{field}: true"));
@@ -2653,6 +2702,18 @@ impl<'a> Writer<'a> {
         if let Some((cmp, hp)) = remaining_hp {
             let (cmp, ty) = (self.name("Cmp", &cmp), self.engine("Hp"));
             fields.push(format!("remaining_hp: Some(({cmp}, {ty}({})))", hp.0));
+        }
+        if let Some(hp) = max_hp_at_least {
+            let ty = self.engine("Hp");
+            fields.push(format!("max_hp_at_least: Some({ty}({}))", hp.0));
+        }
+        if let Some(cost) = retreat_cost {
+            let ty = self.engine("RetreatCost");
+            fields.push(format!("retreat_cost: Some({ty}({}))", cost.0));
+        }
+        if let Some(player) = same_name_as_field {
+            let player = self.name("PlayerSpec", &player);
+            fields.push(format!("same_name_as_field: Some({player})"));
         }
         let ty = self.engine("PokemonTraits");
         fields.push(format!("..{ty}::default()"));
@@ -2773,6 +2834,10 @@ impl<'a> Writer<'a> {
             ),
             CardFilter::SameNameAsField(player) => format!(
                 "CardFilter::SameNameAsField({})",
+                self.name("PlayerSpec", player)
+            ),
+            CardFilter::SharesTypeWithField(player) => format!(
+                "CardFilter::SharesTypeWithField({})",
                 self.name("PlayerSpec", player)
             ),
             CardFilter::SameName(card) => format!("CardFilter::SameName({})", self.card(*card)?),
@@ -2956,6 +3021,7 @@ impl<'a> Writer<'a> {
             PokemonGroup::Bench(player) => ("Bench", player),
             PokemonGroup::Field(player) => ("Field", player),
             PokemonGroup::BothFields => return "PokemonGroup::BothFields".to_owned(),
+            PokemonGroup::BothBenches => return "PokemonGroup::BothBenches".to_owned(),
         };
         format!("PokemonGroup::{name}({})", self.name("PlayerSpec", &player))
     }
@@ -2992,8 +3058,7 @@ impl<'a> Writer<'a> {
 
     /// 名前に含まれる言葉。
     fn name_part(&mut self, part: NamePartId) -> Code {
-        let word = NAME_PARTS.get(usize::from(part.0));
-        let word = word.ok_or_else(|| unsupported(&part))?;
+        let word = name_part_word(part).ok_or_else(|| unsupported(&part))?;
         Ok(format!("{}({word:?})?", self.helper("name_part")))
     }
 

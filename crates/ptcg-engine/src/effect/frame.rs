@@ -2561,6 +2561,21 @@ impl EffectFrame {
                     self.mark_performed();
                 }
             }
+            Effect::PutDeckTopOnBottom { player } => {
+                let player = self.player(player);
+                self.looked = None;
+                if let [_, .., top] = *state.zones(player).deck() {
+                    // どの位置のカードが動くかは、両者に分かる。
+                    let among = [top];
+                    let sight = Sight {
+                        among: Some(&among),
+                        ..Sight::default()
+                    };
+                    let from = Location::new(player, Zone::Deck);
+                    state.move_to_deck(top, from, DeckEnd::Bottom, sight)?;
+                    self.mark_performed();
+                }
+            }
             Effect::PutInPrizes { cards } => {
                 let watchers = self.watchers_of(cards);
                 for card in self.vars.cards(cards).to_vec() {
@@ -2937,6 +2952,7 @@ impl EffectFrame {
             | Effect::ChoosePrizes { .. }
             | Effect::CollectPrizes { .. }
             | Effect::PutDeckTopInPrizes { .. }
+            | Effect::PutDeckTopOnBottom { .. }
             | Effect::PutInPrizes { .. }
             | Effect::LookAtPrizes { .. }
             | Effect::ShufflePrizes { .. }
@@ -3609,6 +3625,8 @@ impl EffectFrame {
                 .card(attacker.unwrap_or(self.origin.card()))
                 .map(CardInstance::id),
             at_full_hp: false,
+            lost_by: attacker
+                .filter(|_| attacking.is_some_and(PokemonDerived::knocks_out_to_lost_zone)),
         }
     }
 
@@ -4122,7 +4140,15 @@ impl EffectFrame {
             self.watchers_of(cards)
         };
         let mut moved_all = true;
-        for card in self.scope(state).cards_to_move(cards) {
+        let mut moving = self.scope(state).cards_to_move(cards);
+        if to == Destination::Discard && state.catalog().traits_in_game().returned_when_discarded {
+            // 同時にトラッシュするスタジアムの効果は、手札にもどるカードにも働く（公式 Q&A の Uターンボードと
+            // フラダリラボ）。
+            moving.sort_by_key(|&card| {
+                matches!(locate(state, card), Some(Place::Pile(from)) if from.zone == Zone::Stadium)
+            });
+        }
+        for card in moving {
             let blocked = self.stays(state, card, Some(to), shielded);
             let among = self.range_of(&[card]);
             let sight = Sight {
@@ -4141,6 +4167,7 @@ impl EffectFrame {
                 .map(|from| from.zone);
             let kept = pile.is_some_and(|from| {
                 from_deck && self.keeps_deck(state, from.player)
+                    || from.zone == Zone::Stadium && self.keeps_stadium(state, card)
                     || from.zone == Zone::Discard
                         && match to {
                             Destination::Hand => self.keeps_discard(state, from.player),
@@ -4177,6 +4204,17 @@ impl EffectFrame {
             self.watchers.insert(cards, Watchers::EVERYONE);
         }
         Ok(())
+    }
+
+    /// 場のスタジアム `card` が、この効果を受けないか。
+    fn keeps_stadium(&self, state: &GameState, card: CardIdx) -> bool {
+        let Origin::Trainer(used) = self.origin else {
+            return false;
+        };
+        let kind = trainer_kind(state, used);
+        matches!(kind, Some(TrainerKind::Item | TrainerKind::Supporter))
+            && (state.card(card))
+                .is_some_and(|stadium| state.catalog().stadium_ignores_trainers(stadium.id()))
     }
 
     /// トラッシュしようとしている `card` が、「このカードをつけているポケモンが使うワザの効果で、このカードが

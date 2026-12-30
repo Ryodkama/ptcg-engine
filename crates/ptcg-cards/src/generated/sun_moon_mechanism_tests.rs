@@ -31,22 +31,22 @@ const PUSH: &str =
 const PARALYZE_GX: &str =
     "相手のバトルポケモンをマヒにする。［対戦中、自分はGXワザを1回しか使えない。］";
 
-fn tagged(mut pokemon: Pokemon, tags: &[CardTag]) -> Pokemon {
+pub(super) fn tagged(mut pokemon: Pokemon, tags: &[CardTag]) -> Pokemon {
     pokemon.tags = CardTags::new(tags.iter().copied()).unwrap();
     pokemon
 }
 
-fn gx(pokemon: Pokemon) -> Pokemon {
+pub(super) fn gx(pokemon: Pokemon) -> Pokemon {
     tagged(pokemon, &[CardTag::Gx, CardTag::RuleBox])
 }
 
-fn typed(mut pokemon: Pokemon, pokemon_type: EnergyType) -> Pokemon {
+pub(super) fn typed(mut pokemon: Pokemon, pokemon_type: EnergyType) -> Pokemon {
     pokemon.pokemon_type = pokemon_type;
     pokemon
 }
 
 /// 次のメインの行動まで、どの判断にも最初の選択肢で答える。
-fn settle(game: &mut Game) {
+pub(super) fn settle(game: &mut Game) {
     while game.waiting().1 != DecisionKind::MainAction {
         let first = game.decision().choices()[0];
         game.apply(first);
@@ -123,7 +123,7 @@ fn an_altered_creation_strengthens_the_whole_side_for_good() {
 }
 
 /// 相手の番を何もせずに終え、自分の番にもどる。
-fn next_own_turn_of(game: &mut Game) {
+pub(super) fn next_own_turn_of(game: &mut Game) {
     settle(game);
     game.end_turn();
     assert_main(game, YOU);
@@ -531,7 +531,7 @@ fn a_powder_needs_a_special_condition() {
 // --- ほかのカードのワザ ---
 
 /// ほかのカードから使えるワザの、カードの ID。昇順。
-fn lent(game: &mut Game) -> Vec<CardId> {
+pub(super) fn lent(game: &mut Game) -> Vec<CardId> {
     let choices = game.decision().choices().to_vec();
     let mut ids: Vec<CardId> = choices
         .into_iter()

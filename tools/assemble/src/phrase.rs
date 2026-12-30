@@ -67,6 +67,7 @@ pub(crate) const CONDITION_TABLES: &[&[Condition]] = &[
     sun_moon::CONDITIONS,
     black_white::CONDITIONS,
     xy::CONDITIONS,
+    sun_moon_mechanisms::CONDITIONS,
 ];
 
 /// 「」の名前のカードを指す条件の句の型の表。
@@ -657,6 +658,7 @@ fn only_pokemon(filter: &CardFilter) -> bool {
         | CardFilter::EvolvesFrom(..)
         | CardFilter::WithSkill(_)
         | CardFilter::SameNameAsField(_)
+        | CardFilter::SharesTypeWithField(_)
         | CardFilter::EvolvesFromCard(_)
         | CardFilter::EvolvesFromNameContains(_)
         | CardFilter::DifferentNameFromPicked
@@ -734,6 +736,7 @@ pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, Build
         | CardFilter::PokemonWithAbility
         | CardFilter::WithSkill(_)
         | CardFilter::SameNameAsField(_)
+        | CardFilter::SharesTypeWithField(_)
         | CardFilter::EvolvesFromCard(_)
         | CardFilter::EvolvesFromNameContains(_)
         | CardFilter::DifferentNameFromPicked
@@ -1289,19 +1292,19 @@ fn return_bench_to_deck(count: u16, vars: &mut Vars) -> Result<Piece, BuildError
     ]))
 }
 
-/// 自分が `from` から `count` 匹を選び、きぜつさせる。
-fn knock_out_chosen(
+/// 自分が `from` から `count` 匹を選んで `store` に入れ、きぜつさせる。
+pub(crate) fn knock_out_chosen(
     from: PokemonGroup,
     filter: PokemonFilter,
     count: u16,
-    vars: &mut Vars,
-) -> Result<Piece, BuildError> {
-    let store = vars.fresh()?;
-    let target = Target::Chosen(store);
-    effect(Effect::seq([
+    store: Var,
+) -> Effect {
+    Effect::seq([
         choose_pokemon(from, filter, count, store),
-        Effect::KnockOut { target },
-    ]))
+        Effect::KnockOut {
+            target: Target::Chosen(store),
+        },
+    ])
 }
 
 /// 変数 `pokemon` のポケモンから進化するカードを、自分の `from` から 1 枚選び、のせて進化させる。
@@ -1438,6 +1441,7 @@ fn only_trainers(filter: &CardFilter) -> bool {
         | CardFilter::DifferentTypeFromPicked
         | CardFilter::WithSkill(_)
         | CardFilter::SameNameAsField(_)
+        | CardFilter::SharesTypeWithField(_)
         | CardFilter::EvolvesFromCard(_)
         | CardFilter::EvolvesFromNameContains(_)
         | CardFilter::DifferentNameFromPicked
@@ -2004,7 +2008,12 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "相手のポケモンを{n}匹選び、きぜつさせる。",
         build: |p, v| {
             let field = PokemonGroup::Field(OPPONENT);
-            knock_out_chosen(field, PokemonFilter::Any, p.n(0)?, v)
+            effect(knock_out_chosen(
+                field,
+                PokemonFilter::Any,
+                p.n(0)?,
+                v.fresh()?,
+            ))
         },
         follow: Follow::Nothing,
     },
@@ -2014,7 +2023,12 @@ pub(crate) const PHRASES: &[Phrase] = &[
             let [filter] = *p.kind(0)? else {
                 return Err(BuildError::Unsupported("1 つの条件で表せる種類だけ"));
             };
-            knock_out_chosen(PokemonGroup::Bench(OPPONENT), filter, p.n(0)?, v)
+            effect(knock_out_chosen(
+                PokemonGroup::Bench(OPPONENT),
+                filter,
+                p.n(0)?,
+                v.fresh()?,
+            ))
         },
         follow: Follow::Nothing,
     },
@@ -2022,7 +2036,12 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "ダメカンが{n}個のっている相手のポケモンを{n}匹選び、きぜつさせる。",
         build: |p, v| {
             let filter = PokemonFilter::WithDamageCounters(p.n(0)?);
-            knock_out_chosen(PokemonGroup::Field(OPPONENT), filter, p.n(1)?, v)
+            effect(knock_out_chosen(
+                PokemonGroup::Field(OPPONENT),
+                filter,
+                p.n(1)?,
+                v.fresh()?,
+            ))
         },
         follow: Follow::Nothing,
     },
@@ -2031,7 +2050,12 @@ pub(crate) const PHRASES: &[Phrase] = &[
         build: |p, v| {
             only_one(p.n(0)?)?;
             let least = PokemonFilter::LeastRemainingHpExceptThis;
-            knock_out_chosen(PokemonGroup::BothFields, least, 1, v)
+            effect(knock_out_chosen(
+                PokemonGroup::BothFields,
+                least,
+                1,
+                v.fresh()?,
+            ))
         },
         follow: Follow::Nothing,
     },
@@ -3701,6 +3725,7 @@ pub(crate) fn indicator(cond: &Cond) -> Expr {
         | Cond::Matches(..)
         | Cond::UsedAbilityNamed(..)
         | Cond::VstarPowerUsed(_)
-        | Cond::GxAttackUsed(_) => Expr::Holds(Box::new(cond.clone())),
+        | Cond::GxAttackUsed(_)
+        | Cond::GxAttackedLastTurn(_) => Expr::Holds(Box::new(cond.clone())),
     }
 }

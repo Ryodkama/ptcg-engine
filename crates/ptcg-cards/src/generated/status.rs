@@ -1374,6 +1374,25 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 このポケモン以外の、おたがいの場のポケモン全員の中から、残りHPが一番少ないポケモンのうち1匹を選び、きぜつさせる。
+    Entry {
+        key: "このポケモン以外の、おたがいの場のポケモン全員の中から、\
+              残りHPが一番少ないポケモンのうち1匹を選び、きぜつさせる。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::BothFields,
+                    filter: PokemonFilter::LeastRemainingHpExceptThis,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::KnockOut {
+                    target: Target::Chosen(Var(0)),
+                },
+            ])))
+        },
+    },
     // 句 このワザは、このポケモンが{condition}でも使える。（値 ねむり）
     // 規則 〜なら、：{who}が{condition}（値 ねむり、このポケモン） ＋ 句 {n}ダメージ追加。（値 30）
     Entry {

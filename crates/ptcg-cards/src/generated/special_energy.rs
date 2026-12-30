@@ -3,11 +3,11 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    AttachTo, AttachedTo, AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cond,
-    ConditionImmunity, ContinuousEffect, DamageCondition, Destination, DiscardTurn, Effect,
+    AttachTo, AttachedTo, AttackLender, AttackerKind, CardFilter, CardSource, CardTag, CardZone,
+    Cond, ConditionImmunity, ContinuousEffect, DamageCondition, Destination, DiscardTurn, Effect,
     EnergyType, Expr, FieldFilter, KnockOutCondition, Passive, PassiveCondition, PlayerSpec,
     PokemonFilter, Position, Provides, ProvidesWhen, Provision, Recipients, Selection,
-    SpecialCondition, SpecialEnergyDef, SwitchReceiver, Target, Trigger, TriggerPokemon,
+    SpecialCondition, SpecialEnergyDef, SwitchReceiver, TagFilter, Target, Trigger, TriggerPokemon,
     TriggerWhen, Var, Whose,
 };
 
@@ -1016,6 +1016,24 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
         },
     },
     // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    // 句 このカードをつけているポケモンは、進化前に持っていたワザを、すべて使える。
+    // 規則 注記 ワザを使うためのエネルギーは必要。
+    Entry {
+        key: "このカードは、無色エネルギー1個ぶんとしてはたらく。\
+              このカードをつけているポケモンは、進化前に持っていたワザを、\
+              すべて使える。［ワザを使うためのエネルギーは必要。］",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 1)],
+                passives: vec![Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::UseAttacksOf(AttackLender::EvolvedFrom),
+                )],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
     // 規則 注記 このカードを手札からバトルポケモンにつけたとき、
     // 句 このカードをつけたポケモンをベンチポケモンと入れ替える。
     Entry {
@@ -1475,6 +1493,36 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
             Ok(SpecialEnergyDef {
                 provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 1)],
                 returned_when_discarded: true,
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    // 句 {holder}についているなら、すべてのタイプのエネルギー{n}個ぶんとしてはたらく。（値 1、「ウルトラビースト」）
+    // 句 このカードをつけている{holder}が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 30、「ウルトラビースト」）
+    Entry {
+        key: "このカードは無色エネルギー1個ぶんとしてはたらく。\
+              このカードは、自分の「ウルトラビースト」についているとき、\
+              すべてのタイプのエネルギー1個ぶんとしてはたらき、\
+              このカードをつけている「ウルトラビースト」が使うワザの、\
+              相手のバトルポケモンへのダメージは「+30」される。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![
+                    Provision::new(Provides::Type(EnergyType::Colorless), 1),
+                    Provision::new(Provides::AllTypes, 1)
+                        .only_when([ProvidesWhen::OnPokemonWith(CardTag::UltraBeast)]),
+                ],
+                passives: vec![
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::DamageToOpponentsActive(30),
+                    )
+                    .only_while(PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any)
+                            .tagged(TagFilter::With(CardTag::UltraBeast)),
+                    )),
+                ],
                 ..SpecialEnergyDef::default()
             })
         },

@@ -183,6 +183,10 @@ pub(crate) struct AttackKnockOut {
     /// きぜつしたポケモンに、ダメージを受ける前はダメカンがのっていなかったか。
     #[serde(default)]
     pub(crate) at_full_hp: bool,
+    /// ついているカードごとロストゾーンに置くなら、その効果を受けてワザを使ったポケモンのカード。きぜつの処理だけが使い、
+    /// 記録には残さない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) lost_by: Option<CardIdx>,
 }
 
 impl AttackKnockOut {
@@ -236,6 +240,9 @@ pub(crate) struct KnockedOut {
     /// トラッシュせず、ロストゾーンに置く効果のカード。`to_hand` と同じく、きぜつしたときに決まる。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lost_by: Option<CardIdx>,
+    /// ついているカードも、トラッシュせず、ロストゾーンに置くか。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    attached_lost: bool,
     /// サイドをとれないか。きぜつしたときの効果で多くとることも、できない。
     #[serde(default)]
     no_prizes: bool,
@@ -382,7 +389,10 @@ fn begin(
                 owner,
                 card,
                 types: types.unwrap_or_default(),
-                attack,
+                attack: attack.map(|attack| AttackKnockOut {
+                    lost_by: None,
+                    ..attack
+                }),
             });
         }
         state.push_trigger_event(TriggerEvent::KnockedOut {
@@ -405,12 +415,17 @@ fn begin(
         let once = values.map(|p| p.prizes_taken_once(catalog, attack, owner));
         let no_prizes = values.is_some_and(|p| p.takes_no_prizes(catalog, attack, owner));
         let to_hand = values.is_some_and(|p| p.knocked_out_to_hand(catalog, attack, owner));
+        let lost_by = values.and_then(PokemonDerived::knocked_out_to_lost_zone);
+        let lost_by_attack = attack.and_then(|attack| attack.lost_by);
         let prizes_discarded = values.is_some_and(|p| p.discards_prizes(catalog, attack, owner));
         knocked_out.push(KnockedOut {
             pokemon,
             prizes: change_once(state, owner, once.unwrap_or_default(), prizes),
             to_hand,
-            lost_by: values.and_then(PokemonDerived::knocked_out_to_lost_zone),
+            // どちらの効果も働くなら、持ち主が順番を選ぶ（公式 Q&A のロストシティ）。選ばせず、ついているカードが
+            // ロストゾーンに行かない順にする。
+            attached_lost: lost_by.is_none() && lost_by_attack.is_some(),
+            lost_by: lost_by.or(lost_by_attack),
             no_prizes,
             prizes_discarded,
         });
@@ -613,6 +628,9 @@ fn trash(
     }
     for (owner, card, ko) in moves {
         let from = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;
+        if ko.attached_lost {
+            state.lose_attached(card)?;
+        }
         if ko.to_hand {
             state.return_pokemon_to_hand(card)?;
         } else if ko.lost_by.is_some() {

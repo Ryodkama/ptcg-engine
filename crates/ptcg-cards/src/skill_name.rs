@@ -3,7 +3,7 @@
 use ptcg_engine::{Skill, SkillNameId};
 
 /// 効果文が指すワザと特性の名前。並び順が [`SkillNameId`] で、保存した対戦にも残るので、足すときは最後に足す。
-pub const SKILL_NAMES: [&str; 20] = [
+pub const SKILL_NAMES: [&str; 24] = [
     "だんけつのつばさ",
     "りんしょう",
     "おまつりおんど",
@@ -24,6 +24,10 @@ pub const SKILL_NAMES: [&str; 20] = [
     "ねこびより",
     "よるのこうしん",
     "いてつくひとみ",
+    "たいあたり",
+    "エアスラッシュ",
+    "ドラゴンクロー",
+    "キノコのほうし",
 ];
 
 /// 名前 `name` の ID。[`SKILL_NAMES`] に無ければ `None`。
@@ -79,7 +83,7 @@ mod tests {
     #[test]
     fn attacks_and_abilities_of_the_same_name_are_different() {
         let id = |name| skill_name_id(name).unwrap();
-        let skills = Skills::of(["りんしょう", "たいあたり"], ["ばけがくれ"]);
+        let skills = Skills::of(["りんしょう", "ひっかく"], ["ばけがくれ"]);
         assert!(skills.contains(Skill::Attack(id("りんしょう"))));
         assert!(!skills.contains(Skill::Ability(id("りんしょう"))));
         assert!(skills.contains(Skill::Ability(id("ばけがくれ"))));
@@ -87,7 +91,7 @@ mod tests {
         for unknown in [63, 64, u16::MAX] {
             assert!(!skills.contains(Skill::Attack(SkillNameId(unknown))));
         }
-        assert_eq!(skill_name_id("たいあたり"), None);
+        assert_eq!(skill_name_id("ひっかく"), None);
     }
 
     /// 保存した対戦が別の名前を指さないように、値を変えない。

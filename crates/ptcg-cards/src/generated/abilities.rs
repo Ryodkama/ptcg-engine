@@ -1697,6 +1697,17 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )]))
         },
     },
+    // 全体 このポケモンがいるかぎり、おたがいの場の{type}タイプの弱点を持つポケモンが、ワザのダメージを受けるとき、弱点を計算しない。（値 超）
+    Entry {
+        key: "このポケモンがいるかぎり、おたがいの場の超タイプの弱点を持つポケモンが、\
+              ワザのダメージを受けるとき、弱点を計算しない。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Field(FieldFilter::new(Whose::Both, Position::Any)),
+                ContinuousEffect::WeaknessNotCalculated(EnergyType::Psychic),
+            )]))
+        },
+    },
     // 全体 このポケモンがいるかぎり、おたがいの場・手札・トラッシュにあるたねポケモンの特性は、すべてなくなる。
     Entry {
         key: "このポケモンがいるかぎり、\
@@ -3726,6 +3737,20 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     },
                 )
                 .once(),
+            ]))
+        },
+    },
+    // 全体 このポケモンがいるかぎり、自分の場のポケモンの数が、相手より少ないなら、相手は手札からグッズを出して使えない。
+    Entry {
+        key: "このポケモンがいるかぎり、自分の場のポケモンの数が、相手より少ないなら、\
+              相手は手札からグッズを出して使えない。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Players(Whose::Opponent),
+                    ContinuousEffect::CannotPlay(TrainerKind::Item),
+                )
+                .only_while(PassiveCondition::OwnFieldSmaller),
             ]))
         },
     },
@@ -6956,6 +6981,38 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 全体 このポケモンがベンチにいるかぎり、おたがいの場の（プリズムスター）のポケモンは、ワザが使えず、特性もすべてなくなる。
+    Entry {
+        key: "このポケモンがベンチにいるかぎり、\
+              おたがいの場の（プリズムスター）のポケモンは、ワザが使えず、\
+              特性もすべてなくなる。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Both, Position::Any)
+                            .tagged(TagFilter::With(CardTag::PrismStar)),
+                    ),
+                    ContinuousEffect::Cannot(PokemonAction::Attack),
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Bench,
+                ))),
+                Passive::new(
+                    Recipients::Field(
+                        FieldFilter::new(Whose::Both, Position::Any)
+                            .tagged(TagFilter::With(CardTag::PrismStar)),
+                    ),
+                    ContinuousEffect::NegateAbilities,
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Bench,
+                ))),
+            ]))
+        },
+    },
     // 規則 このポケモンがベンチにいるかぎり、 ＋ 句 自分の「{card_name}」が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 30）
     Entry {
         key: "このポケモンがベンチにいるかぎり、\
@@ -9414,6 +9471,18 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             Ok(passives(vec![Passive::new(
                 Recipients::This,
                 ContinuousEffect::HealsDouble,
+            )]))
+        },
+    },
+    // 全体 このポケモンのワザのダメージで、相手のポケモンがきぜつしたなら、そのポケモンと、ついているすべてのカードはトラッシュせず、ロストゾーンに置く。
+    Entry {
+        key: "このポケモンのワザのダメージで、相手のポケモンがきぜつしたなら、\
+              そのポケモンと、ついているすべてのカードはトラッシュせず、\
+              ロストゾーンに置く。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::KnocksOutToLostZone,
             )]))
         },
     },
@@ -18494,6 +18563,19 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     Cmp::Ge,
                     n(2),
                 )),
+            ))
+        },
+    },
+    // 全体 自分の番に1回使える。相手の山札を上から1枚、オモテを見ないで、相手の山札の下にもどす。
+    Entry {
+        key: "自分の番に1回使える。\
+              相手の山札を上から1枚、オモテを見ないで、相手の山札の下にもどす。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(Effect::PutDeckTopOnBottom {
+                    player: PlayerSpec::Opponent,
+                }),
             ))
         },
     },
