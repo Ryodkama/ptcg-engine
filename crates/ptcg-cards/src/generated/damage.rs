@@ -8698,14 +8698,33 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                             selection: Selection::Exactly(n(1)),
                             store: Var(2),
                         },
-                        Effect::AttachEnergy {
-                            cards: Var(1),
-                            to: Target::Chosen(Var(2)),
-                        },
-                        Effect::Heal {
-                            target: Target::Chosen(Var(2)),
-                            amount: n(50),
-                        },
+                        Effect::seq([
+                            Effect::SetNumber {
+                                value: Expr::CardsMatching {
+                                    from: CardSource::Attached(Target::Chosen(Var(2))),
+                                    filter: CardFilter::Any,
+                                },
+                                store: Var(3),
+                            },
+                            Effect::AttachEnergy {
+                                cards: Var(1),
+                                to: Target::Chosen(Var(2)),
+                            },
+                            Effect::when(
+                                Cond::Compare(
+                                    Expr::CardsMatching {
+                                        from: CardSource::Attached(Target::Chosen(Var(2))),
+                                        filter: CardFilter::Any,
+                                    },
+                                    Cmp::Gt,
+                                    Expr::Count(Var(3)),
+                                ),
+                                Effect::Heal {
+                                    target: Target::Chosen(Var(2)),
+                                    amount: n(50),
+                                },
+                            ),
+                        ]),
                         Effect::Exclude {
                             cards: Var(1),
                             from: Var(0),

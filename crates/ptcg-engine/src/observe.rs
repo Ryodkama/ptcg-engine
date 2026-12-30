@@ -531,6 +531,8 @@ pub struct PlayerEffectView {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     sheltered: Vec<CardIdx>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    by_gx_attack: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     while_user_active: bool,
 }
 
@@ -551,6 +553,12 @@ impl PlayerEffectView {
     #[must_use]
     pub fn sheltered(&self) -> &[CardIdx] {
         &self.sheltered
+    }
+
+    /// GX ワザの効果か。GX ワザだけを防ぐ効果に守られるポケモンが、効果を受けるかが決まる。
+    #[must_use]
+    pub fn by_gx_attack(&self) -> bool {
+        self.by_gx_attack
     }
 
     /// 受けるものと効果。「自分」は、効果を受けているプレイヤー。
@@ -803,6 +811,7 @@ impl GameState {
                     period: recorded.period,
                     source: self.effect_source(recorded.origin),
                     while_user_active: recorded.while_user_active,
+                    by_gx_attack: recorded.by_gx_attack,
                     except: recorded
                         .except
                         .iter()
@@ -1707,6 +1716,7 @@ mod tests {
             source: Some(EffectSource::Trainer(ITEM)),
             except: Vec::new(),
             sheltered: Vec::new(),
+            by_gx_attack: false,
             while_user_active: false,
         };
         let all = (vec![retreat, listener.clone()], vec![on_player]);

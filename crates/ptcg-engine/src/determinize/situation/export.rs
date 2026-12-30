@@ -275,6 +275,7 @@ impl InformationSet {
                 period: recorded.period,
                 source: self.source_card(recorded.origin)?,
                 while_user_active: recorded.while_user_active,
+                by_gx_attack: recorded.by_gx_attack,
                 except: recorded
                     .except
                     .iter()

@@ -3,14 +3,14 @@
 use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, Side, YOU, pokemon};
 use ptcg_engine::{
-    CardId, CardTag, CardTags, Choice, DecisionKind, EnergyType, PlayerId, Resistance, RetreatCost,
-    SpecialCondition, Stage, TrainerKind, Zone,
+    CardId, CardTag, CardTags, Choice, DamageMark, DecisionKind, EnergyType, PlayerId, Resistance,
+    RetreatCost, SpecialCondition, Stage, TrainerKind, Zone,
 };
 
 use super::more_tests::{
-    CARD, EVOLVED, FIGHTER, FIRE, GIFTED, ITEM, MIST, PLAIN, PSYCHIC_ENERGY, SUPPORTER, USER,
-    WATER, ability_of, assert_main, basic_energy, bench_counters, count, energies, foe,
-    next_own_turn, plain_card, scenario, scenario_with, side,
+    CARD, EVOLVED, FIGHTER, FIRE, GIFTED, GRASS, ITEM, LIGHTNING, MIST, PLAIN, PSYCHIC_ENERGY,
+    SUPPORTER, USER, WATER, ability_of, assert_main, basic_energy, bench_counters, choose, count,
+    energies, foe, next_own_turn, plain_card, scenario, scenario_with, side,
 };
 use super::xy_mechanism_tests::{
     attacker, counters, evolves, gifted, max_hp, mine, named, seen, theirs, with_extra,
@@ -252,6 +252,76 @@ fn a_horror_house_fills_both_hands() {
         assert!(!plays_from_hand(&mut game));
         assert_eq!(count(&game, YOU, Zone::Hand), hands[0]);
         assert_eq!(count(&game, OPPONENT, Zone::Hand), hands[1]);
+    }
+}
+
+const HEAVY_ROCK: &str = "次の相手の番、相手は手札からカードを出して使えない。［対戦中、自分はGXワザを1回しか使えない。］";
+
+/// 手札のエネルギーをつける特性も使えない。トラッシュからつける特性は使える（公式 Q&A のゲンガー&ミミッキュGX
+/// 「ホラーハウスGX」）。
+#[test]
+fn a_blocked_hand_cannot_feed_an_ability() {
+    let from_hand = [
+        "自分の番に何回でも使える。自分の手札から水エネルギーを1枚選び、ベンチの水ポケモンにつける。",
+        "自分の番に何回でも使える。自分の手札から草エネルギーを1枚選び、自分のポケモン（「ルールを持つポケモン」をのぞく）につける。",
+        "自分の番に1回使える。自分の手札にあるフェアリーエネルギーを1枚、自分のポケモンにつける。",
+        "自分の番に1回使える。自分の手札から水エネルギーと雷エネルギーをそれぞれ1枚まで選び、自分のポケモンに好きなようにつける。",
+    ];
+    let from_discard = "自分の番に何回でも使える。自分のトラッシュから「基本超エネルギー」を1枚選び、自分の超ポケモンにつける。その後、つけたポケモンにダメカンを2個のせる。（きぜつするポケモンに、この特性は使えない。）";
+    let offers = |text: &str, attack_index: u8| {
+        let mut holder = typed(named(EXTRA, "つけるポケモン"), EnergyType::Water);
+        holder.abilities.push(ability(text));
+        let fairy = basic_energy(THIRD, "フェアリー", EnergyType::Fairy);
+        let psychic = CardData::Pokemon(typed(named(OTHER, "ちょう"), EnergyType::Psychic));
+        let extra = vec![CardData::Pokemon(holder), fairy, psychic];
+        let hand = [WATER, GRASS, THIRD, LIGHTNING];
+        let foe = theirs().active(EXTRA).bench(EXTRA).bench(OTHER);
+        let foe = foe.hand(hand).discard([PSYCHIC_ENERGY]);
+        let user = attacker(None, HEAVY_ROCK);
+        let mut game = scenario_with(user, plain_card(), extra, mine().active(USER), foe).build();
+        game.use_attack(attack_index);
+        assert_main(&mut game, OPPONENT);
+        let ability = ability_of(game.active(OPPONENT).card());
+        game.offers(ability)
+    };
+    for text in from_hand {
+        assert!(offers(text, 1), "{text}");
+        assert!(!offers(text, 0), "{text}");
+    }
+    assert!(offers(from_discard, 0));
+}
+
+/// 手札から出せず、1 枚もつかなければ、回復もしない。
+#[test]
+fn energies_stuck_in_the_hand_do_not_heal() {
+    let texts = [
+        "のぞむなら、自分の手札にある水エネルギーを3枚まで、自分のポケモンに好きなようにつける。その後、つけたポケモンのHPを、それぞれつけた枚数×50ダメージぶん回復する。",
+        "のぞむなら、自分の手札から基本エネルギーを2枚まで選び、ベンチポケモンに好きなようにつける。その後、つけたポケモンのHPをすべて回復する。",
+    ];
+    for text in texts {
+        for (attack_index, free) in [(0, false), (1, true)] {
+            let mut healer = named(EXTRA, "つけるポケモン");
+            healer.attacks.push(attack(Some((50, None)), text));
+            let hurt = |id| pokemon(id).counters(4);
+            let foe = theirs().active(hurt(EXTRA)).bench(hurt(PLAIN));
+            let foe = foe.hand([WATER, WATER]);
+            let user = attacker(None, HEAVY_ROCK);
+            let mut game = with_extra(user, [healer], mine().active(USER), foe);
+            game.use_attack(attack_index);
+            let before = counters(&mut game, OPPONENT);
+            game.use_attack(1);
+            while game.waiting() != (YOU, DecisionKind::MainAction) {
+                let choices = game.decision().choices().to_vec();
+                let pick = choices
+                    .iter()
+                    .find(|choice| !matches!(choice, Choice::Done));
+                game.apply(*pick.unwrap_or(&choices[0]));
+            }
+            let left = counters(&mut game, OPPONENT) + bench_counters(&game, OPPONENT, 0);
+            let attached = energies(&game, OPPONENT) + game.bench(OPPONENT, 0).energies().len();
+            assert_eq!(attached, if free { 2 } else { 0 }, "{text}");
+            assert_eq!(left == before + 4, !free, "{text}");
+        }
     }
 }
 
@@ -559,6 +629,89 @@ fn a_barrier_stops_gx_attacks_for_the_whole_side() {
     assert_eq!(hit(front(), 0), (5, true));
     let back = mine().active(FIGHTER).bench(USER);
     assert_eq!(hit(back, 1), (10, false));
+}
+
+const CLEAR_VISION: &str = "この対戦が終わるまで、相手のポケモンはGXワザが使えない。［対戦中、自分はGXワザを1回しか使えない。］";
+const BARRIER: &str = "このポケモンがバトル場にいるかぎり、自分のポケモン全員は、相手のポケモンが使うGXワザのダメージや効果を受けない。";
+
+/// [`CLEAR_VISION`] を使った GX の相手の番。`guard` の特性の [`EXTRA`] と、特性の無い [`OTHER`] がどちらも GX ワザを持つ。
+fn after_a_clear_vision(guard: &str, foe: Side) -> Game {
+    let rival = |id, name| {
+        let mut rival = gx(named(id, name));
+        rival.attacks.push(attack(Some((100, None)), PARALYZE_GX));
+        rival
+    };
+    let mut guarded = rival(EXTRA, "まもるGX");
+    guarded.abilities.push(ability(guard));
+    let extra = vec![
+        CardData::Pokemon(guarded),
+        CardData::Pokemon(rival(OTHER, "ふつうGX")),
+    ];
+    let switch = trainer(CARD.0, TrainerKind::Item, SWITCH);
+    let user = gx(attacker(None, CLEAR_VISION));
+    let mut game = scenario_with(user, switch, extra, mine().active(USER), foe).build();
+    game.use_attack(0);
+    assert_main(&mut game, OPPONENT);
+    game
+}
+
+/// 今のバトルポケモンが GX ワザを使えるか。
+fn uses_gx(game: &mut Game) -> bool {
+    game.offered_attacks().contains(&1)
+}
+
+fn switch_to(game: &mut Game, id: CardId) {
+    game.play(CARD);
+    choose(game, id);
+    assert_main(game, OPPONENT);
+}
+
+/// 守るポケモンがバトル場をはなれると、防いでいた効果を受け始め、もどっても続く。守られている間に出したポケモンも
+/// 同じ。保存してもどしても変わらない。
+#[test]
+fn a_barrier_only_delays_a_clear_vision() {
+    let foe = theirs()
+        .active(EXTRA)
+        .bench(EXTRA)
+        .hand([OTHER, CARD, CARD, CARD]);
+    let mut game = after_a_clear_vision(BARRIER, foe);
+    assert!(uses_gx(&mut game));
+    let card = game.in_hand(OPPONENT, OTHER);
+    game.apply(Choice::PlayBasic { card });
+    // 守るポケモンどうしの入れ替えでは、守りが続く。
+    switch_to(&mut game, EXTRA);
+    assert!(uses_gx(&mut game));
+    for viewer in [YOU, OPPONENT] {
+        let view = game.state().observe(viewer);
+        let effect = &view.player(OPPONENT).effects()[0];
+        assert!(effect.by_gx_attack());
+        assert_eq!(effect.sheltered().len(), 3);
+    }
+    switch_to(&mut game, OTHER);
+    assert!(!uses_gx(&mut game));
+    switch_to(&mut game, EXTRA);
+    assert!(!uses_gx(&mut game));
+}
+
+/// 自分だけを守るポケモンは、あとから出しても受けない（公式 Q&A のケルディオGX「ホーリーハート」とラティオスGX
+/// 「クリアビジョンGX」）。
+#[test]
+fn a_holy_heart_ignores_a_clear_vision_at_any_time() {
+    let guard = "このポケモンは、相手の「ポケモンGX・EX」からワザのダメージや効果を受けない。";
+    let foe = theirs()
+        .active(EXTRA)
+        .bench(OTHER)
+        .hand([EXTRA, CARD, CARD]);
+    let mut game = after_a_clear_vision(guard, foe);
+    assert!(uses_gx(&mut game));
+    let card = game.in_hand(OPPONENT, EXTRA);
+    game.apply(Choice::PlayBasic { card });
+    switch_to(&mut game, OTHER);
+    assert!(!uses_gx(&mut game));
+    game.play(CARD);
+    game.choose(card);
+    assert_main(&mut game, OPPONENT);
+    assert!(uses_gx(&mut game));
 }
 
 /// ちょうど `damage` のワザを受けたときのダメカンの数。
@@ -1063,6 +1216,26 @@ fn a_hustle_belt_helps_a_nearly_knocked_out_pokemon() {
     assert_eq!(dealt(200, 17), 11);
     assert_eq!(dealt(200, 16), 5);
     assert_eq!(dealt(30, 0), 5);
+}
+
+/// 残り HP は、ワザを使い始めたときで見る（公式 Q&A のハッスルベルトとユキメノコ「うらみのといき」）。
+#[test]
+fn a_hustle_belt_ignores_counters_placed_by_the_attack() {
+    let belt = "このカードをつけているポケモンの残りHPが「30」以下でダメカンがのっているなら、このカードをつけているポケモンが使うワザの、相手のバトルポケモンへのダメージは「+60」される。";
+    let text = "このポケモンにダメカンを7個までのせ、のせた数×20ダメージ。";
+    let dealt = |hurt: u16, count: u8| {
+        let mut user = named(USER, "ためす");
+        user.hp = ptcg_engine::Hp(110);
+        user.attacks = vec![attack(Some((20, Some(DamageMark::Times))), text)];
+        let you = mine().active(pokemon(USER).tools([CARD]).counters(hurt));
+        let tool = trainer(CARD.0, TrainerKind::Tool, belt);
+        let mut game = scenario(user, tool, you, foe()).build();
+        game.use_attack(0);
+        game.choose_option(count);
+        counters(&mut game, OPPONENT)
+    };
+    assert_eq!(dealt(1, 7), 14);
+    assert_eq!(dealt(8, 1), 8);
 }
 
 /// タイプは置きかわる。名前の違うポケモンには働かない。

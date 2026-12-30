@@ -107,6 +107,8 @@ pub(crate) struct DamageModifier {
     pub(crate) used_up: Option<CardIdx>,
     /// この種類のポケモンが使うワザだけに働くか。
     pub(crate) from: Option<AttackerKind>,
+    /// ワザを使い始めたとき、使うポケモンにダメカンがのっていて、残り HP がこの値以下のときだけに働くか。
+    pub(crate) user_hurt_to: Option<Hp>,
     /// 出どころ。
     pub(crate) source: Source,
 }
@@ -588,10 +590,20 @@ impl PokemonDerived {
     }
 
     /// `user` のワザの効果を、`owner` のこのポケモンが、場のポケモンに広く働く効果で受けないか。
-    pub(crate) fn sheltered_from_attacks(&self, user: PlayerId, owner: PlayerId) -> bool {
+    pub(crate) fn sheltered_from_attacks(
+        &self,
+        user: PlayerId,
+        owner: PlayerId,
+        by_gx_attack: bool,
+    ) -> bool {
         self.receives(|received| {
             let mut guards = received.no_attack_effects.iter();
+            let mut kinds = received.no_attack_effects_from.iter();
             guards.any(|&(when, spread)| spread && when.holds(user, owner))
+                || by_gx_attack
+                    && kinds.any(|&(kind, when, spread)| {
+                        spread && kind == AttackerKind::UsingGxAttack && when.holds(user, owner)
+                    })
         })
     }
 
@@ -604,6 +616,22 @@ impl PokemonDerived {
         })
     }
 
+    /// `user` の `attacker` のポケモンが使うワザの効果を、`owner` のこのポケモンが、自分だけに働く効果で受けないか。
+    pub(crate) fn guards_itself_from_attack_of(
+        &self,
+        attacker: AttackerTraits<'_>,
+        user: PlayerId,
+        owner: PlayerId,
+    ) -> bool {
+        self.guards_itself_from_attacks(user, owner)
+            || self.receives(|received| {
+                let mut kinds = received.no_attack_effects_from.iter();
+                kinds.any(|&(kind, when, spread)| {
+                    !spread && when.holds(user, owner) && kind.matches(attacker)
+                })
+            })
+    }
+
     /// `user` の `attacker` のポケモンが使うワザの効果を、`owner` のこのポケモンが受けないか。
     pub(crate) fn blocks_attack_effects_from(
         &self,
@@ -613,7 +641,7 @@ impl PokemonDerived {
     ) -> bool {
         self.receives(|received| {
             let mut kinds = received.no_attack_effects_from.iter();
-            kinds.any(|&(kind, when)| when.holds(user, owner) && kind.matches(attacker))
+            kinds.any(|&(kind, when, _)| when.holds(user, owner) && kind.matches(attacker))
         })
     }
 
@@ -1384,7 +1412,9 @@ fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived
             }
             continue;
         }
-        let entry = &scaled(board, entry, &field, &ability_active, known);
+        let mut entry = scaled(board, entry, &field, &ability_active, known);
+        let user_hurt_to = split_users_hp(&mut entry);
+        let entry = &entry;
         for recipient in recipients(board, entry, &field, ability_active, Some(known)) {
             // 「この特性の効果は重ならない」は、受けるポケモンごとに 1 つぶんだけ（p.58）。
             if let Some(key) = entry.once
@@ -1402,7 +1432,10 @@ fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived
                 .find(|(on_field, _)| on_field.card == recipient)
                 && let Some(modifier) = received.get_or_insert_default().add(entry, recipient)
             {
-                damage_modifiers.push(modifier);
+                damage_modifiers.push(DamageModifier {
+                    user_hurt_to,
+                    ..modifier
+                });
             }
         }
     }
@@ -1427,6 +1460,25 @@ fn derive(board: Board<'_>, mut sources: Option<&mut Vec<HandLimit>>) -> Derived
         special_energy_in_play,
         ability_order,
     }
+}
+
+/// 与えるダメージを変える効果の条件から、ワザを使い始めたときに見る [`FieldState::DamagedWithHpAtMost`] を外し、その値を
+/// 返す。ダメージを計算するときに見る。
+fn split_users_hp(entry: &mut Entry) -> Option<Hp> {
+    let PassiveCondition::Holder(filter) = &mut entry.condition else {
+        return None;
+    };
+    let Some(FieldState::DamagedWithHpAtMost(most)) = filter.state else {
+        return None;
+    };
+    matches!(
+        entry.effect,
+        ContinuousEffect::DamageToOpponentsActive(_) | ContinuousEffect::DamageToActive(_)
+    )
+    .then(|| {
+        filter.state = None;
+        most
+    })
 }
 
 /// スタジアムの効果を受けないポケモンに印を付ける。守る特性と、それをなくすスタジアムは、先に働き始めたほうが
@@ -3044,7 +3096,8 @@ struct Received {
     no_attack_damage_from: Vec<(AttackerKind, DamageCondition)>,
     /// 条件と、場のポケモンに広く働く効果（[`Recipients::Field`]）か。
     no_attack_effects: Vec<(DamageCondition, bool)>,
-    no_attack_effects_from: Vec<(AttackerKind, DamageCondition)>,
+    /// 使うポケモンの種類、条件、場のポケモンに広く働く効果か。
+    no_attack_effects_from: Vec<(AttackerKind, DamageCondition, bool)>,
     no_heal: bool,
     heals_double: bool,
     attack_damage: Vec<(AttackIndex, BaseDamageChange)>,
@@ -3159,8 +3212,10 @@ impl Received {
             receiver_with_ability: false,
             used_up: None,
             from: None,
+            user_hurt_to: None,
             source: entry.source,
         };
+        let spread = matches!(entry.recipients, Recipients::Field(_));
         match entry.effect {
             // 層 1 は `Negation` と `change_energies` で、層 2 のタイプは `layer_two_types` で済ませた。
             ContinuousEffect::NegateAbilities
@@ -3239,12 +3294,12 @@ impl Received {
                     .push((attack, change));
             }
             ContinuousEffect::NoAttackEffectsFromOpponents(kind) => {
-                self.no_attack_effects_from
-                    .push((kind, DamageCondition::OpponentsPokemon));
+                let when = DamageCondition::OpponentsPokemon;
+                self.no_attack_effects_from.push((kind, when, spread));
             }
             ContinuousEffect::NoAttackEffectsFrom(kind) => {
-                self.no_attack_effects_from
-                    .push((kind, DamageCondition::Always));
+                let when = DamageCondition::Always;
+                self.no_attack_effects_from.push((kind, when, spread));
             }
             ContinuousEffect::DamageTakenFromOpponents { amount, from } => {
                 let when = DamageCondition::OpponentsPokemon;

@@ -418,7 +418,8 @@ pub enum FieldState {
     CountersAtLeast(u8),
     /// 残り HP がこの値以下。最大 HP（層 2）を増減する効果には使わない。
     RemainingHpAtMost(Hp),
-    /// ダメカンがのっていて、残り HP がこの値以下。最大 HP を増減する効果には使わない。
+    /// ダメカンがのっていて、残り HP がこの値以下。最大 HP を増減する効果には使わない。使うワザのダメージを変える効果の
+    /// 条件なら、ワザを使い始めたときで見る（公式 Q&A のハッスルベルト）。
     DamagedWithHpAtMost(Hp),
     /// この特殊状態になっている。
     InCondition(SpecialCondition),

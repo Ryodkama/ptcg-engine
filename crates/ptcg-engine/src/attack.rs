@@ -16,7 +16,7 @@ use crate::catalog::{
 };
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
-use crate::damage::{AttackerEnergy, DamageCounters, DamageSpec};
+use crate::damage::{AttackerEnergy, AttackerHp, DamageCounters, DamageSpec};
 use crate::decision::{Choice, InternalError, Outcome, PendingDecision};
 use crate::derived::{Cost, CostBasis, Derived, PokemonDerived, TwiceWith};
 use crate::effect::{
@@ -743,6 +743,7 @@ impl AttackFrame {
                     Some(true) => self.stage = AttackStage::KnockOut,
                     Some(false) => {
                         self.ctx.used = true;
+                        self.remember_start(state);
                         self.spend_limited_use(state)?;
                         self.enter_next_part(state)?;
                     }
@@ -1034,6 +1035,16 @@ impl AttackFrame {
         }
         self.stage = AttackStage::AfterEffects;
         Ok(())
+    }
+
+    /// ワザを使い始めたときの HP で変わる効果が対戦にあれば、使うポケモンの今の HP を覚える。
+    fn remember_start(&mut self, state: &GameState) {
+        if !state.catalog().traits_in_game().strengthens_hurt_user {
+            return;
+        }
+        let user = field_pokemon(state, self.attacker).map(FieldPokemon::card);
+        let hp = user.and_then(|card| AttackerHp::now(state, state.derived(), card));
+        self.ctx.resolver.remember_start(hp);
     }
 
     /// ワザを使っているポケモンの、今のエネルギー。

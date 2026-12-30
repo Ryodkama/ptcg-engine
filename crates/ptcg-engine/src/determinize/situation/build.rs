@@ -761,7 +761,10 @@ impl<'a> Table<'a> {
         }
         for effect in &side.effects {
             let origin = self.origin(effect.source)?;
-            let mut except = Exempt::default();
+            let mut except = Exempt {
+                by_gx_attack: effect.by_gx_attack,
+                ..Exempt::default()
+            };
             for &number in effect.except.iter().chain(&effect.sheltered) {
                 let (id, _) = *self.user(player, number)?;
                 if !except.all.contains(&id) {

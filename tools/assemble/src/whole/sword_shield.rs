@@ -26,7 +26,7 @@ use crate::phrase::field::{own_discard, place_until};
 use crate::phrase::passive::at;
 use crate::phrase::usage::{draw, heal_all};
 use crate::phrase::{
-    Bound, BuildError, Vars, all_cards, at_least_one, choose_pokemon, discard_all,
+    Bound, BuildError, Vars, all_cards, at_least_one, attach_then, choose_pokemon, discard_all,
     evolve_own_field, exactly, hand, hand_of, indicator, look_at_hand, move_chosen, mul, not,
     own_deck, return_and_shuffle, shuffled, units, up_to,
 };
@@ -220,8 +220,7 @@ pub(super) fn charge_and_heal(
             filter: any,
             store: pokemon,
         },
-        attach(one, Target::Chosen(pokemon)),
-        heal_all(Target::Chosen(pokemon)),
+        attach_then(one, pokemon, heal_all(Target::Chosen(pokemon)), v)?,
         Effect::Exclude {
             cards: one,
             from: chosen,

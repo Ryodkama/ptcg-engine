@@ -27,9 +27,9 @@ use crate::phrase::cards::rearrange;
 use crate::phrase::field::own_discard;
 use crate::phrase::usage::{draw, heal_all};
 use crate::phrase::{
-    Bound, BuildError, Vars, all_cards, at_least_one, attach_to_one_of, choose_pokemon,
-    discard_all, exactly, hand, hand_of, indicator, look_at_hand, move_chosen, mul, not, only_one,
-    own_deck, return_and_shuffle, shuffled, units, up_to,
+    Bound, BuildError, Vars, all_cards, at_least_one, attach_then, attach_to_one_of,
+    choose_pokemon, discard_all, exactly, hand, hand_of, indicator, look_at_hand, move_chosen, mul,
+    not, only_one, own_deck, return_and_shuffle, shuffled, units, up_to,
 };
 use crate::slot::{any_energy, special_energy, traits};
 
@@ -420,17 +420,14 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
         build: |p, v| {
             let energy = CardFilter::EnergyOf(p.params.energy_type(0)?);
             let (chosen, one, pokemon) = (v.fresh()?, v.fresh()?, v.fresh()?);
+            let heal = Effect::Heal {
+                target: Target::Chosen(pokemon),
+                amount: Expr::Const(p.n(1)?),
+            };
             let attach_one = Effect::seq([
                 choose(CardSource::Chosen(chosen), CardFilter::Any, exactly(1), one),
                 choose_pokemon(PokemonGroup::Field(YOU), PokemonFilter::Any, 1, pokemon),
-                Effect::AttachEnergy {
-                    cards: one,
-                    to: Target::Chosen(pokemon),
-                },
-                Effect::Heal {
-                    target: Target::Chosen(pokemon),
-                    amount: Expr::Const(p.n(1)?),
-                },
+                attach_then(one, pokemon, heal, v)?,
                 Effect::Exclude {
                     cards: one,
                     from: chosen,

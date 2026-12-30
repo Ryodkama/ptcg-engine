@@ -485,11 +485,7 @@ impl<'a> Walker<'a> {
                 selection,
                 store,
             } => {
-                if matches!(from.zone(), Some((_, CardZone::Hand))) {
-                    self.known.from_hand.insert(*store);
-                } else {
-                    self.known.from_hand.remove(*store);
-                }
+                self.note_hand(*from, *store);
                 self.choose_cards(*chooser, *from, filter, selection, *store)
             }
             // 選ばず、見せもしないので、集めるだけでは何も変わらない。
@@ -498,6 +494,7 @@ impl<'a> Walker<'a> {
                 filter,
                 store,
             } => {
+                self.note_hand(*from, *store);
                 self.collect_cards(*from, filter, *store);
                 false
             }
@@ -577,7 +574,8 @@ impl<'a> Walker<'a> {
                         Some(&owner) => full(owner),
                         None => PlayerId::ALL.into_iter().all(full),
                     };
-                self.known.filled.contains(*cards) && !no_room
+                let stuck = *to == Destination::Bench && self.stuck_in_hand(*cards);
+                self.known.filled.contains(*cards) && !no_room && !stuck
             }
             Effect::ShuffleToDeckBottom { cards } => self.known.filled.contains(*cards),
             // 見せれば、知識が変わる。
@@ -755,9 +753,10 @@ impl<'a> Walker<'a> {
             Effect::ReturnToHand { target } | Effect::LosePokemon { target } => {
                 self.any_target(*target, |_| true)
             }
-            Effect::PutInActive { card: cards } | Effect::DiscardPokemon { pokemon: cards, .. } => {
-                self.known.filled.contains(*cards)
+            Effect::PutInActive { card } => {
+                self.known.filled.contains(*card) && !self.stuck_in_hand(*card)
             }
+            Effect::DiscardPokemon { pokemon, .. } => self.known.filled.contains(*pokemon),
             Effect::RemoveDamageCounters {
                 target,
                 count,
@@ -795,11 +794,17 @@ impl<'a> Walker<'a> {
                     && zones.active().is_some()
                     && !zones.bench().is_empty()
             }
-            Effect::AttachEnergy { cards, to } => {
-                self.known.filled.contains(*cards) && self.any_target(*to, |_| true)
+            // 手札から出せない間は、手札のカードをつける特性を使えない（公式 Q&A のゲンガー&ミミッキュGX
+            // 「ホラーハウスGX」）。
+            Effect::AttachEnergy { cards, to } | Effect::AttachTool { cards, to } => {
+                self.known.filled.contains(*cards)
+                    && !self.stuck_in_hand(*cards)
+                    && self.any_target(*to, |_| true)
             }
             Effect::AttachEnergyToEach { cards, to } => {
-                self.known.filled.contains(*cards) && self.any_target(Target::Chosen(*to), |_| true)
+                self.known.filled.contains(*cards)
+                    && !self.stuck_in_hand(*cards)
+                    && self.any_target(Target::Chosen(*to), |_| true)
             }
             // 効果をかけるので、かける先がいれば変わる。
             Effect::Listen { target, .. }
@@ -848,9 +853,6 @@ impl<'a> Walker<'a> {
                     None => !pokemon.conditions().is_empty(),
                 })
             }
-            Effect::AttachTool { cards, to } => {
-                self.known.filled.contains(*cards) && self.any_target(*to, |_| true)
-            }
             // 数えるだけでは何も変わらない。数は、行うまで分からないとする。
             Effect::SetNumber { store, .. }
             | Effect::AnswerHp { store, .. }
@@ -873,7 +875,9 @@ impl<'a> Walker<'a> {
                     })
             }
             Effect::PutInPlaceOf { card, pokemon } => {
-                self.known.filled.contains(*card) && self.any_target(*pokemon, |_| true)
+                self.known.filled.contains(*card)
+                    && !self.stuck_in_hand(*card)
+                    && self.any_target(*pokemon, |_| true)
             }
             // 選ぶだけでは何も変わらない。C++ 版は、選んだワザがさらに選ぶワザなら、選べるかを見ない。
             Effect::ChooseAttack { from, store, .. } => {
@@ -929,6 +933,34 @@ impl<'a> Walker<'a> {
         }
         self.known = merged.unwrap_or_default();
         false
+    }
+
+    /// `from` から選ぶか集めたカードを入れる `store` が、手札のカードだけになるかを覚える。
+    fn note_hand(&mut self, from: CardSource, store: Var) {
+        let from_hand = match from {
+            CardSource::Chosen(chosen) => self.known.from_hand.contains(chosen),
+            CardSource::Zone { zone, .. } => zone == CardZone::Hand,
+            CardSource::WholeDiscard(_)
+            | CardSource::Looked(_)
+            | CardSource::Attached(_)
+            | CardSource::Tools(_)
+            | CardSource::ThisCard
+            | CardSource::Playing
+            | CardSource::Stadium
+            | CardSource::StadiumOf(_) => false,
+        };
+        if from_hand {
+            self.known.from_hand.insert(store);
+        } else {
+            self.known.from_hand.remove(store);
+        }
+    }
+
+    /// 手札からどのカードも出せない間の、手札のカード `cards` か。
+    fn stuck_in_hand(&self, cards: Var) -> bool {
+        let owner = self.known.owners.get(cards).copied();
+        self.known.from_hand.contains(cards)
+            && (self.scope.state.derived()).cannot_play_from_hand(owner.unwrap_or(self.scope.owner))
     }
 
     fn choose_cards(

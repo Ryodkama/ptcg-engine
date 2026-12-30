@@ -19,7 +19,9 @@ use crate::catalog::{
 };
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
-use crate::damage::{self, AttackerEnergy, Attacking, DamageCounters, DamageResult, DamageSpec};
+use crate::damage::{
+    self, AttackerEnergy, AttackerHp, Attacking, DamageCounters, DamageResult, DamageSpec,
+};
 use crate::decision::{
     Choice, DecisionKind, EffectPrompt, HandSign, InternalError, Outcome, PendingDecision, Picks,
 };
@@ -150,6 +152,9 @@ struct AttackChain {
     /// コインを投げなおしたか。投げなおしたコインは、もう投げなおせない。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     reflipped: bool,
+    /// ワザを使い始めたときの、使うポケモンの HP。見る効果が対戦に無ければ覚えない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hp_at_start: Option<AttackerHp>,
 }
 
 /// ワザの最初のコインを投げる直前。投げなおすときは、ここからやり直す（公式 Q&A のレパルダス「ねこのて」と
@@ -742,6 +747,11 @@ impl EffectFrame {
     /// 変数に入っていても、[`EffectFrame::pass_damage`] でもう動かせないか。
     fn out_of_reach(&self, card: CardIdx) -> bool {
         (self.using.as_ref()).is_some_and(|using| using.lost.contains(&card))
+    }
+
+    /// ワザを使い始めたときの、使うポケモンの HP を覚える。
+    pub(crate) fn remember_start(&mut self, hp: Option<AttackerHp>) {
+        self.using.get_or_insert_default().hp_at_start = hp;
     }
 
     /// ワザを使うポケモンの、ダメージを計算するときのエネルギーを覚える。
@@ -2927,14 +2937,15 @@ impl EffectFrame {
     fn exempt(&self, state: &GameState, shielded: &[CardIdx]) -> Exempt {
         let derived = state.derived();
         let attacker = self.attacker(state, derived);
+        let by_gx_attack = self.uses_gx_attack(state);
         let sheltered = shielded.iter().copied().filter(|&card| {
             let owner = state.find_pokemon(card).map(|at| at.player);
             let values = owner.zip(derived.pokemon(card));
             values.is_some_and(|(owner, values)| {
-                values.sheltered_from_attacks(self.owner, owner)
+                values.sheltered_from_attacks(self.owner, owner, by_gx_attack)
                     && !values.guards_itself_from_attacks(self.owner, owner)
                     && !attacker.is_some_and(|attacker| {
-                        values.blocks_attack_effects_from(attacker, self.owner, owner)
+                        values.guards_itself_from_attack_of(attacker, self.owner, owner)
                     })
             })
         });
@@ -2942,6 +2953,7 @@ impl EffectFrame {
         Exempt {
             sheltered: sheltered.filter_map(id).collect(),
             all: shielded.iter().copied().filter_map(id).collect(),
+            by_gx_attack,
         }
     }
 
@@ -3259,7 +3271,6 @@ impl EffectFrame {
         let Some(attacker) = self.attacking(state, &derived, on_field, types)? else {
             return Ok(true);
         };
-        let attacker = attacker.using_gx_attack(self.uses_gx_attack(state));
         let mut results = Vec::with_capacity(targets.len());
         let mut reached = Vec::with_capacity(targets.len());
         for &target in &targets {
@@ -3424,11 +3435,17 @@ impl EffectFrame {
         on_field: Option<CardIdx>,
         types: Option<&'a [EnergyType]>,
     ) -> Result<Option<Attacking<'a>>, InternalError> {
-        if let Some(attacker) = on_field {
-            return Ok(Some(Attacking::new(state, derived, attacker)?));
-        }
-        let energy = self.attacker_energy();
-        Ok(types.and_then(|types| Attacking::departed(state, self.origin.card(), types, energy)))
+        let attacker = if let Some(attacker) = on_field {
+            Some(Attacking::new(state, derived, attacker)?)
+        } else {
+            let (card, energy) = (self.origin.card(), self.attacker_energy());
+            types.and_then(|types| Attacking::departed(state, card, types, energy))
+        };
+        let start = self.using.as_ref().and_then(|using| using.hp_at_start);
+        Ok(attacker.map(|attacker| {
+            let attacker = attacker.using_gx_attack(self.uses_gx_attack(state));
+            attacker.starting_at(start)
+        }))
     }
 
     /// ワザのダメージを受ける `target` の持ち主が、効果 `sources` ごとに 1 回、オモテが出るまでコインを投げる。

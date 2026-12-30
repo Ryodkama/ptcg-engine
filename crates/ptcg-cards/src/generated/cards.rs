@@ -1437,14 +1437,36 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                                 filter: PokemonFilter::Any,
                                 store: Var(2),
                             },
-                            Effect::AttachEnergy {
-                                cards: Var(1),
-                                to: Target::Chosen(Var(2)),
-                            },
-                            Effect::Heal {
-                                target: Target::Chosen(Var(2)),
-                                amount: mul(Expr::DamageCounters(Target::Chosen(Var(2))), n(10)),
-                            },
+                            Effect::seq([
+                                Effect::SetNumber {
+                                    value: Expr::CardsMatching {
+                                        from: CardSource::Attached(Target::Chosen(Var(2))),
+                                        filter: CardFilter::Any,
+                                    },
+                                    store: Var(3),
+                                },
+                                Effect::AttachEnergy {
+                                    cards: Var(1),
+                                    to: Target::Chosen(Var(2)),
+                                },
+                                Effect::when(
+                                    Cond::Compare(
+                                        Expr::CardsMatching {
+                                            from: CardSource::Attached(Target::Chosen(Var(2))),
+                                            filter: CardFilter::Any,
+                                        },
+                                        Cmp::Gt,
+                                        Expr::Count(Var(3)),
+                                    ),
+                                    Effect::Heal {
+                                        target: Target::Chosen(Var(2)),
+                                        amount: mul(
+                                            Expr::DamageCounters(Target::Chosen(Var(2))),
+                                            n(10),
+                                        ),
+                                    },
+                                ),
+                            ]),
                             Effect::Exclude {
                                 cards: Var(1),
                                 from: Var(0),
@@ -1578,14 +1600,36 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                                 filter: PokemonFilter::Any,
                                 store: Var(2),
                             },
-                            Effect::AttachEnergy {
-                                cards: Var(1),
-                                to: Target::Chosen(Var(2)),
-                            },
-                            Effect::Heal {
-                                target: Target::Chosen(Var(2)),
-                                amount: mul(Expr::DamageCounters(Target::Chosen(Var(2))), n(10)),
-                            },
+                            Effect::seq([
+                                Effect::SetNumber {
+                                    value: Expr::CardsMatching {
+                                        from: CardSource::Attached(Target::Chosen(Var(2))),
+                                        filter: CardFilter::Any,
+                                    },
+                                    store: Var(3),
+                                },
+                                Effect::AttachEnergy {
+                                    cards: Var(1),
+                                    to: Target::Chosen(Var(2)),
+                                },
+                                Effect::when(
+                                    Cond::Compare(
+                                        Expr::CardsMatching {
+                                            from: CardSource::Attached(Target::Chosen(Var(2))),
+                                            filter: CardFilter::Any,
+                                        },
+                                        Cmp::Gt,
+                                        Expr::Count(Var(3)),
+                                    ),
+                                    Effect::Heal {
+                                        target: Target::Chosen(Var(2)),
+                                        amount: mul(
+                                            Expr::DamageCounters(Target::Chosen(Var(2))),
+                                            n(10),
+                                        ),
+                                    },
+                                ),
+                            ]),
                             Effect::Exclude {
                                 cards: Var(1),
                                 from: Var(0),
