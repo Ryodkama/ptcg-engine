@@ -146,7 +146,7 @@ impl CardDb {
 fn kind_of(slot: EffectSlot) -> TextKind {
     match slot {
         EffectSlot::Attack(_) => TextKind::Attack,
-        EffectSlot::Ability(_) => TextKind::Ability,
+        EffectSlot::Ability(_) | EffectSlot::AncientTrait => TextKind::Ability,
         EffectSlot::Trainer => TextKind::Trainer,
         EffectSlot::SpecialEnergy => TextKind::SpecialEnergy,
     }

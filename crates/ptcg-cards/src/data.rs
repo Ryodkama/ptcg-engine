@@ -11,7 +11,7 @@ use ptcg_engine::{
 use serde::{Deserialize, Serialize};
 
 /// ファイルの形の版。形を変えたら上げる。
-pub const FORMAT_VERSION: u32 = 13;
+pub const FORMAT_VERSION: u32 = 14;
 
 /// ファイル全体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,6 +101,15 @@ impl CardData {
         }
     }
 
+    /// 書かれている古代能力。ポケモンだけが持つ。
+    #[must_use]
+    pub fn ancient_trait(&self) -> Option<&AncientTrait> {
+        match self {
+            CardData::Pokemon(p) => p.ancient_trait.as_ref(),
+            CardData::Trainer(_) | CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) => None,
+        }
+    }
+
     /// 印刷された区分のタグ。基本エネルギーに付く区分は無い。
     #[must_use]
     pub fn tags(&self) -> CardTags {
@@ -143,12 +152,18 @@ pub struct Pokemon {
     /// ポケモンのタイプ。
     #[serde(rename = "type")]
     pub pokemon_type: EnergyType,
+    /// 2 つのタイプを持つポケモンの、2 つ目のタイプ。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second_type: Option<EnergyType>,
     /// 弱点。無ければ `None`。
     pub weakness: Option<Weakness>,
     /// 抵抗力。無ければ `None`。
     pub resistance: Option<Resistance>,
     /// にげるためのエネルギーの数。
     pub retreat: RetreatCost,
+    /// 古代能力。特性ではないので、特性をなくす効果は受けず、特性を持つポケモンにも数えない。無ければ `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ancient_trait: Option<AncientTrait>,
     /// 特性。並びはカードの表記どおり。
     #[serde(default)]
     pub abilities: Vec<PokemonAbility>,
@@ -198,6 +213,15 @@ impl PokemonAttack {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PokemonAbility {
     /// 特性の名前。
+    pub name: String,
+    /// 効果文。公式の表記のまま。
+    pub text: String,
+}
+
+/// 古代能力（「Ωバリア」など）。1 匹が持つのは 1 つ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AncientTrait {
+    /// 名前。ギリシャ文字の読みがなは含まない。
     pub name: String,
     /// 効果文。公式の表記のまま。
     pub text: String,

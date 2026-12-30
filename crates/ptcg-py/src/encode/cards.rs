@@ -81,11 +81,15 @@ fn describe(
         }
         Some(CardData::SpecialEnergy(_)) | None => 0,
     };
+    let second_type = pokemon.and_then(|p| p.second_type);
+    let ancient_trait = data.is_some_and(|data| data.ancient_trait().is_some());
     let tags = card.map_or_else(CardTags::default, |(db, data)| db.tags(data.id()));
     let has_text = trainer.is_some_and(|t| !t.text.is_empty())
         || matches!(data, Some(CardData::SpecialEnergy(e)) if !e.text.is_empty())
         || pokemon.is_some_and(|p| {
-            !p.abilities.is_empty() || p.attacks.iter().any(|attack| !attack.text.is_empty())
+            !p.abilities.is_empty()
+                || p.ancient_trait.is_some()
+                || p.attacks.iter().any(|attack| !attack.text.is_empty())
         });
     let gx_attack = card.is_some_and(|(db, data)| {
         let mut attacks = (0..).zip(data.attacks());
@@ -121,6 +125,8 @@ fn describe(
             fossil.map_or(of_pokemon(|p| v::stage_code(p.stage)), |_| v::stage_code(Stage::Basic)),
             "進化段階";
         "type", Category(v::ENERGY_TYPE), energy_type, "ポケモンか基本エネルギーのタイプ";
+        "second_type", Category(v::ENERGY_TYPE), second_type.map_or(0, v::energy_type_code),
+            "2 つのタイプを持つポケモンの、2 つ目のタイプ";
         "hp", Number, fossil.map_or(of_pokemon(|p| i32::from(p.hp.0)), |f| i32::from(f.hp.0)),
             "最大 HP";
         "weakness_type", Category(v::ENERGY_TYPE),
@@ -152,11 +158,12 @@ fn describe(
             "進化元の名前の番号。`name` と比べる。0 は無し";
         "definition", Key, id(|db, card| Some(db.def_id(card)?.0)),
             "名前と効果の番号。再録は同じ";
-        "has_text", Flag, i32::from(has_text), "効果文か特性があるか";
+        "has_text", Flag, i32::from(has_text), "効果文か特性か古代能力があるか";
         "supported", Flag, i32::from(supported), "効果がすべて書いてあり、デッキに入れられるか";
         "vstar_power", Flag, i32::from(vstar_power), "VSTAR パワーのワザか特性があるか";
         "gx_attack", Flag, i32::from(gx_attack), "GX ワザがあるか";
         "ability_count", Number, data.map_or(0, |data| number(data.abilities().len())), "特性の数";
+        "ancient_trait", Flag, i32::from(ancient_trait), "古代能力があるか。特性には数えない";
         "attack_count", Number, data.map_or(0, |data| number(data.attacks().len())), "ワザの数";
     }
     for index in 0..ATTACKS {

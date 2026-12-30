@@ -7,8 +7,8 @@ use ptcg_cards::skill_name_id;
 use ptcg_engine::{
     Ability, AbilityLimit, Activated, AttackerKind, CardTag, ConditionImmunity, CounterChange,
     CounterCondition, Declared, DeclaredWhen, EnergyFilter, FieldFilter, HandCondition, Hp,
-    KnockOutCondition, Passive, PassiveCondition, Position, SwitchReceiver, TagFilter, Trigger,
-    TriggerPokemon, TriggerWhen, UseCost, UseEffect,
+    KnockOutCondition, Passive, PassiveCondition, Position, PrizeSource, SwitchReceiver, TagFilter,
+    Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect,
 };
 
 use super::phrases::{
@@ -2071,6 +2071,69 @@ fn passives_about_healing_types_and_bench_damage() {
             ContinuousEffect::HealsDouble,
         )],
     );
+}
+
+/// 古代能力の文は、特性と同じ型で読む。
+#[test]
+fn ancient_traits_are_read_as_passives() {
+    use ContinuousEffect as E;
+    let item_and_supporter = [TrainerKind::Item, TrainerKind::Supporter];
+    let four = [
+        EnergyType::Grass,
+        EnergyType::Fire,
+        EnergyType::Water,
+        EnergyType::Lightning,
+    ];
+    for (text, expected) in [
+        (
+            "このカードは、最初の自分の番や出したばかりのポケモンからでも、手札から進化できる。",
+            vec![E::EvolvesFromHandAnyTurn],
+        ),
+        (
+            "このポケモンが、ワザのダメージで相手のポケモンをきぜつさせたなら、サイドを1枚多くとる。",
+            vec![E::MorePrizes {
+                count: 1,
+                from: PrizeSource::Any,
+            }],
+        ),
+        (
+            "このポケモンが、相手の草炎水雷ポケモンから受けるワザのダメージは、「-20」される。",
+            vec![E::DamageTakenFromOpponents {
+                amount: -20,
+                from: AttackerKind::OfAnyType(four.map(Some)),
+            }],
+        ),
+        (
+            "このポケモンは、相手のポケモンからの特性の効果を受けない。",
+            vec![E::NoOpponentsAbilityEffects],
+        ),
+        (
+            "このポケモンは、「ポケモンのどうぐ」を2枚までつけられる。",
+            vec![E::ToolCapacity(2)],
+        ),
+        (
+            "このポケモンになったとき、このポケモンのHPをすべて回復する。",
+            vec![E::HealsOnEvolving],
+        ),
+        (
+            "このポケモンは、相手が使うトレーナーズの効果を受けない。（ポケモンのどうぐ・スタジアムはのぞく。）",
+            item_and_supporter.map(E::NoTrainerEffects).to_vec(),
+        ),
+        (
+            "このポケモンは、ワザを2回連続で使える。（1回目で相手のバトルポケモンがきぜつしたなら、次のポケモンが出た後、2回目を使う。）",
+            vec![E::AttackTwice { own_only: false }],
+        ),
+        (
+            "このポケモンに、手札からエネルギーをつけるとき、同時に2枚までつけられる。（ワザ・特性・トレーナーズでつける場合はのぞく。）",
+            vec![E::TwoEnergiesFromHand],
+        ),
+        (
+            "このポケモンのHPが回復するとき、その回復する量は2倍になる。",
+            vec![E::HealsDouble],
+        ),
+    ] {
+        assert_passives(text, expected.into_iter().map(on_this).collect());
+    }
 }
 
 /// タイプの注記は、ベンチポケモンのタイプを足す効果にだけ付く。

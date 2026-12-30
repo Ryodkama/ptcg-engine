@@ -15,12 +15,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::Phase;
 use crate::attack;
-use crate::catalog::{CardKind, Stage};
+use crate::card::CardInstance;
+use crate::catalog::{CardKind, ContinuousEffect, Stage};
 use crate::checkup::CheckupFrame;
+use crate::damage::DamageCounters;
 use crate::decision::{
     AbortReason, Choice, DecisionKind, InternalError, NewActiveReason, Outcome, PendingDecision,
     Picks,
 };
+use crate::derived::PokemonDerived;
 use crate::effect::{ChoicePurpose, Purpose};
 use crate::event::Event;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
@@ -630,13 +633,32 @@ impl GameState {
         Ok(())
     }
 
-    /// 場のポケモンが `card` に進化したあとに呼ぶ。手番のプレイヤーのM進化ポケモンなら、番を終える（カードの
+    /// 場のポケモンが `card` に進化したあとに呼ぶ。「このポケモンになったとき」の決まりを行う。
+    pub(crate) fn apply_rules_on_evolving(&mut self, card: CardIdx) -> Result<(), InternalError> {
+        self.heal_on_evolving(card)?;
+        self.end_turn_by_mega_evolution(card)
+    }
+
+    /// 「このポケモンになったとき、このポケモンのHPをすべて回復する」（「Θマックス」）。
+    fn heal_on_evolving(&mut self, card: CardIdx) -> Result<(), InternalError> {
+        let Some(id) = self.card(card).map(CardInstance::id) else {
+            return Ok(());
+        };
+        let mut passives = self.catalog().ancient_trait(id).iter();
+        if !passives.any(|passive| passive.effect == ContinuousEffect::HealsOnEvolving) {
+            return Ok(());
+        }
+        let values = self.derived().pokemon(card);
+        if !values.is_some_and(PokemonDerived::cannot_heal) {
+            self.heal(card, DamageCounters(u16::MAX))?;
+        }
+        Ok(())
+    }
+
+    /// 手番のプレイヤーのM進化ポケモンなら、番を終える（カードの
     /// ルール「M進化ポケモンになったとき、自分の番は終わる。」）。終わるかは進化した時点で決まり（公式 Q&A の
     /// フーディンソウルリンクとジュペッタ「どうぐかくし」）、途中の効果は最後まで行う（ポケモンブリーダーの育成）。
-    pub(crate) fn end_turn_by_mega_evolution(
-        &mut self,
-        card: CardIdx,
-    ) -> Result<(), InternalError> {
+    fn end_turn_by_mega_evolution(&mut self, card: CardIdx) -> Result<(), InternalError> {
         let Some(instance) = self.card(card) else {
             return Ok(());
         };

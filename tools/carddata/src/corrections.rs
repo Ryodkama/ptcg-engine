@@ -2,12 +2,12 @@
 //!
 //! 直す前の値と違っていれば使わない。公式データが直ったときに、古い直しが残らないようにするため。
 
-use ptcg_cards::{CardTag, TrainerKind};
+use ptcg_cards::{CardTag, EnergyType, TrainerKind};
 
 use crate::input::TextAttack;
 
 /// 一覧に載っていない、カード検索の区分。
-const MISSING_GROUPS: [(u32, CardTag); 14] = [
+const MISSING_GROUPS: [(u32, CardTag); 15] = [
     // ザルードV、デンリュウV、マホイップV、セキタンザンV、ハガネールV、トゲキッスV
     (38493, CardTag::V),
     (38599, CardTag::V),
@@ -26,15 +26,63 @@ const MISSING_GROUPS: [(u32, CardTag); 14] = [
     (41128, CardTag::RapidStrike),
     // フライゴンEX
     (30961, CardTag::OldEx),
-    // フリーザー。別の刷り（30871）では「Δ（デルタ）プラス」の効果文が、特別なルールの欄に入っている
+    // フリーザー（[`ANCIENT_TRAITS`]）
     (37396, CardTag::AncientTrait),
+    // ホルビー（同じ表）
+    (49623, CardTag::AncientTrait),
 ];
 
 /// 詳細で空になっている進化段階。ヒードラン。
 const MISSING_STAGES: [(u32, &str); 1] = [(38073, "たね")];
 
+/// 2 つのタイプを持つポケモンの、2 つ目のタイプ。公式データにはタイプが 1 つしか無い。カードの ID、公式データの値、
+/// 公式のカードの画像で、その右に並ぶタイプ。
+const SECOND_TYPES: [(u32, &str, EnergyType); 11] = [
+    // ダーテング
+    (32015, "grass", EnergyType::Darkness),
+    // ボルケニオンEX
+    (32024, "fire", EnergyType::Water),
+    (35850, "fire", EnergyType::Water),
+    // デンチュラ
+    (32034, "electric", EnergyType::Grass),
+    // MハガネールEX
+    (32045, "steel", EnergyType::Fighting),
+    (35852, "steel", EnergyType::Fighting),
+    // ウルガモス
+    (32076, "grass", EnergyType::Fire),
+    // キリキザン
+    (32098, "dark", EnergyType::Metal),
+    // マリルリ
+    (32103, "fairy", EnergyType::Water),
+    // MサーナイトEX
+    (32105, "fairy", EnergyType::Psychic),
+    (35856, "fairy", EnergyType::Psychic),
+];
+
+/// 特性の欄に無い古代能力の、名前と効果文。どちらも、カードの画像と別の刷りにある。
+const ANCIENT_TRAITS: [(u32, &str, &str); 3] = [
+    // フリーザー。効果文だけが、特別なルールの欄に入っている
+    (
+        37396,
+        "Δプラス",
+        "このポケモンが、ワザのダメージで相手のポケモンをきぜつさせたなら、サイドを1枚多くとる。",
+    ),
+    // MレックウザEX
+    (
+        37410,
+        "Δ進化",
+        "このカードは、最初の自分の番や出したばかりのポケモンからでも、手札から進化できる。",
+    ),
+    // ホルビー。ワザの欄に入っている（別の刷りの 30721 では古代能力）
+    (
+        49623,
+        "Ω連打",
+        "このポケモンは、ワザを2回連続で使える。（1回目で相手のバトルポケモンがきぜつしたなら、次のポケモンが出た後、2回目を使う。）",
+    ),
+];
+
 /// ダメージの表記。カードの ID、ワザの名前、公式データの値、カードの値。
-const DAMAGES: [(u32, &str, &str, &str); 10] = [
+const DAMAGES: [(u32, &str, &str, &str); 11] = [
     // コータスV、ダダリンV、ヤミラミV
     (37876, "かえんばしら", "", "90＋"),
     (37868, "イカリのいかり", "", "30＋"),
@@ -50,6 +98,8 @@ const DAMAGES: [(u32, &str, &str, &str); 10] = [
     // メガミミロップ&プリンGX。同じカードの別の版（37137）には「60＋」がある
     (37385, "ジャンピングバルーン", "", "60＋"),
     (37386, "ジャンピングバルーン", "", "60＋"),
+    // フリーザー
+    (37396, "トライエッジ", "", "20＋"),
 ];
 
 /// 抵抗力の誤り。カードの ID と、カードのタイプと値。ジバコイルEX、サーナイトEX、カイリューEX。
@@ -290,6 +340,22 @@ pub(crate) fn missing_attack(id: u32) -> Option<TextAttack> {
             damage: damage.to_owned(),
             section: None,
         })
+}
+
+/// `id` のポケモンの、公式データに無い 2 つ目のタイプ。`listed` は公式データのタイプ。
+pub(crate) fn second_type(id: u32, listed: &str) -> Option<EnergyType> {
+    SECOND_TYPES
+        .iter()
+        .find(|&&(card, first, _)| (card, first) == (id, listed))
+        .map(|&(_, _, second)| second)
+}
+
+/// `id` のポケモンの、特性の欄に無い古代能力の名前と効果文。
+pub(crate) fn ancient_trait(id: u32) -> Option<(&'static str, &'static str)> {
+    ANCIENT_TRAITS
+        .iter()
+        .find(|&&(card, ..)| card == id)
+        .map(|&(_, name, text)| (name, text))
 }
 
 /// `id` のカードの、特別なルールの欄に入っている特性の名前。

@@ -709,6 +709,13 @@ pub enum ContinuousEffect {
     /// 層 4：場に出したか進化したその番でも、おたがいの最初の番でも、進化できる（「このポケモンは、後攻
     /// プレイヤーの最初の番なら、出したばかりでも進化できる」）。
     EvolveAnyTurn,
+    /// 手札のこのポケモンは、おたがいの最初の番でも、場に出したか進化したその番のポケモンからでも、進化できる
+    /// （「Δ進化」）。効果での進化には働かない（公式 Q&A のトゲキッスとふしぎなアメ）。場では何もしない。
+    EvolvesFromHandAnyTurn,
+    /// このポケモンに進化したとき、HP をすべて回復する（「Θマックス」）。
+    HealsOnEvolving,
+    /// 層 4：番の中の行動で手札からエネルギーをつけるとき、同時に 2 枚までつけられる（「αグロウ」）。
+    TwoEnergiesFromHand,
     /// 層 4：先攻プレイヤーの最初の番でも、ワザが使える。ねむりとマヒの制限は外さない。
     AttackOnFirstTurn,
     /// 層 4：ねむりまたはマヒでも、ワザが使える。ほかの制限は外さない（公式 Q&A のからくりアーム）。
@@ -1119,6 +1126,8 @@ pub enum BaseDamageChange {
 /// [`ContinuousEffect::MorePrizes`] で、サイドを多くとる、きぜつした相手のポケモン。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PrizeSource {
+    /// どのポケモンでも。
+    Any,
     /// バトルポケモン。ダメージを受けたときの場所で決める。
     Active,
     /// バトルポケモンで、どちらかのタグを持つもの（「相手のバトル場の「ポケモンVSTAR・VMAX」」）。

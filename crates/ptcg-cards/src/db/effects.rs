@@ -27,13 +27,15 @@ pub(crate) struct CardEffects {
     pub(crate) attack_defs: Vec<Option<AttackDef>>,
     /// 特性。未対応の特性は名前だけを持ち、何もしない。
     pub(crate) abilities: Vec<Ability>,
+    /// 古代能力の効果。未対応なら空。
+    pub(crate) ancient_trait: Vec<Passive>,
     /// トレーナーズの定義。
     pub(crate) trainer: Option<TrainerText>,
     /// 特殊エネルギーの定義。未対応なら `None` で、デッキに入れられない。
     pub(crate) energy: Option<SpecialEnergyDef>,
     /// 未対応の効果。
     pub(crate) missing: Vec<EffectSlot>,
-    /// 効果文ごとに当てた登録。ワザ、特性、トレーナーズの順。
+    /// 効果文ごとに当てた登録。ワザ、特性、古代能力、トレーナーズの順。
     pub(crate) sources: Vec<(EffectSlot, EffectSource)>,
     /// 場にあるかぎり働く効果に、[`Passive::reads_counts`] のものがあるか。
     pub(crate) reads_counts: bool,
@@ -50,7 +52,8 @@ impl CardEffects {
         };
         let others = || {
             let energy = self.energy.iter().flat_map(|def| &def.passives);
-            self.trainer_passives().iter().chain(energy)
+            let printed = self.trainer_passives().iter().chain(&self.ancient_trait);
+            printed.chain(energy)
         };
         let reads_counts = abilities().chain(others()).any(Passive::reads_counts);
         let attacks = self.attack_defs.iter().flatten();
@@ -199,6 +202,7 @@ impl CardData {
         match slot {
             EffectSlot::Attack(i) => Some(&self.attacks().get(usize::from(i.0))?.text),
             EffectSlot::Ability(i) => Some(&self.abilities().get(usize::from(i.0))?.text),
+            EffectSlot::AncientTrait => Some(&self.ancient_trait()?.text),
             EffectSlot::Trainer => match self {
                 CardData::Trainer(t) => Some(&t.text),
                 CardData::Pokemon(_) | CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) => {
@@ -229,6 +233,8 @@ pub enum EffectError {
     HandAbilityCost,
     /// サイドからとったときに使う効果に、コストがある。
     PrizeCost,
+    /// 古代能力の登録に、場にあるかぎり働く効果でないものがある。
+    NotPassive,
 }
 
 impl fmt::Display for EffectError {
@@ -242,6 +248,9 @@ impl fmt::Display for EffectError {
             }
             EffectError::PrizeCost => {
                 write!(f, "サイドからとったときに使う効果に、コストがある")
+            }
+            EffectError::NotPassive => {
+                write!(f, "古代能力に、場にあるかぎり働く効果でないものがある")
             }
             EffectError::HandAbilityCost => {
                 write!(
@@ -413,6 +422,29 @@ fn attacks_and_abilities(
             name: ability.name.clone(),
             ..built
         });
+    }
+    if let Some(printed) = card.ancient_trait() {
+        let slot = EffectSlot::AncientTrait;
+        let fail = |error| CardDbError::Effect { id, slot, error };
+        let built = names
+            .build(&registry.abilities, &printed.text, attack_names(card))
+            .map_err(fail)?;
+        let source = if let Some((built, source)) = built {
+            // 古代能力の文は特性と同じ登録で読むが、使うものや出来事で働くものは無い。
+            let only_passives = Ability {
+                passives: built.passives.clone(),
+                ..Ability::default()
+            };
+            if built != only_passives {
+                return Err(fail(EffectError::NotPassive));
+            }
+            effects.ancient_trait = built.passives;
+            source
+        } else {
+            effects.missing.push(slot);
+            EffectSource::Missing
+        };
+        effects.sources.push((slot, source));
     }
     Ok(effects)
 }

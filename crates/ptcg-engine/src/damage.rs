@@ -6,6 +6,7 @@
 //! トリガー（#82）は、計算の結果の `received` を使う。
 
 use serde::{Deserialize, Serialize};
+use smallvec::SmallVec;
 
 use crate::catalog::{
     AttackerTraits, CardKind, CardTags, DamageReceiver, EnergyType, Hp, Position, Resistance,
@@ -278,16 +279,16 @@ impl<'a> Attacking<'a> {
 }
 
 /// ポケモン `card` の、カードに書かれているタイプ。
-pub(crate) fn printed_types(state: &GameState, card: CardIdx) -> Option<[EnergyType; 1]> {
+pub(crate) fn printed_types(state: &GameState, card: CardIdx) -> Option<SmallVec<[EnergyType; 2]>> {
     let id = state.card(card)?.id();
-    Some([state.catalog().pokemon(id)?.pokemon_type])
+    Some(state.catalog().pokemon(id)?.types.iter().collect())
 }
 
 /// ポケモン `attacker` のワザで、素点 `base` のダメージを `spec` のとおりに `target` へ与えるときの
 /// 結果。状態は変えない。派生値 `derived` は、計算する時点の盤面のもの。
 ///
 /// ダメージを与えるポケモンが 2 つのタイプを持つときは、どちらかが一致すれば弱点・抵抗力を
-/// 計算する（ガイドに記述なし。docs/design-effects.md 3.2）。
+/// 計算する（公式 Q&A のエンテイ&ライコウLEGEND。docs/design-effects.md 3.2）。
 ///
 /// # Errors
 ///
@@ -642,7 +643,7 @@ mod tests {
 
     #[test]
     fn either_of_two_types_matches_weakness_and_resistance() {
-        // ガイドに記述なし（docs/design-effects.md 3.2）：2 つのタイプのどちらかが一致すれば計算する。
+        // 公式 Q&A のエンテイ&ライコウLEGEND：2 つのタイプのどちらかが一致すれば計算する。
         let times2 = defender(weak(WATER, WeaknessModifier::Times(2)), None);
         assert_eq!(counters(30, &[FIRE, WATER], times2), DamageCounters(6));
         let minus30 = defender(None, resist(WATER, 30));

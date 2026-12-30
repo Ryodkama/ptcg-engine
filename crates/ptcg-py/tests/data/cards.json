@@ -1,10 +1,11 @@
-{"v": 13, "cards": [
+{"v": 14, "cards": [
   {"kind": "pokemon", "id": 1, "name": "ヒノコグマ", "expansion": "SV1S", "regulations": [], "stage": "basic", "hp": 70, "type": "fire",
    "weakness": {"type": "water", "times": 2}, "resistance": null, "retreat": 1,
    "attacks": [{"name": "ひっかく", "cost": ["colorless"], "damage": {"base": 10, "mark": null}},
                {"name": "ひのこ", "cost": ["fire", "colorless"], "damage": {"base": 30, "mark": null}}],
    "evolves_from": null, "prizes": 1},
-  {"kind": "pokemon", "id": 2, "name": "ヒグマロン", "expansion": "SV1S", "regulations": [], "stage": "stage1", "hp": 100, "type": "fire",
+  {"kind": "pokemon", "id": 2, "name": "ヒグマロン", "expansion": "SV1S", "regulations": [], "stage": "stage1", "hp": 100, "type": "fire", "second_type": "metal",
+   "ancient_trait": {"name": "Θダブル", "text": "このポケモンは、「ポケモンのどうぐ」を2枚までつけられる。"}, "tags": ["ancient_trait"],
    "weakness": {"type": "water", "times": 2}, "resistance": null, "retreat": 2,
    "attacks": [{"name": "ほのおのツメ", "cost": ["fire", "fire", "colorless"], "damage": {"base": 90, "mark": null}}],
    "evolves_from": "ヒノコグマ", "prizes": 2},

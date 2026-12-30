@@ -202,6 +202,43 @@ fn when_attached_next_turn(effect: Effect) -> AttackText {
     listen(when, effect, Duration::OpponentsNextTurn)
 }
 
+/// 自分の手札から `filter` のエネルギーを `count` 枚まで選び、ベンチポケモンに好きなようにつけて、つけたポケモンの
+/// HP をすべて回復する。
+pub(super) fn charge_and_heal(
+    filter: CardFilter,
+    count: u16,
+    v: &mut Vars,
+) -> Result<AttackText, BuildError> {
+    let (chosen, one, pokemon) = (v.fresh()?, v.fresh()?, v.fresh()?);
+    let bench = PokemonGroup::Bench(YOU);
+    let any = PokemonFilter::Any;
+    let attach_and_heal = Effect::seq([
+        choose(CardSource::Chosen(chosen), CardFilter::Any, exactly(1), one),
+        Effect::ChooseReceiver {
+            energy: one,
+            from: bench,
+            filter: any,
+            store: pokemon,
+        },
+        attach(one, Target::Chosen(pokemon)),
+        heal_all(Target::Chosen(pokemon)),
+        Effect::Exclude {
+            cards: one,
+            from: chosen,
+        },
+    ]);
+    Ok(effects(Effect::when(
+        Cond::has_pokemon(bench, any),
+        Effect::seq([
+            choose(hand_of(YOU), filter, up_to(count), chosen),
+            Effect::Repeat {
+                times: Expr::Count(chosen),
+                body: Box::new(attach_and_heal),
+            },
+        ]),
+    )))
+}
+
 /// 相手のポケモン 1 匹を選び、`amount` のダメージを与える。
 fn snipe(amount: Expr, v: &mut Vars) -> Result<AttackText, BuildError> {
     let chosen = v.fresh()?;
@@ -788,37 +825,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
     Whole {
         key: "のぞむなら、自分の手札から基本エネルギーを{n}枚まで選び、\
               ベンチポケモンに好きなようにつける。その後、つけたポケモンのHPをすべて回復する。",
-        build: |p, v| {
-            let (chosen, one, pokemon) = (v.fresh()?, v.fresh()?, v.fresh()?);
-            let bench = PokemonGroup::Bench(YOU);
-            let any = PokemonFilter::Any;
-            let attach_and_heal = Effect::seq([
-                choose(CardSource::Chosen(chosen), CardFilter::Any, exactly(1), one),
-                Effect::ChooseReceiver {
-                    energy: one,
-                    from: bench,
-                    filter: any,
-                    store: pokemon,
-                },
-                attach(one, Target::Chosen(pokemon)),
-                heal_all(Target::Chosen(pokemon)),
-                Effect::Exclude {
-                    cards: one,
-                    from: chosen,
-                },
-            ]);
-            let basics = CardFilter::BasicEnergy;
-            Ok(effects(Effect::when(
-                Cond::has_pokemon(bench, any),
-                Effect::seq([
-                    choose(hand_of(YOU), basics, up_to(p.n(0)?), chosen),
-                    Effect::Repeat {
-                        times: Expr::Count(chosen),
-                        body: Box::new(attach_and_heal),
-                    },
-                ]),
-            )))
-        },
+        build: |p, v| charge_and_heal(CardFilter::BasicEnergy, p.n(0)?, v),
     },
     Whole {
         key: "のぞむなら、自分の手札から「{card_name}」を1枚選び、トラッシュする。\

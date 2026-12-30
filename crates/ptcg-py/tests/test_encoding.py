@@ -142,6 +142,9 @@ EFFECTS = [
     {"PrizesTakenDiscarded": {"AttackDamage": "OpponentsPokemon"}},
     "NoSupporterEffectsOnPlayer",
     {"TurnContinuesOnEvolvingInto": 1},
+    "EvolvesFromHandAnyTurn",
+    "HealsOnEvolving",
+    "TwoEnergiesFromHand",
 ]
 """ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
 
@@ -780,6 +783,10 @@ class Cards(unittest.TestCase):
             self.assertEqual(words["trainer"][row["trainer"]], card.get("trainer", "none"))
             self.assertEqual(words["stage"][row["stage"]], card.get("stage", "none"))
             self.assertEqual(words["energy_type"][row["type"]], card.get("type", "none"))
+            self.assertEqual(
+                words["energy_type"][row["second_type"]], card.get("second_type", "none")
+            )
+            self.assertEqual(row["ancient_trait"], int("ancient_trait" in card))
             for name in ("hp", "retreat", "prizes"):
                 self.assertEqual(row[name], card.get(name, 0))
             for name in ("weakness", "resistance"):
@@ -800,7 +807,7 @@ class Cards(unittest.TestCase):
                 mark = words["damage_mark"][row[f"attack{i}_damage_mark"]]
                 self.assertEqual(mark, attack["damage"]["mark"] or "none")
             self.assertEqual(row["supported"], CARDS.is_supported(card["id"]))
-            self.assertEqual(row["has_text"], bool(card.get("text")))
+            self.assertEqual(row["has_text"], bool(card.get("text")) or "ancient_trait" in card)
         self.assertEqual(by_id[2]["evolves_from"], by_id[1]["name"])
         self.assertEqual(by_id[1]["evolves_from"], 0)
 

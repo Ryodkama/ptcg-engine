@@ -34,7 +34,7 @@ pub use passive::{
 };
 pub(crate) use passive::{AttackerTraits, Reads};
 pub use pokemon::{
-    Attack, Damage, DamageMark, PokemonStats, Resistance, Weakness, WeaknessModifier,
+    Attack, Damage, DamageMark, PokemonStats, PokemonTypes, Resistance, Weakness, WeaknessModifier,
 };
 pub use tag::{CardTag, CardTags, CardTagsError};
 pub use trigger::{
@@ -53,6 +53,8 @@ pub enum EffectSlot {
     Trainer,
     /// 特殊エネルギーの効果。
     SpecialEnergy,
+    /// 古代能力。
+    AncientTrait,
 }
 
 impl fmt::Display for EffectSlot {
@@ -62,6 +64,7 @@ impl fmt::Display for EffectSlot {
             EffectSlot::Ability(i) => write!(f, "{} 番目の特性", i.0),
             EffectSlot::Trainer => f.write_str("トレーナーズの効果"),
             EffectSlot::SpecialEnergy => f.write_str("特殊エネルギーの効果"),
+            EffectSlot::AncientTrait => f.write_str("古代能力"),
         }
     }
 }
@@ -161,6 +164,12 @@ pub trait CardCatalog: Send + Sync {
         &[]
     }
 
+    /// `id` のポケモンの古代能力の効果。特性ではないので、特性をなくす効果を受けず、特性を持つポケモンにも
+    /// 数えない。無いか、知らない ID なら空。
+    fn ancient_trait(&self, _id: CardId) -> &[Passive] {
+        &[]
+    }
+
     /// `id` のどうぐかスタジアムが、場にあるかぎり出来事に合わせて働く効果。「このポケモン」は、どうぐが
     /// 付いているポケモンか、スタジアムなら出来事のポケモン。無いか、知らない ID なら空。
     fn trainer_triggers(&self, _id: CardId) -> &[Trigger] {
@@ -248,6 +257,7 @@ pub trait CardCatalog: Send + Sync {
         abilities
             .flat_map(|ability| &ability.passives)
             .chain(self.trainer_passives(id))
+            .chain(self.ancient_trait(id))
             .chain(energy.flat_map(|def| &def.passives))
             .any(Passive::reads_counts)
     }
@@ -264,6 +274,7 @@ pub trait CardCatalog: Send + Sync {
             abilities.flat_map(|ability| &ability.passives),
             self.trainer_passives(id)
                 .iter()
+                .chain(self.ancient_trait(id))
                 .chain(energy.flat_map(|def| &def.passives)),
         )
         .with_uses(self.abilities(id), |from| {
@@ -297,6 +308,8 @@ pub struct RareTraits {
     pub never_discarded: bool,
     /// 相手のポケモンにつけるどうぐ（[`CardTag::FlareGear`]）。
     pub attached_to_opponent: bool,
+    /// 古代能力（[`CardCatalog::ancient_trait`]）。
+    pub ancient_trait: bool,
 }
 
 impl RareTraits {
@@ -349,6 +362,7 @@ impl RareTraits {
         Self {
             never_discarded: tags.contains(CardTag::PrismStar),
             attached_to_opponent: tags.contains(CardTag::FlareGear),
+            ancient_trait: tags.contains(CardTag::AncientTrait),
             ..self
         }
     }
@@ -366,6 +380,7 @@ impl RareTraits {
             used_when_drawn: self.used_when_drawn || other.used_when_drawn,
             never_discarded: self.never_discarded || other.never_discarded,
             attached_to_opponent: self.attached_to_opponent || other.attached_to_opponent,
+            ancient_trait: self.ancient_trait || other.ancient_trait,
         }
     }
 }
@@ -740,6 +755,15 @@ impl Catalog {
     /// `id` のどうぐかスタジアムの、場にあるかぎり働く効果。
     pub(crate) fn trainer_passives(&self, id: CardId) -> &[Passive] {
         self.0.trainer_passives(id)
+    }
+
+    /// `id` のポケモンの古代能力の効果。対戦のどのカードにも無ければ、定義を引かない。
+    pub(crate) fn ancient_trait(&self, id: CardId) -> &[Passive] {
+        if self.1.ancient_trait {
+            self.0.ancient_trait(id)
+        } else {
+            &[]
+        }
     }
 
     /// `id` のどうぐかスタジアムの、出来事に合わせて働く効果。

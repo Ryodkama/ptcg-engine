@@ -19,9 +19,10 @@ use crate::input::{
     TextAttack, Texts, TypeValue, record,
 };
 use ptcg_cards::{
-    BasicEnergy, CardData, CardTag, CardTags, CardTagsError, Damage, DamageMark, EnergyType,
-    Fossil, Hp, Pokemon, PokemonAbility, PokemonAttack, PrizeCount, Regulation, Resistance,
-    RetreatCost, SpecialEnergy, Stage, Trainer, TrainerKind, Weakness, WeaknessModifier, owner_id,
+    AncientTrait, BasicEnergy, CardData, CardTag, CardTags, CardTagsError, Damage, DamageMark,
+    EnergyType, Fossil, Hp, Pokemon, PokemonAbility, PokemonAttack, PrizeCount, Regulation,
+    Resistance, RetreatCost, SpecialEnergy, Stage, Trainer, TrainerKind, Weakness,
+    WeaknessModifier, owner_id,
 };
 
 /// 読める `evolutions.json` の版。
@@ -55,12 +56,6 @@ const BASIC_ENERGY_SET: &str = "ENE";
 
 /// まだ扱わない進化段階。対象外として数える。
 const UNSUPPORTED_STAGES: [&str; 3] = ["レベルアップ", "V-UNION", "BREAK進化"];
-
-/// まだ扱わない区分のポケモン。対象外として数える。
-const UNSUPPORTED_GROUPS: [(CardTag, SkipReason); 2] = [
-    (CardTag::AncientTrait, SkipReason::AncientTrait),
-    (CardTag::DualType, SkipReason::DualType),
-];
 
 /// 公式のページが、枝分かれする系統の進化元をどちらも書くポケモンと、カードに書かれている進化元。
 /// ドクケイルとヌメルゴンは公式 Q&A（ドクケイル「ハザードしんか」、ヌメルゴン「スリップトリップ」）。
@@ -98,6 +93,8 @@ const GX_NOTE: &str = "［対戦中、自分はGXワザを1回しか使えない
 /// TAG TEAM の GX ワザの、コストの終わりにある「＋」のアイコン。
 const EXTRA_COST_ICON: &str = "plus";
 const VSTAR_SECTION: &str = "VSTARパワー";
+/// 特性の欄に入っている、古代能力の節。
+const ANCIENT_TRAIT_SECTION: &str = "古代能力";
 /// VSTAR パワーのワザか特性の、終わりの注記。使える回数は、効果の登録がこの文から決める。
 const VSTAR_NOTE: &str = "［対戦中、自分はVSTARパワーを1回しか使えない。］";
 /// VSTAR パワーを持つどうぐの文。ワザか特性の効果文の始めに書かれているカードもある。
@@ -129,12 +126,6 @@ pub(crate) enum SkipReason {
     OtherEra,
     /// V-UNION、レベルアップなど、まだ扱わない進化段階
     UnsupportedStage,
-    /// 古代能力を持つポケモン
-    AncientTrait,
-    /// 2 つのタイプを持つポケモン。元データにはタイプが 1 つしか無い
-    DualType,
-    /// 進化先のポケモンが対象外のソウルリンク
-    SoulLinkWithoutMega,
 }
 
 impl fmt::Display for SkipReason {
@@ -142,9 +133,6 @@ impl fmt::Display for SkipReason {
         let text = match self {
             SkipReason::OtherEra => "BW 期より前",
             SkipReason::UnsupportedStage => "まだ扱わない進化段階（V-UNION など）",
-            SkipReason::AncientTrait => "古代能力を持つポケモン",
-            SkipReason::DualType => "2 つのタイプを持つポケモン",
-            SkipReason::SoulLinkWithoutMega => "進化先のポケモンが対象外のソウルリンク",
         };
         f.write_str(text)
     }
@@ -230,6 +218,10 @@ pub(crate) enum CardErrorKind {
     UnsupportedAbilitySection(String),
     /// 索引の詳細と効果文のデータで、特性の名前が違う
     AbilitiesMismatch,
+    /// 古代能力の欄が 1 つでないか、カード検索の区分と食い違う
+    AncientTraitMismatch,
+    /// 2 つ目のタイプ（[`corrections::second_type`]）が、カード検索の区分と食い違う
+    SecondTypeMismatch,
     UnknownCostIcon(String),
     /// コストの欄にアイコンが無い。エネルギーが要らないワザは void のアイコンを持つ
     EmptyCost,
@@ -326,6 +318,12 @@ impl fmt::Display for CardErrorKind {
             CardErrorKind::InvalidResistance(v) => write!(f, "抵抗力の値が読めない {v:?}"),
             CardErrorKind::UnsupportedAttackSection(s) => write!(f, "M1 で扱わないワザの節 {s:?}"),
             CardErrorKind::UnsupportedAbilitySection(s) => write!(f, "特性でない節 {s:?}"),
+            CardErrorKind::AncientTraitMismatch => {
+                f.write_str("古代能力の欄が 1 つでないか、カード検索の区分と食い違う")
+            }
+            CardErrorKind::SecondTypeMismatch => f.write_str(
+                "2 つ目のタイプがカード検索の区分と食い違う（corrections の SECOND_TYPES に足す）",
+            ),
             CardErrorKind::AbilitiesMismatch => f.write_str("詳細と効果文のデータで特性が違う"),
             CardErrorKind::UnknownCostIcon(c) => write!(f, "分からないコストのアイコン {c:?}"),
             CardErrorKind::EmptyCost => f.write_str("コストのアイコンが無い"),
@@ -470,37 +468,11 @@ pub(crate) fn generate(
     tag_untagged_set(&mut report.cards);
     check_names(&mut report);
     drop_unresolved_evolutions(&mut report);
-    skip_soul_links_without_mega(&mut report);
     report.inherited_regulations = inherit_regulations(&mut report.cards);
     add_second_halves(&mut report.cards);
     report.cards.sort_by_key(CardData::id);
     report.errors.sort_by_key(|e| e.id);
     Ok(report)
-}
-
-/// 進化先のポケモンが対象外のソウルリンクも、対象外にする。効果文の名前のカードが無いと、効果を登録できない。
-fn skip_soul_links_without_mega(report: &mut Report) {
-    let pokemon: BTreeSet<String> = (report.cards.iter())
-        .filter(|card| matches!(card, CardData::Pokemon(_)))
-        .map(|card| card.name().to_owned())
-        .collect();
-    let before = report.cards.len();
-    (report.cards).retain(|card| soul_link_mega(card).is_none_or(|mega| pokemon.contains(mega)));
-    let skipped = before.saturating_sub(report.cards.len());
-    if skipped > 0 {
-        report
-            .skipped
-            .insert(SkipReason::SoulLinkWithoutMega, skipped);
-    }
-}
-
-/// ソウルリンクの効果文に書かれている、進化先のポケモンの名前。
-fn soul_link_mega(card: &CardData) -> Option<&str> {
-    let CardData::Trainer(trainer) = card else {
-        return None;
-    };
-    let (before, _) = (trainer.text).split_once("」になっても、自分の番は終わらない。")?;
-    before.rsplit_once('「').map(|(_, name)| name)
 }
 
 /// 2 種類を組み合わせて出すスタジアムの、もう 1 種類を足す。公式のデータでは 2 種類が 1 つの ID で、名前、効果文、
@@ -858,11 +830,6 @@ impl Sources<'_> {
         let Some(stage) = parse_stage(corrections::stage(*raw_id, detail.stage()), &name)? else {
             return Ok(Outcome::Skipped(SkipReason::UnsupportedStage));
         };
-        for (tag, reason) in UNSUPPORTED_GROUPS {
-            if searched.tags.contains(&tag) {
-                return Ok(Outcome::Skipped(reason));
-            }
-        }
         let mut text: CardText = record(self.texts, &key)
             .ok_or(CardErrorKind::MissingText)?
             .map_err(|e| CardErrorKind::InvalidText(e.to_string()))?;
@@ -876,14 +843,29 @@ impl Sources<'_> {
             }));
         }
         let misplaced = ability_in_rules(id, &mut text);
+        let unlisted_trait = unlisted_trait(id, &mut text);
         let evolves_from = self.evolves_from(*raw_id, &name, stage)?;
         let prizes = prize_count(&name, &text.rules)?;
         check_owners(
             (text.attacks.iter().map(|a| &a.text)).chain(text.abilities.iter().map(|a| &a.text)),
         )?;
         let tags = pokemon_tags(&name, &text.rules, &text.notes, &searched)?;
-        let mut abilities = parse_abilities(id, &detail, &text.abilities)?;
+        let (ancient_trait, mut abilities) = parse_abilities(id, &detail, &text.abilities)?;
+        let ancient_trait = ancient_trait.or(unlisted_trait);
+        if ancient_trait.is_some() != tags.contains(CardTag::AncientTrait) {
+            return Err(CardErrorKind::AncientTraitMismatch);
+        }
+        let second_type = corrections::second_type(*raw_id, detail.pokemon_type());
+        if second_type.is_some() != tags.contains(CardTag::DualType) {
+            return Err(CardErrorKind::SecondTypeMismatch);
+        }
         abilities.extend(unlisted_abilities(id, misplaced.as_slice())?);
+        let mut attacks = parse_attacks(id, &detail, &text.attacks)?;
+        // 古代能力がワザの欄に入っているカードがある
+        attacks.retain(|attack| {
+            let listed = ancient_trait.as_ref();
+            listed.is_none_or(|listed| attack.text != listed.text)
+        });
         let pokemon = Pokemon {
             id,
             name,
@@ -892,11 +874,13 @@ impl Sources<'_> {
             stage,
             hp: parse_hp(detail.hp())?,
             pokemon_type: parse_type(detail.pokemon_type())?,
+            second_type,
             weakness: parse_weakness(&text)?,
             resistance: parse_resistance(&text)?,
             retreat: RetreatCost(text.retreat.ok_or(CardErrorKind::MissingRetreat)?),
+            ancient_trait,
             abilities,
-            attacks: parse_attacks(id, &detail, &text.attacks)?,
+            attacks,
             evolves_from,
             prizes,
             tags,
@@ -1434,13 +1418,13 @@ fn parse_attack(id: CardId, attack: &TextAttack) -> Result<PokemonAttack, CardEr
     })
 }
 
-/// 特性は効果文のデータから作り、索引の詳細と名前が合うことを確かめる。効果文は公式の表記のまま
+/// 古代能力と特性。効果文のデータから作り、索引の詳細と名前が合うことを確かめる。効果文は公式の表記のまま
 /// 持ち、効果の登録が読み込みのときに正規化して引く。
 fn parse_abilities(
     id: CardId,
     detail: &Detail,
     abilities: &[TextAbility],
-) -> Result<Vec<PokemonAbility>, CardErrorKind> {
+) -> Result<(Option<AncientTrait>, Vec<PokemonAbility>), CardErrorKind> {
     let same = detail.ability_names().len() == abilities.len()
         && detail
             .ability_names()
@@ -1450,7 +1434,37 @@ fn parse_abilities(
     if !same {
         return Err(CardErrorKind::AbilitiesMismatch);
     }
-    unlisted_abilities(id, abilities)
+    let (traits, abilities): (Vec<_>, Vec<_>) = abilities
+        .iter()
+        .partition(|a| a.section.as_deref() == Some(ANCIENT_TRAIT_SECTION));
+    let ancient_trait = match traits.as_slice() {
+        [] => None,
+        [found] => Some(AncientTrait {
+            name: without_reading(&found.name),
+            text: found.text.clone(),
+        }),
+        _ => return Err(CardErrorKind::AncientTraitMismatch),
+    };
+    Ok((ancient_trait, unlisted_abilities(id, abilities)?))
+}
+
+/// 古代能力の名前から、ギリシャ文字の読みがなを除く（「Δ（デルタ）進化」を「Δ進化」にする）。
+fn without_reading(name: &str) -> String {
+    let parts = name.split_once('（').and_then(|(letter, rest)| {
+        let (_, rest) = rest.split_once('）')?;
+        Some(format!("{letter}{rest}"))
+    });
+    parts.unwrap_or_else(|| name.to_owned())
+}
+
+/// 特性の欄に無い古代能力。特別なルールの欄にあれば、そこから除く。ワザの欄のものは、呼ぶ側が除く。
+fn unlisted_trait(id: CardId, text: &mut CardText) -> Option<AncientTrait> {
+    let (name, printed) = corrections::ancient_trait(id.0)?;
+    text.rules.retain(|rule| rule != printed);
+    Some(AncientTrait {
+        name: name.to_owned(),
+        text: printed.to_owned(),
+    })
 }
 
 /// 節 `section` のワザか特性が VSTAR パワーで、効果文 `text` に、使える回数の注記があるか。
@@ -1486,12 +1500,12 @@ fn split_vstar_holder(text: &mut CardText) {
     }
 }
 
-fn unlisted_abilities(
+fn unlisted_abilities<'a>(
     id: CardId,
-    abilities: &[TextAbility],
+    abilities: impl IntoIterator<Item = &'a TextAbility>,
 ) -> Result<Vec<PokemonAbility>, CardErrorKind> {
     abilities
-        .iter()
+        .into_iter()
         .map(|a| match &a.section {
             Some(section) if !is_vstar_power(section, &a.text) => {
                 Err(CardErrorKind::UnsupportedAbilitySection(section.clone()))
@@ -1787,6 +1801,8 @@ mod tests {
                 stage: Stage::Basic,
                 hp: Hp(70),
                 pokemon_type: EnergyType::Fire,
+                second_type: None,
+                ancient_trait: None,
                 weakness: Some(Weakness {
                     energy_type: EnergyType::Water,
                     modifier: WeaknessModifier::Times(2),
@@ -1843,7 +1859,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&file).unwrap(),
-            json!({"v": 13, "cards": [
+            json!({"v": 14, "cards": [
                 {
                     "kind": "pokemon", "id": 1, "name": "ヒトカゲ", "expansion": "SV1S",
                     "regulations": ["extra", "hall_of_fame"], "stage": "basic", "hp": 70,
@@ -2436,42 +2452,52 @@ mod tests {
         assert!(mega.tags.contains(CardTag::OldEx));
     }
 
-    /// 古代能力とデュアルタイプは、まだ表せない。黙って落とさず、理由ごとに数える。
+    /// 古代能力は、特性の並びに入れない。名前の読みがなは、ある刷りと無い刷りがあるので除く。
     #[test]
-    fn cards_of_unsupported_groups_are_counted() {
-        for (group, reason) in [
-            ("trait", SkipReason::AncientTrait),
-            ("dual", SkipReason::DualType),
-        ] {
-            let mut f = Fixture::new();
-            f.index["grp"][group] = json!([2]);
-            let report = f.report();
-            assert_eq!(report.skipped, BTreeMap::from([(reason, 1)]));
-            assert!(report.cards.iter().all(|card| card.id() != CardId(2)));
-        }
+    fn an_ancient_trait_is_not_an_ability() {
+        let mut f = Fixture::new();
+        f.index["grp"]["trait"] = json!([2]);
+        f.index["det"]["2"][5] = json!(["Θ（シータ）ダブル", "もえる"]);
+        let tools = "このポケモンは、「ポケモンのどうぐ」を2枚までつけられる。";
+        let ability = f.texts["cards"]["2"]["abilities"][0].take();
+        let listed = json!({"name": "Θ（シータ）ダブル", "text": tools, "section": "古代能力"});
+        f.texts["cards"]["2"]["abilities"] = json!([listed, ability]);
+        let report = f.report();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let holder = pokemon(&report, 2);
+        let found = holder.ancient_trait.as_ref().unwrap();
+        assert_eq!(
+            (found.name.as_str(), found.text.as_str()),
+            ("Θダブル", tools)
+        );
+        let names: Vec<_> = holder.abilities.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["もえる"]);
+        assert!(pokemon(&report, 1).ancient_trait.is_none());
+        // 区分と欄のどちらか片方だけなら、取りこぼしなのでエラーにする。
+        f.index["grp"]["trait"] = json!([901]);
+        assert_eq!(f.error_of_card2(), CardErrorKind::AncientTraitMismatch);
+        let mut f = Fixture::new();
+        f.index["grp"]["trait"] = json!([2]);
+        assert_eq!(f.error_of_card2(), CardErrorKind::AncientTraitMismatch);
     }
 
-    /// 進化先が基本データに無いソウルリンクは、効果を登録できないので、数えて除く。
+    /// 2 つ目のタイプは、公式データに無いので補う。補っていないカードはエラーにする。
     #[test]
-    fn soul_links_need_the_pokemon_they_name() {
+    fn a_dual_type_pokemon_needs_its_second_type() {
         let mut f = Fixture::new();
-        add_mega(&mut f);
-        f.index["grp"]["m_evo"] = json!([15]);
-        f.index["grp"]["ex_old"] = json!([15, 16]);
-        for (id, mega) in [(30, "MリザードンEX"), (31, "MジュカインEX")] {
-            let text = format!(
-                "このカードをつけているポケモンが「{mega}」になっても、自分の番は終わらない。"
-            );
-            let texts = json!({"texts": [text]});
-            f.add_trainer(id, "ソウルリンク", &["tool"], texts);
-        }
+        f.index["grp"]["dual"] = json!([2]);
+        assert_eq!(f.error_of_card2(), CardErrorKind::SecondTypeMismatch);
+        let known = 32_024;
+        f.add_card(known, "ボルケニオン", "XY11-Bb", "032024_P_X.jpg");
+        f.index["det"][known.to_string()] = f.index["det"]["1"].clone();
+        f.texts["cards"][known.to_string()] = f.texts["cards"]["1"].clone();
+        f.index["grp"]["dual"] = json!([known]);
         let report = f.report();
-        assert_eq!(
-            report.skipped,
-            BTreeMap::from([(SkipReason::SoulLinkWithoutMega, 1)])
-        );
-        let kept = |id| report.cards.iter().any(|card| card.id() == CardId(id));
-        assert_eq!([30, 31].map(kept), [true, false]);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let dual = pokemon(&report, known);
+        let types = (dual.pokemon_type, dual.second_type);
+        assert_eq!(types, (EnergyType::Fire, Some(EnergyType::Water)));
+        assert_eq!(pokemon(&report, 2).second_type, None);
     }
 
     /// ID 14 の「リザードンVSTAR」を足す。

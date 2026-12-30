@@ -82,6 +82,9 @@ impl HandEffect {
             | ContinuousEffect::Can(..)
             | ContinuousEffect::EvolveOnEnteredTurn(..)
             | ContinuousEffect::EvolveAnyTurn
+            | ContinuousEffect::EvolvesFromHandAnyTurn
+            | ContinuousEffect::HealsOnEvolving
+            | ContinuousEffect::TwoEnergiesFromHand
             | ContinuousEffect::AttackOnFirstTurn
             | ContinuousEffect::CannotUseAttack(..)
             | ContinuousEffect::CannotUseAttackOf(..)
@@ -276,7 +279,7 @@ impl HandLimits {
         !self.only_types.is_empty()
             && catalog.pokemon(id).is_some_and(|stats| {
                 let mut types = self.only_types.iter();
-                types.any(|&wanted| stats.pokemon_type != wanted)
+                types.any(|&wanted| !stats.types.contains(wanted))
             })
     }
 

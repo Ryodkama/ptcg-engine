@@ -202,7 +202,9 @@ pub(crate) fn energy_ids(
         .iter()
         .flat_map(|p| p.attacks.iter().flat_map(|a| a.cost.iter().copied()));
     let mut ids = Vec::new();
-    for t in costs.chain(pokemon.iter().map(|p| p.pokemon_type)) {
+    let types_of = |p: &&Pokemon| [Some(p.pokemon_type), p.second_type];
+    let printed = pokemon.iter().flat_map(types_of).flatten();
+    for t in costs.chain(printed) {
         if let Some(&(_, id)) = energies.iter().find(|(e, _)| *e == t)
             && !ids.contains(&id)
         {

@@ -273,7 +273,9 @@ impl<'a> DeckPool<'a> {
             }
         }
         if types.is_empty() {
-            for t in pokemon.iter().map(|p| p.pokemon_type) {
+            let types_of = |p: &&Pokemon| [Some(p.pokemon_type), p.second_type];
+            let printed = pokemon.iter().flat_map(types_of).flatten();
+            for t in printed {
                 if self.energy_ids(t).is_some() && !types.contains(&t) {
                     types.push(t);
                 }
@@ -474,7 +476,7 @@ pub(crate) mod tests {
     #[test]
     fn same_name_cards_with_different_ids_are_limited_to_four() {
         let db = CardDb::from_json(
-            r#"{"v": 13, "cards": [
+            r#"{"v": 14, "cards": [
               {"kind": "pokemon", "id": 1, "name": "ヒノコグマ", "expansion": "SV1S", "regulations": [], "stage": "basic", "hp": 70,
                "type": "fire", "weakness": null, "resistance": null, "retreat": 1,
                "attacks": [{"name": "ひっかく", "cost": ["fire"], "damage": {"base": 10, "mark": null}}],

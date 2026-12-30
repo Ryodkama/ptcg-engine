@@ -241,7 +241,7 @@ fn card(name: &str, stage: Stage) -> CardData {
             }
             holder.stage = stage;
         }
-        EffectSlot::Trainer | EffectSlot::SpecialEnergy => {
+        EffectSlot::Trainer | EffectSlot::SpecialEnergy | EffectSlot::AncientTrait => {
             return crate::testing::trainer(id.0, TrainerKind::Item, text);
         }
     }
@@ -314,7 +314,7 @@ fn every_row_has_a_registered_text() {
         assert_eq!(ids[0], id, "{name}");
         let kind = match slot {
             EffectSlot::Attack(_) => TextKind::Attack,
-            EffectSlot::Ability(_) => TextKind::Ability,
+            EffectSlot::Ability(_) | EffectSlot::AncientTrait => TextKind::Ability,
             EffectSlot::Trainer => TextKind::Trainer,
             EffectSlot::SpecialEnergy => TextKind::SpecialEnergy,
         };

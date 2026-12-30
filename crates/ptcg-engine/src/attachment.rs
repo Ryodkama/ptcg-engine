@@ -5,7 +5,7 @@
 //! つけ替えたときにトラッシュする扱い（上級ガイド p.30）と合わせる。フレア団ハイパーギアも、付いている先が
 //! 「ポケモンEX」でなくなったときにトラッシュする（公式 Q&A の「ニンジャごっこ」）。
 
-use crate::catalog::CardTag;
+use crate::catalog::{CardKind, CardTag};
 use crate::derived::PokemonDerived;
 use crate::ids::{CardIdx, PlayerId};
 use crate::state::{GameState, ZoneError};
@@ -72,6 +72,42 @@ pub(crate) fn hand_cost(state: &GameState, card: CardIdx) -> u8 {
 pub(crate) fn can_pay_hand_cost(state: &GameState, player: PlayerId, card: CardIdx) -> bool {
     let cost = hand_cost(state, card);
     cost == 0 || state.zones(player).hand().len() > usize::from(cost)
+}
+
+/// 番の中の行動で、手札の `first` を場のポケモン `to` につけるとき、同時につけられるほかのエネルギー。つけるための
+/// コストを、どちらのぶんも払えるものに限る。
+pub(crate) fn second_energies(
+    state: &GameState,
+    player: PlayerId,
+    first: CardIdx,
+    to: CardIdx,
+) -> Vec<CardIdx> {
+    if !state.catalog().traits_in_game().ancient_trait {
+        return Vec::new();
+    }
+    let derived = state.derived();
+    if !(derived.pokemon(to)).is_some_and(PokemonDerived::takes_two_energies) {
+        return Vec::new();
+    }
+    let hand = state.zones(player).hand();
+    let is_energy = |card| {
+        let id = state.card(card).map(|card| card.id());
+        let kind = id.and_then(|id| state.catalog().kind(id));
+        kind.is_some_and(CardKind::is_energy)
+    };
+    let affordable = |card| {
+        let cost = usize::from(hand_cost(state, first)) + usize::from(hand_cost(state, card));
+        hand.len() >= cost.saturating_add(2)
+    };
+    let others = hand.iter().copied().filter(|&card| card != first);
+    others
+        .filter(|&card| {
+            is_energy(card)
+                && derived.may_play_card(state, player, card)
+                && can_attach(state, card, to)
+                && affordable(card)
+        })
+        .collect()
 }
 
 /// 場のポケモンに付いているエネルギーのうち、そのポケモンにつけられないものを、エネルギーの持ち主の

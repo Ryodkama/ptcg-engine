@@ -46,8 +46,8 @@ pub(crate) use hand::{HandLimit, LimitReceiver};
 pub(crate) enum Source {
     /// 場のポケモン `pokemon`（いちばん上のカード）の特性。
     Ability { pokemon: CardIdx },
-    /// 化石 `pokemon` の、特性ではない決まり。
-    Fossil { pokemon: CardIdx },
+    /// 場のポケモン `pokemon`（いちばん上のカード）の、特性ではない決まり。化石の決まりか、古代能力。
+    Rule { pokemon: CardIdx },
     /// 場のポケモン `pokemon` に付いているどうぐ `tool`。
     Tool { pokemon: CardIdx, tool: CardIdx },
     /// 場のポケモン `pokemon` に付いている特殊エネルギー `card`。
@@ -63,7 +63,7 @@ impl Source {
     pub(crate) fn card(self) -> CardIdx {
         match self {
             Source::Ability { pokemon }
-            | Source::Fossil { pokemon }
+            | Source::Rule { pokemon }
             | Source::Tool { pokemon, .. }
             | Source::Energy { pokemon, .. } => pokemon,
             Source::Stadium { card } => card,
@@ -77,7 +77,7 @@ impl Source {
             Source::Tool { tool, .. } => tool,
             Source::Energy { card, .. } => card,
             Source::Ability { .. }
-            | Source::Fossil { .. }
+            | Source::Rule { .. }
             | Source::Stadium { .. }
             | Source::Applied(_) => self.card(),
         }
@@ -398,6 +398,11 @@ impl PokemonDerived {
     /// 場に出したか進化したその番でも、おたがいの最初の番でも、進化できるか。
     pub(crate) fn may_evolve_any_turn(&self) -> bool {
         self.receives(|received| received.evolve_any_turn)
+    }
+
+    /// 番の中の行動で手札からエネルギーをつけるとき、同時に 2 枚までつけられるか。
+    pub(crate) fn takes_two_energies(&self) -> bool {
+        self.receives(|received| received.two_energies_from_hand)
     }
 
     /// 先攻プレイヤーの最初の番でも、ワザが使えるか。
@@ -785,6 +790,7 @@ impl PokemonDerived {
                 PrizeSource::ActiveWithEitherTag(first, second) => {
                     in_active.is_some_and(|tags| tags.contains(*first) || tags.contains(*second))
                 }
+                PrizeSource::Any => true,
                 PrizeSource::OfStage(wanted) => stage == Some(*wanted),
             })
             .fold(0, |sum: u8, &(count, _)| sum.saturating_add(count))
@@ -965,7 +971,7 @@ impl Derived {
                 matches!(catalog.kind(id), Some(CardKind::Pokemon { stage, .. }) if stage == wanted)
             }
             AbilityHolder::ExceptType(except) => {
-                (catalog.pokemon(id)).is_some_and(|stats| stats.pokemon_type != except)
+                (catalog.pokemon(id)).is_some_and(|stats| !stats.types.contains(except))
             }
             AbilityHolder::ExceptSkill(skill) => !catalog.has_skill(id, skill),
         })
@@ -1458,7 +1464,7 @@ fn negate_special_energy(
     entries.retain(|entry| match entry.source {
         Source::Energy { pokemon, .. } => !targets.iter().any(|&(card, _)| card == pokemon),
         Source::Ability { .. }
-        | Source::Fossil { .. }
+        | Source::Rule { .. }
         | Source::Tool { .. }
         | Source::Stadium { .. }
         | Source::Applied(_) => true,
@@ -1653,7 +1659,7 @@ fn layer_two_types(
 ) -> Types {
     let mut types: Types = field
         .iter()
-        .map(|pokemon| (pokemon.card, pokemon.pokemon_type().into_iter().collect()))
+        .map(|pokemon| (pokemon.card, pokemon.printed_types().collect()))
         .collect();
     become_types_of_energy(board, field, entries, negation, &mut types);
     for entry in entries.iter().filter(|entry| negation.is_active(entry)) {
@@ -1769,6 +1775,8 @@ struct OnField<'a> {
     /// 化石か。
     is_fossil: bool,
     abilities: &'a [Ability],
+    /// 特性ではない決まり。化石の「特殊状態にならず、にげられない」か、古代能力。なくならない。
+    rules: &'a [Passive],
     /// 効果で場のポケモンが持つようになった特性。ほかのポケモンのものも含む。
     all_granted: &'a [(CardIdx, Passive)],
     energies: &'a [Placed],
@@ -1793,8 +1801,8 @@ impl OnField<'_> {
     }
 
     /// カードのタイプ。
-    fn pokemon_type(&self) -> Option<EnergyType> {
-        self.stats.map(|stats| stats.pokemon_type)
+    fn printed_types(&self) -> impl Iterator<Item = EnergyType> {
+        self.stats.into_iter().flat_map(|stats| stats.types.iter())
     }
 
     /// 自身をきぜつさせる効果の特性を持つか。
@@ -1840,6 +1848,11 @@ fn field_pokemon(board: Board<'_>) -> Vec<OnField<'_>> {
             },
             is_fossil,
             abilities: catalog.abilities(id),
+            rules: if is_fossil {
+                catalog.trainer_passives(id)
+            } else {
+                catalog.ancient_trait(id)
+            },
             all_granted: board.inputs.granted(),
             energies,
             tools,
@@ -1917,10 +1930,8 @@ fn entries(board: Board<'_>, field: &[OnField<'_>]) -> (Vec<Entry>, bool) {
             push_passives(source, pokemon.player, anchor, pokemon.id, i, passive);
         }
     }
-    // 化石の「特殊状態にならず、にげられない」。特性ではないので、なくならない。
-    for pokemon in field.iter().filter(|pokemon| pokemon.is_fossil) {
-        let passives = catalog.trainer_passives(pokemon.id);
-        let source = Source::Fossil {
+    for pokemon in field.iter().filter(|pokemon| !pokemon.rules.is_empty()) {
+        let source = Source::Rule {
             pokemon: pokemon.card,
         };
         push_passives(
@@ -1929,7 +1940,7 @@ fn entries(board: Board<'_>, field: &[OnField<'_>]) -> (Vec<Entry>, bool) {
             Some(pokemon.card),
             pokemon.id,
             0,
-            passives,
+            pokemon.rules,
         );
     }
     for pokemon in field {
@@ -2134,7 +2145,7 @@ fn blocks_opponents_abilities(effect: ContinuousEffect) -> bool {
     )
 }
 
-/// `pokemon` が、相手の特性かスタジアムの効果を受けない特性か特殊エネルギーを持っていて、`entry` を受けないか
+/// `pokemon` が、相手の特性かスタジアムの効果を受けない特性か古代能力か特殊エネルギーを持っていて、`entry` を受けないか
 /// （公式 Q&A の「フュージョンエネルギー」と、アンノーンVSTAR、プテラVSTAR、ヨノワール）。
 fn blocks_entry(
     board: Board<'_>,
@@ -2145,7 +2156,7 @@ fn blocks_entry(
 ) -> bool {
     let from_opponents_ability = match entry.source {
         Source::Ability { .. } => pokemon.player != entry.owner,
-        Source::Fossil { .. }
+        Source::Rule { .. }
         | Source::Tool { .. }
         | Source::Energy { .. }
         | Source::Stadium { .. }
@@ -2181,7 +2192,8 @@ fn blocks_entry(
         let def = board.catalog.special_energy(energy.id);
         def.is_some_and(|def| def.passives.iter().any(protects))
     };
-    (passives.any(protects) && ability_active(pokemon.card))
+    pokemon.rules.iter().any(protects)
+        || (passives.any(protects) && ability_active(pokemon.card))
         || (pokemon.special_energy_as.is_none() && pokemon.energies.iter().any(by_energy))
 }
 
@@ -2208,7 +2220,7 @@ fn matches(
     let is_of_type = |wanted: EnergyType| match known {
         Some(known) => find(known.types, pokemon.card).is_some_and(|types| types.contains(&wanted)),
         // 層 1 はタイプを変える効果より前なので、カードのタイプで比べる（特性をなくす効果は [`negated_by`]）。
-        None => pokemon.pokemon_type() == Some(wanted),
+        None => pokemon.printed_types().any(|printed| printed == wanted),
     };
     whose
         && position
@@ -2401,10 +2413,9 @@ fn ability_order(
                 || changes_types(entry.effect)
         }
         Source::Stadium { .. } => negates_abilities(entry),
-        Source::Fossil { .. }
-        | Source::Tool { .. }
-        | Source::Energy { .. }
-        | Source::Applied(_) => false,
+        Source::Rule { .. } | Source::Tool { .. } | Source::Energy { .. } | Source::Applied(_) => {
+            false
+        }
     };
     let active = |card| negation.ability_active(card);
     let mut order: Vec<CardIdx> = entries
@@ -2501,7 +2512,7 @@ impl Negation {
         let tool_active = |entry: &Entry| match entry.source {
             Source::Tool { pokemon, .. } => !tools.contains(&pokemon),
             Source::Stadium { .. } | Source::Applied(_) => true,
-            Source::Ability { .. } | Source::Fossil { .. } | Source::Energy { .. } => false,
+            Source::Ability { .. } | Source::Rule { .. } | Source::Energy { .. } => false,
         };
         let changing = entries.iter().any(negates_by_type)
             && entries.iter().any(|entry| {
@@ -2547,7 +2558,7 @@ impl Negation {
         let by_ability = |entry: &Entry| match entry.source {
             Source::Ability { pokemon } => survived(pokemon),
             Source::Tool { .. }
-            | Source::Fossil { .. }
+            | Source::Rule { .. }
             | Source::Energy { .. }
             | Source::Stadium { .. }
             | Source::Applied(_) => false,
@@ -2582,7 +2593,7 @@ impl Negation {
         let from_cards = |entry: &Entry| match entry.source {
             Source::Ability { pokemon } => active(pokemon),
             Source::Tool { pokemon, .. } => !tools.contains(&pokemon),
-            Source::Fossil { .. }
+            Source::Rule { .. }
             | Source::Energy { .. }
             | Source::Stadium { .. }
             | Source::Applied(_) => false,
@@ -2624,7 +2635,7 @@ impl Negation {
                 !self.tools.contains(&pokemon) && !self.single_tools.contains(&tool)
             }
             // 効果のなくなった特殊エネルギーは、[`negate_first`] で除いてある。
-            Source::Fossil { .. }
+            Source::Rule { .. }
             | Source::Energy { .. }
             | Source::Stadium { .. }
             | Source::Applied(_) => true,
@@ -2663,6 +2674,7 @@ struct Received {
     attacks_twice: Option<TwiceWith>,
     evolve_on_entered_turn: Vec<EnergyType>,
     evolve_any_turn: bool,
+    two_energies_from_hand: bool,
     attack_on_first_turn: bool,
     attack_asleep_or_paralyzed: bool,
     keeps_on_heads: Vec<SpecialCondition>,
@@ -2883,6 +2895,9 @@ impl Received {
                 }
             }
             ContinuousEffect::EvolveAnyTurn => self.evolve_any_turn = true,
+            ContinuousEffect::TwoEnergiesFromHand => self.two_energies_from_hand = true,
+            // 進化するときに、カードの定義で見る。
+            ContinuousEffect::EvolvesFromHandAnyTurn | ContinuousEffect::HealsOnEvolving => {}
             ContinuousEffect::AttackOnFirstTurn => self.attack_on_first_turn = true,
             ContinuousEffect::AttackAsleepOrParalyzed => self.attack_asleep_or_paralyzed = true,
             ContinuousEffect::KeepsConditionOnHeads(condition) => {
