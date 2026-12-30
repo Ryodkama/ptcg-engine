@@ -16,6 +16,7 @@ mod promo;
 mod reprints;
 mod rulings;
 mod scarlet;
+mod sun_moon;
 mod sword_shield;
 mod sword_shield_large;
 mod sword_shield_records;

@@ -68,16 +68,10 @@ pub(super) fn each() -> Vec<(String, Vec<CardFilter>)> {
 /// `{count}` の言い回し。
 pub(super) fn counts() -> Vec<(String, Count)> {
     let theirs = Target::Active(PlayerSpec::Opponent);
-    let mut counts = vec![
-        (
-            "相手のバトルポケモンについている{type}エネルギーの数".to_owned(),
-            Count::EnergiesOfType(theirs),
-        ),
-        (
-            "自分のベンチポケモンにのっているダメカンの数".to_owned(),
-            Count::DamageCounters(Target::Bench(PlayerSpec::You)),
-        ),
-    ];
+    let mut counts = vec![(
+        "相手のバトルポケモンについている{type}エネルギーの数".to_owned(),
+        Count::EnergiesOfType(theirs),
+    )];
     counts.extend(basic_energies().map(|(label, filter)| {
         (
             format!("このポケモンについている{label}の数"),

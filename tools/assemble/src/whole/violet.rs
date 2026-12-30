@@ -9,7 +9,7 @@ use ptcg_engine::{
     Ability, AbilityLimit, CardFilter, CardSource, CardZone, Cmp, Cond, ContinuousEffect,
     DamageCondition, Declared, DeclaredWhen, Destination, Duration, Effect, EnergyType, Expr,
     FieldFilter, Flips, KnockOutCondition, Passive, PassiveCondition, PlayerSpec, PokemonFilter,
-    PokemonGroup, PokemonTraits, Position, PrizeChange, Recipients, RetreatCost, Selection, Stage,
+    PokemonGroup, PokemonTraits, Position, PrizeChange, Recipients, Selection, Stage,
     SwitchReceiver, Target, TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseEffect, Var,
     Whose,
 };
@@ -80,7 +80,7 @@ fn recover(filter: CardFilter, selection: Selection, v: &mut Vars) -> Result<Eff
 
 /// 自分の `pokemon` が、相手のポケモンからワザのダメージを受けてきぜつするたび、そのポケモンについている `energy` を
 /// 1 枚選び、このポケモンにつけ替えてよい。このポケモン自身がきぜつしたときは働かない。
-fn inherit_energy(
+pub(super) fn inherit_energy(
     pokemon: TriggerPokemon,
     energy: CardFilter,
     v: &mut Vars,
@@ -112,7 +112,7 @@ fn inherit_energy(
 }
 
 /// 特性「ラッキーボーナス」の型の、このカードをベンチに出したあとの効果。
-fn one_more_prize(v: &mut Vars) -> Result<Effect, BuildError> {
+pub(super) fn one_more_prize(v: &mut Vars) -> Result<Effect, BuildError> {
     let more = Effect::TakePrizes {
         player: YOU,
         count: 1,
@@ -122,22 +122,6 @@ fn one_more_prize(v: &mut Vars) -> Result<Effect, BuildError> {
 
 /// ワザの効果文の全体の型。
 pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
-    // スタジアムで増減していても、カードの表記で数える。
-    Whole {
-        key: "自分の山札を上から{n}枚トラッシュし、\
-              その中にあるにげるためのエネルギーが{n}個のポケモンの枚数×{n}ダメージ。",
-        build: |p, v| {
-            let discarded = v.fresh()?;
-            let discard = Effect::DiscardDeckTop {
-                player: YOU,
-                count: Expr::Const(p.n(0)?),
-                store: discarded,
-            };
-            let heavy = CardFilter::RetreatCostIs(RetreatCost(small(p.n(1)?)?));
-            let count = Expr::CountOf(discarded, heavy);
-            Ok(before_damage(discard).and(times_damage(count, p.n(2)?)))
-        },
-    },
     Whole {
         key: "相手は相手自身のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
               その後、新しく出てきたポケモンを{condition}にする。",

@@ -10,7 +10,7 @@ use ptcg_engine::{
 };
 
 use super::field::{attach_one_to_chosen, on_all, own_discard, place, place_until};
-use super::older::{hit_all, search_by_heads};
+use super::older::search_by_heads;
 use super::passive::{PassivePhrase, While, attacker_at, holder};
 use super::usage::{draw, look, single_kind};
 use super::{
@@ -113,14 +113,6 @@ pub(crate) const PHRASES: &[Phrase] = &[
         follow: Follow::Nothing,
     },
     Phrase {
-        key: "相手のベンチの{kind}全員にも、それぞれ{n}ダメージ。",
-        build: |p, v| {
-            let bench = PokemonGroup::Bench(OPPONENT);
-            hit_all(bench, single_kind(p, 0)?, p.n(0)?, v)
-        },
-        follow: Follow::Note(BENCH_NOTE),
-    },
-    Phrase {
         key: "相手のポケモン1匹にのっているダメカンを{n}個選び、相手の別のポケモン1匹にのせ替える。",
         build: |p, v| {
             let (source, removed, to) = (v.fresh()?, v.fresh()?, v.fresh()?);
@@ -138,22 +130,6 @@ pub(crate) const PHRASES: &[Phrase] = &[
                     choose_pokemon(field, PokemonFilter::Other(source), 1, to),
                     place(Target::Chosen(to), Expr::Count(removed)),
                 ]),
-            ))
-        },
-        follow: Follow::Nothing,
-    },
-    Phrase {
-        key: "次の相手の番、このポケモンがワザのダメージを受けてきぜつするとき、\
-              このポケモンはきぜつせず、残りHPが「10」の状態で場に残る。",
-        build: |_, _| {
-            let survive = ContinuousEffect::SurviveAttack {
-                full_hp: false,
-                when: DamageCondition::Always,
-            };
-            effect(continuous(
-                Target::This,
-                survive,
-                Duration::OpponentsNextTurn,
             ))
         },
         follow: Follow::Nothing,
@@ -846,30 +822,16 @@ fn undamaged_by(from: AttackerKind) -> Vec<Passive> {
 }
 
 /// 「〜なら、」の「〜」。
-pub(crate) const WHILES: &[While] = &[
-    While {
-        key: "場にスタジアムが出ている",
-        build: |_| Ok(PassiveCondition::AnyStadiumInPlay(Whose::Both)),
-    },
-    While {
-        key: "場に自分のスタジアムが出ている",
-        build: |_| Ok(PassiveCondition::AnyStadiumInPlay(Whose::Own)),
-    },
-];
+pub(crate) const WHILES: &[While] = &[While {
+    key: "場に自分のスタジアムが出ている",
+    build: |_| Ok(PassiveCondition::AnyStadiumInPlay(Whose::Own)),
+}];
 
 /// 継続効果の句の型。
 pub(crate) const PASSIVES: &[PassivePhrase] = &[
     PassivePhrase {
         key: "このポケモンは、特殊状態にならず、受けている特殊状態は、すべて回復する。",
         build: |_| Ok(no_conditions()),
-    },
-    PassivePhrase {
-        key: "自分の「{card_name}」が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。",
-        build: |p| {
-            let named = FieldFilter::new(Whose::Own, Position::Any).named(p.params.card(0)?);
-            let more = ContinuousEffect::DamageToOpponentsActive(p.params.signed(0)?);
-            Ok(field(named, more))
-        },
     },
     PassivePhrase {
         key: "{field}は、もとのタイプに加え{type}タイプも持つ。",

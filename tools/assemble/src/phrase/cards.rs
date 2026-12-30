@@ -93,7 +93,11 @@ pub(crate) fn invite(filter: CardFilter, selection: Selection, chosen: Var) -> E
 }
 
 /// `player` の山札を上から見て、自分が決めた順に山札の上にもどす。
-fn rearrange(player: PlayerSpec, count: u16, vars: &mut Vars) -> Result<Effect, BuildError> {
+pub(crate) fn rearrange(
+    player: PlayerSpec,
+    count: u16,
+    vars: &mut Vars,
+) -> Result<Effect, BuildError> {
     let (looked, ordered) = (vars.fresh()?, vars.fresh()?);
     Ok(Effect::seq([
         Effect::LookAtDeckTop {

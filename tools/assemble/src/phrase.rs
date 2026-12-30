@@ -32,6 +32,8 @@ pub(crate) mod fossils;
 pub(crate) mod lost_zone;
 pub(crate) mod older;
 pub(crate) mod passive;
+pub(crate) mod sun_moon;
+pub(crate) mod sun_moon_passive;
 pub(crate) mod usage;
 pub(crate) mod xy;
 
@@ -44,6 +46,7 @@ pub(crate) const TABLES: &[&[Phrase]] = &[
     fossils::PHRASES,
     lost_zone::PHRASES,
     older::PHRASES,
+    sun_moon::PHRASES,
     black_white::PHRASES,
     xy::PHRASES,
 ];
@@ -55,6 +58,7 @@ pub(crate) const CONDITION_TABLES: &[&[Condition]] = &[
     field::CONDITIONS,
     lost_zone::CONDITIONS,
     older::CONDITIONS,
+    sun_moon::CONDITIONS,
     black_white::CONDITIONS,
     xy::CONDITIONS,
 ];
@@ -74,6 +78,7 @@ pub(crate) const NAMED_TABLES: &[&[Phrase]] = &[
     field::NAMED,
     fossils::NAMED,
     older::NAMED,
+    sun_moon::NAMED,
     black_white::NAMED,
     xy::NAMED,
 ];
@@ -3627,6 +3632,7 @@ pub(crate) fn indicator(cond: &Cond) -> Expr {
         | Cond::MovedFromBench(_)
         | Cond::MovedFromBenchLastTurn(_)
         | Cond::RetreatedLastTurn(_)
+        | Cond::DamagedInActive(_)
         | Cond::AttackCoinTails(_)
         | Cond::Healed(_)
         | Cond::InCondition(..)
@@ -3638,6 +3644,7 @@ pub(crate) fn indicator(cond: &Cond) -> Expr {
         | Cond::HandsShareName
         | Cond::Matches(..)
         | Cond::UsedAbilityNamed(..)
-        | Cond::VstarPowerUsed(_) => Expr::Holds(Box::new(cond.clone())),
+        | Cond::VstarPowerUsed(_)
+        | Cond::GxAttackUsed(_) => Expr::Holds(Box::new(cond.clone())),
     }
 }

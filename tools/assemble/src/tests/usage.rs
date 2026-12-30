@@ -1255,7 +1255,8 @@ fn searching_the_deck_for_kinds() {
         ),
     ]);
     // カードの名前ではない「」は、名前として読まない
-    let group = "自分の山札から「ウルトラビースト」を1枚選び、相手に見せて、手札に加える。そして山札を切る。";
+    let group =
+        "自分の山札から「ためす種類」を1枚選び、相手に見せて、手札に加える。そして山札を切る。";
     assert!(is_unsupported(
         &try_trainer(TrainerKind::Item, group).unwrap_err()
     ));
@@ -1755,6 +1756,15 @@ fn text_of(key: &str) -> String {
         .replace(
             "ワザ「{card_name}」を使うための",
             "ワザ「ガッツファイト」を使うための",
+        )
+        .replace("ワザ「{card_name}」を持つ", "ワザ「ほっぺすりすり」を持つ")
+        .replace(
+            "この「{card_name}」と残りのサイドを",
+            &format!("この「{}」と残りのサイドを", NAMED_CARDS[0].0),
+        )
+        .replace(
+            "と「{card_name}」が、相手のポケモンから受けるワザ",
+            &format!("と「{}」が、相手のポケモンから受けるワザ", NAMED_CARDS[0].0),
         )
         // 1 つ目と同じ名前
         .replace(

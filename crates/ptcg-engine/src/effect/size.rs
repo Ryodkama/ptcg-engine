@@ -221,6 +221,7 @@ fn of_cond(cond: &Cond, depth: u32) -> Option<u64> {
         | Cond::MovedFromBench(_)
         | Cond::MovedFromBenchLastTurn(_)
         | Cond::RetreatedLastTurn(_)
+        | Cond::DamagedInActive(_)
         | Cond::AttackCoinTails(_)
         | Cond::Healed(_)
         | Cond::InCondition(..)
@@ -230,7 +231,8 @@ fn of_cond(cond: &Cond, depth: u32) -> Option<u64> {
         | Cond::WeakToTypeOf(..)
         | Cond::UsedAbilityNamed(..)
         | Cond::HandsShareName
-        | Cond::VstarPowerUsed(_) => Some(1),
+        | Cond::VstarPowerUsed(_)
+        | Cond::GxAttackUsed(_) => Some(1),
     }
 }
 

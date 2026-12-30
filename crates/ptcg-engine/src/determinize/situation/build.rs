@@ -889,8 +889,11 @@ impl<'a> Table<'a> {
             }
         }
         let taken = pokemon.attack_damage_taken;
-        if taken != DamageCounters::default()
-            && !log.history.restore_attack_damage(turn, owner, id, taken)
+        let in_active = pokemon.damaged_in_active;
+        if (taken != DamageCounters::default() || in_active)
+            && !log
+                .history
+                .restore_attack_damage(turn, owner, id, taken, in_active)
         {
             return Err(SituationError::Turn(0));
         }

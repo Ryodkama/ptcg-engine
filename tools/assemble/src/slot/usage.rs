@@ -5,7 +5,9 @@ use ptcg_engine::{
     PokemonGroup, PokemonTraits, Position, SpecialCondition, Stage, TagFilter, TrainerKind, Whose,
 };
 
-use super::{BASIC_ENERGY_TYPES, TYPES, YOU, any_energy, evolved, groups, traits, without_rule};
+use super::{
+    BASIC_ENERGY_TYPES, NO_GX, TYPES, YOU, any_energy, evolved, groups, traits, without_rule,
+};
 
 /// 「（「ルールを持つポケモン」をのぞく）」
 const NO_RULE: &str = "（「ルールを持つポケモン」をのぞく）";
@@ -57,6 +59,11 @@ pub(super) fn to() -> Vec<(String, (PokemonGroup, PokemonFilter))> {
             ..PokemonTraits::default()
         });
         to.push((format!("{place}ポケモン{NO_RULE}"), (group, no_rule)));
+        let no_gx = traits(PokemonTraits {
+            except_tag: Some(CardTag::GxOrOldEx),
+            ..PokemonTraits::default()
+        });
+        to.push((format!("{place}ポケモン{NO_GX}"), (group, no_gx)));
     }
     let more = [
         ("「メガシンカex」", CardTag::MegaEx),
@@ -140,7 +147,18 @@ pub(super) fn each() -> Vec<(String, Vec<CardFilter>)> {
         vec![CardFilter::Pokemon, trainer(TrainerKind::Supporter)],
     ));
     each.extend(super::xy::each());
+    each.push((
+        "サポートとスタジアム".to_owned(),
+        vec![
+            trainer(TrainerKind::Supporter),
+            trainer(TrainerKind::Stadium),
+        ],
+    ));
     for (label, t) in TYPES {
+        each.push((
+            format!("グッズと{label}エネルギー"),
+            vec![trainer(TrainerKind::Item), CardFilter::EnergyOf(t)],
+        ));
         each.push((
             format!("{label}ポケモンとグッズ"),
             vec![CardFilter::PokemonOfType(t), trainer(TrainerKind::Item)],
@@ -263,6 +281,10 @@ fn kinds_of_pokemon() -> Vec<(String, FieldFilter)> {
         ),
         (format!("ポケモン{NO_RULE}"), any.tagged(no_rule)),
         (format!("ベンチポケモン{NO_RULE}"), bench.tagged(no_rule)),
+        (
+            format!("ポケモン{NO_GX}"),
+            any.tagged(TagFilter::Without(CardTag::GxOrOldEx)),
+        ),
         (
             "ベンチのたねポケモン".to_owned(),
             bench.of_stage(Stage::Basic),

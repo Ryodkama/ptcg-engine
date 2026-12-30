@@ -116,6 +116,7 @@ def decode(cards, encoded, index=0):
         return {
             "this_turn": tuple(now[name] for name in THIS_TURN),
             "attack_damage_taken": now["attack_damage_taken"],
+            "damaged_in_active": now["damaged_in_active"],
             "stats": now["known"]
             and {
                 "max_hp": now["max_hp"],
@@ -321,6 +322,7 @@ def expected(cards, observation):
         result = {
             "this_turn": tuple(turn.get(name, False) for name in THIS_TURN),
             "attack_damage_taken": turn["attack_damage_taken"] * 10,
+            "damaged_in_active": turn.get("damaged_in_active", False),
             "stats": False,
         }
         if stats:

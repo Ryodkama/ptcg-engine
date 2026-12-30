@@ -85,7 +85,7 @@ pub(super) fn on_all(
 }
 
 /// `group` の `filter` のポケモンそれぞれについて、`make` の効果を行う。
-fn for_each(
+pub(super) fn for_each(
     group: PokemonGroup,
     filter: PokemonFilter,
     vars: &mut Vars,
@@ -204,7 +204,7 @@ pub(crate) fn strip(target: Target, vars: &mut Vars) -> Result<Effect, BuildErro
 }
 
 /// 相手のポケモンについているエネルギーを 1 個選び、相手の `among` のポケモンにつけ替える。
-fn move_opponents_energy(
+pub(super) fn move_opponents_energy(
     from: Target,
     group: PokemonGroup,
     vars: &mut Vars,

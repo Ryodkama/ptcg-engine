@@ -1504,14 +1504,6 @@ fn more_conditions() {
             "{text}"
         );
     }
-    // 「ポケモンGX」かどうかで変わるダメージの句の型は、まだ無い（#327）
-    assert!(matches!(
-        rejected_with(
-            "相手のバトルポケモンが「ポケモンGX」なら、50ダメージ追加。",
-            PLUS
-        ),
-        Rejection::NoPhrase(_)
-    ));
 }
 
 // --- つなぎの規則 ---

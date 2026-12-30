@@ -217,7 +217,7 @@ pub(super) fn hit_all(
 }
 
 /// 場のポケモンについている基本エネルギーのタイプの数を、`make` のダメージにする。
-fn basic_types(
+pub(super) fn basic_types(
     from: CardSource,
     vars: &mut Vars,
     make: impl FnOnce(Expr) -> Result<ptcg_cards::parts::AttackText, BuildError>,

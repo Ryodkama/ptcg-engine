@@ -293,12 +293,14 @@ impl fmt::Display for ParamError {
 }
 
 /// 効果文が「」で書く、カードの種類の言葉。カードの名前ではない。
-const KIND_WORDS: [&str; 5] = [
+const KIND_WORDS: [&str; 7] = [
     "ポケモンのどうぐ",
     "スタジアム",
     "特殊エネルギー",
     "ポケモンVMAX",
     "ポケモンV・GX",
+    "ポケモンGX",
+    "ポケモンGX・EX",
 ];
 
 /// 「「●●（『ポケモンex』をふくむ）」」の、名前のあと。

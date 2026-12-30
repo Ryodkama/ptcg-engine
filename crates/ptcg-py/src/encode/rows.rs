@@ -141,6 +141,7 @@ row! {
         tool_attached_from_hand: Flag, "この番に、手札からどうぐをつけたか";
         coins_reflipped: Flag, "この番に、ワザのコインを投げなおしたか";
         attack_damage_taken: Number, "最後の相手の番（今が相手の番なら今の番）に、相手のワザで受けたダメージ。回復しても減らない";
+        damaged_in_active: Flag, "最後の相手の番に、バトル場で相手のワザのダメージを受けたか。今ベンチにいても 1";
     }
 }
 

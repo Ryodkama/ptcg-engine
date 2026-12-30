@@ -944,6 +944,32 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
             })
         },
     },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    Entry {
+        key: "このカードは、無色エネルギー1個ぶんとしてはたらく。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 1)],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    // 句 {holder}についているなら、すべてのタイプのエネルギー{n}個ぶんとしてはたらく。（値 1、たねポケモン）
+    Entry {
+        key: "このカードは、無色エネルギー1個ぶんとしてはたらく。\
+              たねポケモンについているかぎり、\
+              すべてのタイプのエネルギー1個ぶんとしてはたらく。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![
+                    Provision::new(Provides::Type(EnergyType::Colorless), 1),
+                    Provision::new(Provides::AllTypes, 1).only_when([ProvidesWhen::OnBasic]),
+                ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
     // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、2）
     Entry {
         key: "このカードは、無色エネルギー2個ぶんとしてはたらく。",
@@ -1128,6 +1154,147 @@ pub(super) const ENERGIES: &[Entry<SpecialEnergyDef>] = &[
             Ok(SpecialEnergyDef {
                 provisions: vec![Provision::new(Provides::AllTypes, 2)],
                 attach_to: Some(AttachTo::OfType(EnergyType::Dragon)),
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは{type}ポケモンにしかつけられず、ついているかぎり{type}エネルギー{n}個ぶんとしてはたらく。（値 フェアリー、フェアリー、1）
+    // 句 このカードをつけている{holder}は、相手のポケモンが使うワザの効果を受けない。（値 フェアリーポケモン）
+    // 規則 注記 （すでに受けている効果は、なくならない。）
+    // 句 （このカードが{type}ポケモン以外についているなら、トラッシュする。）（値 フェアリー）
+    Entry {
+        key: "このカードはフェアリーポケモンにしかつけられず、\
+              ついているかぎりフェアリーエネルギー1個ぶんとしてはたらく。\
+              このカードをつけているフェアリーポケモンは、\
+              相手のポケモンが使うワザの効果を受けない。\
+              （すでに受けている効果はなくならない。\
+              ）（このカードがフェアリーポケモン以外についているなら、トラッシュする。\
+              ）",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Fairy), 1)],
+                attach_to: Some(AttachTo::OfType(EnergyType::Fairy)),
+                passives: vec![
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::NoAttackEffects(DamageCondition::OpponentsPokemon),
+                    )
+                    .only_while(PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Fairy),
+                    )),
+                ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    // 句 このカードをつけている{holder}の弱点は、すべてなくなる。（値 ポケモン）
+    Entry {
+        key: "このカードは無色エネルギー1個ぶんとしてはたらく。\
+              このカードをつけているポケモンの弱点は、すべてなくなる。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 1)],
+                passives: vec![Passive::new(Recipients::This, ContinuousEffect::NoWeakness)],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは、ポケモンについているかぎり、{type}エネルギー{n}個ぶんとしてはたらく。（値 無色、1）
+    // 規則 注記 このカードを手札からポケモンにつけたとき、
+    // 句 自分の山札を{n}枚引く。（値 1）
+    Entry {
+        key: "このカードは無色エネルギー1個ぶんとしてはたらく。\
+              このカードを手札からポケモンにつけたとき、自分の山札を1枚引く。",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Colorless), 1)],
+                triggers: vec![Trigger {
+                    when: TriggerWhen::AttachedFromHand(AttachedTo::Any),
+                    effect: Effect::Draw {
+                        player: PlayerSpec::You,
+                        count: n(1),
+                    },
+                }],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは{type}ポケモンにしかつけられず、ついているかぎり{type}エネルギー{n}個ぶんとしてはたらく。（値 鋼、鋼、1）
+    // 句 このカードをつけている{holder}が、相手のポケモンから受けるワザのダメージは「-{n}」される。（値 10、鋼ポケモン）
+    // 句 （このカードが{type}ポケモン以外についているなら、トラッシュする。）（値 鋼）
+    Entry {
+        key: "このカードは鋼ポケモンにしかつけられず、\
+              ついているかぎり鋼エネルギー1個ぶんとしてはたらく。\
+              このカードをつけている鋼ポケモンが、\
+              相手のポケモンから受けるワザのダメージは「-10」される。\
+              （このカードが鋼ポケモン以外についているなら、トラッシュする。）",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Metal), 1)],
+                attach_to: Some(AttachTo::OfType(EnergyType::Metal)),
+                passives: vec![
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::DamageTaken {
+                            amount: -10,
+                            when: DamageCondition::OpponentsPokemon,
+                        },
+                    )
+                    .only_while(PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Metal),
+                    )),
+                ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは{type}ポケモンにしかつけられず、ついているかぎり{type}エネルギー{n}個ぶんとしてはたらく。（値 闘、闘、1）
+    // 句 このカードをつけている{holder}が使うワザの、相手のバトルポケモンへのダメージは「+{n}」される。（値 20、闘ポケモン）
+    // 句 （このカードが{type}ポケモン以外についているなら、トラッシュする。）（値 闘）
+    Entry {
+        key: "このカードは闘ポケモンにしかつけられず、\
+              ついているかぎり闘エネルギー1個ぶんとしてはたらく。\
+              このカードをつけている闘ポケモンが使うワザの、\
+              相手のバトルポケモンへのダメージは、「+20」される。\
+              （このカードが闘ポケモン以外についているなら、トラッシュする。）",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Fighting), 1)],
+                attach_to: Some(AttachTo::OfType(EnergyType::Fighting)),
+                passives: vec![
+                    Passive::new(
+                        Recipients::This,
+                        ContinuousEffect::DamageToOpponentsActive(20),
+                    )
+                    .only_while(PassiveCondition::Holder(
+                        FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Fighting),
+                    )),
+                ],
+                ..SpecialEnergyDef::default()
+            })
+        },
+    },
+    // 句 このカードは{type}ポケモンにしかつけられず、ついているかぎり{type}エネルギー{n}個ぶんとしてはたらく。（値 雷、雷、1）
+    // 句 このカードをつけている{holder}の弱点は、すべてなくなる。（値 雷ポケモン）
+    // 句 （このカードが{type}ポケモン以外についているなら、トラッシュする。）（値 雷）
+    Entry {
+        key: "このカードは雷ポケモンにしかつけられず、\
+              ついているかぎり雷エネルギー1個ぶんとしてはたらく。\
+              このカードをつけている雷ポケモンの弱点は、すべてなくなる。\
+              （このカードが雷ポケモン以外についているなら、トラッシュする。）",
+        build: |_| {
+            Ok(SpecialEnergyDef {
+                provisions: vec![Provision::new(Provides::Type(EnergyType::Lightning), 1)],
+                attach_to: Some(AttachTo::OfType(EnergyType::Lightning)),
+                passives: vec![
+                    Passive::new(Recipients::This, ContinuousEffect::NoWeakness).only_while(
+                        PassiveCondition::Holder(
+                            FieldFilter::new(Whose::Own, Position::Any)
+                                .of_type(EnergyType::Lightning),
+                        ),
+                    ),
+                ],
                 ..SpecialEnergyDef::default()
             })
         },

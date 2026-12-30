@@ -129,7 +129,8 @@ pub(crate) const TYPES: [(&str, EnergyType); 11] = [
 ];
 
 /// 基本エネルギーのあるタイプ。
-const BASIC_ENERGY_TYPES: [&str; 8] = ["草", "炎", "水", "雷", "超", "闘", "悪", "鋼"];
+const BASIC_ENERGY_TYPES: [&str; 9] =
+    ["草", "炎", "水", "雷", "超", "闘", "悪", "鋼", "フェアリー"];
 
 /// 基本エネルギーと特殊エネルギー。
 pub(crate) fn any_energy() -> CardFilter {
@@ -149,8 +150,11 @@ fn energy_kinds() -> Vec<(String, CardFilter)> {
     ];
     for (label, t) in TYPES {
         kinds.push((format!("{label}エネルギー"), CardFilter::EnergyOf(t)));
+        if BASIC_ENERGY_TYPES.contains(&label) {
+            let basic = CardFilter::BasicEnergyOf(t);
+            kinds.push((format!("基本{label}エネルギー"), basic));
+        }
     }
-    kinds.extend(xy::basic_energies());
     kinds
 }
 
@@ -174,6 +178,11 @@ pub(crate) fn groups() -> Vec<(String, CardTag)> {
         ("「ポケモンV」", CardTag::V),
         ("「ポケモンex・V」", CardTag::ExOrV),
         ("「ポケモンV・GX」", CardTag::VOrGx),
+        ("「ポケモンGX」", CardTag::Gx),
+        ("「ポケモンGX・EX」", CardTag::GxOrOldEx),
+        ("「ウルトラビースト」", CardTag::UltraBeast),
+        ("「TAG TEAM」のポケモン", CardTag::TagTeam),
+        ("TAG TEAMのポケモン", CardTag::TagTeam),
         ("「ポケモンVMAX」", CardTag::VMax),
         ("「ポケモンVSTAR」", CardTag::VStar),
         ("「いちげき」のポケモン", CardTag::SingleStrike),
@@ -203,6 +212,9 @@ pub(crate) fn skills() -> impl Iterator<Item = (String, Skill)> {
         attack.into_iter().chain(ability)
     })
 }
+
+/// 「（「ポケモンGX・EX」をのぞく）」
+const NO_GX: &str = "（「ポケモンGX・EX」をのぞく）";
 
 /// 「たねポケモン（「ポケモンGX」をのぞく）」
 fn basic_except_gx() -> PokemonFilter {
@@ -306,6 +318,10 @@ pub(crate) fn kinds() -> Vec<(String, Vec<PokemonFilter>)> {
             energy_type: Some(t),
             ..PokemonTraits::default()
         };
+        kinds.push((
+            format!("{label}タイプの進化ポケモン"),
+            vec![PokemonFilter::EvolvedOfType(t)],
+        ));
         for (kind, traits) in [
             (
                 "たねポケモン",
@@ -339,6 +355,11 @@ pub(crate) fn kinds() -> Vec<(String, Vec<PokemonFilter>)> {
             vec![with_energy(t)],
         ));
     }
+    let no_gx = traits(PokemonTraits {
+        except_tag: Some(CardTag::GxOrOldEx),
+        ..PokemonTraits::default()
+    });
+    kinds.push((format!("ポケモン{NO_GX}"), vec![no_gx]));
     for (label, tag) in groups() {
         kinds.push((label, vec![PokemonFilter::WithTag(tag)]));
     }
@@ -480,7 +501,6 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
             without_rule(CardFilter::BasicPokemon),
         ),
         ("「ポケモンex」", CardFilter::PokemonWithTag(CardTag::Ex)),
-        ("「ポケモンGX」", CardFilter::PokemonWithTag(CardTag::Gx)),
         (
             "「メガシンカex」",
             CardFilter::PokemonWithTag(CardTag::MegaEx),
@@ -494,7 +514,20 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
             CardFilter::Pokemon.or(CardFilter::BasicEnergy),
         ),
         ("好きなカード", CardFilter::Any),
+        (
+            "「TAG TEAM」のカード",
+            CardFilter::WithTag(CardTag::TagTeam),
+        ),
+        ("「TAG TEAM」のサポート", supporter_of(CardTag::TagTeam)),
         // 場所を指す言葉のあとに続くので、「、」から始まる
+        (
+            "、それぞれちがうタイプのたねポケモン",
+            CardFilter::BasicPokemon.and(CardFilter::DifferentTypeFromPicked),
+        ),
+        (
+            "、それぞれちがう名前の「ポケモンGX」",
+            CardFilter::PokemonWithTag(CardTag::Gx).and(CardFilter::DifferentNameFromPicked),
+        ),
         (
             "、それぞれちがうタイプの基本エネルギー",
             CardFilter::BasicEnergy.and(CardFilter::DifferentTypeFromPicked),
@@ -534,6 +567,12 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
     .into_iter()
     .map(|(label, filter)| (label.to_owned(), filter))
     .collect();
+    for cost in 1..=4 {
+        cards.push((
+            format!("にげるためのエネルギーが{cost}個のポケモン"),
+            CardFilter::RetreatCostIs(RetreatCost(cost)),
+        ));
+    }
     for (label, t) in TYPES {
         cards.push((format!("{label}ポケモン"), CardFilter::PokemonOfType(t)));
         cards.push((format!("{label}エネルギー"), CardFilter::EnergyOf(t)));
@@ -546,7 +585,30 @@ pub(crate) fn cards() -> Vec<(String, CardFilter)> {
             format!("{label}タイプの進化ポケモン"),
             evolved().and(CardFilter::PokemonOfType(t)),
         ));
+        cards.push((
+            format!("{label}タイプの「ポケモンGX・EX」"),
+            CardFilter::PokemonOfType(t).and(CardFilter::PokemonWithTag(CardTag::GxOrOldEx)),
+        ));
+        for (other, o) in TYPES.into_iter().filter(|&(other, _)| other != label) {
+            let either = CardFilter::PokemonOfType(t).or(CardFilter::PokemonOfType(o));
+            cards.push((format!("{label}または{other}ポケモン"), either.clone()));
+            // 雷とドラゴンの組は、上の表にある
+            if (label, other) != ("雷", "ドラゴン") {
+                cards.push((
+                    format!("{label}または{other}タイプのたねポケモン"),
+                    CardFilter::BasicPokemon.and(either),
+                ));
+            }
+        }
     }
+    cards.push((
+        format!("ポケモン{NO_GX}"),
+        CardFilter::Pokemon.except(CardFilter::PokemonWithTag(CardTag::GxOrOldEx)),
+    ));
+    cards.push((
+        "（プリズムスター）のカード".to_owned(),
+        CardFilter::WithTag(CardTag::PrismStar),
+    ));
     for (style, tag) in [
         ("「いちげき」の", CardTag::SingleStrike),
         ("「れんげき」の", CardTag::RapidStrike),
@@ -647,7 +709,15 @@ pub(crate) enum Count {
 pub(crate) const PRIZES: u16 = 6;
 
 /// `{count}` の、決まった言い回し。
-const COUNTS: [(&str, Count); 28] = [
+const COUNTS: [(&str, Count); 30] = [
+    (
+        "自分のベンチポケモンにのっているダメカンの数",
+        Count::DamageCounters(Target::Bench(YOU)),
+    ),
+    (
+        "自分のポケモン全員についている基本エネルギーの数",
+        Count::EnergyCards(Target::Field(YOU), CardFilter::BasicEnergy),
+    ),
     (
         "このポケモンが受けている特殊状態の数",
         Count::Conditions(Target::This),

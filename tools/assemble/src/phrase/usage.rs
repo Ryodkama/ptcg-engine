@@ -69,6 +69,25 @@ pub(crate) const RESTS: &[(&str, Rest)] = &[
         |looked, _, vars| Ok(vec![Effect::put_looked_on_bottom(looked, vars.fresh()?)]),
     ),
     (
+        "残りのカードは好きな順番に入れ替えて、山札の下にもどす。",
+        |looked, _, vars| {
+            let cards = vars.fresh()?;
+            Ok(vec![
+                Effect::ChooseCards {
+                    chooser: YOU,
+                    from: CardSource::Looked(looked),
+                    filter: CardFilter::Any,
+                    selection: Selection::All,
+                    store: cards,
+                },
+                Effect::MoveCards {
+                    cards,
+                    to: Destination::DeckBottom,
+                },
+            ])
+        },
+    ),
+    (
         "残りのカードは手札に加える。",
         |looked, _, vars| {
             let cards = vars.fresh()?;
@@ -1180,10 +1199,9 @@ pub(crate) const PHRASES: &[Phrase] = &[
     Phrase {
         key: "相手の場のポケモンについている{energy}を{n}個選び、トラッシュする。",
         build: |p, v| {
-            only_one(p.n(0)?)?;
             let from = CardSource::Attached(Target::Field(OPPONENT));
             let discard = Destination::Discard;
-            effect(move_chosen(from, p.cards(0)?, units(1), discard, v)?)
+            effect(move_chosen(from, p.cards(0)?, units(p.n(0)?), discard, v)?)
         },
         follow: Follow::Nothing,
     },

@@ -111,6 +111,9 @@ struct AttackDamageTaken {
     pokemon: PokemonId,
     /// 残り HP より多くても、受けたダメージのぶん。
     counters: DamageCounters,
+    /// バトル場で受けたダメージがあるか。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    in_active: bool,
 }
 
 /// ポケモン 1 匹が、番の中できぜつしたことの記録。
@@ -255,11 +258,13 @@ impl History {
     }
 
     /// 今の番 `turn` に、`pokemon` が相手のワザで、ダメカン `counters` 個ぶんのダメージを受けたと記録する。
+    /// `in_active` は、バトル場で受けたか。
     pub(crate) fn record_attack_damage(
         &mut self,
         turn: Option<TurnInfo>,
         pokemon: PokemonId,
         counters: DamageCounters,
+        in_active: bool,
     ) {
         let Some(turn) = turn.map(TurnInfo::number_nonzero) else {
             return;
@@ -268,16 +273,20 @@ impl History {
         self.attack_damage.retain(|old| old.turn.get() >= oldest);
         let mut known = self.attack_damage.iter_mut();
         match known.find(|old| old.turn == turn && old.pokemon == pokemon) {
-            Some(old) => old.counters = old.counters.saturating_add(counters),
+            Some(old) => {
+                old.counters = old.counters.saturating_add(counters);
+                old.in_active |= in_active;
+            }
             None => self.attack_damage.push(AttackDamageTaken {
                 turn,
                 pokemon,
                 counters,
+                in_active,
             }),
         }
     }
 
-    /// [`History::attack_damage_taken`] が `counters` になる記録を、あとから足す。相手の番がまだ無ければ、何もせず
+    /// [`History::attack_damage_taken`] が `counters` に、[`History::damaged_in_active`] が `in_active` になる記録を、あとから足す。相手の番がまだ無ければ、何もせず
     /// `false`。
     pub(crate) fn restore_attack_damage(
         &mut self,
@@ -285,6 +294,7 @@ impl History {
         owner: PlayerId,
         pokemon: PokemonId,
         counters: DamageCounters,
+        in_active: bool,
     ) -> bool {
         let Some(turn) = last_opponents_turn(turn, owner).and_then(NonZeroU32::new) else {
             return false;
@@ -293,6 +303,7 @@ impl History {
             turn,
             pokemon,
             counters,
+            in_active,
         });
         true
     }
@@ -305,11 +316,30 @@ impl History {
         owner: PlayerId,
         pokemon: PokemonId,
     ) -> DamageCounters {
+        self.damage_in_opponents_turn(turn, owner, pokemon)
+            .map_or(DamageCounters::default(), |taken| taken.counters)
+    }
+
+    /// 最後の相手の番に、`owner` のポケモン `pokemon` が、バトル場で相手のワザのダメージを受けたか。
+    pub(crate) fn damaged_in_active(
+        &self,
+        turn: Option<TurnInfo>,
+        owner: PlayerId,
+        pokemon: PokemonId,
+    ) -> bool {
+        self.damage_in_opponents_turn(turn, owner, pokemon)
+            .is_some_and(|taken| taken.in_active)
+    }
+
+    fn damage_in_opponents_turn(
+        &self,
+        turn: Option<TurnInfo>,
+        owner: PlayerId,
+        pokemon: PokemonId,
+    ) -> Option<&AttackDamageTaken> {
         let opponents = turn.and_then(|turn| last_opponents_turn(turn, owner));
         let mut taken = self.attack_damage.iter();
-        taken
-            .find(|taken| taken.pokemon == pokemon && Some(taken.turn.get()) == opponents)
-            .map_or(DamageCounters::default(), |taken| taken.counters)
+        taken.find(|taken| taken.pokemon == pokemon && Some(taken.turn.get()) == opponents)
     }
 
     /// 番 `turn` に、`player` がサイドを 1 枚とったと記録する。

@@ -124,6 +124,16 @@ pub(crate) const ENERGIES: &[EnergyPhrase] = &[
         },
     },
     EnergyPhrase {
+        key: "このカードは{type}ポケモンにしかつけられず、ついているかぎり{type}エネルギー{n}個ぶんとしてはたらく。",
+        build: |p| {
+            let provides = Provides::Type(p.params.energy_type(1)?);
+            Ok(EnergyParts {
+                attach_to: Some(AttachTo::OfType(p.params.energy_type(0)?)),
+                ..Provision::new(provides, units(p, 0)?).into()
+            })
+        },
+    },
+    EnergyPhrase {
         key: "{holder}についているなら、{type}エネルギー{n}個ぶんとしてはたらく。",
         build: |p| Ok(typed(p)?.only_when([on_holder(p)?]).into()),
     },

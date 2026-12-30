@@ -253,6 +253,8 @@ pub struct ThisTurnView {
     tool_attached_from_hand: bool,
     coins_reflipped: bool,
     attack_damage_taken: DamageCounters,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    damaged_in_active: bool,
 }
 
 impl ThisTurnView {
@@ -297,6 +299,12 @@ impl ThisTurnView {
     #[must_use]
     pub fn attack_damage_taken(self) -> DamageCounters {
         self.attack_damage_taken
+    }
+
+    /// 最後の相手の番に、バトル場で相手のワザのダメージを受けたか。今の場所とは関わらない。
+    #[must_use]
+    pub fn damaged_in_active(self) -> bool {
+        self.damaged_in_active
     }
 }
 
@@ -421,6 +429,7 @@ impl GameState {
         let turn = self.turn();
         let mut view = ThisTurnView {
             attack_damage_taken: self.history().attack_damage_taken(turn, owner, pokemon),
+            damaged_in_active: self.history().damaged_in_active(turn, owner, pokemon),
             healed: false,
             moved_from_bench: false,
             moved_from_bench_last_turn: self.history().happened_last_turn(

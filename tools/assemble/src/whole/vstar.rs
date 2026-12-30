@@ -1,8 +1,8 @@
 //! ポケモン VMAX、ポケモン VSTAR と VSTAR パワーの効果文の全体の型（[`super`]、#282）。
 
 use ptcg_cards::parts::{
-    AttackText, TrainerText, activated_when, also_damage, before_damage, bonus_damage, declared,
-    effects, passives, triggered, usable_when,
+    AttackText, TrainerText, activated_when, before_damage, bonus_damage, declared, effects,
+    passives, usable_when,
 };
 use ptcg_cards::skill_name_id;
 use ptcg_engine::{
@@ -221,10 +221,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             Ok(grant_ability(others, ContinuousEffect::NegateAbilities))
         },
     },
-    Whole {
-        key: "この番が終わったら、もう{n}回自分の番を始める。",
-        build: |p, _| Ok(effects(extra_turn(p.n(0)?)?)),
-    },
     // 続けて使えないことは、自分のポケモンが自分のワザとして使ったときだけ数える（公式 Q&A のチャーレムV）。
     Whole {
         key: "相手のポケモン1匹に、ダメカンを{n}個のせる。\
@@ -270,18 +266,6 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
         key: "自分の手札から{energy}を{n}枚選び、自分のポケモンにつける。\
               その後、そのポケモンのHPを「{n}」回復する。",
         build: |p, v| attach_and_heal(p, PokemonGroup::Field(YOU), v),
-    },
-    Whole {
-        key: "相手のベンチの「ポケモンV」1匹にも、{n}ダメージ。［ベンチは弱点・抵抗力を計算しない。］",
-        build: |p, v| {
-            let chosen = v.fresh()?;
-            let (bench, kind) = (
-                PokemonGroup::Bench(OPPONENT),
-                PokemonFilter::WithTag(CardTag::V),
-            );
-            Ok(before_damage(choose_pokemon(bench, kind, 1, chosen))
-                .and(also_damage(Target::Chosen(chosen), p.n(0)?)))
-        },
     },
     // エネルギーが 1 枚なら 1 匹だけにつけてよい（公式 Q&A のバシャーモVMAX「ダイブレイズ」）。
     Whole {
@@ -566,19 +550,6 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             let active = FieldFilter::new(Whose::Own, Position::Active);
             let active = PassiveCondition::Holder(active);
             Ok(passives(vec![forbid.only_while(active)]))
-        },
-    },
-    // 残りHPより多いダメージを受けていても、受けたダメージぶんのせる（公式 Q&A のガラル デスバーン）。
-    Whole {
-        key: "このポケモンが、バトル場で相手の「ポケモンVMAX」からワザのダメージを受けたとき、\
-              受けたダメージぶんのダメカンを、ワザを使ったポケモンにのせる。",
-        build: |_, _| {
-            let is_vmax = Cond::Matches(Target::AttackUser, PokemonFilter::WithTag(CardTag::VMax));
-            let place = place(Target::AttackUser, Expr::CountersReceived);
-            Ok(triggered(Trigger {
-                when: TriggerWhen::DamagedInActiveByOpponent,
-                effect: Effect::when(is_vmax, place),
-            }))
         },
     },
     Whole {

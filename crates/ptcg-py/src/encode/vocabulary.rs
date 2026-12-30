@@ -731,6 +731,7 @@ names! {
         AceSpec "ace_spec" = CardTag::AceSpec,
         ExOrV "ex_or_v" = CardTag::ExOrV,
         VOrGx "v_or_gx" = CardTag::VOrGx,
+        GxOrOldEx "gx_or_old_ex" = CardTag::GxOrOldEx,
         OwnedBy "owned_by" = CardTag::OwnedBy(_),
     }
 }
