@@ -4952,10 +4952,16 @@ impl EffectFrame {
         }
         let poison = SpecialCondition::Poisoned;
         let conditions = *active.conditions();
+        let blocks_stadium = |card| {
+            let values = state.derived().pokemon(card);
+            values.is_some_and(PokemonDerived::blocks_stadium_effects)
+        };
         let follows = conditions.has(poison)
             && player == self.owner
             && matches!(self.origin, Origin::Trainer(_))
-            && state.derived().poison_follows_switch(player);
+            && state.derived().poison_follows_switch(player)
+            // スタジアムの効果を受けないポケモンには引きつがれない（公式 Q&A のダストアイランドとルナトーン）。
+            && !blocks_stadium(card);
         state.switch_active(player, card)?;
         // 引きつぐだけなので、どくにならないポケモンもどくになり、すぐに回復する（公式 Q&A のダストアイランドと
         // コバルオンGX「メタルシンボル」）。

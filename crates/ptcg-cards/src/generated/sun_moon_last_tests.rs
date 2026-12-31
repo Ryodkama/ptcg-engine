@@ -8,8 +8,8 @@ use ptcg_engine::{
 };
 
 use super::more_tests::{
-    CARD, FIGHTER, FIRE, GRASS, PLAIN, STADIUM, TOOL, USER, ability_of, active, assert_main, count,
-    energies, offered, scenario_with,
+    CARD, FIGHTER, FIRE, GRASS, PLAIN, STADIUM, TOOL, USER, ability_of, active, assert_main,
+    choose, count, energies, offered, scenario_with,
 };
 use super::sun_moon_mechanism_tests::settle;
 use super::xy_mechanism_tests::{attacker, gifted, mine, named, theirs, with_extra};
@@ -18,6 +18,8 @@ use crate::testing::{attack, trainer};
 
 /// 場面ごとに足すカード。
 const EXTRA: CardId = CardId(40);
+const LUNATONE: CardId = CardId(41);
+const SOLROCK: CardId = CardId(42);
 const SWITCH: &str = "自分のバトルポケモンをベンチポケモンと入れ替える。";
 const SWELL: &str = "おたがいのプレイヤーが、手札から別の名前のスタジアムを場に出したとき、このスタジアムをトラッシュしたあと、そのスタジアムもトラッシュする。（新しく出たスタジアムの効果ははたらかない。）";
 const ISLAND: &str = "おたがいのプレイヤーが、自分のどくのバトルポケモンをトレーナーズの効果でベンチポケモンと入れ替えたとき、新しく出てきたポケモンが、そのどくを引きつぐ。（どくでのせるダメカンの数が増えているなら、その数も引きつぐ。）";
@@ -363,6 +365,35 @@ fn poison_follows_a_switch_by_a_trainer() {
     settle(&mut retreated);
     assert_eq!(active(&retreated, YOU), FIGHTER);
     assert!(!poisoned(&retreated, YOU));
+}
+
+/// スタジアムの効果を受けないポケモンには、引きつがれない（公式 Q&A のダストアイランドとルナトーン）。
+#[test]
+fn poison_does_not_follow_to_a_pokemon_free_of_stadiums() {
+    let new_moon = "自分の場に「ソルロック」がいるなら、はたらく。このポケモンがいるかぎり、自分のポケモン全員は、スタジアムの効果を受けない。";
+    let follows = |partner: CardId| {
+        let island = trainer(CARD.0, TrainerKind::Stadium, ISLAND);
+        let switch = trainer(EXTRA.0, TrainerKind::Item, SWITCH);
+        let mut lunatone = named(LUNATONE, "ルナトーン");
+        lunatone.abilities.push(crate::testing::ability(new_moon));
+        let extra = vec![
+            switch,
+            CardData::Pokemon(lunatone),
+            CardData::Pokemon(named(SOLROCK, "ソルロック")),
+        ];
+        let sick = pokemon(PLAIN).condition(SpecialCondition::Poisoned);
+        let you = mine().active(sick).bench(LUNATONE).bench(partner);
+        let you = you.hand([EXTRA]).stadium(CARD);
+        let user = named(USER, "ためす");
+        let mut game = scenario_with(user, island, extra, you, theirs().active(FIGHTER)).build();
+        game.play(EXTRA);
+        choose(&mut game, LUNATONE);
+        settle(&mut game);
+        assert_eq!(active(&game, YOU), LUNATONE);
+        poisoned(&game, YOU)
+    };
+    assert!(follows(FIGHTER));
+    assert!(!follows(SOLROCK));
 }
 
 /// 「よこしまなかぜ」の間は、混沌のうねりの効果もなくなり、新しいスタジアムは場に残る。
