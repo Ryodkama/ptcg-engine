@@ -23,7 +23,7 @@ use crate::knockout::KnockOutFrame;
 use crate::play::{self, PlayWay};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
-use crate::state::{GameState, ZoneError};
+use crate::state::{DistinctCard, GameState, ZoneError};
 use crate::trigger::{self, TriggerEvent};
 use crate::zones::{FieldPokemon, Location, Pile, Zone};
 
@@ -42,14 +42,8 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     let can_attach =
         !turn.has_used(OncePerTurn::AttachEnergy) || derived.attaches_any_number(player);
     let mut choices = trigger::declared_choices(state, player, derived);
-    for card in state.distinct_cards(zones.hand(), |_| true) {
-        let catalog = state.catalog();
-        let Some(id) = state.card(card).map(CardInstance::id) else {
-            continue;
-        };
-        let Some(kind) = catalog.kind(id) else {
-            continue;
-        };
+    let catalog = state.catalog();
+    for DistinctCard { card, id, kind, .. } in state.distinct_kinds(zones.hand(), |_| true) {
         // 化石は、手札ではグッズなので、グッズを出せないなら出せない（公式 Q&A のフリージオ「カチカチロック」）。
         let is_fossil = || {
             kind.trainer()
@@ -64,21 +58,25 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
                 && derived.may_play_card(state, player, card)
         };
         let by_ability = || {
-            play::benched_from_hand(state, player, id) && derived.may_play_card(state, player, card)
+            kind.is_pokemon()
+                && play::benched_from_hand(state, player, id)
+                && derived.may_play_card(state, player, card)
         };
         if can_play_basic && (is_basic() || is_fossil() || by_ability()) {
             choices.push(Choice::PlayBasic { card });
         }
         // 進化先は同じカードをまとめるが、進化させるポケモンはまとめない。
-        choices.extend(
-            zones
-                .field()
-                .filter(|pokemon| can_evolve(state, turn, derived, card, pokemon))
-                .map(|pokemon| Choice::Evolve {
-                    card,
-                    target: pokemon.card(),
-                }),
-        );
+        if kind.is_pokemon() && !kind.is_basic_pokemon() && derived.may_evolve_from_hand(player) {
+            choices.extend(
+                zones
+                    .field()
+                    .filter(|pokemon| can_evolve(state, turn, derived, card, pokemon))
+                    .map(|pokemon| Choice::Evolve {
+                        card,
+                        target: pokemon.card(),
+                    }),
+            );
+        }
         // 同じエネルギーはまとめるが、つける先のポケモンはまとめない（docs/design-decisions.md 5 章）。
         if kind.is_energy()
             && can_attach
@@ -101,7 +99,7 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
             );
         }
         if let Some(trainer) = kind.trainer() {
-            choices.extend(play::hand_choices(state, turn, derived, card, trainer));
+            play::add_hand_choices(state, turn, derived, (card, trainer), &mut choices);
         }
         choices.extend(play::hand_ability_choices(state, player, card, id));
     }
@@ -143,8 +141,8 @@ fn returns_to_deck(state: &GameState, card: CardIdx) -> bool {
     passives.any(|passive| passive.effect == ContinuousEffect::ReturnsFromActiveToDeck)
 }
 
-/// 手札の `card` で、場の `pokemon` を進化させられるか（上級ガイド p.8、あそびかた
-/// 「ポケモンを進化させる」）。おたがいの最初の番は進化できず、場に出したか進化したその番の
+/// 手札の進化ポケモン `card` で、場の `pokemon` を進化させられるか（上級ガイド p.8、あそびかた
+/// 「ポケモンを進化させる」）。プレイヤーが手札から進化させられるかは見ない。おたがいの最初の番は進化できず、場に出したか進化したその番の
 /// ポケモンも、そうできる効果を受けていなければ進化できない。
 fn can_evolve(
     state: &GameState,
@@ -174,7 +172,6 @@ fn can_evolve(
     let player = turn.player();
     if !(catalog.can_evolve_from(evolution, base) || as_other())
         || enters_only_by_replacing(state, card)
-        || !derived.may_evolve_from_hand(player)
         || !derived.may_play_card(state, player, card)
         || derived
             .pokemon(pokemon.card())

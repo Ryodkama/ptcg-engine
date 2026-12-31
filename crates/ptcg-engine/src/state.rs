@@ -49,6 +49,15 @@ use crate::zones::{
 /// アリーナに置けるカードの数の上限。[`CardIdx`]（`u16`）で指せる数（65536 枚）。
 pub(crate) const MAX_CARDS: usize = 1 << u16::BITS;
 
+/// 同じカード ID のカードをまとめたときに残す 1 枚。
+pub(crate) struct DistinctCard {
+    pub(crate) card: CardIdx,
+    pub(crate) id: CardId,
+    pub(crate) kind: CardKind,
+    /// 渡された並びでの位置。
+    position: usize,
+}
+
 /// ゲームの状態。複製（`Clone`）と serde での保存（[`GameState::restore`] で復元）ができる。
 ///
 /// カードの定義は `Arc` で共有して持ち、保存しない。比べるときも定義は見ない。
@@ -2271,22 +2280,37 @@ impl GameState {
         cards: &[CardIdx],
         keep: impl Fn(CardKind) -> bool,
     ) -> Vec<CardIdx> {
-        // 種類は少ないので、並びのまま探す。`usize` は、残す 1 枚の `cards` での位置。
-        let mut kept: SmallVec<[(CardId, CardIdx, usize); 16]> = SmallVec::new();
+        let kept = self.distinct_kinds(cards, keep).into_iter();
+        kept.map(|distinct| distinct.card).collect()
+    }
+
+    /// [`GameState::distinct_cards`] のカードと、その ID と種類。
+    pub(crate) fn distinct_kinds(
+        &self,
+        cards: &[CardIdx],
+        keep: impl Fn(CardKind) -> bool,
+    ) -> SmallVec<[DistinctCard; 16]> {
+        // 種類は少ないので、並びのまま探す。
+        let mut kept: SmallVec<[DistinctCard; 16]> = SmallVec::new();
         for (i, &card) in cards.iter().enumerate() {
             let Some(id) = self.card(card).map(CardInstance::id) else {
                 continue;
             };
-            if let Some((_, best, position)) = kept.iter_mut().find(|(kept, ..)| *kept == id) {
-                if self.copy_rank(card) < self.copy_rank(*best) {
-                    (*best, *position) = (card, i);
+            if let Some(best) = kept.iter_mut().find(|kept| kept.id == id) {
+                if self.copy_rank(card) < self.copy_rank(best.card) {
+                    (best.card, best.position) = (card, i);
                 }
-            } else if self.catalog.kind(id).is_some_and(&keep) {
-                kept.push((id, card, i));
+            } else if let Some(kind) = self.catalog.kind(id).filter(|&kind| keep(kind)) {
+                kept.push(DistinctCard {
+                    card,
+                    id,
+                    kind,
+                    position: i,
+                });
             }
         }
-        kept.sort_unstable_by_key(|&(.., position)| position);
-        kept.into_iter().map(|(_, card, _)| card).collect()
+        kept.sort_unstable_by_key(|distinct| distinct.position);
+        kept
     }
 
     /// `player` の山札の上のカードを `to` へ動かし、そのカードを返す。
