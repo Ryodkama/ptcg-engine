@@ -20748,8 +20748,8 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                                 Effect::Evolve {
                                     card: Var(1),
                                     pokemon: Var(2),
-                                },
-                                Effect::when(
+                                }
+                                .and_then(Effect::when(
                                     Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
                                     Effect::seq([
                                         Effect::ChooseCards {
@@ -20767,7 +20767,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                                             to: Target::Chosen(Var(2)),
                                         },
                                     ]),
-                                ),
+                                )),
                             ]),
                         ),
                     ]),

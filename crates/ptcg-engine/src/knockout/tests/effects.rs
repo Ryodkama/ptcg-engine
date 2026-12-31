@@ -576,8 +576,10 @@ fn a_saved_trash_frame_with_a_duplicated_pokemon_is_inconsistent() {
         pokemon,
         prizes: 1,
         to_hand: false,
-        attached_lost: false,
         lost_by: None,
+        all_lost_by: None,
+        returned_first: Vec::new(),
+        first: crate::knockout::FirstMove::default(),
         no_prizes: false,
         prizes_discarded: false,
     };
@@ -585,8 +587,8 @@ fn a_saved_trash_frame_with_a_duplicated_pokemon_is_inconsistent() {
         knocked_out,
         owed: Owed::default(),
     };
-    assert!(frame(vec![ko]).is_consistent(game.state()));
-    assert!(!frame(vec![ko, ko]).is_consistent(game.state()));
+    assert!(frame(vec![ko.clone()]).is_consistent(game.state()));
+    assert!(!frame(vec![ko.clone(), ko]).is_consistent(game.state()));
     assert!(!frame(Vec::new()).is_consistent(game.state()));
 }
 

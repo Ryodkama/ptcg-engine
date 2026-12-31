@@ -1105,9 +1105,10 @@ impl<'a> Scope<'a> {
             Expr::DamageDealt => self.damage_dealt,
             &Expr::PrintedHpOf(var) => {
                 let ids = self.vars.cards(var).iter();
-                let ids = ids.filter_map(|&card| Some(self.state.card(card)?.id()));
+                let ids = ids.filter_map(|&card| Some((card, self.state.card(card)?.id())));
+                let ids = ids.filter(|&(card, id)| !is_unknown_card(self.state, card, id));
                 let catalog = self.state.catalog();
-                let printed = ids.map(|id| {
+                let printed = ids.map(|(_, id)| {
                     let kind = catalog.kind(id).filter(|kind| kind.is_pokemon());
                     let stats = kind.and_then(|_| catalog.pokemon(id));
                     stats.map_or(0, |stats| u32::from(stats.hp.0))
@@ -1317,7 +1318,8 @@ impl<'a> Scope<'a> {
                     attack: None,
                 };
                 let used = self.state.history().last_attack(self.player(player));
-                self.holds(&any) && used.is_some_and(|used| self.is_gx_attack(used))
+                self.holds(&any)
+                    && used.is_some_and(|used| used.by_gx_effect || self.is_gx_attack(used))
             }
         }
     }

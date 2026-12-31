@@ -2447,7 +2447,9 @@ impl EffectFrame {
                 else {
                     return Ok(());
                 };
-                if !shielded.contains(&target) && self.evolve(state, card, target)? {
+                if shielded.contains(&target) {
+                    self.discard_evolution(state, card)?;
+                } else if self.evolve(state, card, target)? {
                     self.mark_performed();
                 }
             }
@@ -3120,6 +3122,12 @@ impl EffectFrame {
         used.any(|&attack| attack_def(state, attack).is_some_and(|def| def.gx_attack))
     }
 
+    /// 宣言したワザの効果で、GX ワザを使ったか。
+    pub(crate) fn borrows_gx_attack(&self, state: &GameState) -> bool {
+        let used = self.using.as_ref().map(|using| using.used.len());
+        used.is_some_and(|used| used > 1) && self.uses_gx_attack(state)
+    }
+
     /// `card` が、手札からカードを出せないプレイヤーの手札にあるか。
     fn stuck_in_hand(&self, state: &GameState, card: CardIdx) -> bool {
         let owner = state.card(card).map(CardInstance::owner);
@@ -3295,6 +3303,24 @@ impl EffectFrame {
             trigger::evolved_from_hand(state, card, owner);
         }
         Ok(true)
+    }
+
+    /// 効果を受けないポケモンにのせようとした進化カード `card` をトラッシュする（公式 Q&A のアリアドス
+    /// 「トラップスレッド」とやみのいし、レッド&グリーン）。互換モードでは、C++ 版と同じく、元の場所に残す。
+    fn discard_evolution(&mut self, state: &mut GameState, card: CardIdx) -> Result<(), ZoneError> {
+        if state.config().rules == RuleSet::CabtCompatible {
+            return Ok(());
+        }
+        let among = self.range_of(&[card]);
+        let sight = Sight {
+            watchers: Watchers::NOBODY,
+            among: among.as_deref(),
+        };
+        if move_card(state, card, Destination::Discard, false, sight, None)? {
+            self.moved(card);
+            self.mark_change();
+        }
+        Ok(())
     }
 
     /// ワザのダメージを、`spec` の対象に同時に与える。ワザを使ったポケモンが、このワザの効果で場を離れていても与える。
@@ -4112,18 +4138,20 @@ impl EffectFrame {
             let moving = from != pokemon;
             if moving {
                 state.detach_energy(card, Pile::Discard)?;
-                self.moved(card);
+                self.mark_change();
             }
-            return Ok(moving);
+            return Ok(moving && state.config().rules == RuleSet::CabtCompatible);
         }
         let among = self.range_of(&[card]);
         let sight = Sight {
             watchers: Watchers::NOBODY,
             among: among.as_deref(),
         };
+        let before = locate(state, card);
         let attached = attach_energy(state, card, pokemon, refused, sight)?;
-        if attached {
+        if attached || locate(state, card) != before {
             self.moved(card);
+            self.mark_change();
         }
         Ok(attached)
     }
@@ -5235,9 +5263,10 @@ fn attach_energy(
             let refuses =
                 (state.derived().pokemon(pokemon)).is_some_and(PokemonDerived::no_energy_from_hand);
             if refused || (from.zone == Zone::Hand && refuses) {
-                // トラッシュから選んで動かなくても、行えたことにする。
+                // つけたことにならないので、行えなかったことにする（公式 Q&A のアリアドス「トラップスレッド」と
+                // 溶接工）。
                 move_card(state, card, Destination::Discard, false, sight, None)?;
-                return Ok(true);
+                return Ok(false);
             }
             state.attach_energy_seen(card, from, pokemon, sight)?;
         }
@@ -5285,6 +5314,7 @@ fn in_hand(state: &GameState, card: CardIdx) -> bool {
 }
 
 /// カードのある場所。
+#[derive(PartialEq, Eq)]
 enum Place {
     /// 山札、手札、トラッシュ、ロストゾーン、サイド、場のスタジアム、使っているトレーナーズ。
     Pile(Location),

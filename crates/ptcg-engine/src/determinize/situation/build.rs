@@ -842,6 +842,7 @@ impl<'a> Table<'a> {
                     attack: used.attack,
                     card: Some(card),
                     of: used.of,
+                    by_gx_effect: false,
                 })
             }
         };

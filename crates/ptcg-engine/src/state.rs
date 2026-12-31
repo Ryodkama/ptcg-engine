@@ -1859,22 +1859,34 @@ impl GameState {
         self.move_only_pokemon(pokemon, Zone::LostZone)
     }
 
-    /// 場のポケモン `pokemon` についているカードを、すべてロストゾーンに置く。トラッシュされるときに手札にもどるカードは、
-    /// 残しておく。どちらを先に行うかは、本当は持ち主が選べる（公式 Q&A の UターンボードとバンギラスGX
-    /// 「ロストアウト」）。
-    pub(crate) fn lose_attached(&mut self, pokemon: CardIdx) -> Result<(), ZoneError> {
+    /// 場のポケモン `pokemon` についているエネルギーとどうぐ。
+    pub(crate) fn cards_attached_to(&self, pokemon: CardIdx) -> Vec<CardIdx> {
+        let mut zones = PlayerId::ALL.into_iter().map(|player| self.zones(player));
+        let on_field = zones.find_map(|zones| Some(zones.find_pokemon(pokemon)?.1));
+        on_field.map_or_else(Vec::new, |pokemon| {
+            let attached = pokemon.energies().iter().chain(pokemon.tools());
+            attached.copied().collect()
+        })
+    }
+
+    /// 場のポケモン `pokemon` についているカードを、`kept` のほかは、すべてロストゾーンに置く。
+    pub(crate) fn lose_attached(
+        &mut self,
+        pokemon: CardIdx,
+        kept: &[CardIdx],
+    ) -> Result<(), ZoneError> {
         let (_, on_field) = PlayerId::ALL
             .into_iter()
             .find_map(|player| self.zones(player).find_pokemon(pokemon))
             .ok_or(ZoneError::NotInPlay(pokemon))?;
         let (energies, tools) = (on_field.energies().to_vec(), on_field.tools().to_vec());
         for energy in energies {
-            if !self.returns_to_hand(energy) {
+            if !kept.contains(&energy) {
                 self.detach_energy(energy, Pile::LostZone)?;
             }
         }
         for tool in tools {
-            if !self.returns_to_hand(tool) {
+            if !kept.contains(&tool) {
                 self.detach_tool(pokemon, tool, Pile::LostZone)?;
             }
         }
@@ -1882,7 +1894,7 @@ impl GameState {
     }
 
     /// 場の `card` が、トラッシュされるときに手札にもどるか。
-    fn returns_to_hand(&self, card: CardIdx) -> bool {
+    pub(crate) fn returns_to_hand(&self, card: CardIdx) -> bool {
         self.catalog.traits_in_game().returned_when_discarded && self.returns_when_discarded(card)
     }
 

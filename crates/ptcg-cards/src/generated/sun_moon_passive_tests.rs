@@ -3,13 +3,15 @@
 use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, Side, YOU, pokemon};
 use ptcg_engine::{
-    CardId, CardTag, CardTags, Choice, EnergyType, PlayerId, RetreatCost, SpecialCondition, Stage,
-    TrainerKind, Weakness, WeaknessModifier, Zone,
+    CardId, CardTag, CardTags, Choice, CoinFace::Tails, DecisionKind, EnergyType, PlayerId,
+    RetreatCost, SpecialCondition, Stage, TrainerKind, TriggerTiming, Weakness, WeaknessModifier,
+    Zone,
 };
 
 use super::more_tests::{
     CARD, DARKNESS, FIGHTER, FIRE, PLAIN, TOOL, USER, WATER, ability_of, assert_main,
-    bench_counters, choose, count, energies, foe, plain_card, scenario, scenario_with, side,
+    bench_counters, choose, count, energies, foe, offered, plain_card, scenario, scenario_with,
+    side,
 };
 use super::sun_moon_mechanism_tests::{gx, lent, next_own_turn_of, settle, tagged, typed};
 use super::xy_mechanism_tests::{
@@ -268,6 +270,86 @@ fn a_trapped_pokemon_is_not_healed_by_trainers() {
     assert_eq!(counters(&mut later, OPPONENT), 3);
 }
 
+/// つけるはずのエネルギーはトラッシュし、つけていないので山札は引けない（公式 Q&A のアリアドス「トラップスレッド」と
+/// 溶接工）。
+#[test]
+fn no_cards_are_drawn_for_a_trapped_pokemon() {
+    let weld = "自分の手札にある炎エネルギーを2枚まで、自分のポケモン1匹につける。その後、自分の山札を3枚引く。";
+    let after = |target: CardId| {
+        let mut game = trapped(0, TrainerKind::Supporter, weld);
+        let hand = count(&game, OPPONENT, Zone::Hand);
+        game.play(CARD);
+        let mut picks = vec![FIRE, target];
+        while game.waiting().1 != DecisionKind::MainAction {
+            let offers = offered(&mut game);
+            match picks.iter().position(|id| offers.contains(id)) {
+                Some(next) => choose(&mut game, picks.remove(next)),
+                None => game.done(),
+            }
+        }
+        let kept = count(&game, OPPONENT, Zone::Hand) + 2 - hand;
+        (energies(&game, OPPONENT), bench_energies(&game), kept)
+    };
+    assert_eq!(after(EXTRA), (0, 0, 0));
+    assert_eq!(after(PLAIN), (0, 1, 3));
+}
+
+fn bench_energies(game: &Game) -> usize {
+    game.bench(OPPONENT, 0).energies().len()
+}
+
+/// 山札から選んだ進化カードはトラッシュし、進化していないので、エネルギーもつけない（公式 Q&A のアリアドス
+/// 「トラップスレッド」と、やみのいし、レッド&グリーン）。
+#[test]
+fn a_trapped_pokemon_is_not_evolved_from_the_deck() {
+    let stone = "自分の場に「ムウマージ」「ドンカラス」「シャンデラ」「ギルガルド」（GXをふくむ）に進化できるポケモンがいるなら、その進化カードを、自分の山札から1枚選び、そのポケモンにのせて進化させる。そして山札を切る。（最初の自分の番や、出したばかりのポケモンにも使える。）";
+    let red = "自分の場のポケモン1匹から進化する「ポケモンGX」を、自分の山札から1枚選び、そのポケモンにのせて進化させる。そして山札を切る。（最初の自分の番や、出したばかりのポケモンには使えない。） 追加で、このカードを使うときに、自分の手札を2枚トラッシュしてよい。その場合、進化させたポケモンに、自分の山札にある基本エネルギーを2枚までつける。";
+    let game = |index: u8, kind: TrainerKind, text: &str| {
+        let trap = "次の相手の番、このワザを受けたポケモンは、相手が手札からグッズまたはサポートを出して使ったとき、その効果を受けない。";
+        let evolved = |id, name| evolves(named(id, name), Stage::Stage1, "ムウマ");
+        let extra = [
+            named(EXTRA, "ムウマ"),
+            evolved(OTHER, "ムウマージ"),
+            gx(evolved(THIRD, "ムウマージGX")),
+            named(CardId(43), "ドンカラス"),
+            named(CardId(44), "シャンデラ"),
+            named(CardId(45), "ギルガルド"),
+        ];
+        let extra = extra.map(CardData::Pokemon).to_vec();
+        let foe = theirs().active(EXTRA).bench(PLAIN);
+        let foe = foe
+            .hand([CARD, TOOL, TOOL])
+            .deck([OTHER, THIRD, FIRE, FIRE]);
+        let card = trainer(CARD.0, kind, text);
+        let user = attacker(Some(10), trap);
+        let mut game = scenario_with(user, card, extra, mine().active(USER), foe).build();
+        game.use_attack(index);
+        game.play(CARD);
+        game
+    };
+    for (index, top) in [(0, EXTRA), (1, OTHER)] {
+        let mut used = game(index, TrainerKind::Item, stone);
+        choose(&mut used, OTHER);
+        settle(&mut used);
+        assert_eq!(used.id_of(used.active(OPPONENT).card()), top);
+        assert!(!used.ids(OPPONENT, Zone::Deck).contains(&OTHER));
+        let discarded = used.ids(OPPONENT, Zone::Discard).contains(&OTHER);
+        assert_eq!(discarded, index == 0);
+    }
+    for (index, top, attached) in [(0, EXTRA, 0), (1, THIRD, 2)] {
+        let mut used = game(index, TrainerKind::Supporter, red);
+        used.yes();
+        choose(&mut used, TOOL);
+        choose(&mut used, TOOL);
+        settle(&mut used);
+        assert_eq!(used.id_of(used.active(OPPONENT).card()), top);
+        assert_eq!(energies(&used, OPPONENT), attached);
+        let discard = used.ids(OPPONENT, Zone::Discard);
+        assert_eq!(discard.contains(&THIRD), index == 0);
+        assert!(!discard.contains(&FIRE));
+    }
+}
+
 /// 入れ替わらず、つけるはずのエネルギーはトラッシュする。相手のポケモンへの部分は行う（公式 Q&A）。
 #[test]
 fn a_trapped_pokemon_is_neither_switched_nor_fed() {
@@ -394,6 +476,10 @@ fn a_boomerang_sends_its_victims_to_the_lost_zone() {
     assert_eq!(count(&game, OPPONENT, Zone::Discard), 0);
 }
 
+const ON_KNOCK_OUT: DecisionKind = DecisionKind::TriggerOrder {
+    timing: TriggerTiming::OnKnockOut,
+};
+const BOMB: &str = "ポケモンについているこのカードは、相手の番の終わりにトラッシュする。 このカードをつけているポケモンが、バトル場で相手のポケモンから「180」以上のワザのダメージを受けたとき、ワザを使ったポケモンにダメカンを10個のせる。";
 const LOST_OUT: &str = "このポケモンのワザのダメージで、相手のポケモンがきぜつしたなら、そのポケモンと、ついているすべてのカードはトラッシュせず、ロストゾーンに置く。";
 
 /// エネルギーが 1 枚ついた相手のバトルポケモンをきぜつさせたあとの、ロストゾーンとトラッシュの枚数。
@@ -417,16 +503,30 @@ fn a_lost_out_removes_the_knocked_out_pokemon_for_good() {
     assert_eq!(lost_after(NO_TOOLS, 1), [0, 2]);
 }
 
-/// 本当は持ち主が順番を選ぶ。選ばせず、ついているカードがトラッシュに行く順にする。
+/// どちらを先に行うかは、きぜつしたポケモンの持ち主が選ぶ（公式 Q&A のロストシティ）。
 #[test]
-fn a_lost_city_goes_before_a_lost_out() {
-    assert_eq!(
-        lost_after(
-            "おたがいのポケモンがきぜつするたび、そのポケモンはトラッシュせずに、ロストゾーンに置く。（ポケモン以外のカードは、すべてトラッシュする。）",
-            0
-        ),
-        [1, 1]
-    );
+fn the_owner_orders_a_lost_city_and_a_lost_out() {
+    let city = "おたがいのポケモンがきぜつするたび、そのポケモンはトラッシュせずに、ロストゾーンに置く。（ポケモン以外のカードは、すべてトラッシュする。）";
+    let after = |energies: usize, first: CardId| {
+        let mut user = gifted(LOST_OUT);
+        user.attacks.push(attack(None, KNOCK_OUT));
+        let weak = pokemon(PLAIN).counters(6).energies(vec![FIRE; energies]);
+        let foe = theirs().active(weak).bench(FIGHTER);
+        let mut game = on_stadium(city, user, Vec::new(), mine().active(USER), foe);
+        game.use_attack(0);
+        if energies > 0 {
+            assert_eq!(game.waiting(), (OPPONENT, ON_KNOCK_OUT));
+            assert_eq!(offered(&mut game), [USER, CARD]);
+            choose(&mut game, first);
+        }
+        assert_ne!(game.waiting().1, ON_KNOCK_OUT);
+        settle(&mut game);
+        [Zone::LostZone, Zone::Discard].map(|zone| count(&game, OPPONENT, zone))
+    };
+    assert_eq!(after(1, CARD), [1, 1]);
+    assert_eq!(after(1, USER), [2, 0]);
+    // ついているカードが無ければ、結果が同じなので聞かない。
+    assert_eq!(after(0, CARD), [1, 0]);
 }
 
 // --- 特性 ---
@@ -603,7 +703,6 @@ fn a_beast_bringer_takes_an_extra_prize_at_the_start() {
     "ポケモンについているこのカードは、相手の番の終わりにトラッシュする。 このカードをつけているポケモンが、バトル場で相手のポケモンから「180」以上のワザのダメージを受けたとき、ワザを使ったポケモンにダメカンを10個のせる。"
 )]
 fn a_giant_bomb_punishes_a_heavy_hit() {
-    let text = "ポケモンについているこのカードは、相手の番の終わりにトラッシュする。 このカードをつけているポケモンが、バトル場で相手のポケモンから「180」以上のワザのダメージを受けたとき、ワザを使ったポケモンにダメカンを10個のせる。";
     for (damage, weak, placed) in [(180, false, 10), (170, false, 0), (90, true, 10)] {
         let mut rival = named(EXTRA, "あいて");
         rival.attacks = vec![attack(Some((damage, None)), "")];
@@ -613,7 +712,7 @@ fn a_giant_bomb_punishes_a_heavy_hit() {
         } else {
             user
         };
-        let card = trainer(CARD.0, TrainerKind::Tool, text);
+        let card = trainer(CARD.0, TrainerKind::Tool, BOMB);
         let you = mine().active(pokemon(USER).tools([CARD]));
         let extra = vec![CardData::Pokemon(rival)];
         let foe = theirs().active(EXTRA);
@@ -674,22 +773,56 @@ fn a_u_turn_board_comes_back_to_the_hand() {
     assert_eq!(count(&negated, YOU, Zone::Discard), 3);
 }
 
-/// ついているカードをロストゾーンに置く効果を受けても、手札にもどる。
+/// どちらを先に行うかは、きぜつしたポケモンの持ち主が選ぶ（公式 Q&A の Uターンボードと「ロストアウト」）。
 #[test]
-fn a_u_turn_board_survives_a_lost_out() {
-    let mut rival = gifted(LOST_OUT);
-    rival.id = EXTRA;
-    let active = pokemon(USER).tools([CARD]).counters(17).energies([FIRE]);
-    let you = mine().active(active).bench(PLAIN);
-    let card = trainer(CARD.0, TrainerKind::Tool, BOARD);
-    let extra = vec![CardData::Pokemon(rival)];
-    let foe = theirs().active(EXTRA);
-    let mut game = scenario_with(named(USER, "うける"), card, extra, you, foe).build();
-    game.end_turn();
-    game.use_attack(0);
-    game.decision();
-    assert_eq!(game.ids(YOU, Zone::Hand), [CARD]);
-    assert_eq!(count(&game, YOU, Zone::LostZone), 2);
+fn the_owner_orders_a_u_turn_board_and_a_lost_out() {
+    let after = |first: CardId| {
+        let mut rival = gifted(LOST_OUT);
+        rival.id = EXTRA;
+        let active = pokemon(USER).tools([CARD]).counters(17).energies([FIRE]);
+        let you = mine().active(active).bench(PLAIN);
+        let card = trainer(CARD.0, TrainerKind::Tool, BOARD);
+        let extra = vec![CardData::Pokemon(rival)];
+        let foe = theirs().active(EXTRA);
+        let mut game = scenario_with(named(USER, "うける"), card, extra, you, foe).build();
+        game.end_turn();
+        game.use_attack(0);
+        assert_eq!(game.waiting(), (YOU, ON_KNOCK_OUT));
+        assert_eq!(offered(&mut game), [CARD, EXTRA]);
+        choose(&mut game, first);
+        assert_ne!(game.waiting().1, ON_KNOCK_OUT);
+        settle(&mut game);
+        assert_eq!(count(&game, YOU, Zone::Discard), 0);
+        let returned = game.ids(YOU, Zone::Hand).contains(&CARD);
+        (returned, count(&game, YOU, Zone::LostZone))
+    };
+    assert_eq!(after(CARD), (true, 2));
+    assert_eq!(after(EXTRA), (false, 3));
+}
+
+/// 番の終わりの効果がどちらも 1 匹のポケモンのものなら、その持ち主が順番を選ぶ（公式 Q&A のヨワシ「ちりぢり」と
+/// ジャイアントボム）。
+#[test]
+fn the_owner_orders_the_effects_at_the_end_of_the_opponents_turn() {
+    let scatter = "このポケモンにダメカンがのっているなら、相手の番の終わりに、コインを1回投げる。ウラなら、このポケモンと、ついているすべてのカードを、自分の山札にもどして切る。";
+    let discarded = |first: CardId| {
+        let active = pokemon(USER).tools([CARD]).counters(1);
+        let you = mine().active(active).bench(PLAIN);
+        let card = trainer(CARD.0, TrainerKind::Tool, BOMB);
+        let scene = scenario_with(gifted(scatter), card, Vec::new(), you, foe());
+        let mut game = scene.coins([Tails]).build();
+        game.end_turn();
+        game.end_turn();
+        let timing = TriggerTiming::EndOfTurn;
+        let order = DecisionKind::TriggerOrder { timing };
+        assert_eq!(game.waiting(), (YOU, order));
+        choose(&mut game, first);
+        settle(&mut game);
+        assert_eq!(game.id_of(game.active(YOU).card()), PLAIN);
+        count(&game, YOU, Zone::Discard)
+    };
+    assert_eq!(discarded(CARD), 1);
+    assert_eq!(discarded(USER), 0);
 }
 
 // --- 特殊エネルギー ---

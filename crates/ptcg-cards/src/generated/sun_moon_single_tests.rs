@@ -13,6 +13,7 @@ use super::more_tests::{
     plain_card, scenario, scenario_with, side,
 };
 use super::sun_moon_mechanism_tests::{gx, settle, typed};
+use super::union_tests::{PARTS, parts};
 use super::xy_mechanism_tests::{
     attacker, counters, evolves, gifted, mine, named, theirs, with_extra,
 };
@@ -234,23 +235,31 @@ fn a_dance_hits_foes_on_heads_and_friends_on_tails() {
     assert_eq!(on_bench(&game, YOU), [1]);
 }
 
-/// 相手が前の番に使ったのが GX ワザのときだけ。
+/// 相手が前の番に使ったのが GX ワザのときだけ。ほかのワザの効果で GX ワザを使ったときも（公式 Q&A のウツロイド
+/// 「ナイトキャップ」）。
 #[effect_test(
     "前の相手の番に、相手のポケモンがGXワザを使っていたなら、相手のバトルポケモンと、ついているすべてのカードを、相手の山札にもどして切る。"
 )]
 fn a_heracross_throws_back_a_gx_attacker() {
     let text = "前の相手の番に、相手のポケモンがGXワザを使っていたなら、相手のバトルポケモンと、ついているすべてのカードを、相手の山札にもどして切る。";
-    let returned = |index: u8| {
+    let returned = |index: u8, borrowed: Option<usize>| {
         let mut rival = named(EXTRA, "あいて");
         let note = "［対戦中、自分はGXワザを1回しか使えない。］";
         rival.attacks.push(attack(Some((60, None)), note));
+        let borrow = "相手のバトルポケモンが持つワザを1つ選び、このワザとして使う。";
+        rival.attacks.push(attack(None, borrow));
         let foe = theirs()
             .active(pokemon(EXTRA).energies([FIRE]))
             .bench(PLAIN);
-        let user = attacker(Some(20), text);
+        let mut user = attacker(Some(20), text);
+        user.attacks.push(attack(Some((60, None)), note));
         let mut game = with_extra(user, [rival], mine().active(USER), foe);
         game.end_turn();
         game.use_attack(index);
+        if let Some(borrowed) = borrowed {
+            let choice = game.decision().choices()[borrowed];
+            game.apply(choice);
+        }
         assert_main(&mut game, YOU);
         let deck = count(&game, OPPONENT, Zone::Deck);
         game.use_attack(0);
@@ -259,8 +268,10 @@ fn a_heracross_throws_back_a_gx_attacker() {
         // 相手は番のはじめに 1 枚引いている。
         count(&game, OPPONENT, Zone::Deck) + 1 - deck
     };
-    assert_eq!(returned(1), 2);
-    assert_eq!(returned(0), 0);
+    assert_eq!(returned(1, None), 2);
+    assert_eq!(returned(0, None), 0);
+    assert_eq!(returned(2, Some(2)), 2);
+    assert_eq!(returned(2, Some(1)), 0);
 }
 
 #[effect_test("相手のバトルポケモンが「ポケモンGX・EX」なら、このワザのダメージは「30」になる。")]
@@ -382,6 +393,19 @@ fn a_bone_hits_for_the_hp_of_the_discarded_pokemon() {
         assert_eq!(counters(&mut game, OPPONENT), dealt);
         assert_eq!(game.ids(OPPONENT, Zone::Discard), [top]);
     }
+}
+
+/// 場に出ていない V-UNION の HP は調べられないので、ダメージを与えない（公式 Q&A のアローラ ガラガラ「みたまくずし」）。
+#[test]
+fn a_bone_does_not_know_the_hp_of_a_union_card() {
+    let text = "相手の山札を上から1枚トラッシュする。トラッシュしたカードがポケモンなら、相手のバトルポケモンに、そのポケモンのHPぶんのダメージを与える。";
+    let foe = side().active(FIGHTER).deck([PARTS[0], FIRE, FIRE]);
+    let user = attacker(None, text);
+    let you = mine().active(USER);
+    let mut game = scenario_with(user, plain_card(), parts(), you, foe).build();
+    game.use_attack(0);
+    assert_eq!(counters(&mut game, OPPONENT), 0);
+    assert_eq!(game.ids(OPPONENT, Zone::Discard), [PARTS[0]]);
 }
 
 #[effect_test(
