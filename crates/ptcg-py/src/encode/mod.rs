@@ -444,6 +444,7 @@ impl Encoding {
                 pokemon: self.row_of(used.pokemon()),
                 index: i32::from(used.attack().0),
                 attack_card: card_number(db, used.of()),
+                by_gx_effect: i32::from(used.by_gx_effect()),
                 ..HistoryRow::default()
             };
             row.write(&mut self.history);

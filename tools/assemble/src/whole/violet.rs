@@ -112,7 +112,7 @@ pub(super) fn inherit_energy(
 }
 
 /// 特性「ラッキーボーナス」の型の、このカードをベンチに出したあとの効果。
-pub(super) fn one_more_prize(v: &mut Vars) -> Result<Effect, BuildError> {
+fn one_more_prize(v: &mut Vars) -> Result<Effect, BuildError> {
     let more = Effect::TakePrizes {
         player: YOU,
         count: 1,

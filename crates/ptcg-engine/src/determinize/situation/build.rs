@@ -840,6 +840,7 @@ impl<'a> Table<'a> {
                 attack: used.attack,
                 card: Some(card),
                 of: used.of,
+                by_gx_effect: used.by_gx_effect,
             })
         };
         // 先に使ったワザは、最後のワザと同じ番のもの。

@@ -275,6 +275,7 @@ impl InformationSet {
                 card: id(used.card?)?,
                 attack: used.attack,
                 of: used.of,
+                by_gx_effect: used.by_gx_effect,
                 pokemon: self.field_number(player, used.pokemon),
             })
         };

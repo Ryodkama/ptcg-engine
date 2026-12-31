@@ -2,10 +2,12 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::applied::Origin;
 use crate::catalog::{CardKind, TrainerKind};
+use crate::config::RuleSet;
 use crate::decision::{Choice, DecisionKind, InternalError, PendingDecision, Picks};
 use crate::effect::{Advance, Effect, EffectFrame};
-use crate::ids::{CardIdx, PlayerId};
+use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::stack::{Frame, Progress};
 use crate::state::GameState;
 
@@ -44,7 +46,8 @@ impl TriggerFrame {
     pub(crate) fn decision(&self, state: &GameState) -> Option<PendingDecision> {
         let mut sources = self.sources();
         sources.retain(|&card| !has_left_as_stadium(state, card));
-        let orderer = super::orderer(state, self.timing)?;
+        let orderer =
+            (self.sole_holders_owner(state)).or_else(|| super::orderer(state, self.timing))?;
         let abilities = if self.timing == TriggerTiming::OnAttachEnergy && !sources.is_empty() {
             attached_choices(state, orderer)
         } else {
@@ -59,6 +62,29 @@ impl TriggerFrame {
         let choices = sources.into_iter().map(Choice::Card);
         let choices = choices.chain(abilities).collect();
         PendingDecision::new(orderer, kind, choices, Picks::ONE)
+    }
+
+    /// 番の終わりの効果が、どれも片方のプレイヤーのポケモンのものなら、そのプレイヤーが順番を決める（公式 Q&A の
+    /// ヨワシ「ちりぢり」とジャイアントボム、おはなのかんむり、オボンのみ）。
+    fn sole_holders_owner(&self, state: &GameState) -> Option<PlayerId> {
+        if self.timing != TriggerTiming::EndOfTurn || state.config().rules != RuleSet::Official {
+            return None;
+        }
+        let owner = |pending: &Pending| holders_owner(state, pending.holder?);
+        let mut owners = self.pending.iter().map(owner);
+        let first = owners.next()??;
+        owners.all(|owner| owner == Some(first)).then_some(first)
+    }
+
+    /// 番の終わりに働くどうぐ `card` が、つけているポケモンごと場を離れたか。離れていれば、もう
+    /// 「ポケモンについているこのカード」ではないので、働くことになっていた効果も行わない。
+    fn has_left_with_holder(&self, state: &GameState, card: CardIdx) -> bool {
+        let mut pending = self.pending.iter();
+        self.timing == TriggerTiming::EndOfTurn
+            && state.config().rules == RuleSet::Official
+            && (pending.find(|pending| pending.origin == Origin::Tool(card)))
+                .and_then(|pending| pending.holder)
+                .is_some_and(|holder| holders_owner(state, holder).is_none())
     }
 
     /// 選ぶものが 1 つだけなので、それを行う。
@@ -82,7 +108,7 @@ impl TriggerFrame {
 
     /// 出どころが `card` の最初の効果を始める。残りがあれば、その効果のあとにもどってくる。
     fn start(self, state: &mut GameState, card: CardIdx) -> Result<(), InternalError> {
-        let gone = has_left_as_stadium(state, card);
+        let gone = has_left_as_stadium(state, card) || self.has_left_with_holder(state, card);
         let (effect, rest) = self.take(state, card)?;
         if let Some(rest) = rest {
             state.push_frame(Frame::Trigger(rest));
@@ -162,6 +188,12 @@ impl TriggerFrame {
                 .iter()
                 .all(|pending| state.card(pending.origin.card()).is_some())
     }
+}
+
+/// 場のポケモン `holder` の持ち主。場にいなければ `None`。
+fn holders_owner(state: &GameState, holder: PokemonId) -> Option<PlayerId> {
+    let mut players = PlayerId::ALL.into_iter();
+    players.find(|&player| state.zones(player).field().any(|on| on.id() == holder))
 }
 
 /// 出来事に合わせて働くスタジアム `card` が、もう場に無いか。無ければ、働くことになっていた効果も行わない

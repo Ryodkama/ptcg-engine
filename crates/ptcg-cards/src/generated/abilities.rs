@@ -27813,20 +27813,10 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                         cards: Var(0),
                         to: Destination::Bench,
                     },
-                    Effect::seq([
-                        Effect::FlipCoins {
-                            player: PlayerSpec::You,
-                            flips: Flips::Times(n(1)),
-                            store: Var(1),
-                        },
-                        Effect::when(
-                            Cond::heads(Var(1)),
-                            Effect::TakePrizes {
-                                player: PlayerSpec::You,
-                                count: 1,
-                            },
-                        ),
-                    ]),
+                    Effect::TakePrizes {
+                        player: PlayerSpec::You,
+                        count: 1,
+                    },
                 ]))
                 .when(Cond::Compare(
                     Expr::BenchRoom(PlayerSpec::You),

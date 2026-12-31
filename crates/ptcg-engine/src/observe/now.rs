@@ -116,6 +116,8 @@ pub struct LastAttackView {
     attack: AttackIndex,
     of: CardId,
     pokemon: Option<CardIdx>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    by_gx_effect: bool,
 }
 
 impl LastAttackView {
@@ -147,6 +149,12 @@ impl LastAttackView {
     #[must_use]
     pub fn pokemon(self) -> Option<CardIdx> {
         self.pokemon
+    }
+
+    /// その効果で、GX ワザを使ったか。
+    #[must_use]
+    pub fn by_gx_effect(self) -> bool {
+        self.by_gx_effect
     }
 }
 
@@ -419,6 +427,7 @@ impl GameState {
             of: used.of.unwrap_or(card),
             attack: used.attack,
             pokemon: self.top_card(used.pokemon),
+            by_gx_effect: used.by_gx_effect,
         })
     }
 

@@ -4,7 +4,9 @@ use super::*;
 use crate::applied::{AppliedKind, Duration, Origin};
 use crate::catalog::{AttackerKind, ContinuousEffect, Passive, Recipients};
 use crate::condition::SpecialCondition;
-use crate::effect::{AttackSource, PlayerSpec, PokemonFilter, PokemonGroup, Var};
+use crate::effect::{
+    AttackSource, Cond, Expr, PlayerSpec, PokemonFilter, PokemonGroup, Target, Var,
+};
 use crate::rng::CoinFace::{Heads, Tails};
 use crate::rng::GameRng;
 use crate::testing::{Checked, check_information_set};
@@ -245,5 +247,58 @@ fn both_players_see_the_used_gx_attack_and_it_is_saved() {
             check_information_set(game.state(), viewer, &deck, &mut sampler),
             Checked::Ok
         ));
+    }
+}
+
+/// 前の相手の番に使われた GX ワザ。2 回連続で使った番はどちらかが、効果で使ったときも数える。見えるものからの
+/// 作り直しでも残る。
+#[test]
+fn a_gx_attack_of_the_last_turn_is_known() {
+    let mut sampler = GameRng::from_seed([5; 32]);
+    for (active, gx) in [
+        (HOLDER, true),
+        (HOLDER, false),
+        (COPIER, true),
+        (COPIER, false),
+    ] {
+        let mut game = scenario(active, HOLDER).build();
+        game.resolve(Effect::ApplyContinuous {
+            target: Target::Active(PlayerSpec::You),
+            effect: ContinuousEffect::AttackTwice { own_only: false },
+            duration: Duration::WhileInPlay,
+        });
+        game.decision();
+        for uses_gx in [gx, false] {
+            let attack = if uses_gx { GX } else { PLAIN_ATTACK };
+            if active == COPIER {
+                game.use_attack(0);
+                let index = attacks(&mut game).iter().position(|&of| of == attack);
+                let choice = game.decision().choices()[index.unwrap()];
+                game.apply(choice);
+            } else {
+                game.use_attack(attack);
+            }
+            game.decision();
+        }
+        assert_eq!(game.waiting(), (OPPONENT, DecisionKind::MainAction));
+        for viewer in PlayerId::ALL {
+            let cards = game.state().cards().iter();
+            let theirs = cards.filter(|card| card.owner() != viewer);
+            let deck: Vec<CardId> = theirs.map(|card| card.id()).collect();
+            let checked = check_information_set(game.state(), viewer, &deck, &mut sampler);
+            assert!(matches!(checked, Checked::Ok));
+        }
+        let before = game.damage_counters(OPPONENT);
+        // [`Game::resolve`] の「自分」は、いつも [`YOU`]。
+        game.resolve(Effect::when(
+            Cond::GxAttackedLastTurn(PlayerSpec::You),
+            Effect::PlaceDamageCounters {
+                target: Target::Active(PlayerSpec::Opponent),
+                count: Expr::Const(1),
+            },
+        ));
+        game.decision();
+        let placed = game.damage_counters(OPPONENT).0 - before.0;
+        assert_eq!(placed, u16::from(gx), "{active:?} {gx}");
     }
 }

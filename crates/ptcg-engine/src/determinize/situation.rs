@@ -595,6 +595,9 @@ pub struct LastAttackSituation {
     /// ほかのカードに書かれているワザなら、そのカード。
     #[serde(default)]
     pub of: Option<CardId>,
+    /// その効果で、GX ワザを使ったか。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_gx_effect: bool,
     /// 使ったポケモンの番号。もう場にいなければ `None`。同じポケモンが次に何をできるかが変わるので、
     /// 読み込むときは `None` も省けない。
     #[serde(deserialize_with = "Option::deserialize")]
