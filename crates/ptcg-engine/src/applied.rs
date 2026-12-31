@@ -736,8 +736,37 @@ impl GameState {
     #[inline]
     pub(crate) fn update_sheltered(&mut self) {
         // 守る効果のあるカードが無い対戦では、いつも空。
-        if self.catalog().traits_in_game().shelters_field {
+        let traits = self.catalog().traits_in_game();
+        let (shelters, clears) = (traits.shelters_field, traits.clears_player);
+        if clears {
+            self.clear_player_effects();
+        }
+        if shelters {
             self.expose_unsheltered();
+        }
+    }
+
+    /// 相手のワザの効果を受けなくなったプレイヤーから、すでに受けている効果をなくす。ポケモンが受けるものは残る（公式
+    /// Q&A のガラガラと、ガマゲロゲEX「ブルブルパンチ」、コバルオンGX「てつのおきてGX」）。
+    #[cold]
+    fn clear_player_effects(&mut self) {
+        if self.player_effects().0.is_empty() {
+            return;
+        }
+        let kept = |effect: &PlayerEffect| {
+            let Origin::Attack(attacker) = effect.origin else {
+                return true;
+            };
+            let user = self.card(attacker).map(|card| card.owner());
+            matches!(effect.effect.recipients, Recipients::Field(_))
+                || user == Some(effect.player)
+                || !self.derived().no_attack_effects(effect.player)
+        };
+        let kept: Vec<bool> = self.player_effects().0.iter().map(kept).collect();
+        if kept.contains(&false) {
+            let mut kept = kept.into_iter();
+            let effects = &mut self.player_effects_mut().0;
+            effects.retain(|_| kept.next().unwrap_or(true));
         }
     }
 

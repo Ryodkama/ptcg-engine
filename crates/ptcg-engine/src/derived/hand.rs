@@ -147,6 +147,7 @@ impl HandEffect {
             | ContinuousEffect::KeepsEnergies { .. }
             | ContinuousEffect::SupportersOnlyDraw(..)
             | ContinuousEffect::NoSupporterEffectsOnPlayer
+            | ContinuousEffect::NoAttackEffectsOnPlayer
             | ContinuousEffect::CoinsAreTails
             | ContinuousEffect::SleepCoins(..)
             | ContinuousEffect::OnlyInSetup
@@ -164,6 +165,7 @@ impl HandEffect {
             | ContinuousEffect::LessAttackDamageOnHeads(..)
             | ContinuousEffect::SurviveAttackOnHeads
             | ContinuousEffect::KnockedOutToHand(..)
+            | ContinuousEffect::KnockedOutEnergiesToHand(..)
             | ContinuousEffect::KnockedOutToLostZone
             | ContinuousEffect::KnocksOutToLostZone
             | ContinuousEffect::PrizesToLostZone
@@ -323,6 +325,20 @@ impl HandLimits {
                 let mut types = self.only_types.iter();
                 types.any(|&wanted| !stats.types.contains(wanted))
             })
+    }
+
+    /// カード `id` を、手札からポケモンにつけられないか。ポケモンのカードも、ついているときの種類で見る。
+    pub(super) fn forbids_attaching(&self, catalog: &Catalog, id: CardId) -> bool {
+        if !self.forbids_any() {
+            return false;
+        }
+        let barred = match catalog.kind_attached(id) {
+            Some(CardKind::SpecialEnergy) => self.special_energy,
+            Some(CardKind::Trainer(kind)) => self.trainers.contains(&kind),
+            Some(CardKind::BasicEnergy { .. } | CardKind::Pokemon { .. }) | None => false,
+        };
+        let tags = catalog.tags(id);
+        barred || self.anything || self.tags.iter().any(|&tag| tags.contains(tag))
     }
 
     /// カード `id` を、タグ、特殊エネルギー、特性、タイプによって出せないか。`negated` は、手札のポケモン `id` の特性が

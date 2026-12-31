@@ -195,6 +195,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
             Use::reading(in_target(spec.target, var) || in_expr(&spec.base, var))
         }
         Effect::AttachEnergy { cards, to } => Use::reading(*cards == var || in_target(*to, var)),
+        Effect::AttachThisCard { to } => Use::reading(in_target(*to, var)),
         Effect::AttachTool { cards, to } => Use::reading(*cards == var || in_target(*to, var)),
         Effect::SetNumber { value, store } => Use::storing(in_expr(value, var), *store, var),
         Effect::AttachEnergyToEach { cards, to } => Use::reading(*cards == var || *to == var),
@@ -208,7 +209,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::ChangePrizes { target, .. }
         | Effect::Devolve { target, .. }
         | Effect::ReturnToHand { target }
-        | Effect::LosePokemon { target }
+        | Effect::LosePokemon { target, .. }
         | Effect::RecoverCondition { target, .. }
         | Effect::RecoverConditions { target } => Use::reading(in_target(*target, var)),
         Effect::ChooseAttack { from, store, .. } => {
@@ -224,7 +225,9 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         }
         Effect::SwapPrize { prize, card } => Use::reading(*prize == var || *card == var),
         Effect::UseAttack(attack) => Use::reading(*attack == var),
-        Effect::ReplaceCard { card, pokemon } | Effect::PutInPlaceOf { card, pokemon } => {
+        Effect::ReplaceCard { card, pokemon }
+        | Effect::Cover { card, pokemon }
+        | Effect::PutInPlaceOf { card, pokemon } => {
             Use::reading(*card == var || in_target(*pokemon, var))
         }
         Effect::Evolve { card, pokemon } => Use::reading(*card == var || *pokemon == var),
@@ -478,6 +481,7 @@ pub(super) fn in_cond(cond: &Cond, var: Var) -> bool {
         | Cond::EnergiesOverCostOfEach(_)
         | Cond::UsedAbilityNamed(..)
         | Cond::HandsShareName
+        | Cond::OpponentIsAffected
         | Cond::VstarPowerUsed(_)
         | Cond::GxAttackUsed(_)
         | Cond::UnderEffectThisTurn { .. }

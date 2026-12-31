@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::applied::Phase;
 use crate::attachment;
 use crate::card::CardInstance;
-use crate::catalog::{ContinuousEffect, Hp};
+use crate::catalog::{CardKind, ContinuousEffect, Hp};
 use crate::config::RuleSet;
 use crate::damage::DamageCounters;
 use crate::decision::{
@@ -31,7 +31,7 @@ use crate::state::{GameState, ZoneError};
 use crate::trigger::{self, TriggerEvent, TriggerTiming};
 use crate::turn::TurnFrame;
 use crate::victory::conclude;
-use crate::zones::{FieldPokemon, Location, Zone};
+use crate::zones::{FieldPokemon, Location, Pile, Zone};
 
 /// きぜつの処理の 1 段。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,6 +125,14 @@ pub(crate) enum KnockOutFrame {
         /// ポケモンを手札にもどす効果は、もう行ったか、働いていないか。
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         only_attached: bool,
+    },
+    /// 効果できぜつさせた `pokemon` のきぜつの処理を始め、トラッシュするときに、いちばん上のカードを `to` に
+    /// つける（マルマイン「エネエネサンダー」）。
+    AttachInstead {
+        /// きぜつさせたポケモン。
+        pokemon: PokemonId,
+        /// つけるポケモン。
+        to: PokemonId,
     },
     /// 勝敗を判定し、決まらなければ 5. 空のバトル場に次のバトルポケモンを出させる。
     Judge,
@@ -243,6 +251,10 @@ pub(crate) struct KnockedOut {
     prizes: u8,
     /// トラッシュせず、手札にもどすか。`prizes` と同じく、きぜつしたときに決まる。
     to_hand: bool,
+    /// 付いている基本エネルギーを、トラッシュせずに手札にもどす効果のカード。`to_hand` と同じく、きぜつしたときに
+    /// 決まる。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    energies_to_hand: Option<CardIdx>,
     /// トラッシュせず、ロストゾーンに置く効果のカード。`to_hand` と同じく、きぜつしたときに決まる。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lost_by: Option<CardIdx>,
@@ -261,6 +273,9 @@ pub(crate) struct KnockedOut {
     /// 相手がとるサイドを、手札に加えず、トラッシュするか。`prizes` と同じく、きぜつしたときに決まる。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     prizes_discarded: bool,
+    /// いちばん上のカードを、トラッシュする代わりにつける、場のポケモン。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attach_to: Option<PokemonId>,
 }
 
 /// きぜつしたポケモンの行き先を変える効果のうち、先に行うもの。
@@ -333,6 +348,10 @@ fn undecided_place(state: &GameState, knocked_out: &[KnockedOut]) -> Option<Knoc
                 .any(|card| !ko.returned_first.contains(card));
             let returns =
                 |card: &CardIdx| !ko.returned_first.contains(card) && state.returns_to_hand(*card);
+            // エネルギーポーチは、Uターンボードなどと同じく、どちらを先に行うかを選ぶ（類推。公式 Q&A に答えなし）。
+            let has_basic = || !basic_energies_on(state, card).is_empty();
+            let pouch = ko.energies_to_hand.filter(|_| has_basic());
+            others.extend(pouch);
             others.extend(attached.into_iter().filter(returns));
         }
         let matters = to_hand || others.len() > usize::from(two_lost) || two_lost && has_attached;
@@ -466,18 +485,22 @@ fn begin(
         let once = values.map(|p| p.prizes_taken_once(catalog, attack, owner));
         let no_prizes = values.is_some_and(|p| p.takes_no_prizes(catalog, attack, owner));
         let to_hand = values.is_some_and(|p| p.knocked_out_to_hand(catalog, attack, owner));
+        let energies_to_hand =
+            values.and_then(|p| p.knocked_out_energies_to_hand(catalog, attack, owner));
         let lost_by = values.and_then(PokemonDerived::knocked_out_to_lost_zone);
         let prizes_discarded = values.is_some_and(|p| p.discards_prizes(catalog, attack, owner));
         knocked_out.push(KnockedOut {
             pokemon,
             prizes: change_once(state, owner, once.unwrap_or_default(), prizes),
             to_hand,
+            energies_to_hand,
             lost_by,
             all_lost_by: attack.and_then(|attack| attack.lost_by),
             returned_first: Vec::new(),
             first: FirstMove::default(),
             no_prizes,
             prizes_discarded,
+            attach_to: None,
         });
     }
     state.push_frame(Frame::KnockOut(KnockOutFrame::Trash {
@@ -676,8 +699,15 @@ fn trash(
         }
         moves.push((owner, card, ko));
     }
+    let attached = moves
+        .iter()
+        .filter_map(|&(_, card, ko)| Some((card, ko.attach_to?)));
+    let attached: Vec<_> = attached.collect();
     for (owner, card, ko) in moves {
         let from = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;
+        if ko.energies_to_hand.is_some() {
+            return_basic_energies(state, card)?;
+        }
         if ko.all_lost_by.is_some() {
             state.lose_attached(card, &ko.returned_first)?;
         }
@@ -688,6 +718,34 @@ fn trash(
         } else {
             state.move_card(card, from, Location::new(owner, Zone::Discard))?;
         }
+    }
+    for (card, to) in attached {
+        if let Some(to) = field_card(state, to)
+            && let Some(owner) = state.card(card).map(CardInstance::owner)
+        {
+            state.attach_energy(card, Location::new(owner, Zone::Discard), to)?;
+        }
+    }
+    Ok(())
+}
+
+/// 場のポケモン `pokemon`（いちばん上のカード）についている基本エネルギー。
+fn basic_energies_on(state: &GameState, pokemon: CardIdx) -> Vec<CardIdx> {
+    let zones = PlayerId::ALL.map(|player| state.zones(player).find_pokemon(pokemon));
+    let attached = zones.into_iter().flatten();
+    let is_basic = |&energy: &CardIdx| {
+        let id = state.card(energy).map(CardInstance::id);
+        let kind = id.and_then(|id| state.catalog().kind(id));
+        matches!(kind, Some(CardKind::BasicEnergy { .. }))
+    };
+    let energies = attached.flat_map(|(_, pokemon)| pokemon.energies());
+    energies.copied().filter(is_basic).collect()
+}
+
+/// 場のポケモン `pokemon`（いちばん上のカード）についている基本エネルギーを、持ち主の手札にもどす。
+fn return_basic_energies(state: &mut GameState, pokemon: CardIdx) -> Result<(), ZoneError> {
+    for energy in basic_energies_on(state, pokemon) {
+        state.detach_energy(energy, Pile::Hand)?;
     }
     Ok(())
 }
@@ -1068,6 +1126,7 @@ impl KnockOutFrame {
             KnockOutFrame::Trash { .. }
             | KnockOutFrame::Resume { .. }
             | KnockOutFrame::Judge
+            | KnockOutFrame::AttachInstead { .. }
             | KnockOutFrame::Check => None,
         }
     }
@@ -1123,6 +1182,7 @@ impl KnockOutFrame {
             | KnockOutFrame::TrimTools { .. }
             | KnockOutFrame::Resume { .. }
             | KnockOutFrame::Judge
+            | KnockOutFrame::AttachInstead { .. }
             | KnockOutFrame::Check => None,
         }
     }
@@ -1166,6 +1226,16 @@ impl KnockOutFrame {
             // 場を離れていれば、選ばない。
             KnockOutFrame::HandOrLostZone { .. } | KnockOutFrame::DiscardOrLostZone { .. } => {}
             KnockOutFrame::Check => check(state)?,
+            KnockOutFrame::AttachInstead { pokemon, to } => {
+                begin(state, &[], None)?;
+                if let Some(ko) = pending(state, pokemon) {
+                    // 手札にもどす効果などより、つけるこの効果が先に決まっている。
+                    ko.to_hand = false;
+                    ko.lost_by = None;
+                    ko.all_lost_by = None;
+                    ko.attach_to = Some(to);
+                }
+            }
             KnockOutFrame::Resume { damaged, owed } => begin(state, &damaged, owed)?,
             KnockOutFrame::TrimTools {
                 pokemon, picked, ..
@@ -1239,9 +1309,24 @@ impl KnockOutFrame {
                     ko.to_hand = false;
                     ko.all_lost_by = None;
                 } else if ko.all_lost_by == Some(first) {
-                    ko.to_hand = false;
                     ko.lost_by = None;
-                    ko.first = FirstMove::AllLost;
+                    ko.energies_to_hand = None;
+                    if ko.first == FirstMove::ToHand {
+                        // ポケモンは手札にもどすので、ついているカードだけを置く（公式 Q&A のスプラッシュ
+                        // エネルギーと「ロストアウト」）。
+                        let returned = ko.returned_first.clone();
+                        if let Some(top) = top {
+                            state.lose_attached(top, &returned)?;
+                        }
+                    } else {
+                        ko.to_hand = false;
+                        ko.first = FirstMove::AllLost;
+                    }
+                } else if ko.energies_to_hand == Some(first) {
+                    ko.energies_to_hand = None;
+                    if let Some(top) = top {
+                        return_basic_energies(state, top)?;
+                    }
                 } else {
                     ko.returned_first.push(first);
                 }
@@ -1373,6 +1458,7 @@ impl KnockOutFrame {
             | KnockOutFrame::Resume { .. }
             | KnockOutFrame::HandOrLostZone { .. }
             | KnockOutFrame::Judge
+            | KnockOutFrame::AttachInstead { .. }
             | KnockOutFrame::Check => false,
         }
     }
@@ -1433,7 +1519,10 @@ impl KnockOutFrame {
                 picked.iter().all(|tool| tools.contains(tool))
             }
             KnockOutFrame::HandOrLostZone { pokemon, .. } => field_card(state, pokemon).is_some(),
-            KnockOutFrame::Resume { .. } | KnockOutFrame::Judge | KnockOutFrame::Check => true,
+            KnockOutFrame::Resume { .. }
+            | KnockOutFrame::AttachInstead { .. }
+            | KnockOutFrame::Judge
+            | KnockOutFrame::Check => true,
         }
     }
 }

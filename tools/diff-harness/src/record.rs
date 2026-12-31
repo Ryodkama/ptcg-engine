@@ -316,6 +316,10 @@ impl Recorder {
         }
         let unexpected = || Skip::Failed(format!("{:?} に {choice:?} は訳せない", decision.kind()));
         match decision.kind() {
+            // C++ 版に、対戦準備で使うトレーナーズは無い。
+            DecisionKind::FirstTurnCard => {
+                return Err(Skip::Unmapped(format!("{:?}", decision.kind())));
+            }
             DecisionKind::ChooseTurnOrder => {
                 let first = if choice == Choice::GoFirst {
                     player

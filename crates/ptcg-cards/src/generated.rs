@@ -10,6 +10,8 @@ mod ability_tests;
 #[cfg(test)]
 mod ancient_trait_tests;
 #[cfg(test)]
+mod attached_card_tests;
+#[cfg(test)]
 mod attack_tests;
 #[cfg(test)]
 mod black_white_mechanism_tests;
@@ -18,12 +20,16 @@ mod black_white_rest_tests;
 #[cfg(test)]
 mod black_white_tests;
 #[cfg(test)]
+mod bodyguard_tests;
+#[cfg(test)]
 mod borrowing_tests;
 #[cfg(test)]
 mod break_tests;
 #[cfg(test)]
 mod bw_xy_rest_tests;
 mod cards;
+#[cfg(test)]
+mod covering_tests;
 mod damage;
 #[cfg(test)]
 mod deck_tests;

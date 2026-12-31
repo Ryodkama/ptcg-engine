@@ -29,8 +29,10 @@ use super::{Game, Mismatch, Replay, ReplayError, ReplayStep, Waiting};
 /// 13 でバトル場でワザのダメージを受けたかを、
 /// 14 でスタジアムの向きと [`Choice::PlayTurned`](ptcg_engine::Choice::PlayTurned) を、
 /// 15 で組み合わせて 1 匹になっているカードを、
-/// 16 で [`Event::TypeAnswered`](ptcg_engine::event::Event::TypeAnswered) を足した。
-pub const TIMELINE_FORMAT: u32 = 16;
+/// 16 で [`Event::TypeAnswered`](ptcg_engine::event::Event::TypeAnswered) を、
+/// 17 で使えば先攻になるカードをデッキから使うかの判断を、
+/// 18 でコインの結果を選ぶ判断を足した。
+pub const TIMELINE_FORMAT: u32 = 18;
 
 /// 画面に出す、カードの名前。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]

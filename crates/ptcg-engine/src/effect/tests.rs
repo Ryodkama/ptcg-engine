@@ -105,6 +105,7 @@ fn prompt(game: &mut Game) -> EffectPrompt {
         other @ (DecisionKind::ChooseTurnOrder
         | DecisionKind::MulliganExtraDraw { .. }
         | DecisionKind::Mulligan
+        | DecisionKind::FirstTurnCard
         | DecisionKind::SetupActive
         | DecisionKind::SetupBench
         | DecisionKind::MainAction

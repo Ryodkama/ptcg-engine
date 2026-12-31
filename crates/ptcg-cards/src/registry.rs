@@ -92,6 +92,8 @@ pub enum TrainerText {
     WhenDrawn(Box<UseEffect>),
     /// 自分の番にウラのサイドからとったときに、手札に加える前にだけ使えるグッズを使うときの定義。
     WhenTakenAsPrize(Box<UseEffect>),
+    /// 対戦準備で先攻と後攻を決めるときにだけ使えて、使ったプレイヤーが先攻になるグッズ。
+    TakesFirstTurn,
     /// 化石：場に出ているかぎりの決まり（「特殊状態にならず、にげられない」）。自分の番にトラッシュできることは、
     /// どの化石でも同じなので、エンジンが持つ。
     Fossil(Vec<Passive>),
@@ -226,6 +228,15 @@ pub fn activated_when_drawn(usage: UseEffect) -> Ability {
 pub fn before_evolving(into: CardId, effect: Effect) -> Ability {
     Ability {
         before_evolving: Some(BeforeEvolving { into, effect }),
+        ..Ability::default()
+    }
+}
+
+/// 「自分が後攻プレイヤーなら、対戦準備でポケモンを場に出すとき、〜ウラにして出してよい」特性。
+#[must_use]
+pub fn placed_going_second() -> Ability {
+    Ability {
+        placed_in_setup_going_second: true,
         ..Ability::default()
     }
 }

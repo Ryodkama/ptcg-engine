@@ -129,7 +129,8 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
             let condition = p.params.condition(0)?;
             let affect = Effect::apply_condition(Target::Active(OPPONENT), condition);
             let switch = Effect::switch_opponent_active(v.fresh()?);
-            Ok(effects(switch.and_then(affect)))
+            let by_opponent = switch.and_then(affect);
+            Ok(effects(Effect::when(Cond::OpponentIsAffected, by_opponent)))
         },
     },
     Whole {

@@ -191,6 +191,10 @@ impl Solo {
     /// 人に聞かずに答える判断なら、その答え。
     fn automatic(&self, decision: &PendingDecision) -> Option<Choice> {
         let player = decision.player();
+        // 先攻を指定しているなら、変わらないようにする。
+        if decision.kind() == DecisionKind::FirstTurnCard && self.setup.first.is_some() {
+            return Some(Choice::No);
+        }
         if decision.kind() == DecisionKind::ChooseTurnOrder
             && self.steps.is_empty()
             && let Some(first) = self.setup.first

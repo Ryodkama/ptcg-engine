@@ -864,6 +864,18 @@ impl PokemonDerived {
         self.received.as_deref()?.replacements.to_lost_zone
     }
 
+    /// `owner` のこのポケモンがきぜつしたとき、付いている基本エネルギーを手札にもどす効果のカード。
+    pub(crate) fn knocked_out_energies_to_hand(
+        &self,
+        catalog: &Catalog,
+        attack: Option<AttackKnockOut>,
+        owner: PlayerId,
+    ) -> Option<CardIdx> {
+        let mut effects = self.rare()?.energies_to_hand.iter();
+        let holds = effects.find(|(when, _)| when.holds(catalog, attack, owner));
+        holds.map(|&(_, card)| card)
+    }
+
     /// `owner` のこのポケモンがきぜつしたとき、相手がとるサイドの枚数。`printed` はカードの枚数。
     /// 「とれない」は増減より優先し、増減は合計して 0 枚より少なくはしない（ガイドに記述なし）。
     pub(crate) fn prizes_taken(
@@ -1054,6 +1066,11 @@ impl Derived {
         self.rules(player).no_supporter_effects
     }
 
+    /// `player` とその手札が、相手のポケモンが使うワザの効果を受けないか。
+    pub(crate) fn no_attack_effects(&self, player: PlayerId) -> bool {
+        self.rules(player).no_attack_effects
+    }
+
     /// `player` が投げるコインが、すべてウラになるか。
     pub(crate) fn coins_are_tails(&self, player: PlayerId) -> bool {
         self.rules(player).coins_are_tails
@@ -1155,6 +1172,18 @@ impl Derived {
                 self.negates_out_of_play(catalog, player, id, Zone::Hand)
             })
         })
+    }
+
+    /// `player` が、手札の `card` をポケモンにつけられるか。つけられるポケモンがいるかは見ない。
+    pub(crate) fn may_attach_card(
+        &self,
+        state: &GameState,
+        player: PlayerId,
+        card: CardIdx,
+    ) -> bool {
+        let limits = self.hand_limits(player);
+        let id = state.card(card).map(CardInstance::id);
+        !id.is_some_and(|id| limits.forbids_attaching(state.catalog(), id))
     }
 
     /// `player` の `zone`（手札かトラッシュ）にあるポケモン `id` の特性が、なくなっているか。
@@ -1342,6 +1371,7 @@ struct PlayerRules {
     keeps_trainers_in_discard: bool,
     supporters_only_draw: Option<u8>,
     no_supporter_effects: bool,
+    no_attack_effects: bool,
     coins_are_tails: bool,
     loses_prizes: bool,
     attaches_any_number: bool,
@@ -1377,6 +1407,8 @@ impl PlayerRules {
             self.supporters_only_draw = self.supporters_only_draw.max(Some(count));
         } else if effect == ContinuousEffect::NoSupporterEffectsOnPlayer {
             self.no_supporter_effects = true;
+        } else if effect == ContinuousEffect::NoAttackEffectsOnPlayer {
+            self.no_attack_effects = true;
         } else if effect == ContinuousEffect::CoinsAreTails {
             self.coins_are_tails = true;
         } else if effect == ContinuousEffect::PrizesToLostZone {
@@ -3357,6 +3389,8 @@ struct RareLists {
     only_attacks: Vec<AttackRef>,
     /// [`ContinuousEffect::CoinsOfAttack`]
     coins_of_attack: Vec<(SkillNameId, u8)>,
+    /// [`ContinuousEffect::KnockedOutEnergiesToHand`]
+    energies_to_hand: Vec<(KnockOutCondition, CardIdx)>,
 }
 
 /// 受けている [`ContinuousEffect::KeepsEnergies`] の種類の組。1 つの種類を 1 ビットで表す。
@@ -3758,6 +3792,10 @@ impl Received {
                 self.replacements.survive_attack.push((full_hp, when));
             }
             ContinuousEffect::KnockedOutToHand(when) => self.replacements.to_hand.push(when),
+            ContinuousEffect::KnockedOutEnergiesToHand(when) => {
+                let card = entry.source.printed_on();
+                self.rare_mut().energies_to_hand.push((when, card));
+            }
             ContinuousEffect::KnocksOutToLostZone => self.knocks_out_to_lost_zone = true,
             ContinuousEffect::KnockedOutToLostZone => {
                 let first = self.replacements.to_lost_zone;
@@ -3787,6 +3825,7 @@ impl Received {
             | ContinuousEffect::KeepsTrainersInDiscard
             | ContinuousEffect::SupportersOnlyDraw(_)
             | ContinuousEffect::NoSupporterEffectsOnPlayer
+            | ContinuousEffect::NoAttackEffectsOnPlayer
             | ContinuousEffect::CoinsAreTails
             | ContinuousEffect::PrizesToLostZone
             | ContinuousEffect::TurnDraw(_)
@@ -3917,10 +3956,11 @@ fn attached_energy(board: Board<'_>, pokemon: &OnField<'_>) -> EnergyUnits {
                     let units = units.map(|&(_, units)| units).max();
                     (Provides::Type(energy_type), units.unwrap_or(1))
                 }
-                (CardKind::SpecialEnergy, Some(units)) => {
+                // ポケモンのカードは、特殊エネルギーとしてついている。
+                (CardKind::SpecialEnergy | CardKind::Pokemon { .. }, Some(units)) => {
                     (Provides::Type(EnergyType::Colorless), units)
                 }
-                (CardKind::SpecialEnergy, None) => {
+                (CardKind::SpecialEnergy | CardKind::Pokemon { .. }, None) => {
                     let mut provisions = catalog.special_energy(id)?.provisions.iter().rev();
                     let provision = provisions.find(|provision| {
                         let mut when = provision.when.iter();
@@ -3928,7 +3968,7 @@ fn attached_energy(board: Board<'_>, pokemon: &OnField<'_>) -> EnergyUnits {
                     })?;
                     (provision.provides, provision.units)
                 }
-                (CardKind::Pokemon { .. } | CardKind::Trainer(_), _) => return None,
+                (CardKind::Trainer(_), _) => return None,
             };
             Some(EnergyUnit {
                 card,
@@ -3966,7 +4006,7 @@ fn provides_when(board: Board<'_>, pokemon: &OnField<'_>, when: ProvidesWhen) ->
 /// `pokemon` に付いている特殊エネルギーの枚数。
 fn special_energies(board: Board<'_>, pokemon: &OnField<'_>) -> usize {
     let is_special =
-        |energy: &&Placed| board.catalog.kind(energy.id) == Some(CardKind::SpecialEnergy);
+        |energy: &&Placed| board.catalog.kind_attached(energy.id) == Some(CardKind::SpecialEnergy);
     pokemon.energies.iter().filter(is_special).count()
 }
 

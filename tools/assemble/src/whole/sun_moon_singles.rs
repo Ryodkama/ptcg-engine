@@ -284,15 +284,17 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |p, v| {
             let chosen = v.fresh()?;
-            Ok(before_damage(Effect::ChoosePokemon {
+            let choose = Effect::ChoosePokemon {
                 chooser: OPPONENT,
                 from: PokemonGroup::Field(OPPONENT),
                 filter: PokemonFilter::Any,
                 selection: exactly(1),
                 store: chosen,
-            })
-            .and(also_damage(Target::Chosen(chosen), p.n(0)?))
-            .and(unprinted()))
+            };
+            let by_opponent = Effect::when(Cond::OpponentIsAffected, choose);
+            Ok(before_damage(by_opponent)
+                .and(also_damage(Target::Chosen(chosen), p.n(0)?))
+                .and(unprinted()))
         },
     },
     // ワザを使うポケモンも数える（公式 Q&A のメロエッタ）。

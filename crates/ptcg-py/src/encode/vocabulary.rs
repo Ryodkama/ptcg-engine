@@ -330,6 +330,7 @@ names! {
         TrimTools "TrimTools" = DecisionKind::TrimTools { .. },
         DrawnCard "DrawnCard" = DecisionKind::DrawnCard { .. },
         TakenPrizes "TakenPrizes" = DecisionKind::TakenPrizes,
+        FirstTurnCard "FirstTurnCard" = DecisionKind::FirstTurnCard,
     }
 }
 
@@ -624,6 +625,10 @@ names! {
             ContinuousEffect::CalculatesWeaknessOnBench,
         TypesOfOpponentsActive "TypesOfOpponentsActive" = ContinuousEffect::TypesOfOpponentsActive,
         NegateStadiums "NegateStadiums" = ContinuousEffect::NegateStadiums,
+        KnockedOutEnergiesToHand "KnockedOutEnergiesToHand" =
+            ContinuousEffect::KnockedOutEnergiesToHand(_),
+        NoAttackEffectsOnPlayer "NoAttackEffectsOnPlayer" =
+            ContinuousEffect::NoAttackEffectsOnPlayer,
         GxAttackAgain "GxAttackAgain" = ContinuousEffect::GxAttackAgain,
         DiscardsNextStadium "DiscardsNextStadium" = ContinuousEffect::DiscardsNextStadium,
         PoisonFollowsTrainerSwitch "PoisonFollowsTrainerSwitch" = ContinuousEffect::PoisonFollowsTrainerSwitch,

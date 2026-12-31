@@ -230,6 +230,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::TurnContinuesOnEvolvingInto(_)
         | E::CannotPlayPokemonWithAbility { except: None }
         | E::NoSupporterEffectsOnPlayer
+        | E::NoAttackEffectsOnPlayer
         | E::CannotUseGxAttacks
         | E::GxAttackAgain
         | E::CannotPlayFromHand
@@ -436,6 +437,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
             ..when(damage_condition(condition))
         },
         E::KnockedOutToHand(condition)
+        | E::KnockedOutEnergiesToHand(condition)
         | E::NoPrizesTaken(condition)
         | E::PrizesTakenDiscarded(condition) => when(knock_out_condition(condition)),
         E::MorePrizes { count, from } => Detail {

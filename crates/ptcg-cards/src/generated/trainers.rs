@@ -5801,6 +5801,14 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             })
         },
     },
+    // 全体 このカードは、対戦準備のジャンケンで先攻と後攻の順番を決めるとき、1枚だけ使える。あなたの先攻で対戦をスタートする。相手も「ファーストチケット」を使った場合、ジャンケンで先攻と後攻の順番を決める。
+    Entry {
+        key: "このカードは、対戦準備のジャンケンで先攻と後攻の順番を決めるとき、\
+              1枚だけ使える。あなたの先攻で対戦をスタートする。\
+              相手も「ファーストチケット」を使った場合、\
+              ジャンケンで先攻と後攻の順番を決める。",
+        build: |_| Ok(TrainerText::TakesFirstTurn),
+    },
     // 規則 このカードは、後攻プレイヤーの最初の番しか使えず、使ったら、自分の番は終わる。
     // 句 自分の山札から{cards}を{n}枚選び、{mine}につける。（値 1、基本エネルギー、自分のポケモン）
     // 規則 そして山札を切る。
@@ -10309,23 +10317,12 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
               そのポケモンについていたすべての基本エネルギーを、\
               トラッシュせずに手札にもどす。",
         build: |_| {
-            Ok(Trigger {
-                when: TriggerWhen::KnockedOut {
-                    pokemon: TriggerPokemon::This,
-                    when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
-                },
-                effect: Effect::seq([
-                    Effect::CollectCards {
-                        from: CardSource::Attached(Target::EventPokemon),
-                        filter: CardFilter::BasicEnergy,
-                        store: Var(0),
-                    },
-                    Effect::MoveCards {
-                        cards: Var(0),
-                        to: Destination::Hand,
-                    },
-                ]),
-            }
+            Ok(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::KnockedOutEnergiesToHand(KnockOutCondition::AttackDamage(
+                    DamageCondition::OpponentsPokemon,
+                )),
+            )]
             .into())
         },
     },

@@ -5374,11 +5374,12 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "相手は相手自身のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
               その後、新しく出てきたポケモンをねむりにする。",
         build: |_| {
-            Ok(effects(Effect::switch_opponent_active(Var(0)).and_then(
-                Effect::apply_condition(
+            Ok(effects(Effect::when(
+                Cond::OpponentIsAffected,
+                Effect::switch_opponent_active(Var(0)).and_then(Effect::apply_condition(
                     Target::Active(PlayerSpec::Opponent),
                     SpecialCondition::Asleep,
-                ),
+                )),
             )))
         },
     },

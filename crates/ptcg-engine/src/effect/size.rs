@@ -115,6 +115,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::UseRecordedAttack { .. }
         | Effect::UseTrainerEffect(_)
         | Effect::ReplaceCard { .. }
+        | Effect::Cover { .. }
         | Effect::PutInPlaceOf { .. }
         | Effect::Clear(_)
         | Effect::ChooseReceiver { .. }
@@ -128,6 +129,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::AttachEnergy { .. }
         | Effect::AttachEnergyToEach { .. }
         | Effect::AttachTool { .. }
+        | Effect::AttachThisCard { .. }
         | Effect::ApplyContinuous { .. }
         | Effect::GrantAbility { .. }
         | Effect::EndAttackEffects { .. }
@@ -249,6 +251,7 @@ fn of_cond(cond: &Cond, depth: u32) -> Option<u64> {
         | Cond::WeakToTypeOf(..)
         | Cond::UsedAbilityNamed(..)
         | Cond::HandsShareName
+        | Cond::OpponentIsAffected
         | Cond::VstarPowerUsed(_)
         | Cond::GxAttackUsed(_)
         | Cond::UnderEffectThisTurn { .. }

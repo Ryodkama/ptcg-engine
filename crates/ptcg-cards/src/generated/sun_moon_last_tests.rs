@@ -26,7 +26,7 @@ const ISLAND: &str = "おたがいのプレイヤーが、自分のどくのバ�
 const WICKED: &str = "次の相手の番の終わりまで、おたがいの場の「ポケモンのどうぐ」「スタジアム」の効果は、すべてなくなる。（新しく場に出したカードもふくむ。）";
 
 /// 「リーリエのピッピ人形」。
-fn doll(id: CardId) -> CardData {
+pub(super) fn doll(id: CardId) -> CardData {
     let mut card = trainer(
         id.0,
         TrainerKind::Item,

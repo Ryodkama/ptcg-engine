@@ -759,7 +759,7 @@ impl<'a> Walker<'a> {
             }
             // 手札にもどせないポケモンにも使え、何も起きない（公式 Q&A のミロカロスとフトゥー博士のシナリオ、
             // サカキのカリスマ）。
-            Effect::ReturnToHand { target } | Effect::LosePokemon { target } => {
+            Effect::ReturnToHand { target } | Effect::LosePokemon { target, .. } => {
                 self.any_target(*target, |_| true)
             }
             Effect::PutInActive { card } => {
@@ -818,6 +818,7 @@ impl<'a> Walker<'a> {
             // 効果をかけるので、かける先がいれば変わる。
             Effect::Listen { target, .. }
             | Effect::ApplyContinuous { target, .. }
+            | Effect::AttachThisCard { to: target }
             | Effect::GrantAbility { target, .. } => self.any_target(*target, |_| true),
             // 特性をなくす効果は重ねても変わらない（公式 Q&A のキャンセルコロン：同じ番に 2 枚は使えない）。
             Effect::ApplyContinuousToPlayer {
@@ -887,7 +888,7 @@ impl<'a> Walker<'a> {
                         !(to_hand && values.is_some_and(PokemonDerived::cannot_return_to_hand))
                     })
             }
-            Effect::PutInPlaceOf { card, pokemon } => {
+            Effect::Cover { card, pokemon } | Effect::PutInPlaceOf { card, pokemon } => {
                 self.known.filled.contains(*card)
                     && !self.stuck_in_hand(*card)
                     && self.any_target(*pokemon, |_| true)
@@ -1313,6 +1314,7 @@ impl<'a> Walker<'a> {
             Cond::KnockedOutByThisAttack(_) => None,
             // 相手の手札は見えない。選ぶワザも、使う前には決まらない。
             Cond::HandsShareName | Cond::HasEnergyFor(_) => None,
+            Cond::OpponentIsAffected => Some(self.scope.holds(cond)),
             Cond::Matches(target, filter) => {
                 let of_chosen = matches!(target, Target::Chosen(_)) || filter_uses_vars(*filter);
                 (!of_chosen).then(|| self.scope.holds(cond))

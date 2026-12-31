@@ -769,6 +769,7 @@ fn drifter() -> TestPokemon {
             },
             Effect::LosePokemon {
                 target: Target::This,
+                card_only: false,
             },
         ]))
 }

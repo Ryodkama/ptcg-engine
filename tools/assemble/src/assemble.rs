@@ -2116,6 +2116,7 @@ fn settled_before_attack(cond: &Cond) -> bool {
         | Cond::Resists(..)
         | Cond::WeakToTypeOf(..)
         | Cond::HandsShareName
+        | Cond::OpponentIsAffected
         | Cond::Matches(..)
         | Cond::IsActive(_) => false,
     }
@@ -2198,6 +2199,7 @@ pub(crate) fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -
         | Effect::UseRecordedAttack { .. }
         | Effect::UseTrainerEffect(_)
         | Effect::ReplaceCard { .. }
+        | Effect::Cover { .. }
         | Effect::PutInPlaceOf { .. }
         | Effect::Custom(_)
         | Effect::FlipCoins { .. }
@@ -2247,6 +2249,7 @@ pub(crate) fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -
         | Effect::RecoverConditions { .. }
         | Effect::RecoverCondition { .. }
         | Effect::AttachTool { .. }
+        | Effect::AttachThisCard { .. }
         | Effect::SetNumber { .. }
         | Effect::WinGame { .. }
         | Effect::Evolve { .. }
