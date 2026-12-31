@@ -27,6 +27,8 @@ pub struct ResolvingView {
     attack: Option<AttackIndex>,
     using: Option<AttackRef>,
     user: PlayerId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decider: Option<PlayerId>,
     held: Vec<CardView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     told_name: Option<CardName>,
@@ -62,6 +64,12 @@ impl ResolvingView {
     #[must_use]
     pub fn user(&self) -> PlayerId {
         self.user
+    }
+
+    /// 使っているプレイヤーに代わって選ぶ相手。ふつうは `None`。
+    #[must_use]
+    pub fn decider(&self) -> Option<PlayerId> {
+        self.decider
     }
 
     /// 効果が、このあとのために持っているカード。見たカードと、選び終えたカードとポケモン（いちばん上の
@@ -357,6 +365,7 @@ impl GameState {
             attack,
             using: effect.attack(),
             user: effect.user(),
+            decider: effect.decider(),
             held: self.card_views(&held),
             told_name: effect.told_name(),
         }

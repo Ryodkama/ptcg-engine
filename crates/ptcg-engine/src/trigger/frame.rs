@@ -160,7 +160,8 @@ impl TriggerFrame {
         }
         let effect = EffectFrame::new(state, next.effect, next.origin)?
             .listened_by(next.holder)
-            .about(next.event);
+            .about(next.event)
+            .decided_by(next.decider);
         let effect = match next.user {
             Some(user) => effect.used_by(user),
             None => effect,

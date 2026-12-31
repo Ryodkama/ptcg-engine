@@ -42,6 +42,8 @@ mod fossil_tests;
 #[cfg(test)]
 mod group_tests;
 #[cfg(test)]
+mod hand_control_tests;
+#[cfg(test)]
 mod mechanism_tests;
 #[cfg(test)]
 mod mega_tests;

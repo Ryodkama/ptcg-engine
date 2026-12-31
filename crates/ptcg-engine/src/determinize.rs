@@ -441,6 +441,13 @@ impl GameState {
         self.resolving_effect()?.told_card()
     }
 
+    /// 相手が答えるカードがどれかを、`viewer` が知っているか。
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn told_card_is_seen_by(&self, viewer: PlayerId) -> bool {
+        self.resolving_effect()
+            .is_some_and(|effect| effect.told_card_is_seen_by(viewer))
+    }
+
     /// 相手が効果で選び、中身を見せていないカードを `card` にする。
     pub(crate) fn set_told_card(&mut self, card: CardIdx) {
         match self.innermost_frame_mut() {

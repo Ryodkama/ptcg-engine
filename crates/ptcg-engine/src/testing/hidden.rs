@@ -346,7 +346,8 @@ fn scramble(state: &GameState, viewer: PlayerId, rival: Rival, rng: &mut GameRng
     // 名前だけを伝えられたカードは、手札から動かさず、あとで別のカードと入れ替える。
     let told = state
         .told_card()
-        .filter(|&card| state.zones(opponent).hand().contains(&card));
+        .filter(|&card| state.zones(opponent).hand().contains(&card))
+        .filter(|_| !state.told_card_is_seen_by(viewer));
     let hidden_told = told.filter(|&card| !state.is_known(card, viewer));
     if let Some(card) = hidden_told {
         state.cards_and_zones_mut().0[card.as_usize()].set_known(viewer, true);

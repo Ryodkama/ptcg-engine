@@ -275,9 +275,11 @@ pub(crate) enum TurnFrame {
         /// にげるためのエネルギーの数。
         cost: u8,
     },
-    /// `player` が、これから効果で投げるコインの結果を選ぶ。
+    /// `player` が、これから効果で投げるコインの結果を選ばせる。選ぶのは、いつも手番のプレイヤー。効果はこの番に
+    /// 使ったサポートのもので、相手が受けるのは「ハンドコントロール」で使わせたときだけなので、そのワザを使った
+    /// プレイヤーが決める（#364）。
     ChooseCoin {
-        /// 選ぶプレイヤー。
+        /// 効果を受けていて、コインを投げるプレイヤー。
         player: PlayerId,
     },
     /// 手番のプレイヤーが手札のトレーナーズを使う前に、コインを投げる。オモテなら使い、ウラならトラッシュする。
@@ -414,7 +416,7 @@ impl TurnFrame {
                 let prompt = EffectPrompt::CoinFace;
                 let kind = DecisionKind::EffectChoice { source, prompt };
                 let choices = (0..2).map(Choice::Option).collect();
-                PendingDecision::new(player, kind, choices, Picks::ONE)
+                PendingDecision::new(state.turn()?.player(), kind, choices, Picks::ONE)
             }
             TurnFrame::Draw
             | TurnFrame::RetreatCoin { .. }

@@ -28,7 +28,7 @@ pub(crate) use eval::{
     attached_unit, can_enter_bench, enters_only_by_replacing, field_pokemon, matches_filter,
     pokemon_has_tag, same_name,
 };
-pub(crate) use frame::{Advance, EffectFrame, ToldCard};
+pub(crate) use frame::{Advance, EffectFrame, ToldCard, effect_with_cost};
 pub use purpose::{ChoicePurpose, ChosenUse, Purpose};
 pub(crate) use size::{MAX_WORK, work};
 pub use tree::{

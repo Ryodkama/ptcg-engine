@@ -2198,6 +2198,7 @@ pub(crate) fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -
         | Effect::UseAttack(_)
         | Effect::UseRecordedAttack { .. }
         | Effect::UseTrainerEffect(_)
+        | Effect::LetOpponentUse(_)
         | Effect::ReplaceCard { .. }
         | Effect::Cover { .. }
         | Effect::PutInPlaceOf { .. }

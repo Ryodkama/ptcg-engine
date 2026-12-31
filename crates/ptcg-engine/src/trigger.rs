@@ -357,6 +357,9 @@ struct Pending {
     /// 効果を使ったプレイヤー。前の版の保存データには無く、そのときは `origin` のカードの持ち主とする。
     #[serde(default)]
     user: Option<PlayerId>,
+    /// `user` に代わって選ぶ相手。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    decider: Option<PlayerId>,
     /// 働いた出来事。
     #[serde(default)]
     event: EventFacts,
@@ -657,6 +660,7 @@ fn collect(state: &GameState, occasions: &[Occasion]) -> Vec<Pending> {
                     holder: listener.holder,
                     effect: listener.trigger.effect.clone(),
                     user: Some(listener.user),
+                    decider: listener.decider,
                     event: occasion.facts(),
                     attached_to: occasion.attached_to(state),
                 })
@@ -692,6 +696,7 @@ fn of_discarded_energy(state: &GameState, occasion: Occasion) -> Vec<Pending> {
             holder: Some(pokemon),
             effect: trigger.effect.clone(),
             user: Some(card.owner()),
+            decider: None,
             event: occasion.facts(),
             attached_to: None,
         })
@@ -736,6 +741,7 @@ fn of_discarded_pokemon(state: &GameState, occasion: Occasion) -> Vec<Pending> {
             holder: None,
             effect: trigger.effect.clone(),
             user: Some(owner),
+            decider: None,
             event: occasion.facts(),
             attached_to: None,
         })
@@ -831,6 +837,7 @@ fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pend
                 holder: Some(pokemon),
                 effect: trigger.effect.clone(),
                 user: Some(owner),
+                decider: None,
                 event: occasion.facts(),
                 attached_to: occasion.attached_to(state),
             })
@@ -858,6 +865,7 @@ fn stadium_at_checkup(state: &GameState) -> Vec<Pending> {
             holder: None,
             effect: trigger.effect.clone(),
             user: Some(owner),
+            decider: None,
             event: Occasion::Checkup.facts(),
             attached_to: None,
         })
@@ -870,6 +878,8 @@ struct Listener<'a> {
     holder: Option<PokemonId>,
     /// 効果を使ったプレイヤー。「自分」「相手」をこのプレイヤーから見る。
     user: PlayerId,
+    /// `user` に代わって選ぶ相手。
+    decider: Option<PlayerId>,
     origin: Origin,
     trigger: &'a Trigger,
     /// 重ならない特性なら、その名前。
@@ -911,6 +921,7 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
                     listeners.extend(triggers.map(|trigger| Listener {
                         holder,
                         user: player,
+                        decider: None,
                         origin: Origin::Ability(card),
                         trigger,
                         once: ability.triggers_once.then_some(ability.name.as_str()),
@@ -934,6 +945,7 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
                 listeners.extend(triggers.iter().map(|trigger| Listener {
                     holder,
                     user: player,
+                    decider: None,
                     origin: Origin::Tool(tool),
                     trigger,
                     once: None,
@@ -960,6 +972,7 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
                 listeners.extend(def.triggers.iter().map(|trigger| Listener {
                     holder,
                     user: player,
+                    decider: None,
                     origin: Origin::Energy(energy),
                     trigger,
                     once: None,
@@ -971,6 +984,7 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
                     .map(|(trigger, origin, user)| Listener {
                         holder,
                         user,
+                        decider: None,
                         origin,
                         trigger,
                         once: None,
@@ -978,9 +992,10 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
             );
         }
         let own = state.listeners_of(player, phase);
-        listeners.extend(own.map(|(trigger, origin)| Listener {
+        listeners.extend(own.map(|(trigger, origin, decider)| Listener {
             holder: None,
             user: player,
+            decider,
             origin,
             trigger,
             once: None,

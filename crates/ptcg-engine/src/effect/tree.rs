@@ -549,6 +549,9 @@ pub enum Effect {
     /// その効果を、このワザの効果として使う」）。使える条件とコストは、手札から使うときと同じ。使ったカードは動かず、
     /// 手札から使ったことにもならない。それまでの変数はすべて捨てる。
     UseTrainerEffect(Var),
+    /// 相手が、変数の最初のカードのサポートを手札から使う。効果で選ぶのは、このワザを使ったプレイヤー。
+    /// 番に使える枚数には数えない。
+    LetOpponentUse(Var),
     /// `target` のポケモンそれぞれに、`duration` の間働く継続効果 `effect` をかける
     /// （「次の相手の番、このポケモンが受けるワザのダメージは「-30」される」など）。
     /// 受けた効果なので、にげる・入れ替え・進化で消える（docs/design-effects.md 9.3）。
@@ -1176,6 +1179,8 @@ pub enum CardFilter {
     SameNameAsDiscarded(PlayerSpec),
     /// 1 枚で場に出せる、変数に入れたカードとは別の名前のスタジアム。
     OtherStadium(Var),
+    /// 手札のサポートで、持ち主が今使える。番に使える枚数は見ない。
+    UsableSupporter,
 }
 
 /// 選ぶ数。
@@ -1587,6 +1592,7 @@ impl Effect {
             | Effect::UseAttack(_)
             | Effect::UseRecordedAttack { .. }
             | Effect::UseTrainerEffect(_)
+            | Effect::LetOpponentUse(_)
             | Effect::PickUnseen { .. }
             | Effect::ChooseFaceDownPrize { .. }
             | Effect::ChoosePrizes { .. }
@@ -2379,6 +2385,7 @@ impl CardFilter {
             | CardFilter::DifferentNameFromPicked
             | CardFilter::SameNameAsDiscarded(_)
             | CardFilter::OtherStadium(_)
+            | CardFilter::UsableSupporter
             | CardFilter::EvolvesFrom(..)
             | CardFilter::ResistsType(_)
             | CardFilter::PokemonOfBasicEnergyOn(_)
@@ -2424,6 +2431,7 @@ impl CardFilter {
             | CardFilter::DifferentNameFromPicked
             | CardFilter::SameNameAsDiscarded(_)
             | CardFilter::OtherStadium(_)
+            | CardFilter::UsableSupporter
             | CardFilter::EvolvesFrom(..)
             | CardFilter::ResistsType(_)
             | CardFilter::PokemonOfBasicEnergyOn(_)

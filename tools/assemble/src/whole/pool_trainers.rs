@@ -11,6 +11,7 @@ use ptcg_engine::{
 
 use super::Whole;
 use super::decks::{both_fields, draw, place, small};
+use super::sun_moon::at_end_of_this_turn;
 use crate::phrase::cards::put_on_top;
 use crate::phrase::field::{own_discard, strip};
 use crate::phrase::usage::hide_rest;
@@ -156,18 +157,8 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
         build: |p, v| {
             let many = Cond::Compare(hand(YOU), Cmp::Ge, Expr::Const(p.n(1)?));
             let all = discard_all(hand_of(YOU), CardFilter::Any, v.fresh()?);
-            let trigger = Trigger {
-                when: TriggerWhen::EndOfTurn(Whose::Own),
-                effect: Effect::when(many, all),
-            };
-            Ok(Effect::seq([
-                draw(p.n(0)?),
-                Effect::ListenForYou {
-                    trigger: Box::new(trigger),
-                    duration: Duration::ThisTurn,
-                },
-            ])
-            .into())
+            let discard = at_end_of_this_turn(Effect::when(many, all));
+            Ok(Effect::seq([draw(p.n(0)?), discard]).into())
         },
     },
     Whole {

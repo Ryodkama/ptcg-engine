@@ -6823,6 +6823,36 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 相手の手札を見る。のぞむなら、その中からサポートを1枚選んでよい。その場合、そのサポートを相手プレイヤーに使わせる。ただし、そのサポートの効果で選ぶカードやポケモンなどは、このワザを使ったプレイヤーが決める。（使ったサポートはトラッシュする。）
+    Entry {
+        key: "相手の手札を見る。のぞむなら、その中からサポートを1枚選んでよい。\
+              その場合、そのサポートを相手プレイヤーに使わせる。\
+              ただし、そのサポートの効果で選ぶカードやポケモンなどは、\
+              このワザを使ったプレイヤーが決める。（使ったサポートはトラッシュする。）",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Zone {
+                            player: PlayerSpec::Opponent,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::Reveal { cards: Var(0) },
+                ]),
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Chosen(Var(0)),
+                    filter: CardFilter::UsableSupporter,
+                    selection: Selection::UpTo(n(1)),
+                    store: Var(1),
+                },
+                Effect::LetOpponentUse(Var(1)),
+            ])))
+        },
+    },
     // 全体 相手の手札を見る。のぞむなら、その中にあるサポートを1枚選び、その効果を、このワザの効果として使う。
     Entry {
         key: "相手の手札を見る。\

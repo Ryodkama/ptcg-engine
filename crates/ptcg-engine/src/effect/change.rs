@@ -911,9 +911,9 @@ impl<'a> Walker<'a> {
                 self.fill(*store, known, &Selection::Exactly(Expr::Const(1)));
                 false
             }
-            Effect::UseAttack(from) | Effect::UseTrainerEffect(from) => {
-                self.known.filled.contains(*from)
-            }
+            Effect::UseAttack(from)
+            | Effect::UseTrainerEffect(from)
+            | Effect::LetOpponentUse(from) => self.known.filled.contains(*from),
             &Effect::UseRecordedAttack {
                 player,
                 except_gx,
@@ -1430,7 +1430,8 @@ fn depends_on_chosen(filter: &CardFilter) -> bool {
         | CardFilter::SameNameAsDiscarded(_)
         | CardFilter::ResistsType(_)
         | CardFilter::SkipsStage1
-        | CardFilter::SkipsStage1AnyTime => false,
+        | CardFilter::SkipsStage1AnyTime
+        | CardFilter::UsableSupporter => false,
     }
 }
 
