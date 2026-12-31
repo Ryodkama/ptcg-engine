@@ -24,7 +24,7 @@ use crate::applied::{AppliedEffects, Origin, PlayerEffects, PlayerListeners};
 use crate::attachment::is_flare_gear;
 use crate::cached::Cached;
 use crate::card::CardInstance;
-use crate::catalog::{CardCatalog, CardKind, CardTag, Catalog, Hp, TrainerKind};
+use crate::catalog::{CardCatalog, CardKind, CardTag, Catalog, ContinuousEffect, Hp, TrainerKind};
 use crate::condition::SpecialCondition;
 use crate::config::GameConfig;
 use crate::damage::DamageCounters;
@@ -968,10 +968,20 @@ impl GameState {
         }
     }
 
-    /// 場のポケモンについている `card` が、トラッシュされるときに手札にもどる特殊エネルギーか。特殊エネルギーの効果が
-    /// なくなっているか（公式 Q&A のヨノワール「ゴーストブリーチ」）、手札にもどせないポケモンについていれば、
-    /// もどらない。
+    /// 場のポケモンについている `card` が、トラッシュされるときに手札にもどる特殊エネルギーかどうぐか。その効果が
+    /// なくなっているか（公式 Q&A のヨノワール「ゴーストブリーチ」、ジュペッタ「どうぐかくし」）、手札にもどせない
+    /// ポケモンについていれば、もどらない。
     fn returns_when_discarded(&self, card: CardIdx) -> bool {
+        let id = self.card(card).map(CardInstance::id);
+        let passives = id.map_or(&[][..], |id| self.catalog.trainer_passives(id));
+        if (passives.iter()).any(|passive| passive.effect == ContinuousEffect::DiscardedToHand) {
+            let mut zones = PlayerId::ALL.into_iter().map(|player| self.zones(player));
+            let holder = zones.find_map(|zones| zones.holder_of_tool(card));
+            return holder.is_some_and(|(_, holder)| {
+                let values = self.derived().pokemon(holder);
+                values.is_some_and(|v| !v.tool_negated(card) && !v.cannot_return_to_hand())
+            });
+        }
         let returned = |card: &CardInstance| {
             let energy = self.catalog.special_energy(card.id());
             energy.is_some_and(|def| def.returned_when_discarded)
@@ -1847,6 +1857,45 @@ impl GameState {
     /// `pokemon` が場のポケモンでない：[`ZoneError::NotInPlay`]
     pub(crate) fn lose_pokemon(&mut self, pokemon: CardIdx) -> Result<(), ZoneError> {
         self.move_only_pokemon(pokemon, Zone::LostZone)
+    }
+
+    /// 場のポケモン `pokemon` についているエネルギーとどうぐ。
+    pub(crate) fn cards_attached_to(&self, pokemon: CardIdx) -> Vec<CardIdx> {
+        let mut zones = PlayerId::ALL.into_iter().map(|player| self.zones(player));
+        let on_field = zones.find_map(|zones| Some(zones.find_pokemon(pokemon)?.1));
+        on_field.map_or_else(Vec::new, |pokemon| {
+            let attached = pokemon.energies().iter().chain(pokemon.tools());
+            attached.copied().collect()
+        })
+    }
+
+    /// 場のポケモン `pokemon` についているカードを、`kept` のほかは、すべてロストゾーンに置く。
+    pub(crate) fn lose_attached(
+        &mut self,
+        pokemon: CardIdx,
+        kept: &[CardIdx],
+    ) -> Result<(), ZoneError> {
+        let (_, on_field) = PlayerId::ALL
+            .into_iter()
+            .find_map(|player| self.zones(player).find_pokemon(pokemon))
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        let (energies, tools) = (on_field.energies().to_vec(), on_field.tools().to_vec());
+        for energy in energies {
+            if !kept.contains(&energy) {
+                self.detach_energy(energy, Pile::LostZone)?;
+            }
+        }
+        for tool in tools {
+            if !kept.contains(&tool) {
+                self.detach_tool(pokemon, tool, Pile::LostZone)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 場の `card` が、トラッシュされるときに手札にもどるか。
+    pub(crate) fn returns_to_hand(&self, card: CardIdx) -> bool {
+        self.catalog.traits_in_game().returned_when_discarded && self.returns_when_discarded(card)
     }
 
     /// 場のポケモン `pokemon` のポケモンのカードだけを持ち主の `to` に動かし、ほかのカードをトラッシュする。

@@ -642,6 +642,7 @@ fn a_discarded_pokemon_comes_back_with_counters() {
     );
 }
 
+/// コインは投げない。
 #[effect_test(
     "自分の番に、ウラになっている自分のサイドからこのカードをとったとき、自分のベンチに空きがあるなら、手札に加える前に使える。このポケモンを自分のベンチに出し、さらにサイドを1枚とる。"
 )]
@@ -654,7 +655,7 @@ fn a_pokemon_among_the_prizes_enters_and_takes_another() {
         .bench(PLAIN)
         .prizes([FIRE; 6])
         .deck([FIRE; 3]);
-    let mut game = scene.you(you).opponent(on).build();
+    let mut game = scene.you(you).opponent(on).coins([Tails]).build();
     game.use_attack(0);
     game.take_prize(0);
     // 1 枚目は使い、2 枚目は手札に加える。
@@ -664,6 +665,7 @@ fn a_pokemon_among_the_prizes_enters_and_takes_another() {
     assert_eq!(bench_ids(&game, YOU), [HOLDER]);
     assert_eq!(hand(&game, YOU), [HOLDER]);
     assert_eq!(game.state().zones(YOU).prizes().len(), 4);
+    assert_eq!(game.coins_left(), 1);
 }
 
 #[effect_test(

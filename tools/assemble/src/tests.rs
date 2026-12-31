@@ -1441,7 +1441,8 @@ fn eval(e: &Expr) -> u16 {
         | Expr::Energies(_)
         | Expr::EnergiesOf(..)
         | Expr::EnergiesOfEither(..)
-        | Expr::EnergiesOverCostOf(_)) => panic!("数えない式：{other:?}"),
+        | Expr::EnergiesOverCostOf(_)
+        | Expr::PrintedHpOf(_)) => panic!("数えない式：{other:?}"),
     }
 }
 

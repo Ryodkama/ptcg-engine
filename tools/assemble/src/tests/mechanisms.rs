@@ -650,6 +650,7 @@ fn used(kind: TrainerKind, text: &str) -> UseEffect {
     match trainer(kind, text) {
         TrainerText::Use(usage)
         | TrainerText::StadiumUse(usage)
+        | TrainerText::StadiumUseWithPassives(usage, _)
         | TrainerText::UseWithPassives(usage, _)
         | TrainerText::UseAndFromDiscard { played: usage, .. } => *usage,
         TrainerText::Passives(_)

@@ -1,5 +1,7 @@
 //! C++ 版にあるカードの、ワザの効果文の全体の型（[`super`]）。
 
+use std::ops::RangeInclusive;
+
 use ptcg_cards::parts::{
     AttackText, also_damage, also_damage_by, alternate_cost, before_damage, bonus_damage, effects,
     times_damage, unprinted, without_weakness,
@@ -263,6 +265,26 @@ fn counters_until(
             body: Box::new(place_until(Target::Chosen(each), hp)?),
         },
     ])))
+}
+
+/// このポケモンに、`counts` の中から選んだ数のダメカンをのせる効果と、のせた数。
+pub(super) fn place_on_self(
+    counts: RangeInclusive<u16>,
+    v: &mut Vars,
+) -> Result<(Effect, Expr), BuildError> {
+    let before = v.fresh()?;
+    let counters = || Expr::DamageCounters(Target::This);
+    let put = |count| place(Target::This, Expr::Const(count));
+    let choose = Effect::ChooseOne {
+        chooser: YOU,
+        options: counts.map(put).collect(),
+    };
+    let placed = Expr::Sub(Box::new(counters()), Box::new(Expr::Count(before)));
+    let record = Effect::SetNumber {
+        value: counters(),
+        store: before,
+    };
+    Ok((Effect::seq([record, choose]), placed))
 }
 
 /// ワザの効果文の全体の型。
@@ -936,22 +958,8 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
     Whole {
         key: "このポケモンにダメカンを{n}個までのせ、のせた数×{n}ダメージ。",
         build: |p, v| {
-            let before = v.fresh()?;
-            let counters = || Expr::DamageCounters(Target::This);
-            let put = |count| place(Target::This, Expr::Const(count));
-            let choose = Effect::ChooseOne {
-                chooser: YOU,
-                options: (0..=p.n(0)?).map(put).collect(),
-            };
-            let placed = Expr::Sub(Box::new(counters()), Box::new(Expr::Count(before)));
-            Ok(before_damage(Effect::seq([
-                Effect::SetNumber {
-                    value: counters(),
-                    store: before,
-                },
-                choose,
-            ]))
-            .and(times_damage(placed, p.n(1)?)))
+            let (put, placed) = place_on_self(0..=p.n(0)?, v)?;
+            Ok(before_damage(put).and(times_damage(placed, p.n(1)?)))
         },
     },
     Whole {

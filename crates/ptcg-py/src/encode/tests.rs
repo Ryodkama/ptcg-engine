@@ -449,6 +449,11 @@ fn vocabulary_names_match_the_dictionary() {
             E::CannotUseGxAttacks,
             E::CannotPlayFromHand,
             E::AnyNumberOfEnergiesFromHand,
+            E::StadiumIgnoresTrainers,
+            E::WeaknessNotCalculated(T::Psychic),
+            E::DiscardedToHand,
+            E::KnocksOutToLostZone,
+            E::NoOwnersTrainerEffects(TrainerKind::Item),
         ],
     );
     check_names(

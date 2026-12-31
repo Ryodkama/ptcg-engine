@@ -15,7 +15,7 @@ use crate::catalog::{
 use crate::config::RuleSet;
 use crate::damage::DamageCounters;
 use crate::derived::{EnergyUnit, PokemonDerived};
-use crate::history::{Happening, KnockOutRecord};
+use crate::history::{Happening, KnockOutRecord, UsedAttack};
 use crate::ids::{AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId, Skill};
 use crate::knockout::AttackKnockOut;
 use crate::state::GameState;
@@ -491,6 +491,10 @@ impl<'a> Scope<'a> {
                 .field()
                 .chain(zones(PlayerSpec::Opponent).field())
                 .collect(),
+            PokemonGroup::BothBenches => {
+                let benches = [PlayerSpec::You, PlayerSpec::Opponent].map(|p| zones(p).bench());
+                benches.into_iter().flatten().collect()
+            }
         };
         let least = matches!(filter, PokemonFilter::LeastRemainingHpExceptThis).then(|| {
             let others = pokemon.iter().filter(|p| Some(p.id()) != self.pokemon);
@@ -582,9 +586,7 @@ impl<'a> Scope<'a> {
                 PokemonFilter::RemainingHpAtMost(most) => {
                     self.remaining_hp(pokemon).is_some_and(|hp| hp <= most)
                 }
-                PokemonFilter::DamagedOrInCondition => {
-                    pokemon.damage_counters().0 > 0 || !pokemon.conditions().is_empty()
-                }
+                PokemonFilter::DamagedOrInCondition => needs_healing(pokemon),
                 PokemonFilter::MaxHpIs(wanted) => {
                     let values = self.state.derived().pokemon(pokemon.card());
                     values.is_some_and(|values| values.max_hp() == Some(wanted))
@@ -699,6 +701,8 @@ impl<'a> Scope<'a> {
                 }
             })
             && (!traits.with_tool || !pokemon.tools().is_empty())
+            && (!traits.without_tool || pokemon.tools().is_empty())
+            && (!traits.damaged_or_in_condition || needs_healing(pokemon))
             && traits.tool.is_none_or(|tool| {
                 let mut tools = pokemon.tools().iter();
                 tools.any(|&card| self.matches(card, &CardFilter::SameName(tool), &[]))
@@ -706,6 +710,17 @@ impl<'a> Scope<'a> {
             && traits.remaining_hp.is_none_or(|(cmp, hp)| {
                 self.remaining_hp(pokemon)
                     .is_some_and(|remaining| cmp.holds(remaining.0.into(), hp.0.into()))
+            })
+            && traits
+                .max_hp_at_least
+                .is_none_or(|least| values(&|values| values.max_hp() >= Some(least)))
+            && traits
+                .retreat_cost
+                .is_none_or(|cost| values(&|values| values.retreat_cost() == Some(cost)))
+            && traits.same_name_as_field.is_none_or(|player| {
+                let mut field = state.zones(self.player(player)).field();
+                let id = state.card(card).map(CardInstance::id);
+                id.is_some_and(|id| field.any(|other| same_name(state, other.card(), id)))
             })
     }
 
@@ -777,6 +792,7 @@ impl<'a> Scope<'a> {
                 let recorded = PokemonTraits {
                     energy_type: traits.energy_type,
                     or_type: traits.or_type,
+                    third_type: traits.third_type,
                     except_type: traits.except_type,
                     name_part: traits.name_part,
                     stage: traits.stage,
@@ -1087,6 +1103,18 @@ impl<'a> Scope<'a> {
                     .collect(),
             ),
             Expr::DamageDealt => self.damage_dealt,
+            &Expr::PrintedHpOf(var) => {
+                let ids = self.vars.cards(var).iter();
+                let ids = ids.filter_map(|&card| Some((card, self.state.card(card)?.id())));
+                let ids = ids.filter(|&(card, id)| !is_unknown_card(self.state, card, id));
+                let catalog = self.state.catalog();
+                let printed = ids.map(|(_, id)| {
+                    let kind = catalog.kind(id).filter(|kind| kind.is_pokemon());
+                    let stats = kind.and_then(|_| catalog.pokemon(id));
+                    stats.map_or(0, |stats| u32::from(stats.hp.0))
+                });
+                printed.fold(0, u32::saturating_add)
+            }
             Expr::Holds(cond) => u32::from(self.holds(cond)),
             Expr::Add(a, b) => self.eval(a).saturating_add(self.eval(b)),
             Expr::Sub(a, b) => self.eval(a).saturating_sub(self.eval(b)),
@@ -1283,6 +1311,16 @@ impl<'a> Scope<'a> {
                 self.state.history().vstar_power_used(self.player(player))
             }
             &Cond::GxAttackUsed(player) => self.state.history().gx_attack_used(self.player(player)),
+            &Cond::GxAttackedLastTurn(player) => {
+                let any = Cond::AttackedLastTurn {
+                    player,
+                    user: LastAttacker::Any,
+                    attack: None,
+                };
+                let used = self.state.history().last_attack(self.player(player));
+                self.holds(&any)
+                    && used.is_some_and(|used| used.by_gx_effect || self.is_gx_attack(used))
+            }
         }
     }
 }
@@ -1309,7 +1347,20 @@ fn basic_energy_type(state: &GameState, card: CardIdx, printed: EnergyType) -> E
     }
 }
 
+/// ダメカンがのっているか、特殊状態か。
+fn needs_healing(pokemon: &FieldPokemon) -> bool {
+    pokemon.damage_counters().0 > 0 || !pokemon.conditions().is_empty()
+}
+
 impl Scope<'_> {
+    /// 使ったワザ `used` が GX ワザか。
+    fn is_gx_attack(&self, used: UsedAttack) -> bool {
+        let own = used.card.and_then(|card| self.state.card(card));
+        let card = used.of.or_else(|| Some(own?.id()));
+        card.and_then(|card| self.state.catalog().attack_def(card, used.attack))
+            .is_some_and(|attack| attack.gx_attack)
+    }
+
     /// [`Cond::AttackedLastTurn`] の判定。今の番に使ったワザは、手順の終わりに記録するので、解決の間は
     /// 最後の記録が前の番のもの。
     fn attacked_last_turn(
@@ -1350,10 +1401,9 @@ impl Scope<'_> {
 
 /// `traits` のタイプの条件を満たすか。`is` は、このタイプか。
 fn has_types(traits: PokemonTraits, is: &dyn Fn(EnergyType) -> bool) -> bool {
-    traits
-        .energy_type
-        .is_none_or(|wanted| is(wanted) || traits.or_type.is_some_and(is))
-        && !traits.except_type.is_some_and(is)
+    traits.energy_type.is_none_or(|wanted| {
+        is(wanted) || traits.or_type.is_some_and(is) || traits.third_type.is_some_and(is)
+    }) && !traits.except_type.is_some_and(is)
 }
 
 /// 番号が `id` の場のポケモン。
@@ -1665,6 +1715,18 @@ impl Scope<'_> {
             CardFilter::SameNameAsField(player) => {
                 let mut field = state.zones(self.player(*player)).field();
                 kind.is_pokemon() && field.any(|pokemon| same_name(state, pokemon.card(), id))
+            }
+            CardFilter::SharesTypeWithField(player) => {
+                let stats = catalog.pokemon(id).filter(|_| kind.is_pokemon());
+                stats.is_some_and(|stats| {
+                    let derived = state.derived();
+                    let mut field = state.zones(self.player(*player)).field();
+                    field.any(|pokemon| {
+                        let values = derived.pokemon(pokemon.card());
+                        let mut types = values.into_iter().flat_map(PokemonDerived::types);
+                        types.any(|&energy_type| stats.types.contains(energy_type))
+                    })
+                })
             }
             CardFilter::EvolvesFromCard(base) => {
                 kind.is_pokemon() && catalog.can_evolve_from(id, *base)

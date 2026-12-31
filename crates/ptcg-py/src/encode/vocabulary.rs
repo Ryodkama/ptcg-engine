@@ -604,6 +604,14 @@ names! {
         CannotPlayFromHand "CannotPlayFromHand" = ContinuousEffect::CannotPlayFromHand,
         AnyNumberOfEnergiesFromHand "AnyNumberOfEnergiesFromHand" =
             ContinuousEffect::AnyNumberOfEnergiesFromHand,
+        StadiumIgnoresTrainers "StadiumIgnoresTrainers" =
+            ContinuousEffect::StadiumIgnoresTrainers,
+        WeaknessNotCalculated "WeaknessNotCalculated" =
+            ContinuousEffect::WeaknessNotCalculated(_),
+        DiscardedToHand "DiscardedToHand" = ContinuousEffect::DiscardedToHand,
+        KnocksOutToLostZone "KnocksOutToLostZone" = ContinuousEffect::KnocksOutToLostZone,
+        NoOwnersTrainerEffects "NoOwnersTrainerEffects" =
+            ContinuousEffect::NoOwnersTrainerEffects(_),
     }
 }
 

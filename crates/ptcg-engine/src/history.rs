@@ -157,6 +157,9 @@ pub(crate) struct UsedAttack {
     /// ほかのカードに書かれているワザなら、そのカード。
     #[serde(default)]
     pub(crate) of: Option<CardId>,
+    /// その効果で、GX ワザを使ったか。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) by_gx_effect: bool,
 }
 
 impl History {
@@ -672,7 +675,19 @@ impl History {
             attack,
             card: Some(card),
             of,
+            by_gx_effect: false,
         });
+    }
+
+    /// `player` が最後に使ったワザの効果で、GX ワザを使ったと記録する。
+    pub(crate) fn mark_gx_by_effect(&mut self, player: PlayerId) {
+        let slot = match player {
+            PlayerId::P0 => &mut self.attacks[0],
+            PlayerId::P1 => &mut self.attacks[1],
+        };
+        if let Some(used) = slot {
+            used.by_gx_effect = true;
+        }
     }
 
     /// `player` が最後にワザを使ったことの記録。

@@ -74,6 +74,7 @@ impl CardEffects {
         match self.trainer.as_ref()? {
             TrainerText::Use(usage)
             | TrainerText::StadiumUse(usage)
+            | TrainerText::StadiumUseWithPassives(usage, _)
             | TrainerText::UseWithPassives(usage, _)
             | TrainerText::UseAndFromDiscard { played: usage, .. } => Some(usage),
             TrainerText::Passives(_)
@@ -99,6 +100,7 @@ impl CardEffects {
             (
                 TrainerText::Use(_)
                 | TrainerText::StadiumUse(_)
+                | TrainerText::StadiumUseWithPassives(..)
                 | TrainerText::UseWithPassives(..)
                 | TrainerText::UseAndFromDiscard { .. }
                 | TrainerText::WhenDrawn(_)
@@ -123,6 +125,7 @@ impl CardEffects {
                 | TrainerText::ReplacingStadium { passives, .. }
                 | TrainerText::SidedStadium(passives)
                 | TrainerText::UseWithPassives(_, passives)
+                | TrainerText::StadiumUseWithPassives(_, passives)
                 | TrainerText::Fossil(passives)
                 | TrainerText::Machine { passives, .. },
             ) => passives,
@@ -150,6 +153,7 @@ impl CardEffects {
                 | TrainerText::WhenDrawn(_)
                 | TrainerText::WhenTakenAsPrize(_)
                 | TrainerText::StadiumUse(_)
+                | TrainerText::StadiumUseWithPassives(..)
                 | TrainerText::Passives(_)
                 | TrainerText::ReplacingStadium { .. }
                 | TrainerText::SidedStadium(_)
@@ -524,6 +528,7 @@ fn trainer(
                 matches!(t.trainer_kind, TrainerKind::Item | TrainerKind::Supporter)
             }
             TrainerText::StadiumUse(_)
+            | TrainerText::StadiumUseWithPassives(..)
             | TrainerText::ReplacingStadium { .. }
             | TrainerText::SidedStadium(_) => t.trainer_kind == TrainerKind::Stadium,
             TrainerText::Passives(_) => {
