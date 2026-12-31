@@ -1632,7 +1632,7 @@ impl Scope<'_> {
         {
             kind = catalog.kind_in_play(id).unwrap_or(kind);
         }
-        if catalog.has_attached_pokemon() {
+        if kind.is_pokemon() && catalog.has_attached_pokemon() {
             kind = kind_where_it_is(state, card, id, kind);
         }
         match filter {

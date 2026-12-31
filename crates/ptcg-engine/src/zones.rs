@@ -238,6 +238,9 @@ impl FieldPokemon {
     /// 下に重なっている進化前のカード。下から順。
     #[must_use]
     pub fn evolved_from(&self) -> &[CardIdx] {
+        if self.beneath == 0 {
+            return &self.evolved_from;
+        }
         self.evolved_from.get(self.beneath()..).unwrap_or_default()
     }
 
@@ -245,6 +248,9 @@ impl FieldPokemon {
     /// （種類の順）か、上にかさねたポケモンになったカード（下から順）。
     #[must_use]
     pub fn united_with(&self) -> &[CardIdx] {
+        if self.beneath == 0 {
+            return &[];
+        }
         self.evolved_from.get(..self.beneath()).unwrap_or_default()
     }
 

@@ -851,7 +851,7 @@ impl Catalog {
     #[inline]
     pub(crate) fn kind_attached(&self, id: CardId) -> Option<CardKind> {
         let kind = self.kind(id)?;
-        if self.has_attached_pokemon() && kind.is_pokemon() {
+        if kind.is_pokemon() && self.has_attached_pokemon() {
             return Some(self.attached_form(id).unwrap_or(kind));
         }
         Some(kind)
