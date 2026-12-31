@@ -138,6 +138,9 @@ pub(crate) struct Stack {
     /// 外から与えられて、まだ使っていないコインの結果。
     #[serde(default)]
     coin: Option<CoinFace>,
+    /// 投げる前に、このプレイヤーがコインの結果を選ぶ。`step` の中ですぐに判断にするので、保存には残らない。
+    #[serde(skip)]
+    choosing_coin: Option<PlayerId>,
     /// 見えないカードを仮定で埋めて作った、探索用の状態か。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     rebuilt: bool,
@@ -152,6 +155,7 @@ impl Default for Stack {
             answered: 0,
             tiebreaks: 0,
             coin: None,
+            choosing_coin: None,
             rebuilt: false,
         }
     }
@@ -261,6 +265,11 @@ impl GameState {
                 }
                 Progress::Finished(outcome) => return StepResult::Finished(*outcome),
                 Progress::Running => {}
+                Progress::Flipping if let Some(player) = self.stack().choosing_coin => {
+                    self.stack_mut().choosing_coin = None;
+                    self.push_frame(Frame::Turn(TurnFrame::ChooseCoin { player }));
+                    self.stack_mut().progress = Progress::Running;
+                }
                 Progress::Flipping => match self.config().chance {
                     ChanceMode::External => return StepResult::Chance(ChanceNode::coin()),
                     // 待っている間に設定が変わったので、中の乱数で投げて続ける。
@@ -447,7 +456,29 @@ impl GameState {
             || self.player_effects().make_coins_tails()
     }
 
-    /// `card` の持ち主が、コインを 1 回投げる（[`GameState::flip_coin_by`]）。
+    /// `player` がワザ・特性・トレーナーズの効果で、コインを 1 回投げる。こんらん、ポケモンチェック、対戦準備のほかの
+    /// コインは、すべてここで投げる。結果を選ぶ効果を受けていれば、先に選ばせる（公式 Q&A のイツキ）。`None` の意味は
+    /// [`GameState::flip_coin`] と同じ。
+    pub(crate) fn flip_effect_coin(&mut self, player: PlayerId) -> Option<CoinFace> {
+        if self.stack().coin.is_none() && self.player_effects().coin_chooser(player).is_some() {
+            if self.may_make_coins_tails() && self.derived().coins_are_tails(player) {
+                // 選んでもウラになる（公式 Q&A のカラマネロ「あまのじゃく」）ので、聞かずに使ったことにする。
+                self.player_effects_mut().spend_coin_choice(player);
+            } else {
+                self.stack_mut().choosing_coin = Some(player);
+                return None;
+            }
+        }
+        self.flip_coin_by(player)
+    }
+
+    /// `player` が選んだコインの結果を、これから投げるコインに使う。
+    pub(crate) fn choose_coin(&mut self, player: PlayerId, face: CoinFace) {
+        self.player_effects_mut().spend_coin_choice(player);
+        self.stack_mut().coin = Some(face);
+    }
+
+    /// `card` の持ち主が、特殊状態のためにコインを 1 回投げる（[`GameState::flip_coin_by`]）。
     pub(crate) fn flip_coin_of(&mut self, card: CardIdx) -> Option<CoinFace> {
         match self.card(card).map(CardInstance::owner) {
             Some(owner) => self.flip_coin_by(owner),

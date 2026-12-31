@@ -1,6 +1,7 @@
 //! 効果の木と、効果を解決するフレームのテスト。カードは架空のもの。
 
 mod choices;
+mod coin_choice;
 mod conditions;
 mod evolution;
 mod field;

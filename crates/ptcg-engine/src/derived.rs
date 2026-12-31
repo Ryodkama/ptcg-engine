@@ -3818,6 +3818,7 @@ impl Received {
             ContinuousEffect::BenchCapacity(_)
             | ContinuousEffect::KeepsDeck
             | ContinuousEffect::DiscardsNextStadium
+            | ContinuousEffect::ChoosesNextCoin
             | ContinuousEffect::PoisonFollowsTrainerSwitch
             | ContinuousEffect::ReturnsFromActiveToDeck
             | ContinuousEffect::CannotTakeFromDiscard

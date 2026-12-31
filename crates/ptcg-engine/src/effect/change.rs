@@ -825,7 +825,9 @@ impl<'a> Walker<'a> {
                 player,
                 recipients,
                 effect:
-                    effect @ (ContinuousEffect::NegateAbilities | ContinuousEffect::GxAttackAgain),
+                    effect @ (ContinuousEffect::NegateAbilities
+                    | ContinuousEffect::GxAttackAgain
+                    | ContinuousEffect::ChoosesNextCoin),
                 duration: Duration::ThisTurn,
                 per: None,
             } => {

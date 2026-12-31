@@ -347,6 +347,7 @@ names! {
         Hp "Hp" = EffectPrompt::Hp { .. },
         RockPaperScissors "RockPaperScissors" = EffectPrompt::RockPaperScissors { .. },
         PokemonType "PokemonType" = EffectPrompt::PokemonType,
+        CoinFace "CoinFace" = EffectPrompt::CoinFace,
     }
 }
 
@@ -632,6 +633,7 @@ names! {
         DiscardsNextStadium "DiscardsNextStadium" = ContinuousEffect::DiscardsNextStadium,
         PoisonFollowsTrainerSwitch "PoisonFollowsTrainerSwitch" = ContinuousEffect::PoisonFollowsTrainerSwitch,
         ReturnsFromActiveToDeck "ReturnsFromActiveToDeck" = ContinuousEffect::ReturnsFromActiveToDeck,
+        ChoosesNextCoin "ChoosesNextCoin" = ContinuousEffect::ChoosesNextCoin,
     }
 }
 

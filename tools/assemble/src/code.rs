@@ -2173,6 +2173,7 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::NoStadiumEffects
             | ContinuousEffect::KeepsDeck
             | ContinuousEffect::DiscardsNextStadium
+            | ContinuousEffect::ChoosesNextCoin
             | ContinuousEffect::PoisonFollowsTrainerSwitch
             | ContinuousEffect::ReturnsFromActiveToDeck
             | ContinuousEffect::CannotTakeFromDiscard

@@ -368,6 +368,13 @@ pub(crate) struct PlayerEffect {
     while_active: Option<PokemonId>,
 }
 
+impl PlayerEffect {
+    /// `player` が次に投げるコインの結果を選ぶ効果か。
+    fn chooses_coin(&self, player: PlayerId) -> bool {
+        self.player == player && self.effect.effect == ContinuousEffect::ChoosesNextCoin
+    }
+}
+
 /// プレイヤーが受けている効果を受けないポケモンと、それを決めるワザの種類。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Exempt {
@@ -434,6 +441,19 @@ impl PlayerEffects {
     pub(crate) fn make_coins_tails(&self) -> bool {
         let mut effects = self.0.iter().map(|effect| effect.effect.effect);
         effects.any(|effect| effect == ContinuousEffect::CoinsAreTails)
+    }
+
+    /// `player` が次に投げるコインの結果を選べるなら、その効果のカード。
+    pub(crate) fn coin_chooser(&self, player: PlayerId) -> Option<CardIdx> {
+        let mut effects = self.0.iter();
+        effects
+            .find(|recorded| recorded.chooses_coin(player))
+            .map(|recorded| recorded.origin.card())
+    }
+
+    /// `player` が次に投げるコインの結果を選ぶ効果をなくす。2 つ受けていても、選べるのは同じコインなので、すべてなくす。
+    pub(crate) fn spend_coin_choice(&mut self, player: PlayerId) {
+        self.0.retain(|recorded| !recorded.chooses_coin(player));
     }
 
     /// ついているエネルギーのタイプを変える効果があるか。条件と期間は見ない。

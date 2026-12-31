@@ -3878,7 +3878,8 @@ impl EffectFrame {
         target: CardIdx,
         source: Source,
     ) -> Option<bool> {
-        let face = state.flip_coin_of(target)?;
+        let owner = state.card(target)?.owner();
+        let face = state.flip_effect_coin(owner)?;
         self.mark_change();
         if let Some(source) = state.card_view(source.card()) {
             state.emit(Event::EffectCoinFlipped { source, face });
@@ -3963,7 +3964,7 @@ impl EffectFrame {
 
     /// `player` が効果のコインを 1 回投げ、結果を出来事に出す。結果を待つなら `None`。
     fn flip_coin(&mut self, state: &mut GameState, player: PlayerSpec) -> Option<CoinFace> {
-        let face = state.flip_coin_by(self.player(player))?;
+        let face = state.flip_effect_coin(self.player(player))?;
         self.mark_change();
         if let Some(source) = state.card_view(self.origin.card()) {
             state.emit(Event::EffectCoinFlipped { source, face });
@@ -4341,7 +4342,7 @@ impl EffectFrame {
     ) -> Result<bool, InternalError> {
         let source = state.derived().energy_coin(self.owner);
         while let Some(card) = waiting.pop() {
-            let Some(face) = state.flip_coin() else {
+            let Some(face) = state.flip_effect_coin(self.owner) else {
                 waiting.push(card);
                 self.tasks.push(Task::FlipToAttach {
                     waiting,
