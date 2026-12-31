@@ -303,6 +303,7 @@ def expected(cards, observation):
             "TurnContinuesAfter",
             "TurnContinuesOnEvolvingInto",
             "EvolvesFromHandHealingAs",
+            "DiscardedByOwnTrainer",
         ):
             amount = 0
         attack_card = 0

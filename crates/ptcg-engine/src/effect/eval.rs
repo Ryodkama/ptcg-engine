@@ -1345,13 +1345,13 @@ impl<'a> Scope<'a> {
                 self.state.history().vstar_power_used(self.player(player))
             }
             &Cond::GxAttackUsed(player) => self.state.history().gx_attack_used(self.player(player)),
-            &Cond::UnderEffectThisTurn {
+            Cond::UnderEffectThisTurn {
                 player,
-                ref recipients,
+                recipients,
                 effect,
             } => {
-                let player = self.player(player);
-                (self.state).has_effect_this_turn(player, recipients, effect)
+                let player = self.player(*player);
+                (self.state).has_effect_this_turn(player, recipients, **effect)
             }
             &Cond::GxAttackedLastTurn(player) => {
                 let any = Cond::AttackedLastTurn {

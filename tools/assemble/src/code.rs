@@ -1746,11 +1746,11 @@ impl<'a> Writer<'a> {
                 recipients,
                 effect,
             } => {
-                let effect = self.continuous(*effect)?;
+                let effect = self.continuous(**effect)?;
                 format!(
-                    "Cond::UnderEffectThisTurn {{ player: {}, recipients: {}, effect: {effect} }}",
+                    "Cond::UnderEffectThisTurn {{ player: {}, recipients: Box::new({}), effect: Box::new({effect}) }}",
                     self.name("PlayerSpec", player),
-                    self.recipients(*recipients)?
+                    self.recipients(**recipients)?
                 )
             }
             Cond::UsedAbilityNamed(player, name) => {

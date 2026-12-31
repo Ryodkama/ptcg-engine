@@ -23803,11 +23803,11 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                             Cond::GxAttackUsed(PlayerSpec::You),
                             Cond::Not(Box::new(Cond::UnderEffectThisTurn {
                                 player: PlayerSpec::You,
-                                recipients: Recipients::Field(
+                                recipients: Box::new(Recipients::Field(
                                     FieldFilter::new(Whose::Own, Position::Any)
                                         .of_type(EnergyType::Water),
-                                ),
-                                effect: ContinuousEffect::GxAttackAgain,
+                                )),
+                                effect: Box::new(ContinuousEffect::GxAttackAgain),
                             })),
                         ]),
                     ]),

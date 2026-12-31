@@ -813,7 +813,9 @@ pub(super) fn answer_new_active(
                 history.record(turn, active, Happening::Retreated);
             }
             state.switch_active(player, card)?;
-            if let Some(pokemon) = state.pokemon_id(card) {
+            if state.catalog().traits_in_game().hears_retreat
+                && let Some(pokemon) = state.pokemon_id(card)
+            {
                 let owner = player;
                 state.push_trigger_event(TriggerEvent::Retreated { pokemon, owner });
             }

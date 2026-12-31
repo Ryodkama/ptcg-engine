@@ -54,8 +54,8 @@ fn gx_again(filter: FieldFilter) -> (Effect, Cond) {
     };
     let already = Cond::UnderEffectThisTurn {
         player: YOU,
-        recipients,
-        effect,
+        recipients: Box::new(recipients),
+        effect: Box::new(effect),
     };
     (given, already)
 }

@@ -515,7 +515,9 @@ fn own_discard_triggers(
 pub(crate) fn queue_moves(state: &mut GameState) {
     // あとに積むものを先に行う。
     queue(state, TriggerTiming::OnDiscardedFromDeck);
-    queue(state, TriggerTiming::OnDiscardedByTrainer);
+    if state.catalog().traits_in_game().heard_when_discarded {
+        queue(state, TriggerTiming::OnDiscardedByTrainer);
+    }
     queue(state, TriggerTiming::OnAttachEnergy);
     let mut events = state.triggers().events.iter();
     let evolved = events.any(|event| matches!(event, TriggerEvent::EvolvedFromHand { .. }));

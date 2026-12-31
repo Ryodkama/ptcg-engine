@@ -118,6 +118,9 @@ pub(crate) fn open_attached_opportunities(
 
 /// 場のポケモン `pokemon`（いちばん上のカード）に、手札からどうぐ `tool` をつけたので使えるようになった特性を記録する。
 pub(crate) fn open_tool_opportunities(state: &mut GameState, pokemon: CardIdx, tool: CardIdx) {
+    if !state.catalog().traits_in_game().hears_played_cards {
+        return;
+    }
     let Some(tool) = state.card(tool).map(CardInstance::id) else {
         return;
     };
@@ -131,7 +134,7 @@ pub(crate) fn open_tool_opportunities(state: &mut GameState, pokemon: CardIdx, t
 /// `player` が手札から場に出したポケモン `played`（いちばん上のカード）で使えるようになった、場のポケモンの特性を
 /// 記録する。
 pub(crate) fn open_played_opportunities(state: &mut GameState, player: PlayerId, played: CardIdx) {
-    if !state.catalog().traits_in_game().hears_played_pokemon {
+    if !state.catalog().traits_in_game().hears_played_cards {
         return;
     }
     let field = state.zones(player).field().map(FieldPokemon::card);

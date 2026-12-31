@@ -514,7 +514,6 @@ fn start(
     player: PlayerId,
     after: impl IntoIterator<Item = PlayFrame>,
 ) -> Result<(), InternalError> {
-    // 相手が出したスタジアムの効果も、使う人から見て「自分」と読む。
     // このカードを場に出すコストは、「このポケモン」を決める前に払う。
     let hand = Location::new(player, Zone::Hand);
     match cost {
@@ -531,6 +530,7 @@ fn start(
         )
         | None => {}
     }
+    // 相手が出したスタジアムの効果も、使う人から見て「自分」と読む。
     let effect = EffectFrame::new(state, effect, origin)?.used_by(player);
     let cost = match cost {
         Some(UseCost::DiscardFromHand { filter, count }) => Some(PlayFrame::PayCost {

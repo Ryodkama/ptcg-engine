@@ -367,10 +367,13 @@ pub struct RareTraits {
     pub strengthens_hurt_user: bool,
     /// 自分のトレーナーズの効果でトラッシュされたときに働く（[`TriggerWhen::DiscardedByOwnTrainer`]）。
     pub heard_when_discarded: bool,
+    /// 相手のポケモンがにげたときに働く（[`TriggerWhen::OpponentRetreated`]）。
+    pub hears_retreat: bool,
     /// 手札からエネルギーを 2 枚同時につけられる（[`ContinuousEffect::TwoEnergiesFromHand`]）。
     pub two_energies_from_hand: bool,
-    /// ほかのポケモンを手札から出したときに使える特性（[`DeclaredWhen::PlayedWithAttack`]）。
-    pub hears_played_pokemon: bool,
+    /// ほかのポケモンか、決まったどうぐを手札から出したときに使える特性（[`DeclaredWhen::PlayedWithAttack`]、
+    /// [`DeclaredWhen::ToolAttachedNamed`]）。
+    pub hears_played_cards: bool,
 }
 
 impl RareTraits {
@@ -438,10 +441,19 @@ impl RareTraits {
         Self {
             used_from_discard: used(UseFrom::Discard),
             used_when_drawn: used(UseFrom::Drawn),
-            hears_played_pokemon: (abilities.iter().filter_map(|a| a.declared.as_ref()))
-                .any(|declared| matches!(declared.when, DeclaredWhen::PlayedWithAttack(_))),
+            hears_played_cards: (abilities.iter().filter_map(|a| a.declared.as_ref())).any(
+                |declared| {
+                    let when = declared.when;
+                    matches!(
+                        when,
+                        DeclaredWhen::PlayedWithAttack(_) | DeclaredWhen::ToolAttachedNamed(_)
+                    )
+                },
+            ),
             heard_when_discarded: (abilities.iter().flat_map(|ability| &ability.triggers))
                 .any(|trigger| matches!(trigger.when, TriggerWhen::DiscardedByOwnTrainer(_))),
+            hears_retreat: (abilities.iter().flat_map(|ability| &ability.triggers))
+                .any(|trigger| trigger.when == TriggerWhen::OpponentRetreated),
             ..self
         }
     }
@@ -490,7 +502,8 @@ impl RareTraits {
             shelters_field: self.shelters_field || other.shelters_field,
             strengthens_hurt_user: self.strengthens_hurt_user || other.strengthens_hurt_user,
             heard_when_discarded: self.heard_when_discarded || other.heard_when_discarded,
-            hears_played_pokemon: self.hears_played_pokemon || other.hears_played_pokemon,
+            hears_retreat: self.hears_retreat || other.hears_retreat,
+            hears_played_cards: self.hears_played_cards || other.hears_played_cards,
             two_energies_from_hand: self.two_energies_from_hand || other.two_energies_from_hand,
         }
     }

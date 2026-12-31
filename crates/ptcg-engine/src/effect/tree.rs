@@ -1437,9 +1437,9 @@ pub enum Cond {
         /// 効果を受けているプレイヤー。
         player: PlayerSpec,
         /// 効果を受けるもの。
-        recipients: Recipients,
+        recipients: Box<Recipients>,
         /// 効果。
-        effect: ContinuousEffect,
+        effect: Box<ContinuousEffect>,
     },
     /// 前の `player` の番に、`player` のポケモンが GX ワザを使っていた。
     GxAttackedLastTurn(PlayerSpec),
