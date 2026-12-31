@@ -291,6 +291,31 @@ fn a_battery_from_the_hand_powers_its_evolution() {
     }
 }
 
+/// 「ハーモニクス」で同時につけられるのは、手札のエネルギーだけ。特性でつけるのは、それとは別で、1 枚だけ。
+#[test]
+fn a_battery_is_not_one_of_two_energies() {
+    let harmony = "このポケモンがいるかぎり、手札から自分のポケモンにエネルギーをつけるとき、同時に2枚までつけられる。（ワザ・「ハーモニクス」以外の特性・トレーナーズでつける場合はのぞく。）";
+    let mut singer = named(OTHER, "うたう");
+    singer.abilities.push(ability(harmony));
+    let extra = [named(EXTRA, "クワガノン"), singer];
+    let you = mine().active(EXTRA).bench(OTHER);
+    let you = you.hand([USER, USER, FIRE, LIGHTNING]);
+    let mut game = with_extra(gifted(BATTERY), extra, you, theirs().active(FIGHTER));
+    let ability = ability_of(game.in_hand(YOU, USER));
+    game.apply(ability);
+    choose(&mut game, EXTRA);
+    assert_main(&mut game, YOU);
+    assert_eq!(units(&game, YOU, EnergyType::Lightning), 2);
+    let [energy, to] = [game.in_hand(YOU, FIRE), game.active(YOU).card()];
+    game.apply(Choice::Attach { energy, to });
+    assert_eq!(offered(&mut game), [LIGHTNING]);
+    choose(&mut game, LIGHTNING);
+    assert_main(&mut game, YOU);
+    assert_eq!(units(&game, YOU, EnergyType::Lightning), 3);
+    let ability = ability_of(game.in_hand(YOU, USER));
+    assert!(game.offers(ability));
+}
+
 /// 特殊エネルギーをつけられない番には使えない（公式 Q&A のデンヂムシとドンカラスGX）。
 #[test]
 fn a_battery_cannot_be_attached_while_special_energy_is_locked() {

@@ -101,6 +101,17 @@ fn on_player(
 
 /// ワザの効果文の全体の型。
 pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
+    // GX ワザも使い、自分の 1 回に数える。もう使っていれば、何も起きない（公式 Q&A のウソッキー）。
+    Whole {
+        key: "前の相手の番に、相手のポケモンがワザを使っていたなら、そのワザをこのワザとして使う。",
+        build: |_, _| {
+            Ok(effects(Effect::UseRecordedAttack {
+                player: OPPONENT,
+                except_gx: false,
+                order: None,
+            }))
+        },
+    },
     // 選べるのは、使えないワザでもよい（公式 Q&A のエルフーン「アンコール」）。
     Whole {
         key: "相手のバトルポケモンが持っているワザを1つ選ぶ。\

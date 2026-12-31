@@ -12,6 +12,7 @@ use super::more_tests::{
     CARD, DARK, FIGHTER, FIRE, LIGHTNING, MIST, PLAIN, TOOL, USER, WATER, ability_of,
     active_ability, assert_main, choose, count, offered, plain_card, scenario_with,
 };
+use super::sun_moon_last_tests::doll;
 use super::xy_mechanism_tests::{
     counters, evolves, gifted, max_hp, mine, named, seen, theirs, with_extra,
 };
@@ -20,6 +21,7 @@ use crate::testing::{ability, attack, trainer};
 
 const EXTRA: CardId = CardId(40);
 const OTHER: CardId = CardId(41);
+const DOLL: CardId = CardId(43);
 
 const TRANSFORM: &str = "このポケモンは、自分の番に、手札からたねポケモンをこのカードの上にかさねて、そのポケモンになれる。（このポケモンについていたカード・ダメカン・特殊状態・効果などは、すべてかさねたポケモンに引きつぐ。）";
 const ESCAPE: &str = "このポケモンがきぜつしたとき、自分はコインを1回投げる。オモテなら、相手はサイドをとれず、このポケモンと、ついているすべてのカードを、自分の山札にもどす。そして山札を切る。";
@@ -257,6 +259,90 @@ fn a_ditto_is_discarded_when_only_the_top_card_is_lost() {
         assert_eq!(game.ids(YOU, Zone::LostZone), [EXTRA]);
         let discard = game.ids(YOU, Zone::Discard);
         assert!(discard.contains(&USER) && discard.contains(&FIRE));
+        assert_restores(&game);
+    }
+}
+
+/// 「へんしん」したポケモンが使ったワザも、「へんしん」したポケモンで「みようみまね」できる。
+#[test]
+fn a_ditto_repeats_the_attack_of_a_ditto() {
+    let mimicry =
+        "前の相手の番に、相手のポケモンがワザを使っていたなら、そのワザをこのワザとして使う。";
+    let mut mimic = named(EXTRA, "まねる");
+    mimic.attacks = vec![attack(None, mimicry)];
+    let mut rival = named(OTHER, "あいて");
+    let poison = "相手のバトルポケモンをどくにする。";
+    rival.attacks = vec![attack(Some((30, None)), poison)];
+    let you = mine().active(USER).hand([EXTRA]);
+    let foe = theirs().active(USER).hand([OTHER]);
+    let mut game = with_extra(gifted(TRANSFORM), [mimic, rival], you, foe);
+    game.end_turn();
+    for (player, top) in [(OPPONENT, OTHER), (YOU, EXTRA)] {
+        assert_main(&mut game, player);
+        let ability = ability_of(game.active(player).card());
+        game.apply(ability);
+        choose(&mut game, top);
+        assert_main(&mut game, player);
+        game.use_attack(0);
+        assert_main(&mut game, player.opponent());
+        assert_restores(&game);
+    }
+    let conditions = game.active(OPPONENT).conditions();
+    assert!(conditions.has(SpecialCondition::Poisoned));
+    // ポケモンチェックのどくの 1 個を足す。
+    assert_eq!(counters(&mut game, OPPONENT), 4);
+}
+
+/// 山札にもどったあとに出すポケモンも、「ようじんぼう」があっても、コインがオモテなら相手が選ぶ。ワザの効果ではない
+/// ため。人形も選べ、きぜつしてもサイドはとられない。
+#[test]
+fn the_opponent_picks_the_pokemon_that_follows_an_escape() {
+    let pendulum = "このポケモンがいるかぎり、相手のバトルポケモンがきぜつしたとき、自分はコインを1回投げる。オモテなら、次にバトル場に出す相手のベンチポケモンは、このポケモンの持ち主が選ぶ。";
+    let bodyguard = "このポケモンがいるかぎり、このカードの持ち主とその手札は、相手のポケモンが使うワザの効果を受けない。すでに受けている効果は、すべてなくなる。";
+    let (heads, tails) = (CoinFace::Heads, CoinFace::Tails);
+    for (picks, first) in [(heads, EXTRA), (heads, USER), (tails, EXTRA), (tails, USER)] {
+        let mut strong = named(EXTRA, "つよい");
+        strong.attacks = vec![attack(Some((300, None)), "")];
+        strong.abilities.push(ability(pendulum));
+        let mut guard = named(OTHER, "まもる");
+        guard.abilities.push(ability(bodyguard));
+        let extra = vec![
+            CardData::Pokemon(strong),
+            CardData::Pokemon(guard),
+            doll(DOLL),
+        ];
+        let foe = theirs().active(USER).bench(OTHER).bench(DOLL);
+        let you = mine().active(EXTRA);
+        // どちらの特性を先に行うかは、番のプレイヤーが選ぶ。
+        let coins = if first == EXTRA {
+            [picks, heads, tails]
+        } else {
+            [heads, picks, tails]
+        };
+        let mut game = scenario_with(gifted(ESCAPE), plain_card(), extra, you, foe)
+            .coins(coins)
+            .build();
+        game.use_attack(0);
+        assert_eq!(offered(&mut game), [USER, EXTRA]);
+        choose(&mut game, first);
+        let chooser = if picks == heads { YOU } else { OPPONENT };
+        let waiting = game.waiting();
+        assert!(
+            matches!(waiting.1, DecisionKind::NewActive { .. }),
+            "{waiting:?}"
+        );
+        assert_eq!(waiting.0, chooser);
+        assert_eq!(offered(&mut game), [OTHER, DOLL]);
+        choose(&mut game, DOLL);
+        assert_main(&mut game, OPPONENT);
+        assert!(game.ids(OPPONENT, Zone::Discard).is_empty());
+        game.end_turn();
+        game.use_attack(0);
+        choose(&mut game, OTHER);
+        assert_main(&mut game, OPPONENT);
+        assert_eq!(game.id_of(game.active(OPPONENT).card()), OTHER);
+        assert_eq!(game.ids(OPPONENT, Zone::Discard), [DOLL]);
+        assert_eq!(count(&game, YOU, Zone::Prizes), 6);
         assert_restores(&game);
     }
 }

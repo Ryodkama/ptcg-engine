@@ -1,4 +1,5 @@
-//! サン＆ムーン期の、ほかのカードのワザやサポートの効果を使う効果文（#344）が、対戦で働くことのテスト。
+//! サン＆ムーン期の、ほかのカードのワザやサポートの効果を使う効果文（#344）と、GX ワザも使うウソッキー
+//! 「みようみまね」（#364）が、対戦で働くことのテスト。
 
 use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, YOU};
@@ -74,6 +75,75 @@ fn repeating_a_repeated_attack_does_nothing() {
     game.use_attack(0);
     assert_main(&mut game, OPPONENT);
     assert_eq!(counters(&mut game, OPPONENT), 5);
+}
+
+const MIMICRY: &str =
+    "前の相手の番に、相手のポケモンがワザを使っていたなら、そのワザをこのワザとして使う。";
+
+fn gx_used(game: &Game) -> bool {
+    game.state().observe(YOU).player(YOU).gx_attack_used()
+}
+
+/// GX ワザも使い、自分が GX ワザを使ったことになる（公式 Q&A のウソッキーとカビゴンGX）。
+#[effect_test(
+    "前の相手の番に、相手のポケモンがワザを使っていたなら、そのワザをこのワザとして使う。"
+)]
+fn a_mimicry_repeats_gx_attacks_too() {
+    // どくなら、ポケモンチェックの 1 個を足す。
+    for (is_gx, attacks, dealt) in [(false, true, 4), (true, true, 3), (false, false, 0)] {
+        let mut game = after_their_attack(MIMICRY, is_gx, attacks);
+        game.use_attack(0);
+        assert_main(&mut game, OPPONENT);
+        assert_eq!(poisoned(&game), attacks && !is_gx);
+        assert_eq!(counters(&mut game, OPPONENT), dealt);
+        assert_eq!(gx_used(&game), is_gx);
+    }
+}
+
+/// すでに GX ワザを使っていれば、失敗する（公式 Q&A のウソッキーとアシレーヌGX）。
+#[test]
+fn a_mimicry_cannot_use_a_second_gx_attack() {
+    for spent in [true, false] {
+        let mut user = attacker(None, MIMICRY);
+        user.attacks.push(attack(Some((10, None)), GX_NOTE));
+        let mut foe = named(EXTRA, "あいて");
+        foe.attacks.push(attack(Some((30, None)), GX_NOTE));
+        let you = mine().active(USER);
+        let mut game = with_extra(user, [foe], you, theirs().active(EXTRA));
+        // 0：みようみまね、1：50 ダメージ、2：10 ダメージの GX ワザ。
+        game.use_attack(if spent { 2 } else { 1 });
+        game.use_attack(1);
+        assert_main(&mut game, YOU);
+        let before = counters(&mut game, OPPONENT);
+        game.use_attack(0);
+        assert_main(&mut game, OPPONENT);
+        let dealt = counters(&mut game, OPPONENT) - before;
+        assert_eq!(dealt, if spent { 0 } else { 3 });
+    }
+}
+
+/// 「みようみまね」で GX ワザを使った番は、GX ワザを使った番に数える（公式 Q&A のウツロイド「ナイトキャップ」からの
+/// 類推）。
+#[test]
+fn a_gx_attack_by_mimicry_is_a_gx_attack_of_that_turn() {
+    let throw = "前の相手の番に、相手のポケモンがGXワザを使っていたなら、相手のバトルポケモンと、ついているすべてのカードを、相手の山札にもどして切る。";
+    for (index, is_gx) in [(1, true), (2, false)] {
+        let mut foe = named(EXTRA, "あいて");
+        foe.attacks.push(attack(Some((30, None)), GX_NOTE));
+        foe.attacks.push(attack(Some((30, None)), ""));
+        foe.attacks.push(attack(None, throw));
+        let you = mine().active(USER).bench(PLAIN);
+        let foes = theirs().active(EXTRA);
+        let mut game = with_extra(attacker(None, MIMICRY), [foe], you, foes);
+        game.end_turn();
+        game.use_attack(index);
+        game.use_attack(0);
+        assert_main(&mut game, OPPONENT);
+        game.use_attack(3);
+        settle(&mut game);
+        let active = game.id_of(game.active(YOU).card());
+        assert_eq!(active, if is_gx { PLAIN } else { USER });
+    }
 }
 
 #[effect_test(

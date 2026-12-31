@@ -2633,6 +2633,18 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             }))
         },
     },
+    // 全体 前の相手の番に、相手のポケモンがワザを使っていたなら、そのワザをこのワザとして使う。
+    Entry {
+        key: "前の相手の番に、相手のポケモンがワザを使っていたなら、\
+              そのワザをこのワザとして使う。",
+        build: |_| {
+            Ok(effects(Effect::UseRecordedAttack {
+                player: PlayerSpec::Opponent,
+                except_gx: false,
+                order: None,
+            }))
+        },
+    },
     // 全体 前の相手の番に、相手のポケモンがワザ（GXワザをのぞく）を使っていたなら、そのワザをこのワザとして使う。
     Entry {
         key: "前の相手の番に、\
