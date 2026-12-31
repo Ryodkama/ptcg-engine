@@ -2069,6 +2069,7 @@ fn layer_two_types(
 /// 「相手のバトルポケモンと同じタイプになる」を、ほかのタイプの効果のあとに反映する。
 ///
 /// 相手のバトルポケモンも同じ効果を受けているなら、どちらも反映しない（公式 Q&A の「へんしょく」のカクレオンどうし）。
+/// その相手のタイプがワザで決まっていれば、反映する（公式の記述なし）。
 /// ワザなどでほかのタイプになっているポケモンは、そのタイプのまま（公式 Q&A の「へんしょく」）。
 fn copy_types_of_active(
     board: Board<'_>,
@@ -2100,7 +2101,8 @@ fn copy_types_of_active(
             .iter()
             .find(|p| p.player != owner && p.zone == Zone::Active)
             .map(|p| p.card)
-            .filter(|active| !receivers.contains(active) && !applied(card));
+            .filter(|&active| !receivers.contains(&active) || applied(active))
+            .filter(|_| !applied(card));
         let Some(copied) = active.and_then(|active| find(types, active)).cloned() else {
             continue;
         };

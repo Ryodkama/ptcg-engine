@@ -1270,7 +1270,7 @@ impl<'a> Scope<'a> {
             &Cond::HasEnergyFor(attack) => {
                 let user = self.pokemon.zip(self.vars.attack(attack));
                 user.is_some_and(|(pokemon, attack)| {
-                    crate::attack::has_printed_energy(self.state, pokemon, attack)
+                    crate::attack::has_printed_energy(self.state, self.owner, pokemon, attack)
                 })
             }
             Cond::UsedAbilityNamed(player, part) => {
