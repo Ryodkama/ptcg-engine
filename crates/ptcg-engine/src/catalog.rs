@@ -5,6 +5,7 @@
 //! 引ける内容は、ルールの処理が要るようになった Issue で足す。
 
 mod energy;
+mod facts;
 mod passive;
 mod pokemon;
 mod tag;
@@ -24,6 +25,7 @@ use crate::ids::{
     SkillNameId,
 };
 use crate::trigger::TimingSet;
+use facts::{FactTable, Facts};
 
 pub use energy::{AttachTo, DiscardTurn, Provides, ProvidesWhen, Provision, SpecialEnergyDef};
 pub use passive::{
@@ -764,7 +766,12 @@ pub(crate) fn stadium_cards(catalog: &dyn CardCatalog, id: CardId) -> ArrayVec<C
 ///
 /// 定義は保存せず、比べもしない。保存と比較の対象は対戦の様子で、定義は復元する側が渡す。
 #[derive(Clone)]
-pub(crate) struct Catalog(Arc<dyn CardCatalog>, RareTraits, HeardTimings);
+pub(crate) struct Catalog(
+    Arc<dyn CardCatalog>,
+    RareTraits,
+    HeardTimings,
+    Arc<FactTable>,
+);
 
 /// 対戦のどれかのカードに書かれた効果が、聞く時期。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -777,13 +784,36 @@ pub(crate) struct HeardTimings {
 
 impl Catalog {
     pub(crate) fn new(catalog: Arc<dyn CardCatalog>) -> Self {
-        Self(catalog, RareTraits::default(), HeardTimings::default())
+        Self(
+            catalog,
+            RareTraits::default(),
+            HeardTimings::default(),
+            Arc::new(FactTable::new()),
+        )
     }
 
     /// 対戦にカード `id` があることを伝える。
     pub(crate) fn add_card(&mut self, id: CardId) {
+        if self.facts(id).is_some() {
+            return;
+        }
         self.1 = self.1.or(self.0.rare_traits(id));
         self.2 = self.with_heard(id);
+        if !self.3.is_full() {
+            Arc::make_mut(&mut self.3).insert(self.0.as_ref(), id);
+        }
+    }
+
+    /// `id` のカードについて、先に引いておいたこと。伝えられていないカードか、表に入りきらないカードなら `None`。
+    #[inline]
+    fn facts(&self, id: CardId) -> Option<&Facts> {
+        self.3.get(id)
+    }
+
+    /// `facts` で、`id` のカードにその定義が無いと分かるか。
+    #[inline]
+    fn lacks(&self, id: CardId, has: impl Fn(&Facts) -> bool) -> bool {
+        self.facts(id).is_some_and(|facts| !has(facts))
     }
 
     /// 聞く時期に、カード `id` の効果のものを足したもの。
@@ -797,9 +827,24 @@ impl Catalog {
         heard
     }
 
-    /// カード `id` の効果が聞く時期を、伝えられているか。
-    pub(crate) fn hears_all_of(&self, id: CardId) -> bool {
-        self.with_heard(id) == self.2
+    /// 先に引いておいたことが、`ids` のカードを含み、今の定義と同じか。
+    pub(crate) fn is_current(&self, ids: impl IntoIterator<Item = CardId>) -> bool {
+        self.3.matches(self.0.as_ref())
+            && ids.into_iter().all(|id| {
+                self.1.or(self.0.rare_traits(id)) == self.1
+                    && self.with_heard(id) == self.2
+                    && (self.facts(id).is_some() || self.3.is_full())
+            })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn forget_rare_traits(&mut self) {
+        self.1 = RareTraits::default();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn forget_heard_timings(&mut self) {
+        self.2 = HeardTimings::default();
     }
 
     /// 対戦のどれかのカードに書かれた効果が、聞く時期。
@@ -821,8 +866,12 @@ impl Catalog {
     }
 
     /// `id` のカードの種類。
+    #[inline]
     pub(crate) fn kind(&self, id: CardId) -> Option<CardKind> {
-        self.0.kind(id)
+        match self.facts(id) {
+            Some(facts) => facts.kind,
+            None => self.0.kind(id),
+        }
     }
 
     /// 互換モードで、`id` のカードの `slot` の効果を使える条件。
@@ -895,7 +944,11 @@ impl Catalog {
         })
     }
 
+    #[inline]
     pub(crate) fn union_parts(&self, id: CardId) -> &[CardId] {
+        if self.lacks(id, |facts| facts.has_union_parts) {
+            return &[];
+        }
         self.0.union_parts(id)
     }
 
@@ -908,19 +961,23 @@ impl Catalog {
     /// `id` が、たねポケモンとして場に出せるトレーナーズ（化石）か。場に出ていないときは、トレーナーズとして
     /// 扱う（公式 Q&A の「〜の化石」）。
     pub(crate) fn is_fossil(&self, id: CardId) -> bool {
-        self.kind(id).and_then(CardKind::trainer).is_some() && self.pokemon(id).is_some()
+        match self.facts(id) {
+            Some(facts) => facts.has_pokemon && facts.kind.and_then(CardKind::trainer).is_some(),
+            None => {
+                self.kind(id).and_then(CardKind::trainer).is_some() && self.pokemon(id).is_some()
+            }
+        }
     }
 
     /// 場のポケモンのいちばん上にある `id` のカードの種類。化石は、にげるためのエネルギーを持たないたねポケモン。
     pub(crate) fn kind_in_play(&self, id: CardId) -> Option<CardKind> {
-        let kind = self.kind(id)?;
-        if kind.trainer().is_some() && self.pokemon(id).is_some() {
+        if self.is_fossil(id) {
             return Some(CardKind::Pokemon {
                 stage: Stage::Basic,
                 retreat: RetreatCost(0),
             });
         }
-        Some(kind)
+        self.kind(id)
     }
 
     /// ポケモンについている `id` のカードの種類。「ポケモンのどうぐ」か特殊エネルギーとしてついているポケモンの
@@ -1002,13 +1059,21 @@ impl Catalog {
     }
 
     /// `id` のポケモンの、ワザとダメージ計算に使う定義。
+    #[inline]
     pub(crate) fn pokemon(&self, id: CardId) -> Option<PokemonStats<'_>> {
+        if self.lacks(id, |facts| facts.has_pokemon) {
+            return None;
+        }
         self.0.pokemon(id)
     }
 
     /// `id` のカードのタグ。
+    #[inline]
     pub(crate) fn tags(&self, id: CardId) -> CardTags {
-        self.0.tags(id)
+        match self.facts(id) {
+            Some(facts) => facts.tags,
+            None => self.0.tags(id),
+        }
     }
 
     /// `id` のカードの名前に、言葉 `part` がつくか。
@@ -1032,27 +1097,47 @@ impl Catalog {
     }
 
     /// `id` の特殊エネルギーの定義。
+    #[inline]
     pub(crate) fn special_energy(&self, id: CardId) -> Option<&SpecialEnergyDef> {
+        if self.lacks(id, |facts| facts.has_special_energy) {
+            return None;
+        }
         self.0.special_energy(id)
     }
 
     /// `id` のカードの効果に、[`Passive::reads_counts`] のものがあるか。
+    #[inline]
     pub(crate) fn reads_counts(&self, id: CardId) -> bool {
-        self.0.reads_counts(id)
+        match self.facts(id) {
+            Some(facts) => facts.reads_counts,
+            None => self.0.reads_counts(id),
+        }
     }
 
     /// `id` の定義の ID。
+    #[inline]
     pub(crate) fn def_id(&self, id: CardId) -> Option<DefId> {
-        self.0.def_id(id)
+        match self.facts(id) {
+            Some(facts) => facts.def_id,
+            None => self.0.def_id(id),
+        }
     }
 
     /// `id` のポケモンか、どうぐの特性。
+    #[inline]
     pub(crate) fn abilities(&self, id: CardId) -> &[Ability] {
+        if self.lacks(id, |facts| facts.has_abilities) {
+            return &[];
+        }
         self.0.abilities(id)
     }
 
     /// `id` のどうぐかスタジアムの、場にあるかぎり働く効果。
+    #[inline]
     pub(crate) fn trainer_passives(&self, id: CardId) -> &[Passive] {
+        if self.lacks(id, |facts| facts.has_trainer_passives) {
+            return &[];
+        }
         self.0.trainer_passives(id)
     }
 
@@ -1066,7 +1151,11 @@ impl Catalog {
     }
 
     /// `id` のどうぐかスタジアムの、出来事に合わせて働く効果。
+    #[inline]
     pub(crate) fn trainer_triggers(&self, id: CardId) -> &[Trigger] {
+        if self.lacks(id, |facts| facts.has_trainer_triggers) {
+            return &[];
+        }
         self.0.trainer_triggers(id)
     }
 
@@ -1082,12 +1171,20 @@ impl Catalog {
     }
 
     /// `id` の名前の ID。
+    #[inline]
     pub(crate) fn name_id(&self, id: CardId) -> Option<NameId> {
-        self.0.name_id(id)
+        match self.facts(id) {
+            Some(facts) => facts.name_id,
+            None => self.0.name_id(id),
+        }
     }
 
     /// `id` のグッズかサポートを使うときの定義。スタジアムなら、番ごとに 1 回使える効果。
+    #[inline]
     pub(crate) fn trainer_effect(&self, id: CardId) -> Option<&UseEffect> {
+        if self.lacks(id, |facts| facts.has_trainer_effect) {
+            return None;
+        }
         self.0.trainer_effect(id)
     }
 
@@ -1295,6 +1392,8 @@ pub(crate) mod testing {
 mod tests {
     use super::testing::*;
     use super::*;
+    use crate::effect::Effect;
+    use crate::testing::{TestCatalog, TestPokemon};
 
     #[test]
     fn only_basic_pokemon_is_basic() {
@@ -1317,5 +1416,93 @@ mod tests {
         assert!(basic_energy(ENERGY));
         assert!(!basic_energy(BASIC));
         assert!(!basic_energy(CardId(999)));
+    }
+
+    #[test]
+    fn facts_of_cards_in_the_game_match_their_definitions() {
+        let usage = || UseEffect::new(Effect::Seq(Vec::new()));
+        let tails = Passive::new(
+            Recipients::Players(Whose::Opponent),
+            ContinuousEffect::CoinsAreTails,
+        );
+        let mon = || TestPokemon::basic(EnergyType::Fire, 100);
+        let with_ability = mon().activated_ability("特性", AbilityLimit::OncePerTurn, usage());
+        // 定義の種類ごとに 1 枚。最後の 1 枚は、定義が無い。
+        let cards = TestCatalog::new()
+            .add_pokemon(CardId(1), mon())
+            .add_pokemon(CardId(2), with_ability)
+            .add_energy(CardId(3), EnergyType::Fire)
+            .add_special_energy(CardId(4), Provides::AllTypes, 1)
+            .add_item(CardId(5), usage())
+            .add_tool(CardId(6), [tails.clone()])
+            .add_tool_trigger(CardId(7), TriggerWhen::Checkup, Effect::Seq(Vec::new()))
+            .add_stadium(CardId(8), [tails])
+            .add_union(&[CardId(9), CardId(10)], &mon())
+            .build();
+        let all: Vec<CardId> = (1..=11).map(CardId).collect();
+        let plain = Catalog::new(Arc::clone(&cards));
+        let mut known = Catalog::new(cards);
+        for &id in &all {
+            known.add_card(id);
+        }
+        let (mut some, mut none) = ([false; 7], [false; 7]);
+        for &id in &all {
+            assert!(plain.facts(id).is_none() && known.facts(id).is_some());
+            assert_eq!(known.kind(id), plain.kind(id));
+            assert_eq!(known.name_id(id), plain.name_id(id));
+            assert_eq!(known.def_id(id), plain.def_id(id));
+            assert_eq!(known.tags(id), plain.tags(id));
+            assert_eq!(known.reads_counts(id), plain.reads_counts(id));
+            assert_eq!(known.is_fossil(id), plain.is_fossil(id));
+            let has = |catalog: &Catalog| {
+                [
+                    catalog.pokemon(id).is_some(),
+                    !catalog.abilities(id).is_empty(),
+                    !catalog.trainer_passives(id).is_empty(),
+                    !catalog.trainer_triggers(id).is_empty(),
+                    catalog.trainer_effect(id).is_some(),
+                    catalog.special_energy(id).is_some(),
+                    !catalog.union_parts(id).is_empty(),
+                ]
+            };
+            assert_eq!(has(&known), has(&plain), "{id:?}");
+            for (i, has) in has(&plain).into_iter().enumerate() {
+                some[i] |= has;
+                none[i] |= !has;
+            }
+        }
+        // どの定義にも、あるカードと無いカードがある。
+        assert_eq!((some, none), ([true; 7], [true; 7]));
+        assert!(known.is_current(all.iter().copied()));
+        assert!(!plain.is_current(all));
+    }
+
+    #[test]
+    fn facts_that_differ_from_the_definitions_are_not_current() {
+        let mut catalog = Catalog::new(sample());
+        catalog.add_card(BASIC);
+        assert!(catalog.is_current([BASIC]));
+        catalog.0 = TestCatalog::new()
+            .add_energy(BASIC, EnergyType::Fire)
+            .build();
+        assert!(!catalog.is_current([BASIC]));
+    }
+
+    #[test]
+    fn cards_beyond_the_table_are_read_from_their_definitions() {
+        let ids: Vec<CardId> = (0..300).map(|i| CardId(i * 256 + 1)).collect();
+        let cards = ids.iter().fold(TestCatalog::new(), |cards, &id| {
+            cards.add_energy(id, EnergyType::Fire)
+        });
+        let mut catalog = Catalog::new(cards.build());
+        for &id in &ids {
+            catalog.add_card(id);
+        }
+        assert!(ids.iter().any(|&id| catalog.facts(id).is_none()));
+        for &id in &ids {
+            assert!(catalog.kind(id).is_some_and(CardKind::is_basic_energy));
+        }
+        assert_eq!(catalog.kind(CardId(2)), None);
+        assert!(catalog.is_current(ids));
     }
 }
