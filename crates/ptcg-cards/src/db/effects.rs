@@ -433,8 +433,15 @@ fn attacks_and_abilities(
         // トラッシュしないなら、回数を数えないと、何度でも使えてしまう。
         let in_hand = built.activated_in_hand.as_ref();
         let leaves = |usage: &UseEffect| {
-            matches!(usage.cost, Some(UseCost::DiscardThis | UseCost::BenchThis))
-                || usage.effect.attaches_this_card()
+            matches!(
+                usage.cost,
+                Some(
+                    UseCost::DiscardThis
+                        | UseCost::BenchThis
+                        | UseCost::LoseThis
+                        | UseCost::ActiveThis
+                )
+            ) || usage.effect.attaches_this_card()
         };
         if in_hand.is_some_and(|activated| match activated.limit {
             AbilityLimit::Unlimited => !leaves(&activated.usage),

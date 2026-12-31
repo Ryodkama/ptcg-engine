@@ -15,6 +15,7 @@ use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::knockout::KnockOutFrame;
 use crate::stack::Frame;
 use crate::state::{GameState, ZoneError};
+use crate::trigger;
 use crate::turn::{OncePerTurn, TurnFrame, TurnInfo};
 use crate::zones::{FieldPokemon, Location, Zone};
 
@@ -343,12 +344,18 @@ pub(crate) fn play(
         Some(TrainerKind::Stadium) => {
             let cards = played_together(state, player, card, together)
                 .ok_or(InternalError::UnexpectedChoice(Choice::Play { card }))?;
+            let discarded = state.derived().discards_next_stadium(player);
             replace_stadium(state, &cards, hand, way == PlayWay::Turned)?;
             state.mark_used(OncePerTurn::PlayStadium)?;
             let turn = state.turn();
             // どちらを選んでも、両者に見える記録が同じになるように、場のスタジアムを指すカードで残す。
             if let Some(&stadium) = cards.first() {
                 state.history_mut().record_played(turn, player, stadium);
+            }
+            // 出したスタジアムの効果は、はたらく前になくなる（公式 Q&A の混沌のうねりと崩れたスタジアム）。
+            if discarded && let Some(&stadium) = cards.first() {
+                let from = Location::new(player, Zone::Stadium);
+                state.move_card(stadium, from, Location::new(player, Zone::Discard))?;
             }
             // 出どころが変わって、残り HP がなくなることがある。きぜつを確かめてから次の行動を選ぶ。
             state.push_frame(Frame::Turn(TurnFrame::Main));
@@ -477,6 +484,7 @@ pub(crate) fn attach_tool(
     pokemon: CardIdx,
 ) -> Result<(), InternalError> {
     state.attach_tool(tool, Location::new(player, Zone::Hand), pokemon)?;
+    trigger::open_tool_opportunities(state, pokemon, tool);
     let (turn, holder) = (state.turn(), state.pokemon_id(pokemon));
     if let Some(holder) = holder {
         let happening = Happening::ToolAttachedFromHand;

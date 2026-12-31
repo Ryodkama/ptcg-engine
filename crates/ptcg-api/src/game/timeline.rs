@@ -28,8 +28,10 @@ use super::{Game, Mismatch, Replay, ReplayError, ReplayStep, Waiting};
 /// 12 で [`Choice::PlayTogether`](ptcg_engine::Choice::PlayTogether) と、ポケモンの前の番の記録を、
 /// 13 でバトル場でワザのダメージを受けたかを、
 /// 14 でスタジアムの向きと [`Choice::PlayTurned`](ptcg_engine::Choice::PlayTurned) を、
-/// 15 で組み合わせて 1 匹になっているカードを足した。
-pub const TIMELINE_FORMAT: u32 = 15;
+/// 15 で組み合わせて 1 匹になっているカードを、
+/// 16 で [`Event::TypeAnswered`](ptcg_engine::event::Event::TypeAnswered) を、
+/// 17 で使えば先攻になるカードをデッキから使うかの判断を足した。
+pub const TIMELINE_FORMAT: u32 = 17;
 
 /// 画面に出す、カードの名前。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]

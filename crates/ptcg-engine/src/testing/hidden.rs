@@ -440,7 +440,7 @@ fn scramble(state: &GameState, viewer: PlayerId, rival: Rival, rng: &mut GameRng
     state
 }
 
-/// 名前だけを伝えられたカード `told` を、伝えられた名前が合うまま、別のカードにする。
+/// 相手が効果で選び、中身を見せていないカード `told` を、分かっていることに合うまま、別のカードにする。
 fn retell(
     state: &mut GameState,
     viewer: PlayerId,
@@ -449,11 +449,7 @@ fn retell(
     rng: &mut GameRng,
 ) {
     let owner = viewer.opponent();
-    let named = |state: &GameState, card: CardIdx| {
-        let id = state.card(card).unwrap().id();
-        state.catalog().named_pokemon(id).map(|named| named.name)
-    };
-    let name = named(state, told).unwrap();
+    let kind = state.told_kind().unwrap();
     let may_change =
         |state: &GameState, card: &CardIdx| !state.is_known(*card, viewer) && !saved.contains(card);
     let mut swap = |state: &mut GameState, mut cards: Vec<CardIdx>| {
@@ -468,16 +464,16 @@ fn retell(
             cards[other.as_usize()].assume(ids[0]);
         }
     };
-    // 同じ名前の別のカードにする。
+    // 分かっていることに合う、別のカードにする。
     let zones = state.zones(owner);
     let all = Zone::ALL.into_iter().flat_map(|zone| zones.cards(zone));
-    let same_name = all.filter(|&card| named(state, card) == Some(name));
-    let same_name = same_name.collect();
-    swap(state, same_name);
+    let fitting = all.filter(|&card| kind.fits(state.catalog(), state.card(card).unwrap().id()));
+    let fitting = fitting.collect();
+    swap(state, fitting);
     // 手札の別の 1 枚と中身を入れ替え、番号を変える。
     let hand = state.zones(owner).hand().to_vec();
     swap(state, hand);
-    let mut candidates = state.named_in_hand(owner, name);
+    let mut candidates = state.told_in_hand(owner, kind);
     rng.shuffle(&mut candidates);
     state.set_told_card(candidates[0]);
 }

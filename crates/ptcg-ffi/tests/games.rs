@@ -45,7 +45,7 @@ fn answer(view: &Value, turn: usize) -> Value {
         .unwrap();
     let index = pick(turn, i32::try_from(choices.len()).unwrap());
     let choice = &choices[usize::try_from(index).unwrap()];
-    json!({ "format": 14, "revision": view["revision"], "choices": [choice] })
+    json!({ "format": 16, "revision": view["revision"], "choices": [choice] })
 }
 
 #[test]
@@ -140,7 +140,7 @@ fn a_refused_answer_tells_the_reason() {
         preview(
             game,
             me,
-            &json!({ "format": 14, "revision": current, "choices": [] })
+            &json!({ "format": 16, "revision": current, "choices": [] })
         )
         .map(|_| ()),
         Ok(())

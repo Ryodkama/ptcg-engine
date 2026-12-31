@@ -159,7 +159,9 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::TellName { card: cards }
         | Effect::ShuffleToDeckBottom { cards } => Use::reading(*cards == var),
         Effect::PlayRockPaperScissors { store } => Use::storing(false, *store, var),
-        Effect::AnswerHp { card, store, .. } => Use::storing(*card == var, *store, var),
+        Effect::AnswerHp { card, store, .. } | Effect::AnswerType { card, store, .. } => {
+            Use::storing(*card == var, *store, var)
+        }
         Effect::KeepMovable { cards, .. } => {
             if *cards == var {
                 Use::Reads
@@ -211,12 +213,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::RecoverCondition { target, .. }
         | Effect::RecoverConditions { target } => Use::reading(in_target(*target, var)),
         Effect::ChooseAttack { from, store, .. } => {
-            let reads = match from {
-                AttackSource::Pokemon(_, filter) => in_pokemon_filter(*filter, var),
-                AttackSource::EvolvedFrom(target) => in_target(*target, var),
-                AttackSource::Cards(cards, filter) => *cards == var || in_card_filter(filter, var),
-            };
-            Use::storing(reads, *store, var)
+            Use::storing(in_attack_source(from, var), *store, var)
         }
         Effect::ChooseFaceDownPrize { store, .. }
         | Effect::ChoosePrizes { store, .. }
@@ -246,7 +243,10 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::ReplacePrizes { .. }
         | Effect::ShufflePrizes { .. }
         | Effect::WinGame { .. }
+        | Effect::ChooseNextActive { .. }
         | Effect::FailAttack => Use::Leaves,
+        // このワザの残りの効果は行わない。
+        Effect::UseRecordedAttack { .. } => Use::Leaves,
         Effect::UseTrainerEffect(card) if *card == var => Use::Reads,
         // それまでの変数は捨てる。使えないときは残るが、もう読まない。
         Effect::UseTrainerEffect(_) => Use::Leaves,
@@ -273,6 +273,15 @@ fn either(a: Use, b: Use) -> Use {
         a
     } else {
         Use::Leaves
+    }
+}
+
+fn in_attack_source(from: &AttackSource, var: Var) -> bool {
+    match from {
+        AttackSource::Pokemon(_, filter) => in_pokemon_filter(*filter, var),
+        AttackSource::EvolvedFrom(target) => in_target(*target, var),
+        AttackSource::Cards(cards, filter) => *cards == var || in_card_filter(filter, var),
+        AttackSource::ExceptGx(from) => in_attack_source(from, var),
     }
 }
 
@@ -475,6 +484,7 @@ pub(super) fn in_cond(cond: &Cond, var: Var) -> bool {
         | Cond::OpponentIsAffected
         | Cond::VstarPowerUsed(_)
         | Cond::GxAttackUsed(_)
+        | Cond::UnderEffectThisTurn { .. }
         | Cond::GxAttackedLastTurn(_) => false,
     }
 }

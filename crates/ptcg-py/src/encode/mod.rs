@@ -432,15 +432,19 @@ impl Encoding {
             };
             row.write(&mut self.history);
         }
-        if let Some(used) = side.view.last_attack() {
+        let earlier = side.view.earlier_attacks().iter().copied();
+        let earlier = earlier.map(|used| (EARLIER_ATTACK_USED, used));
+        let last = side.view.last_attack().map(|used| (ATTACK_USED, used));
+        for (record, used) in earlier.chain(last) {
             let row = HistoryRow {
-                record: ATTACK_USED,
+                record,
                 side: side.code,
                 card: card_number(db, used.card()),
                 turn: number(used.turn()),
                 pokemon: self.row_of(used.pokemon()),
                 index: i32::from(used.attack().0),
                 attack_card: card_number(db, used.of()),
+                by_gx_effect: i32::from(used.by_gx_effect()),
                 ..HistoryRow::default()
             };
             row.write(&mut self.history);
@@ -688,7 +692,8 @@ impl Encoding {
                     | EffectPrompt::Pokemon
                     | EffectPrompt::Order
                     | EffectPrompt::Attack
-                    | EffectPrompt::YesNo => 0,
+                    | EffectPrompt::YesNo
+                    | EffectPrompt::PokemonType => 0,
                     EffectPrompt::RockPaperScissors { round } => number(round),
                     EffectPrompt::Hp { name } => {
                         row.decision_name = card_number(db, name.0);
@@ -955,6 +960,7 @@ const ATTACK_USED: i32 = 4;
 const ONCE_PER_GAME: i32 = 5;
 const VSTAR_POWER_USED: i32 = 6;
 const GX_ATTACK_USED: i32 = 7;
+const EARLIER_ATTACK_USED: i32 = 8;
 
 /// 語彙 [`v::ANSWER`] の番号。
 fn answer(answer: Option<bool>) -> i32 {

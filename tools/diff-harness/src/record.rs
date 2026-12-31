@@ -543,6 +543,12 @@ impl Recorder {
                 return Err(Skip::Unmapped("名前を伝えられたポケモンの HP".to_owned()));
             }
             DecisionKind::EffectChoice {
+                prompt: EffectPrompt::PokemonType,
+                ..
+            } => {
+                return Err(Skip::Unmapped("ウラのポケモンのタイプ".to_owned()));
+            }
+            DecisionKind::EffectChoice {
                 prompt: EffectPrompt::RockPaperScissors { .. },
                 ..
             } => {
@@ -807,6 +813,7 @@ fn deck_moves(event: &EngineEvent) -> Vec<(CardIdx, Location, Option<Location>)>
         | EngineEvent::HiddenCardRevealed { .. }
         | EngineEvent::NameTold { .. }
         | EngineEvent::HpAnswered { .. }
+        | EngineEvent::TypeAnswered { .. }
         | EngineEvent::HandSignsShown { .. }
         | EngineEvent::TurnedFaceUp { .. }
         | EngineEvent::TurnStarted { .. }

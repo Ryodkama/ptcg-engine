@@ -729,6 +729,7 @@ fn attack_by(card: CardId, turn: u32) -> LastAttackSituation {
         card,
         attack: AttackIndex(0),
         of: None,
+        by_gx_effect: false,
         pokemon: None,
     }
 }

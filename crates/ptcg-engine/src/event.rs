@@ -12,7 +12,7 @@ use std::mem;
 use arrayvec::ArrayVec;
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::{Hp, UseFrom};
+use crate::catalog::{EnergyType, Hp, UseFrom};
 use crate::condition::SpecialCondition;
 use crate::damage::DamageCounters;
 use crate::decision::{HandSign, Outcome};
@@ -113,6 +113,13 @@ pub enum Event {
         player: PlayerId,
         /// 答えた HP。その名前のどのカードの HP でもない数なら `None`。
         hp: Option<Hp>,
+    },
+    /// ウラにして置かれたポケモンのタイプを答えた。
+    TypeAnswered {
+        /// 答えたプレイヤー。
+        player: PlayerId,
+        /// 答えたタイプ。
+        pokemon_type: EnergyType,
     },
     /// ジャンケンで、両者が手を出した。両者が選び終えてから、まとめて出す。同じ手なら、あいこ。
     HandSignsShown {
@@ -427,6 +434,7 @@ impl Event {
             | Event::PrizesShuffled { .. }
             | Event::NameTold { .. }
             | Event::HpAnswered { .. }
+            | Event::TypeAnswered { .. }
             | Event::HandSignsShown { .. }
             | Event::TurnedFaceUp { .. }
             | Event::TurnStarted { .. }

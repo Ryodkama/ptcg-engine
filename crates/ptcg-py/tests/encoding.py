@@ -188,7 +188,7 @@ def decode(cards, encoded, index=0):
                     "turn": h["turn"],
                     "by_attack_damage": h["by_attack_damage"],
                     "types": {t for t in VOCABULARIES["energy_type"][1:] if h[f"type_{t}"]},
-                    "used": (path(h["pokemon"]), h["index"], ids[h["attack_card"]]),
+                    "used": (path(h["pokemon"]), h["index"], ids[h["attack_card"]], h["by_gx_effect"]),
                 }
                 for h in found["history"]
                 if h["side"] == side
@@ -303,6 +303,7 @@ def expected(cards, observation):
             "TurnContinuesAfter",
             "TurnContinuesOnEvolvingInto",
             "EvolvesFromHandHealingAs",
+            "DiscardedByOwnTrainer",
         ):
             amount = 0
         attack_card = 0
@@ -412,7 +413,7 @@ def expected(cards, observation):
                 "turn": turn,
                 "by_attack_damage": False,
                 "types": set(),
-                "used": (paths.get(use["pokemon"]), index, use.get("of", 0)),
+                "used": (paths.get(use["pokemon"]), index, use.get("of", 0), use.get("by_gx_effect", False)),
             }
 
         active = [view["active"]] if view["active"] else []
@@ -439,7 +440,7 @@ def expected(cards, observation):
                     "turn": k["turn"],
                     "by_attack_damage": k["by_attack_damage"],
                     "types": set(k["types"]),
-                    "used": (None, -1, 0),
+                    "used": (None, -1, 0, False),
                 }
                 for k in view["knock_outs"]
             ]
@@ -450,11 +451,15 @@ def expected(cards, observation):
                     "turn": number,
                     "by_attack_damage": False,
                     "types": set(),
-                    "used": (None, -1, 0),
+                    "used": (None, -1, 0, False),
                 }
                 for card in view["played"]
             ]
             + [used("ability_used", number, u, u["ability"]) for u in view["used_abilities"]]
+            + [
+                used("earlier_attack_used", u["turn"], u, u["attack"])
+                for u in view.get("earlier_attacks", [])
+            ]
             + [used("attack_used", u["turn"], u, u["attack"]) for u in [view["last_attack"]] if u]
             + [
                 {
@@ -463,7 +468,7 @@ def expected(cards, observation):
                     "turn": 0,
                     "by_attack_damage": False,
                     "types": set(),
-                    "used": (None, -1, 0),
+                    "used": (None, -1, 0, False),
                 }
                 for card in view["once_per_game"]
             ]
@@ -474,7 +479,7 @@ def expected(cards, observation):
                     "turn": 0,
                     "by_attack_damage": False,
                     "types": set(),
-                    "used": (None, -1, 0),
+                    "used": (None, -1, 0, False),
                 }
             ]
             * view["vstar_power_used"]
@@ -485,7 +490,7 @@ def expected(cards, observation):
                     "turn": 0,
                     "by_attack_damage": False,
                     "types": set(),
-                    "used": (None, -1, 0),
+                    "used": (None, -1, 0, False),
                 }
             ]
             * view["gx_attack_used"],

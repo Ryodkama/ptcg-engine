@@ -24,7 +24,7 @@ pub use situation::{
 
 use crate::card::CardInstance;
 use crate::decision::{DecisionKind, HandSign};
-use crate::effect::EffectFrame;
+use crate::effect::{EffectFrame, ToldCard};
 use crate::ids::{CardId, CardIdx, CardName, PlayerId};
 use crate::observe::Observation;
 use crate::rng::GameRng;
@@ -86,8 +86,8 @@ enum HandRule {
     Any,
     HasBasic,
     NoBasic,
-    /// 効果で名前だけを伝えられたカードが、見えない手札のどれか。
-    Named(CardName),
+    /// 効果で相手が選び、中身を見せていないカードが、見えない手札のどれか。
+    Told(ToldCard),
 }
 
 /// 探索用の状態を作れない理由。
@@ -109,6 +109,8 @@ pub enum DeterminizeError {
     BasicPokemonMismatch,
     /// 相手が効果で名前を伝えた、手札のポケモンを、仮定したデッキからは用意できない。
     NamedCard(CardName),
+    /// 相手が効果でウラにして置いた、手札のポケモンを、仮定したデッキからは用意できない。
+    HiddenPokemon,
     /// 指定した所の中身が、分かっていることと合わない。
     Zone {
         /// 指定した所。
@@ -122,6 +124,16 @@ pub enum DeterminizeError {
     /// 相手が、このプレイヤーに見えないカードから選んでいる途中。選べる数と、選べること自体から、
     /// 見えないカードが分かるので扱わない。
     HiddenChoice,
+}
+
+impl DeterminizeError {
+    /// 相手が効果で選び、中身を見せていないカードを、仮定したデッキからは用意できない。
+    fn no_told_card(told: ToldCard) -> Self {
+        match told {
+            ToldCard::Named(name) => DeterminizeError::NamedCard(name),
+            ToldCard::Pokemon => DeterminizeError::HiddenPokemon,
+        }
+    }
 }
 
 impl fmt::Display for DeterminizeError {
@@ -155,6 +167,9 @@ impl fmt::Display for DeterminizeError {
                     "相手が伝えた、カード ID {} と同じ名前のカードが、仮定したデッキに足りない",
                     id.0
                 )
+            }
+            DeterminizeError::HiddenPokemon => {
+                f.write_str("相手がウラにして置いたポケモンが、仮定したデッキに足りない")
             }
             DeterminizeError::Zone { zone, problem } => write!(f, "{zone}：{problem}"),
             DeterminizeError::HiddenCardInEffect => {
@@ -414,13 +429,19 @@ impl GameState {
         }
     }
 
-    /// 名前だけを伝えられたカード。
+    /// 相手が効果で選び、中身を見せていないカードについて、分かっていること。
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn told_kind(&self) -> Option<ToldCard> {
+        self.resolving_effect()?.told_kind()
+    }
+
+    /// 相手が効果で選び、中身を見せていないカード。
     #[cfg(any(test, feature = "testing"))]
     pub(crate) fn told_card(&self) -> Option<CardIdx> {
         self.resolving_effect()?.told_card()
     }
 
-    /// 名前だけを伝えられたカードを `card` にする。
+    /// 相手が効果で選び、中身を見せていないカードを `card` にする。
     pub(crate) fn set_told_card(&mut self, card: CardIdx) {
         match self.innermost_frame_mut() {
             Some(Frame::Effect(effect)) => effect.set_told_card(card),
@@ -458,32 +479,32 @@ impl GameState {
         }
     }
 
-    /// 相手が効果で名前だけを伝え、どのカードかを消してあれば、その名前。
-    fn unidentified_name(&self) -> Option<CardName> {
+    /// 相手が効果で選んだカードを見せず、どのカードかを消してあれば、分かっていること。
+    fn unidentified_card(&self) -> Option<ToldCard> {
         let effect = self.resolving_effect()?;
-        effect.told_name().filter(|_| effect.told_card().is_none())
+        effect.told_kind().filter(|_| effect.told_card().is_none())
     }
 
-    /// `player` の手札の、`name` の名前のポケモン。
-    pub(crate) fn named_in_hand(&self, player: PlayerId, name: CardName) -> Vec<CardIdx> {
-        let is_named = |&card: &CardIdx| {
+    /// `player` の手札の、`told` に合うカード。
+    pub(crate) fn told_in_hand(&self, player: PlayerId, told: ToldCard) -> Vec<CardIdx> {
+        let fits = |&card: &CardIdx| {
             self.card(card)
-                .is_some_and(|card| self.catalog().is_named(card.id(), name))
+                .is_some_and(|card| told.fits(self.catalog(), card.id()))
         };
         let hand = self.zones(player).hand().iter().copied();
-        hand.filter(is_named).collect()
+        hand.filter(fits).collect()
     }
 
     /// 相手の手札について、相手が `me` に伝えたこと。
     fn hand_rule(&self, me: PlayerId) -> HandRule {
         let opponent = me.opponent();
-        if let Some(name) = self.unidentified_name() {
-            let named = self.named_in_hand(opponent, name);
-            // 知っている手札にもその名前のカードがあれば、残りの手札のことは分からない。
-            return if named.into_iter().any(|card| self.is_known(card, me)) {
+        if let Some(told) = self.unidentified_card() {
+            let fitting = self.told_in_hand(opponent, told);
+            // 知っている手札にも合うカードがあれば、残りの手札のことは分からない。
+            return if fitting.into_iter().any(|card| self.is_known(card, me)) {
                 HandRule::Any
             } else {
-                HandRule::Named(name)
+                HandRule::Told(told)
             };
         }
         let zones = self.zones(opponent);
@@ -583,11 +604,13 @@ impl InformationSet {
             };
             hidden.arrange(cards, zones, deck, prizes);
         }
-        if let Some(name) = state.unidentified_name() {
-            let mut named = state.named_in_hand(opponent, name);
-            rng.shuffle(&mut named);
-            let told = named.first().ok_or(DeterminizeError::NamedCard(name))?;
-            state.set_told_card(*told);
+        if let Some(told) = state.unidentified_card() {
+            let mut fitting = state.told_in_hand(opponent, told);
+            rng.shuffle(&mut fitting);
+            let card = fitting
+                .first()
+                .ok_or(DeterminizeError::no_told_card(told))?;
+            state.set_told_card(*card);
         }
         // 相手の手の選び方は分からないので、どれも同じ確率にする。手が無いときに乱数を進めないように、待っているかを
         // 先に見る。
@@ -649,8 +672,8 @@ impl InformationSet {
         // 裏向きのポケモンがいるのはバトル場に出したあとなので、手札の条件とは重ならない。
         let Some(hand) = hand else { return Ok(()) };
         match self.hand_rule {
-            // 名前を伝えられたカードは、[`InformationSet::deal`] で入れる。
-            HandRule::Any | HandRule::Named(_) => Ok(()),
+            // 相手が効果で選んだカードは、[`InformationSet::deal`] で入れる。
+            HandRule::Any | HandRule::Told(_) => Ok(()),
             HandRule::NoBasic => bring_forward(order, hand, &|card| !is_basic(card), rng),
             HandRule::HasBasic => redeal(order, hand, &may_start, rng),
         }

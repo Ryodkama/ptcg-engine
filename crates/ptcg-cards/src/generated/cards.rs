@@ -6853,6 +6853,88 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 相手の手札を見る。のぞむなら、その中にあるサポートを、1枚トラッシュする。その場合、そのサポートの効果を、このワザの効果として使う。
+    Entry {
+        key: "相手の手札を見る。\
+              のぞむなら、その中にあるサポートを、1枚トラッシュする。\
+              その場合、そのサポートの効果を、このワザの効果として使う。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::seq([
+                    Effect::seq([
+                        Effect::CollectCards {
+                            from: CardSource::Zone {
+                                player: PlayerSpec::Opponent,
+                                zone: CardZone::Hand,
+                            },
+                            filter: CardFilter::Any,
+                            store: Var(1),
+                        },
+                        Effect::Reveal { cards: Var(1) },
+                    ]),
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Chosen(Var(1)),
+                        filter: CardFilter::Trainer(TrainerKind::Supporter),
+                        selection: Selection::UpTo(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]),
+                Effect::UseTrainerEffect(Var(0)),
+            ])))
+        },
+    },
+    // 全体 相手の手札を見る。のぞむなら、その中にあるポケモンを、1枚トラッシュする。その場合、そのポケモンが持っているワザ（GXワザをのぞく）を1つ選び、このワザとして使う。
+    Entry {
+        key: "相手の手札を見る。\
+              のぞむなら、その中にあるポケモンを、1枚トラッシュする。\
+              その場合、そのポケモンが持っているワザ（GXワザをのぞく）を1つ選び、\
+              このワザとして使う。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::seq([
+                    Effect::seq([
+                        Effect::CollectCards {
+                            from: CardSource::Zone {
+                                player: PlayerSpec::Opponent,
+                                zone: CardZone::Hand,
+                            },
+                            filter: CardFilter::Any,
+                            store: Var(2),
+                        },
+                        Effect::Reveal { cards: Var(2) },
+                    ]),
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Chosen(Var(2)),
+                        filter: CardFilter::Pokemon,
+                        selection: Selection::UpTo(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]),
+                Effect::seq([
+                    Effect::ChooseAttack {
+                        chooser: PlayerSpec::You,
+                        from: AttackSource::ExceptGx(Box::new(AttackSource::Cards(
+                            Var(0),
+                            CardFilter::Any,
+                        ))),
+                        optional: false,
+                        store: Var(1),
+                    },
+                    Effect::UseAttack(Var(1)),
+                ]),
+            ])))
+        },
+    },
     // 全体 相手の手札を見る。相手の手札が{n}枚以上あるなら、その枚数が{n}枚になるまでカードを選び、選んだカードを相手の山札にもどして切る。（値 4、3）
     Entry {
         key: "相手の手札を見る。\
@@ -20321,6 +20403,49 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     ),
                 ]),
             )))
+        },
+    },
+    // 全体 自分の手札からポケモンを{n}枚、ウラにして置く。その後、相手はそのポケモンのタイプを答える。そのカードをオモテにして、正解なら、相手は山札を{n}枚引く。不正解なら、自分は山札を{n}枚引く。そして置いたカードを手札にもどす。（値 1、4、4）
+    Entry {
+        key: "自分の手札からポケモンを1枚、ウラにして置く。\
+              その後、相手はそのポケモンのタイプを答える。\
+              そのカードをオモテにして、正解なら、相手は山札を4枚引く。\
+              不正解なら、自分は山札を4枚引く。そして置いたカードを手札にもどす。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::Pokemon,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                    Effect::seq([
+                        Effect::AnswerType {
+                            chooser: PlayerSpec::Opponent,
+                            card: Var(0),
+                            store: Var(1),
+                        },
+                        Effect::Reveal { cards: Var(0) },
+                        Effect::If {
+                            cond: Cond::Compare(Expr::Count(Var(1)), Cmp::Ge, n(1)),
+                            then: Box::new(Effect::Draw {
+                                player: PlayerSpec::Opponent,
+                                count: n(4),
+                            }),
+                            otherwise: Some(Box::new(Effect::Draw {
+                                player: PlayerSpec::You,
+                                count: n(4),
+                            })),
+                        },
+                    ]),
+                ),
+            ])))
         },
     },
     // 句 自分の手札から{cards}を{n}枚選び、このポケモンにつける。（値 1、基本エネルギー）

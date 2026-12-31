@@ -980,18 +980,19 @@ impl GameState {
             })
     }
 
-    /// `player` の `recipients` の特性をなくす効果が、この番の終わりまで、もう働いているか。受けなかったポケモンが
-    /// いても、もう 1 回かけたところで受けない。
-    pub(crate) fn negates_abilities_this_turn(
+    /// `player` の `recipients` が、この番の終わりまで、`effect` をもう受けているか。受けなかったポケモンがいても、
+    /// もう 1 回かけたところで受けない。
+    pub(crate) fn has_effect_this_turn(
         &self,
         player: PlayerId,
         recipients: &Recipients,
+        effect: ContinuousEffect,
     ) -> bool {
         let turn = self.turn().map(TurnInfo::number_nonzero);
         self.player_effects().0.iter().any(|recorded| {
             let passive = &recorded.effect;
             recorded.player == player
-                && passive.effect == ContinuousEffect::NegateAbilities
+                && passive.effect == effect
                 && passive.recipients == *recipients
                 && match recorded.span {
                     Span::During(until) | Span::Through(until) => Some(until) == turn,

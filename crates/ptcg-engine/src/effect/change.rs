@@ -147,7 +147,9 @@ pub(crate) fn cabt_skips_check(usage: &UseEffect) -> bool {
             UseCost::LoseFromHand { .. }
             | UseCost::KnockOutThis
             | UseCost::DiscardThis
-            | UseCost::BenchThis,
+            | UseCost::BenchThis
+            | UseCost::LoseThis
+            | UseCost::ActiveThis,
         )
         | None => false,
     };
@@ -680,7 +682,7 @@ impl<'a> Walker<'a> {
                 self.any_target(*target, |pokemon| !pokemon.is_knocked_out_by_effect())
             }
             // きぜつしたときの効果だけが使うので、使えるかの判定では変わらない。
-            Effect::ChangePrizes { .. } => false,
+            Effect::ChangePrizes { .. } | Effect::ChooseNextActive { .. } => false,
             Effect::TakePrizes { player, count } => {
                 let zones = self.scope.state.zones(self.scope.player(*player));
                 *count > 0 && !zones.prizes().is_empty()
@@ -822,12 +824,13 @@ impl<'a> Walker<'a> {
             Effect::ApplyContinuousToPlayer {
                 player,
                 recipients,
-                effect: ContinuousEffect::NegateAbilities,
+                effect:
+                    effect @ (ContinuousEffect::NegateAbilities | ContinuousEffect::GxAttackAgain),
                 duration: Duration::ThisTurn,
                 per: None,
             } => {
                 let player = self.scope.player(*player);
-                !(self.scope.state).negates_abilities_this_turn(player, recipients)
+                !(self.scope.state).has_effect_this_turn(player, recipients, *effect)
             }
             // プレイヤーには、場にいるかぎり働く期間ではかけない。
             Effect::ApplyContinuousToPlayer { duration, .. }
@@ -864,6 +867,7 @@ impl<'a> Walker<'a> {
             // 数えるだけでは何も変わらない。数は、行うまで分からないとする。
             Effect::SetNumber { store, .. }
             | Effect::AnswerHp { store, .. }
+            | Effect::AnswerType { store, .. }
             | Effect::PlayRockPaperScissors { store } => {
                 self.known.chosen.remove(*store);
                 self.known.owners.remove(*store);
@@ -891,13 +895,14 @@ impl<'a> Walker<'a> {
             Effect::ChooseAttack { from, store, .. } => {
                 let nested =
                     self.reading == Reading::CabtAttack && self.scope.attacks.used.len() > 1;
-                let known = match from {
+                let known = match from.any_attack() {
                     AttackSource::Pokemon(..) if nested => return true,
                     AttackSource::EvolvedFrom(Target::Chosen(_)) => return true,
                     AttackSource::Pokemon(..) | AttackSource::EvolvedFrom(_) => {
                         Some(self.scope.attack_options(from, true).len())
                     }
                     AttackSource::Cards(var, _) => (!self.known.filled.contains(*var)).then_some(0),
+                    AttackSource::ExceptGx(_) => None,
                 };
                 self.known.chosen.remove(*store);
                 self.known.owners.remove(*store);
@@ -906,6 +911,14 @@ impl<'a> Walker<'a> {
             }
             Effect::UseAttack(from) | Effect::UseTrainerEffect(from) => {
                 self.known.filled.contains(*from)
+            }
+            &Effect::UseRecordedAttack {
+                player,
+                except_gx,
+                order,
+            } => {
+                let attacks = self.scope.recorded_attacks(player, except_gx, order);
+                !attacks.is_empty()
             }
             Effect::Evolve { card, pokemon } => {
                 self.known.filled.contains(*card) && self.known.filled.contains(*pokemon)
@@ -1182,7 +1195,14 @@ impl<'a> Walker<'a> {
         let (payable, count, paid_to) = match self.cost.filter(|_| player == PlayerSpec::You) {
             Some(UseCost::DiscardFromHand { filter, count }) => (filter, count, Zone::Discard),
             Some(UseCost::LoseFromHand { count }) => (&CardFilter::Any, count, Zone::LostZone),
-            Some(UseCost::KnockOutThis | UseCost::DiscardThis | UseCost::BenchThis) | None => {
+            Some(
+                UseCost::KnockOutThis
+                | UseCost::DiscardThis
+                | UseCost::BenchThis
+                | UseCost::LoseThis
+                | UseCost::ActiveThis,
+            )
+            | None => {
                 return Some(now);
             }
         };
@@ -1286,6 +1306,7 @@ impl<'a> Walker<'a> {
             | Cond::UsedAbilityNamed(..)
             | Cond::VstarPowerUsed(_)
             | Cond::GxAttackUsed(_)
+            | Cond::UnderEffectThisTurn { .. }
             | Cond::GxAttackedLastTurn(_) => Some(self.scope.holds(cond)),
             // 与えるダメージは、使う前には求めない。
             Cond::KnockedOutByThisAttack(_) => None,

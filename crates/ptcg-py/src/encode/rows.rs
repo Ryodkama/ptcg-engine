@@ -194,6 +194,7 @@ row! {
         pokemon: Entity, "ワザか特性を使ったポケモンが、まだ場にいれば、その行";
         index: Number, "ワザか特性の、カードの中の並び順。ほかは -1";
         attack_card: Card, "使ったワザが書かれているカード。ワザでなければ 0";
+        by_gx_effect: Flag, "使ったワザの効果で、GX ワザを使ったか";
         by_attack_damage: Flag, "ワザのダメージできぜつしたか";
         type_grass: Flag, "きぜつしたとき、草タイプだったか";
         type_fire: Flag, "きぜつしたとき、炎タイプだったか";

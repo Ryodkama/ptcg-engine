@@ -327,6 +327,9 @@ impl<'a> Scope<'a> {
         to_use: bool,
     ) -> Vec<(CardIdx, AttackRef)> {
         let state = self.state;
+        let from_any = from.any_attack();
+        let except_gx = !std::ptr::eq(from, from_any);
+        let from = from_any;
         let cards: Vec<CardIdx> = match from {
             &AttackSource::Pokemon(group, filter) => {
                 let pokemon = self.pokemon_group(group, filter).into_iter();
@@ -345,35 +348,10 @@ impl<'a> Scope<'a> {
                     .filter(|&card| self.matches(card, filter, &[]))
                     .collect()
             }
+            // 重ねても同じで、`any_attack` が外している。
+            AttackSource::ExceptGx(_) => Vec::new(),
         };
-        let declaring =
-            state.config().rules == RuleSet::CabtCompatible && self.attacks.declaring().is_some();
-        let repeated = |attack: AttackRef| {
-            if !to_use || declaring {
-                return false;
-            }
-            let def = attack_def(state, attack);
-            let mut used = self.attacks.repeating().iter();
-            used.any(|&used| attack_def(state, used) == def)
-        };
-        // すでに VSTAR パワーを使っていれば、そのワザは選べない（公式 Q&A のレジドラゴVSTAR「りゅうむそう」）。
-        // GX ワザも同じ（公式 Q&A のミュウツー&ミュウGX「パーフェクション」）。
-        // GX ワザの効果で選ぶなら、その 1 回は今使っているワザのものなので、GX ワザも選べる（公式 Q&A のゾロアークGX
-        // 「トリックスターGX」と「れいとうビームGX」）。ほかのワザを選ぶ VSTAR パワーのワザは無い。
-        let mut using = self.attacks.used.iter();
-        let using_gx = using.any(|&used| attack_def(state, used).is_some_and(|def| def.gx_attack));
-        let spent = |attack: AttackRef| {
-            let def = attack_def(state, attack);
-            to_use
-                && def.is_some_and(|def| {
-                    !(def.gx_attack && using_gx || limited_use_left(state, self.owner, &def))
-                })
-        };
-        let user = self.pokemon.and_then(|id| field_pokemon(state, id));
-        let no_gx = to_use
-            && user
-                .and_then(|user| state.derived().pokemon(user.card()))
-                .is_some_and(PokemonDerived::cannot_use_gx_attacks);
+        let no_gx = to_use && self.cannot_use_gx();
         let mut seen: Vec<CardId> = Vec::new();
         let mut options = Vec::new();
         for card in cards {
@@ -392,16 +370,73 @@ impl<'a> Scope<'a> {
                         attack: AttackIndex(attack),
                     })
                     .filter(|&attack| {
-                        attack_def(state, attack).is_some_and(|def| self.offers(from, attack, &def))
-                            && !repeated(attack)
-                            && !spent(attack)
-                            && !(no_gx
-                                && attack_def(state, attack).is_some_and(|def| def.gx_attack))
+                        attack_def(state, attack).is_some_and(|def| {
+                            self.offers(from, attack, &def)
+                                && !(def.gx_attack && (except_gx || no_gx))
+                                && (!to_use || self.may_be_used(&def))
+                        })
                     })
                     .map(|attack| (card, attack)),
             );
         }
         options
+    }
+
+    /// 1 つ前の番に `player` のポケモンが使ったワザのうち、このワザとして使えるものと、その番に何番目に使ったか。
+    /// `order` があれば、その番目のものだけ。
+    pub(crate) fn recorded_attacks(
+        &self,
+        player: PlayerSpec,
+        except_gx: bool,
+        order: Option<u8>,
+    ) -> Vec<(u8, AttackRef)> {
+        let state = self.state;
+        let no_gx = except_gx || self.cannot_use_gx();
+        let history = state.history();
+        let used = history.attacks_last_turn(state.turn(), self.player(player));
+        (0..)
+            .zip(used)
+            .filter(|&(at, _)| order.is_none_or(|order| order == at))
+            .filter_map(|(at, used)| {
+                let card = used.of.or_else(|| Some(state.card(used.card?)?.id()))?;
+                let attack = used.attack;
+                Some((at, AttackRef { card, attack }))
+            })
+            .filter(|&(_, attack)| {
+                attack_def(state, attack)
+                    .is_some_and(|def| !(no_gx && def.gx_attack) && self.may_be_used(&def))
+            })
+            .collect()
+    }
+
+    /// 効果を使っているポケモンの、今の値。
+    fn user_values(&self) -> Option<&'a PokemonDerived> {
+        let user = self.pokemon.and_then(|id| field_pokemon(self.state, id))?;
+        self.state.derived().pokemon(user.card())
+    }
+
+    /// 効果を使っているポケモンが、GX ワザを使えない効果を受けているか。
+    fn cannot_use_gx(&self) -> bool {
+        self.user_values()
+            .is_some_and(PokemonDerived::cannot_use_gx_attacks)
+    }
+
+    /// `def` のワザを、このワザとして使えるか。
+    fn may_be_used(&self, def: &AttackDef) -> bool {
+        let state = self.state;
+        let declaring =
+            state.config().rules == RuleSet::CabtCompatible && self.attacks.declaring().is_some();
+        let mut repeating = self.attacks.repeating().iter();
+        if !declaring && repeating.any(|&used| attack_def(state, used).as_deref() == Some(def)) {
+            return false;
+        }
+        // すでに VSTAR パワーを使っていれば、そのワザは選べない（公式 Q&A のレジドラゴVSTAR「りゅうむそう」）。
+        // GX ワザも同じ（公式 Q&A のミュウツー&ミュウGX「パーフェクション」）。
+        // GX ワザの効果で選ぶなら、その 1 回は今使っているワザのものなので、GX ワザも選べる（公式 Q&A のゾロアークGX
+        // 「トリックスターGX」と「れいとうビームGX」）。ほかのワザを選ぶ VSTAR パワーのワザは無い。
+        let mut using = self.attacks.used.iter();
+        def.gx_attack && using.any(|&used| attack_def(state, used).is_some_and(|def| def.gx_attack))
+            || limited_use_left(state, self.owner, self.user_values(), def)
     }
 
     /// 設定のルールで、このワザとして使うワザに `attack` を選ばせるか。C++ 版は、宣言するときに選んだワザまで
@@ -1337,15 +1372,25 @@ impl<'a> Scope<'a> {
                 self.state.history().vstar_power_used(self.player(player))
             }
             &Cond::GxAttackUsed(player) => self.state.history().gx_attack_used(self.player(player)),
+            Cond::UnderEffectThisTurn {
+                player,
+                recipients,
+                effect,
+            } => {
+                let player = self.player(*player);
+                (self.state).has_effect_this_turn(player, recipients, **effect)
+            }
             &Cond::GxAttackedLastTurn(player) => {
                 let any = Cond::AttackedLastTurn {
                     player,
                     user: LastAttacker::Any,
                     attack: None,
                 };
-                let used = self.state.history().last_attack(self.player(player));
-                self.holds(&any)
-                    && used.is_some_and(|used| used.by_gx_effect || self.is_gx_attack(used))
+                // 2 回連続で使ったなら、どちらかが GX ワザであればよい。
+                let (history, player) = (self.state.history(), self.player(player));
+                let earlier = history.earlier_attacks(player);
+                let mut used = earlier.chain(history.last_attack(player));
+                self.holds(&any) && used.any(|used| used.by_gx_effect || self.is_gx_attack(used))
             }
         }
     }
@@ -1667,7 +1712,9 @@ impl Scope<'_> {
             },
             CardFilter::AttachableFromHand => state.card(card).is_some_and(|instance| {
                 let derived = state.derived();
-                derived.may_play_card(state, instance.owner(), card)
+                let owner = instance.owner();
+                derived.may_play_card(state, owner, card)
+                    && (kind.trainer()).is_none_or(|kind| derived.may_play(owner, kind))
             }),
             CardFilter::CanBeBenched => {
                 can_enter_bench(state, card, self.source)

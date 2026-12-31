@@ -517,6 +517,7 @@ fn shape(event: Event) -> String {
         | Event::HiddenCardRevealed { .. }
         | Event::NameTold { .. }
         | Event::HpAnswered { .. }
+        | Event::TypeAnswered { .. }
         | Event::HandSignsShown { .. }
         | Event::TurnStarted { .. }
         | Event::EnergyAttached { .. }

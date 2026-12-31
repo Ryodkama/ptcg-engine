@@ -82,7 +82,7 @@ pub(crate) fn second_energies(
     first: CardIdx,
     to: CardIdx,
 ) -> Vec<CardIdx> {
-    if !state.catalog().traits_in_game().ancient_trait {
+    if !state.catalog().traits_in_game().two_energies_from_hand {
         return Vec::new();
     }
     let derived = state.derived();
