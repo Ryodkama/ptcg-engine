@@ -352,7 +352,32 @@ fn the_attacker_decides_the_coin_of_the_opponents_ability() {
     assert_eq!(game.damage_counters(OPPONENT).0, 5);
 }
 
-/// 続くワザが無ければ、使わせた番だけの効果なので、次の相手の番のコインは選べない。
+/// 続けてワザを使えなくても、番の終わりに相手の特性で投げるコイン（ヨワシ「ちりぢり」）は選べる。
+#[test]
+fn the_attacker_decides_the_coin_at_the_end_of_the_turn() {
+    let mut fish = named(CardId(41), "ちりぢり");
+    fish.abilities.push(ability("このポケモンにダメカンがのっているなら、相手の番の終わりに、コインを1回投げる。ウラなら、このポケモンと、ついているすべてのカードを、自分の山札にもどして切る。"));
+    let will = trainer(CARD.0, TrainerKind::Supporter, WILL);
+    let foe = theirs()
+        .active(pokemon(fish.id).counters(1))
+        .bench(PLAIN)
+        .hand([CARD]);
+    let user = attacker(None, HAND_CONTROL);
+    let extra = vec![CardData::Pokemon(fish)];
+    let mut game = scenario_with(user, will, extra, me(), foe).build();
+    game.use_attack(0);
+    choose(&mut game, CARD);
+    pick_face(&mut game, CoinFace::Tails);
+    // 山札にもどり、残った 1 匹がバトル場に出る。
+    while game.waiting().1 != DecisionKind::MainAction {
+        let choice = game.decision().choices()[0];
+        game.apply(choice);
+    }
+    assert_main(&mut game, OPPONENT);
+    assert_eq!(game.id_of(game.active(OPPONENT).card()), PLAIN);
+}
+
+/// 使わせた番だけの効果なので、次の相手の番のコインは選べない。
 #[test]
 fn the_coin_choice_ends_with_the_turn() {
     let hammer = trainer(
@@ -552,4 +577,67 @@ fn the_attacker_answers_about_the_picked_pokemon() {
     assert_consistent(&game);
     assert_eq!(count(&game, YOU, Zone::Hand), 4);
     assert_eq!(count(&game, OPPONENT, Zone::Hand), 3);
+}
+
+/// サポートで空いたバトル場には、使った相手が選んで出す（類推）。
+#[test]
+fn the_opponent_picks_the_next_active_pokemon() {
+    let text =
+        "自分のポケモンを1匹選び、手札にもどす。（ポケモン以外のカードは、すべてトラッシュする。）";
+    let foe = foe([]).bench(PLAIN).bench(PSYCHIC);
+    let mut game = scene(text, me(), foe);
+    control(&mut game);
+    assert_chooser(&mut game, YOU);
+    choose(&mut game, FIGHTER);
+    assert!(matches!(game.waiting().1, DecisionKind::NewActive { .. }));
+    assert_chooser(&mut game, OPPONENT);
+    choose(&mut game, PSYCHIC);
+    assert_main(&mut game, OPPONENT);
+    assert_consistent(&game);
+    assert_eq!(game.id_of(game.active(OPPONENT).card()), PSYCHIC);
+}
+
+/// 「とる」サイドは、とる本人が選ぶ。サポートの文で選ぶサイドは、ワザを使ったプレイヤーが選ぶ（どちらも類推）。
+#[test]
+fn who_picks_prizes_depends_on_the_text() {
+    let both = "「おたがいのプレイヤーは、それぞれサイドを1枚とる。」をのぞむか、相手にたずねる。相手がのぞむなら、おたがいのプレイヤーは、それぞれサイドを1枚とる。のぞまないなら、自分は山札を4枚引く。";
+    let mut game = scene(both, me(), foe([]));
+    control(&mut game);
+    assert_chooser(&mut game, YOU);
+    game.choose_option(0);
+    let mut choosers = Vec::new();
+    while game.waiting().1 != DecisionKind::MainAction {
+        choosers.push(game.waiting().0);
+        assert_consistent(&game);
+        let choice = game.decision().choices()[0];
+        assert!(matches!(choice, Choice::PrizeSlot(_)), "{choice:?}");
+        game.apply(choice);
+    }
+    choosers.sort_unstable();
+    assert_eq!(choosers, [YOU, OPPONENT]);
+
+    let swap = "自分のサイドを3枚まで選び、手札に加える。その後、手札から、加えた枚数ぶんのカードを選び、ウラにしてサイドとして置く。";
+    let mut game = scene(swap, me(), foe([]));
+    control(&mut game);
+    while game.waiting().1 != DecisionKind::MainAction {
+        assert_chooser(&mut game, YOU);
+        let choice = game.decision().choices()[0];
+        game.apply(choice);
+    }
+    assert_consistent(&game);
+}
+
+/// 引いてから手札を選ぶサポートは、選べるカードが無くても、手札を見て確かめる（類推）。
+#[test]
+fn the_hand_is_seen_even_without_a_card_to_pick() {
+    let text = "自分の山札を2枚引く。その後、自分の手札から草エネルギーを2枚まで選び、ベンチポケモン1匹につける。";
+    let foe = bare([ITEM], &[WATER; 9], &[FIRE; 6]).bench(PLAIN);
+    let mut game = scene(text, me(), foe);
+    game.use_attack(0);
+    choose(&mut game, CARD);
+    assert_main(&mut game, OPPONENT);
+    assert_consistent(&game);
+    // 番のはじめに引いた 1 枚は見えない。
+    assert_eq!(count(&game, OPPONENT, Zone::Hand), 4);
+    assert_eq!(known_hand(&game, YOU, OPPONENT), [ITEM, WATER, WATER]);
 }
