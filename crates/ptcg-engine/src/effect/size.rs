@@ -114,6 +114,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::UseAttack(_)
         | Effect::UseRecordedAttack { .. }
         | Effect::UseTrainerEffect(_)
+        | Effect::LetOpponentUse(_)
         | Effect::ReplaceCard { .. }
         | Effect::Cover { .. }
         | Effect::PutInPlaceOf { .. }
@@ -300,6 +301,7 @@ fn of_filter(filter: &CardFilter, depth: u32) -> Option<u64> {
         | CardFilter::DifferentNameFromPicked
         | CardFilter::SameNameAsDiscarded(_)
         | CardFilter::OtherStadium(_)
+        | CardFilter::UsableSupporter
         | CardFilter::SameNameAsField(_)
         | CardFilter::SharesTypeWithField(_) => Some(1),
     }

@@ -508,7 +508,7 @@ impl<'a> Tracer<'a> {
             }
             Effect::UseRecordedAttack { .. } => self.ended = true,
             // どの効果になるかは、カードを見るまで分からない。
-            Effect::UseTrainerEffect(card) => {
+            Effect::UseTrainerEffect(card) | Effect::LetOpponentUse(card) => {
                 self.add_if(self.holds(*card), Purpose::Unknown);
             }
             Effect::ReplaceCard { card, pokemon }

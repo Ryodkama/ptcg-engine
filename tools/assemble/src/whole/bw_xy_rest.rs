@@ -22,8 +22,8 @@ use super::sword_shield::once_a_turn;
 use crate::phrase::field::own_discard;
 use crate::phrase::passive::at;
 use crate::phrase::{
-    Bound, BuildError, Vars, choose_pokemon, continuous, discard_all, exactly, hand_of, not,
-    own_deck, up_to,
+    Bound, BuildError, Vars, choose_pokemon, continuous, discard_all, exactly, hand_of,
+    look_at_hand, not, own_deck, up_to,
 };
 use crate::slot::traits;
 
@@ -101,6 +101,27 @@ fn on_player(
 
 /// ワザの効果文の全体の型。
 pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
+    // 使えないサポートは選べない（公式 Q&A のスリーパーとハウ、エリートトレーナー、バイバニラ）。
+    Whole {
+        key: "相手の手札を見る。のぞむなら、その中からサポートを1枚選んでよい。\
+              その場合、そのサポートを相手プレイヤーに使わせる。\
+              ただし、そのサポートの効果で選ぶカードやポケモンなどは、このワザを使ったプレイヤーが決める。\
+              （使ったサポートはトラッシュする。）",
+        build: |_, v| {
+            let (seen, card) = (v.fresh()?, v.fresh()?);
+            Ok(effects(Effect::seq([
+                look_at_hand(seen),
+                Effect::ChooseCards {
+                    chooser: YOU,
+                    from: CardSource::Chosen(seen),
+                    filter: CardFilter::UsableSupporter,
+                    selection: up_to(1),
+                    store: card,
+                },
+                Effect::LetOpponentUse(card),
+            ])))
+        },
+    },
     // GX ワザも使い、自分の 1 回に数える。もう使っていれば、何も起きない（公式 Q&A のウソッキー）。
     Whole {
         key: "前の相手の番に、相手のポケモンがワザを使っていたなら、そのワザをこのワザとして使う。",

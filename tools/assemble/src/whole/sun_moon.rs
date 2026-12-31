@@ -53,11 +53,11 @@ pub(super) fn anything(from: CardSource) -> Cond {
     at_least_one(all_cards(from))
 }
 
-/// この番の終わりに `effect` を行う。
-fn at_end_of_this_turn(effect: Effect) -> Effect {
+/// この番の終わりに `effect` を行う。相手の番に使わせることもある（スリーパー「ハンドコントロール」）。
+pub(super) fn at_end_of_this_turn(effect: Effect) -> Effect {
     Effect::ListenForYou {
         trigger: Box::new(Trigger {
-            when: TriggerWhen::EndOfTurn(Whose::Own),
+            when: TriggerWhen::EndOfTurn(Whose::Both),
             effect,
         }),
         duration: Duration::ThisTurn,

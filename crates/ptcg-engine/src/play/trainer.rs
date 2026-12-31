@@ -8,7 +8,7 @@ use crate::card::CardInstance;
 use crate::catalog::{CardKind, ContinuousEffect, EffectSlot, FirstTurn, TrainerKind, UseEffect};
 use crate::decision::{Choice, InternalError};
 use crate::derived::Derived;
-use crate::effect::{Effect, Expr, PlayerSpec};
+use crate::effect::{Effect, EffectFrame, Expr, PlayerSpec, effect_with_cost};
 use crate::event::Event;
 use crate::history::Happening;
 use crate::ids::{CardId, CardIdx, PlayerId};
@@ -185,6 +185,39 @@ fn trainer_usable(
         text: (id, EffectSlot::Trainer),
     };
     usable(state, usage, user)
+}
+
+/// `player` が、効果で手札のサポート `card` を使えるか。番に使える枚数と、先攻の最初の番の決まりは当てはめない。
+pub(crate) fn supporter_usable(state: &GameState, player: PlayerId, card: CardIdx) -> bool {
+    let supporter = TrainerKind::Supporter;
+    let kind = state.card(card).map(CardInstance::id);
+    let kind = kind.and_then(|id| state.catalog().kind(id));
+    kind.and_then(CardKind::trainer) == Some(supporter)
+        && state.zones(player).hand().contains(&card)
+        && state.derived().may_play(player, supporter)
+        && state.derived().may_play_card(state, player, card)
+        && trainer_usage(state, card)
+            .is_some_and(|usage| usable_from_hand(state, player, card, &usage))
+}
+
+/// 相手の効果で、`player` が手札のサポート `card` を使う。選ぶのは相手で、コストのカードも選ぶ。
+pub(crate) fn use_supporter(
+    state: &mut GameState,
+    player: PlayerId,
+    card: CardIdx,
+) -> Result<(), InternalError> {
+    let effect = effect_with_cost(state, card)
+        .ok_or(InternalError::UnexpectedChoice(Choice::Play { card }))?;
+    let hand = Location::new(player, Zone::Hand);
+    state.move_card(card, hand, Location::new(player, Zone::Playing))?;
+    let turn = state.turn();
+    state.history_mut().record_played(turn, player, card);
+    let effect = EffectFrame::new(state, effect, Origin::Trainer(card))?
+        .used_by(player)
+        .decided_by(Some(player.opponent()));
+    state.push_frame(Frame::Play(PlayFrame::Discard { card }));
+    state.push_frame(Frame::Effect(effect));
+    Ok(())
 }
 
 /// トレーナーズを使うときの定義。

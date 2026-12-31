@@ -500,6 +500,9 @@ impl PlayerEffects {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct PlayerListener {
     player: PlayerId,
+    /// `player` に代わって選ぶ相手。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    decider: Option<PlayerId>,
     trigger: Trigger,
     span: Span,
     origin: Origin,
@@ -532,6 +535,7 @@ impl PlayerListeners {
         };
         self.0.push(PlayerListener {
             player,
+            decider: None,
             trigger,
             span,
             origin,
@@ -612,6 +616,7 @@ impl GameState {
     pub(crate) fn listen_for_player(
         &mut self,
         player: PlayerId,
+        decider: Option<PlayerId>,
         trigger: Trigger,
         duration: Duration,
         origin: Origin,
@@ -627,6 +632,7 @@ impl GameState {
         };
         self.player_listeners_mut().0.push(PlayerListener {
             player,
+            decider,
             trigger,
             span,
             origin,
@@ -639,7 +645,7 @@ impl GameState {
         &self,
         player: PlayerId,
         phase: Phase,
-    ) -> impl Iterator<Item = (&Trigger, Origin)> + '_ {
+    ) -> impl Iterator<Item = (&Trigger, Origin, Option<PlayerId>)> + '_ {
         let turn = self.turn().map(TurnInfo::number_nonzero);
         let listeners = self.player_listeners().0.iter();
         listeners
@@ -647,7 +653,7 @@ impl GameState {
                 listener.player == player
                     && turn.is_some_and(|turn| listener.span.is_in_effect(turn, phase))
             })
-            .map(|listener| (&listener.trigger, listener.origin))
+            .map(|listener| (&listener.trigger, listener.origin, listener.decider))
     }
 
     /// `player` のリスナーと、期間、出どころ。まだ働く番が来ていないものも含み、使った順。

@@ -124,6 +124,7 @@ enum Response { One(Choice), Many(Vec<Choice>) }  // Many は apply_many で適�
 - 組み合わせて 1 匹になっているポケモン（V-UNION）は、観測の場のポケモンの `united_with` に、`card` のほかのカードを入れます（無ければ書きません）。版 14 の `VIEW_FORMAT` で足しました。画面への見せ方は design-effects.md の 9.5 に書きます（#195）。
 - 前の番にワザを 2 回使ったプレイヤーは、観測の `earlier_attacks` に、最後より前のワザを使った順に入れます（無ければ書きません）。ウラにして置かれたポケモンのタイプを答える判断 `PokemonType` は、`Option` で、草、炎、水、雷、超、闘、悪、鋼、ドラゴン、フェアリー、無色の何番目かを答えます。どちらも `VIEW_FORMAT` の版 15 で足しました（#344）。
 - 対戦準備の前に、使えば先攻になるカード（ファーストチケット）をデッキから使うかを聞く判断 `FirstTurnCard` は、`Yes` か `No` で答えます。`VIEW_FORMAT` の版 16 で足しました（#364）。
+- 使ったプレイヤーに代わって相手が選ぶ効果（スリーパー「ハンドコントロール」で使わせたサポート）は、解決中の効果に `decider` を入れます（無ければ書きません）。`VIEW_FORMAT` の版 18 で足しました（#364）。
 - BREAK進化ポケモンが引きついだワザと特性は、書かれているカードの番号で表します（#331）。JSON の形は変わらないので `VIEW_FORMAT` は上げませんが、画面は次の所で、番号がポケモンの `evolved_from` の最後のカードを指すことがあるものとして読みます。
   - 選択肢 `UseAbility { pokemon, ability }` の `pokemon`：下のカードのことがある。`ability` は、そのカードの中の並び順。場のポケモンは、いちばん上のカードと `evolved_from` の両方から探す。
   - 選択肢 `AttackOf { card, attack }` と `BenchAttack { of, attack, .. }`：`card` と `of` が下のカードのことがある。`attack` は、そのカードの中の並び順。

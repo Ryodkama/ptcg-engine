@@ -669,7 +669,9 @@ fn only_pokemon(filter: &CardFilter) -> bool {
         | CardFilter::SkipsStage1
         | CardFilter::SkipsStage1AnyTime
         | CardFilter::PokemonOfTypeAmong(_) => true,
-        CardFilter::DifferentTypeFrom(_) | CardFilter::OtherStadium(_) => false,
+        CardFilter::DifferentTypeFrom(_)
+        | CardFilter::OtherStadium(_)
+        | CardFilter::UsableSupporter => false,
         CardFilter::AllOf(filters) => filters.iter().any(only_pokemon),
         CardFilter::AnyOf(filters) => filters.iter().all(only_pokemon),
         CardFilter::Any
@@ -741,6 +743,7 @@ pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, Build
         | CardFilter::EvolvesFromNameContains(_)
         | CardFilter::DifferentNameFromPicked
         | CardFilter::OtherStadium(_)
+        | CardFilter::UsableSupporter
         | CardFilter::SameNameAsDiscarded(_)
         | CardFilter::NotChosen(_)
         | CardFilter::EvolvesFrom(..)
@@ -1447,6 +1450,7 @@ fn only_trainers(filter: &CardFilter) -> bool {
         | CardFilter::EvolvesFromNameContains(_)
         | CardFilter::DifferentNameFromPicked
         | CardFilter::OtherStadium(_)
+        | CardFilter::UsableSupporter
         | CardFilter::SameNameAsDiscarded(_)
         | CardFilter::NotChosen(_)
         | CardFilter::Not(_)

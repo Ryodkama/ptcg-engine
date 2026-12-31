@@ -18,7 +18,7 @@ use crate::derived::{EnergyUnit, PokemonDerived};
 use crate::history::{Happening, KnockOutRecord, UsedAttack};
 use crate::ids::{AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId, Skill};
 use crate::knockout::AttackKnockOut;
-use crate::play::has_room_for_tool;
+use crate::play::{has_room_for_tool, supporter_usable};
 use crate::state::GameState;
 use crate::trigger::EventFacts;
 use crate::turn::{TurnInfo, evolution_timing_allows};
@@ -1206,6 +1206,12 @@ impl<'a> Scope<'a> {
             Cond::Or(conds) => conds.iter().any(|cond| self.holds(cond)),
             Cond::Not(cond) => !self.holds(cond),
             Cond::Compare(a, cmp, b) => cmp.holds(self.eval(a), self.eval(b)),
+            // 相手の番に使うとき（[`Effect::LetOpponentUse`]）の「前の相手の番」は、2 つ前の番で、記録が無い。
+            &Cond::KnockedOutLastTurn(player) | &Cond::KnockedOutLastTurnWhere { player, .. }
+                if turn.is_some_and(|turn| turn.player() != self.player(player)) =>
+            {
+                false
+            }
             &Cond::KnockedOutLastTurn(player) => {
                 history.knocked_out_last_turn(turn, self.player(player))
             }
@@ -1823,6 +1829,9 @@ impl Scope<'_> {
                 kind.is_pokemon()
                     && discarded.any(|card| is_pokemon(card) && same_name(state, *card, id))
             }
+            CardFilter::UsableSupporter => state
+                .card(card)
+                .is_some_and(|instance| supporter_usable(state, instance.owner(), card)),
             CardFilter::OtherStadium(var) => {
                 kind.trainer() == Some(TrainerKind::Stadium)
                     && catalog.stadium_partner(id).is_none()

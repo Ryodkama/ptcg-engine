@@ -1103,6 +1103,9 @@ impl<'a> Writer<'a> {
                 "Effect::UseRecordedAttack {{ player: {}, except_gx: {except_gx}, order: {order:?} }}",
                 self.name("PlayerSpec", player),
             ),
+            Effect::LetOpponentUse(card) => {
+                format!("Effect::LetOpponentUse({})", self.var(*card))
+            }
             Effect::UseTrainerEffect(card) => {
                 format!("Effect::UseTrainerEffect({})", self.var(*card))
             }
@@ -2953,6 +2956,7 @@ impl<'a> Writer<'a> {
                 "CardFilter::EvolvesFromNameContains({})",
                 self.name_part(*part)?
             ),
+            CardFilter::UsableSupporter => "CardFilter::UsableSupporter".to_owned(),
             CardFilter::OtherStadium(var) => {
                 format!("CardFilter::OtherStadium({})", self.var(*var))
             }

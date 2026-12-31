@@ -247,7 +247,8 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::FailAttack => Use::Leaves,
         // このワザの残りの効果は行わない。
         Effect::UseRecordedAttack { .. } => Use::Leaves,
-        Effect::UseTrainerEffect(card) if *card == var => Use::Reads,
+        Effect::UseTrainerEffect(card) | Effect::LetOpponentUse(card) if *card == var => Use::Reads,
+        Effect::LetOpponentUse(_) => Use::Leaves,
         // それまでの変数は捨てる。使えないときは残るが、もう読まない。
         Effect::UseTrainerEffect(_) => Use::Leaves,
         // 中身は `ptcg-cards` の関数なので、どの変数も読むとする。
@@ -391,7 +392,8 @@ pub(super) fn in_card_filter(filter: &CardFilter, var: Var) -> bool {
         | CardFilter::SameNameAsDiscarded(_)
         | CardFilter::ResistsType(_)
         | CardFilter::SkipsStage1
-        | CardFilter::SkipsStage1AnyTime => false,
+        | CardFilter::SkipsStage1AnyTime
+        | CardFilter::UsableSupporter => false,
     }
 }
 

@@ -12144,7 +12144,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         build: |_| {
             Ok(UseEffect::new(Effect::ListenForYou {
                 trigger: Box::new(Trigger {
-                    when: TriggerWhen::EndOfTurn(Whose::Own),
+                    when: TriggerWhen::EndOfTurn(Whose::Both),
                     effect: Effect::Draw {
                         player: PlayerSpec::You,
                         count: sub(
@@ -25251,7 +25251,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 },
                 Effect::ListenForYou {
                     trigger: Box::new(Trigger {
-                        when: TriggerWhen::EndOfTurn(Whose::Own),
+                        when: TriggerWhen::EndOfTurn(Whose::Both),
                         effect: Effect::when(
                             Cond::Compare(
                                 Expr::CardsIn {
@@ -25307,7 +25307,7 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 },
                 Effect::ListenForYou {
                     trigger: Box::new(Trigger {
-                        when: TriggerWhen::EndOfTurn(Whose::Own),
+                        when: TriggerWhen::EndOfTurn(Whose::Both),
                         effect: Effect::when(
                             Cond::Compare(
                                 Expr::CardsIn {
