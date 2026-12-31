@@ -3010,7 +3010,9 @@ impl GameState {
                     )
             )
         });
-        debug_assert!((self.cards().iter()).all(|card| self.catalog.hears_all_of(card.id())));
+        if !(self.catalog).is_current(self.cards().iter().map(CardInstance::id)) {
+            violations.push(InvariantViolation::StaleCatalog);
+        }
         if self.core.board.cards.len() > MAX_CARDS {
             violations.push(InvariantViolation::TooManyCards {
                 len: self.core.board.cards.len(),
@@ -3729,6 +3731,8 @@ pub enum InvariantViolation {
     InconsistentFrame,
     /// 判断待ちのフレームが、今の盤面で選択肢を作れない。
     NoDecision,
+    /// 対戦のカードについて定義から先に引いておいたことが、足りないか、今の定義と違う。
+    StaleCatalog,
     /// 覚えている派生値が、今の盤面から求め直した値と違う。
     StaleDerived,
     /// 覚えている判断が、今の盤面から作り直した判断と違う。
@@ -3807,6 +3811,17 @@ mod tests {
 
     fn loc(player: PlayerId, zone: Zone) -> Location {
         Location::new(player, zone)
+    }
+
+    #[test]
+    fn cards_in_the_game_must_be_told_to_the_catalog() {
+        let mut state = sample_state();
+        assert_eq!(state.check_invariants(), Ok(()));
+        state.catalog = Catalog::new(all_basic());
+        assert_eq!(
+            state.check_invariants(),
+            Err(vec![InvariantViolation::StaleCatalog])
+        );
     }
 
     #[test]
@@ -4128,6 +4143,7 @@ mod tests {
         let mut state =
             GameState::with_decks(all_basic(), [deck(&[]), deck(&[])], [0; 32]).unwrap();
         let len = usize::from(u16::MAX) + 2;
+        state.expect_cards(&[CardId(1)]);
         *state.core.board.cards = vec![CardInstance::new(CardId(1), p0); len];
         for raw in 0..=u16::MAX {
             assert!(state.zones_mut(p0).insert(Zone::Deck, CardIdx(raw)));
