@@ -84,6 +84,15 @@ pub(super) fn discard_from_hand(
 
 /// 相手のバトルポケモンのワザを 1 つ選び、次の相手の番、そのポケモンが使えないようにする。
 pub(super) fn forbid_chosen_attack(v: &mut Vars) -> Result<AttackText, BuildError> {
+    choose_and_restrict_attack(false, v)
+}
+
+/// 相手のバトルポケモンのワザを 1 つ選び、次の相手の番、そのポケモンが、選んだワザか、`others` ならほかのワザを
+/// 使えないようにする。
+pub(super) fn choose_and_restrict_attack(
+    others: bool,
+    v: &mut Vars,
+) -> Result<AttackText, BuildError> {
     let attack = v.fresh()?;
     let from = PokemonGroup::Active(OPPONENT);
     Ok(effects(Effect::seq([
@@ -96,6 +105,7 @@ pub(super) fn forbid_chosen_attack(v: &mut Vars) -> Result<AttackText, BuildErro
         Effect::ForbidAttack {
             target: Target::Active(OPPONENT),
             attack,
+            others,
             duration: Duration::OpponentsNextTurn,
         },
     ])))
@@ -104,18 +114,32 @@ pub(super) fn forbid_chosen_attack(v: &mut Vars) -> Result<AttackText, BuildErro
 /// 相手の場のポケモンにのっているダメカンを、好きなだけのせ替える。ダメカンを 1 個ずつ、選ぶのをやめるまで
 /// のせ替える。同じダメカンを 2 度のせ替えなくても、どの置き方にもできるので、のっている数だけくり返す。
 pub(super) fn spread_counters(v: &mut Vars) -> Result<[Effect; 2], BuildError> {
+    let field = (PokemonGroup::Field(OPPONENT), Target::Field(OPPONENT));
+    spread_counters_of(field, v)
+}
+
+/// [`spread_counters`] と同じだが、`source` のポケモンにのっているダメカンだけを、相手の場のポケモンにのせ替える。
+pub(super) fn spread_counters_of(
+    source: (PokemonGroup, Target),
+    v: &mut Vars,
+) -> Result<[Effect; 2], BuildError> {
     let (from, to, moved) = (v.fresh()?, v.fresh()?, v.fresh()?);
-    let field = PokemonGroup::Field(OPPONENT);
-    let choose = |filter, selection, store| Effect::ChoosePokemon {
+    let (source, counters) = source;
+    let choose = |group, filter, selection, store| Effect::ChoosePokemon {
         chooser: YOU,
-        from: field,
+        from: group,
         filter,
         selection,
         store,
     };
     let more = || at_least_one(Expr::Count(from));
     let move_one = Effect::seq([
-        choose(PokemonFilter::Other(from), exactly(1), to),
+        choose(
+            PokemonGroup::Field(OPPONENT),
+            PokemonFilter::Other(from),
+            exactly(1),
+            to,
+        ),
         Effect::RemoveDamageCounters {
             target: Target::Chosen(from),
             count: Expr::Const(1),
@@ -123,7 +147,7 @@ pub(super) fn spread_counters(v: &mut Vars) -> Result<[Effect; 2], BuildError> {
         },
         place(Target::Chosen(to), Expr::Count(moved)),
     ]);
-    let pick = choose(PokemonFilter::Damaged, up_to(1), from);
+    let pick = choose(source, PokemonFilter::Damaged, up_to(1), from);
     let step = Effect::when(more(), Effect::seq([pick, Effect::when(more(), move_one)]));
     let several = Cond::Compare(
         Expr::PokemonCount(Target::Field(OPPONENT)),
@@ -132,13 +156,13 @@ pub(super) fn spread_counters(v: &mut Vars) -> Result<[Effect; 2], BuildError> {
     );
     Ok([
         Effect::CollectPokemon {
-            target: Target::Field(OPPONENT),
+            target: counters,
             store: from,
         },
         Effect::when(
             several,
             Effect::Repeat {
-                times: Expr::DamageCounters(Target::Field(OPPONENT)),
+                times: Expr::DamageCounters(counters),
                 body: Box::new(step),
             },
         ),

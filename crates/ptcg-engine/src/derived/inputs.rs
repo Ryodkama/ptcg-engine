@@ -54,6 +54,8 @@ pub(super) struct Counts {
     discarded_trainers: Vec<(PlayerId, TrainerKind, usize)>,
     /// この番に手札からこの名前のトレーナーズを使ったプレイヤー。
     played: Vec<(PlayerId, CardId)>,
+    /// 今の番のプレイヤー。ポケモンチェックでは `None`。
+    turn_player: Option<PlayerId>,
 }
 
 /// 対戦の始めのサイドの枚数（あそびかた「対戦の準備」）。
@@ -88,6 +90,11 @@ impl Counts {
     /// `player` が、この番に手札から `card` と同じ名前のトレーナーズを使っていたか。
     pub(super) fn has_played(&self, player: PlayerId, card: CardId) -> bool {
         self.played.contains(&(player, card))
+    }
+
+    /// 今が `player` の番の中か。
+    pub(super) fn is_turn_of(&self, player: PlayerId) -> bool {
+        self.turn_player == Some(player)
     }
 
     /// `player` の手札の枚数。
@@ -281,7 +288,7 @@ impl Inputs {
                 first_player: state.turn().map(TurnInfo::first_player),
             }));
         }
-        inputs.read_more(state);
+        inputs.read_more(state, phase);
         inputs
     }
 
@@ -301,7 +308,7 @@ impl Inputs {
     }
 
     /// 場の継続効果が読む、ダメカンや手札の枚数などを写す。働かない効果のぶんも写してよい。
-    fn read_more(&mut self, state: &GameState) {
+    fn read_more(&mut self, state: &GameState, phase: Phase) {
         let catalog = state.catalog();
         // ほとんどの盤面には無いので、先に確かめる。
         let any = |placed: &[Placed]| placed.iter().any(|card| catalog.reads_counts(card.id));
@@ -331,6 +338,7 @@ impl Inputs {
             reads.prizes |= more.prizes;
             reads.hands |= more.hands;
             reads.lost_zones |= more.lost_zones;
+            reads.turn_player |= more.turn_player;
             if let Some(named) = more.discarded
                 && !discarded.contains(&(player, named))
             {
@@ -407,6 +415,9 @@ impl Inputs {
         if reads.lost_zones {
             self.counts.lost_zones =
                 PlayerId::ALL.map(|player| state.zones(player).lost_zone().len());
+        }
+        if reads.turn_player && phase == Phase::Turn {
+            self.counts.turn_player = state.turn().map(TurnInfo::player);
         }
         for (player, named) in discarded {
             let name = catalog.name_id(named);

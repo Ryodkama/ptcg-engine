@@ -294,6 +294,7 @@ M3 の 4 デッキ（ドラパルトex、メガルカリオex、メガフシギ�
 - 版 40 で、継続効果の語彙 `MaxHpAtRetreatCost`、`ResistanceMinus`、`CannotUseGxAttacks`、`CannotPlayFromHand`、`AnyNumberOfEnergiesFromHand` と、ワザの借り先、相手のワザの条件の語彙を足しました（#344）。
 - 版 41 で、`entities` の領域 `united_with`（組み合わせて 1 匹になっているカードのうち、いちばん上のほかのカード）と、進化段階と効果の引数の語彙 `v_union` を足しました（#195）。
 - 版 42 で、継続効果の語彙 `StadiumIgnoresTrainers`、`WeaknessNotCalculated`、`DiscardedToHand`、`KnocksOutToLostZone`、`NoOwnersTrainerEffects` を足しました（#344）。
+- 版 43 で、継続効果の語彙 `OnlyAttackOf`、`CoinsOfAttack`、`TurnDraw`、`CalculatesWeaknessOnBench`、`TypesOfOpponentsActive`、`NegateStadiums` と、条件、数え方、ワザの借り先の語彙を足し、`MaxHpAtRetreatCost` を条件 `HolderRetreatCost` に置きかえました（#364）。
 - 版 44 で、`history` の記録 `earlier_attack_used`（最後の番に、最後より前に使ったワザ）と列 `by_gx_effect`（使ったワザの効果で GX ワザを使ったか）、聞く内容 `PokemonType`、待ち受けの語彙 `DiscardedByOwnTrainer`、`OpponentRetreated`、継続効果の語彙 `GxAttackAgain`、`DiscardsNextStadium`、`PoisonFollowsTrainerSwitch`、`ReturnsFromActiveToDeck` を足しました（#344）。
 - 場のカードのために手札から出せないもの（観測の `hand_limits`、#266）は、選べる行動の一覧から分かるので、配列には入れていません。
 - 列の名前、意味、語彙は `encoding_schema` で読めます。並びか意味を変えたら `ENCODING_VERSION` を上げます。並びだけを変えて上げ忘れると、テストが失敗します。

@@ -817,6 +817,9 @@ fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pend
             | TriggerWhen::KnockedOut { .. },
         ) => false,
     };
+    if state.derived().stadiums_negated() {
+        return Vec::new();
+    }
     PlayerId::ALL
         .into_iter()
         .filter_map(|player| state.zones(player).stadium())
@@ -837,6 +840,9 @@ fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pend
 
 /// 場のスタジアムの、ポケモンチェックのたびに働く効果。使うのはスタジアムの持ち主。
 fn stadium_at_checkup(state: &GameState) -> Vec<Pending> {
+    if state.derived().stadiums_negated() {
+        return Vec::new();
+    }
     let stadiums = PlayerId::ALL.into_iter();
     let stadiums = stadiums.filter_map(|player| Some((player, state.zones(player).stadium()?)));
     let triggers = stadiums.flat_map(|(owner, stadium)| {

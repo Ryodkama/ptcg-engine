@@ -9778,13 +9778,14 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
         key: "このカードをつけているにげるためのエネルギーが4個のポケモンの最大HPは\
               「50」大きくなる。",
         build: |_| {
-            Ok(vec![Passive::new(
-                Recipients::This,
-                ContinuousEffect::MaxHpAtRetreatCost {
-                    cost: 4,
-                    amount: 50,
-                },
-            )]
+            Ok(vec![
+                Passive::new(Recipients::This, ContinuousEffect::MaxHp(50)).only_while(
+                    PassiveCondition::HolderRetreatCost {
+                        at_least: 4,
+                        at_most: 4,
+                    },
+                ),
+            ]
             .into())
         },
     },
@@ -10668,6 +10669,24 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 このカードをつけているポケモンがバトル場にいるかぎり、自分の番のはじめに引く山札の枚数は{n}枚になる。（値 2）
+    Entry {
+        key: "このカードをつけているポケモンがバトル場にいるかぎり、\
+              自分の番のはじめに引く山札の枚数は2枚になる。",
+        build: |_| {
+            Ok(vec![
+                Passive::new(
+                    Recipients::Players(Whose::Own),
+                    ContinuousEffect::TurnDraw(2),
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Active,
+                ))),
+            ]
+            .into())
+        },
+    },
     // 全体 このカードをつけているポケモンがワザを使ったとき、ワザのダメージや効果で自分がコインを投げてウラが出たなら、自分の番の終わりに、自分の山札を{n}枚引く。（値 3）
     Entry {
         key: "このカードをつけているポケモンがワザを使ったとき、\
@@ -11006,6 +11025,18 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 このカードをつけているポケモンが使うワザの、相手のベンチポケモンへのダメージは、弱点・抵抗力の計算をする。
+    Entry {
+        key: "このカードをつけているポケモンが使うワザの、\
+              相手のベンチポケモンへのダメージは、弱点・抵抗力の計算をする。",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::CalculatesWeaknessOnBench,
+            )]
+            .into())
+        },
+    },
     // 句 このカードをつけている{holder}が使うワザの、相手のポケモンへのダメージは「-{n}」される。（値 20、ポケモン）
     // 規則 注記 このカードがポケモンからはがれたら、このカードを持ち主のトラッシュにおく。
     Entry {
@@ -11069,6 +11100,43 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Recipients::This,
                 ContinuousEffect::SurviveAttackThenDiscard,
             )]
+            .into())
+        },
+    },
+    // 全体 このカードをつけているポケモンのにげるために必要なエネルギーの数が「{n}」以上なら、そのポケモンの最大HPは「{n}」大きくなり、こんらんにならない。（受けているこんらんは回復する。）（値 3、20）
+    Entry {
+        key: "このカードをつけているポケモンのにげるために必要なエネルギーの数が「3」\
+              以上なら、そのポケモンの最大HPは「20」大きくなり、\
+              こんらんにならない。（受けているこんらんは回復する。）",
+        build: |_| {
+            Ok(vec![
+                Passive::new(Recipients::This, ContinuousEffect::MaxHp(20)).only_while(
+                    PassiveCondition::HolderRetreatCost {
+                        at_least: 3,
+                        at_most: 255,
+                    },
+                ),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoCondition(ConditionImmunity::Only(
+                        SpecialCondition::Confused,
+                    )),
+                )
+                .only_while(PassiveCondition::HolderRetreatCost {
+                    at_least: 3,
+                    at_most: 255,
+                }),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::RecoversFrom(ConditionImmunity::Only(
+                        SpecialCondition::Confused,
+                    )),
+                )
+                .only_while(PassiveCondition::HolderRetreatCost {
+                    at_least: 3,
+                    at_most: 255,
+                }),
+            ]
             .into())
         },
     },

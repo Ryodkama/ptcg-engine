@@ -669,7 +669,7 @@ fn only_pokemon(filter: &CardFilter) -> bool {
         | CardFilter::SkipsStage1
         | CardFilter::SkipsStage1AnyTime
         | CardFilter::PokemonOfTypeAmong(_) => true,
-        CardFilter::DifferentTypeFrom(_) => false,
+        CardFilter::DifferentTypeFrom(_) | CardFilter::OtherStadium(_) => false,
         CardFilter::AllOf(filters) => filters.iter().any(only_pokemon),
         CardFilter::AnyOf(filters) => filters.iter().all(only_pokemon),
         CardFilter::Any
@@ -740,6 +740,7 @@ pub(crate) fn energy_filter(p: &Bound, index: usize) -> Result<CardFilter, Build
         | CardFilter::EvolvesFromCard(_)
         | CardFilter::EvolvesFromNameContains(_)
         | CardFilter::DifferentNameFromPicked
+        | CardFilter::OtherStadium(_)
         | CardFilter::SameNameAsDiscarded(_)
         | CardFilter::NotChosen(_)
         | CardFilter::EvolvesFrom(..)
@@ -1445,6 +1446,7 @@ fn only_trainers(filter: &CardFilter) -> bool {
         | CardFilter::EvolvesFromCard(_)
         | CardFilter::EvolvesFromNameContains(_)
         | CardFilter::DifferentNameFromPicked
+        | CardFilter::OtherStadium(_)
         | CardFilter::SameNameAsDiscarded(_)
         | CardFilter::NotChosen(_)
         | CardFilter::Not(_)
@@ -3718,6 +3720,7 @@ pub(crate) fn indicator(cond: &Cond) -> Expr {
         | Cond::InCondition(..)
         | Cond::EnergiesOverCost(_)
         | Cond::EnergiesOverCostOfEach(_)
+        | Cond::HasEnergyFor(_)
         | Cond::IsActive(_)
         | Cond::Resists(..)
         | Cond::WeakToTypeOf(..)

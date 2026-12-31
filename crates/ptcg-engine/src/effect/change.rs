@@ -9,6 +9,7 @@
 
 use crate::applied::{Duration, Origin};
 use crate::catalog::{ContinuousEffect, Declared, EffectSlot, UseCost, UseEffect};
+use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
 use crate::derived::PokemonDerived;
 use crate::ids::{AttackRef, CardId, CardIdx, PlayerId, PokemonId};
@@ -741,6 +742,10 @@ impl<'a> Walker<'a> {
             Effect::ShowPrize { prize: cards, .. } | Effect::PutInPrizes { cards } => {
                 self.known.filled.contains(*cards)
             }
+            Effect::PutStadiumInPlay { card, .. } => self.known.filled.contains(*card),
+            Effect::MorePoisonCounters { target, .. } => self.any_target(*target, |pokemon| {
+                pokemon.conditions().has(SpecialCondition::Poisoned)
+            }),
             Effect::SwapPrizeWithDeckTop { prize } => {
                 let owner = self.known.owners.get(*prize).copied();
                 self.known.filled.contains(*prize)
@@ -1304,8 +1309,8 @@ impl<'a> Walker<'a> {
             | Cond::GxAttackedLastTurn(_) => Some(self.scope.holds(cond)),
             // 与えるダメージは、使う前には求めない。
             Cond::KnockedOutByThisAttack(_) => None,
-            // 相手の手札は見えない。
-            Cond::HandsShareName => None,
+            // 相手の手札は見えない。選ぶワザも、使う前には決まらない。
+            Cond::HandsShareName | Cond::HasEnergyFor(_) => None,
             Cond::Matches(target, filter) => {
                 let of_chosen = matches!(target, Target::Chosen(_)) || filter_uses_vars(*filter);
                 (!of_chosen).then(|| self.scope.holds(cond))
@@ -1390,6 +1395,7 @@ fn depends_on_chosen(filter: &CardFilter) -> bool {
         CardFilter::Not(filter) => depends_on_chosen(filter),
         CardFilter::NotChosen(_)
         | CardFilter::PokemonOfTypeAmong(_)
+        | CardFilter::OtherStadium(_)
         | CardFilter::DifferentTypeFrom(_) => true,
         CardFilter::Any
         | CardFilter::Pokemon
@@ -1432,6 +1438,7 @@ fn filter_uses_vars(filter: PokemonFilter) -> bool {
         | PokemonFilter::OtherOfType(..)
         | PokemonFilter::SkipsStage1Into(_)
         | PokemonFilter::SkipsStage1AnyTimeInto(_)
+        | PokemonFilter::TakesTool(_)
         | PokemonFilter::EvolvesInto(..) => true,
         PokemonFilter::Any
         | PokemonFilter::EvolvableOfStage(_)

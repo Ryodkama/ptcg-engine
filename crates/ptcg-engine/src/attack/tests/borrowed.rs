@@ -270,6 +270,7 @@ fn cards() -> Arc<dyn CardCatalog> {
                     Effect::ForbidAttack {
                         target: Target::Active(PlayerSpec::Opponent),
                         attack: V0,
+                        others: false,
                         duration: Duration::OpponentsNextTurn,
                     },
                 ])),

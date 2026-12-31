@@ -194,6 +194,37 @@ pub(crate) fn energies_needed(
     Some(cost_of(state, pokemon, attack)?.total())
 }
 
+/// `player` の場のポケモン `pokemon` に、カードに書かれている、ワザ `attack` に必要なエネルギーがついているか。
+/// 効果文の条件で決まるエネルギー（[`AttackDef::alternate_cost`]）でもよい。
+pub(crate) fn has_printed_energy(
+    state: &GameState,
+    player: PlayerId,
+    pokemon: PokemonId,
+    attack: AttackRef,
+) -> bool {
+    let printed = printed_attack(state, attack);
+    let values =
+        field_pokemon(state, pokemon).and_then(|pokemon| state.derived().pokemon(pokemon.card()));
+    printed.zip(values).is_some_and(|(printed, values)| {
+        let pays = |cost: &[EnergyType]| values.energy().pays(&Cost::printed(cost));
+        pays(&printed.cost)
+            || alternate_cost(state, player, pokemon, attack).is_some_and(|cost| pays(&cost))
+    })
+}
+
+/// `player` の場のポケモン `pokemon` が効果文の条件を満たすときの、ワザ `attack` に必要なエネルギー。条件が
+/// 無いか、満たさなければ `None`。
+fn alternate_cost(
+    state: &GameState,
+    player: PlayerId,
+    pokemon: PokemonId,
+    attack: AttackRef,
+) -> Option<Vec<EnergyType>> {
+    let def = attack_def(state, attack)?;
+    let (cond, cost) = def.alternate_cost.as_ref()?;
+    holds_now(state, cond, player, Some(pokemon)).then(|| cost.clone())
+}
+
 /// 場のポケモン `pokemon` についている `energy_type` のエネルギーのうち、ワザ `attack` を使うのに要らない個数。
 pub(crate) fn spare_energies(
     state: &GameState,
@@ -326,7 +357,8 @@ fn bench_attacks(state: &GameState, turn: TurnInfo, pokemon: &FieldPokemon) -> V
 }
 
 /// 場の `user` が、いちばん上のカードのほかに、ワザを使えるカード。BREAK進化ポケモンが引きつぐカードのあとに、効果で
-/// 使えるカードが、進化前のカード（下から）、ベンチ、どうぐ、場のたねポケモン、おたがいの場、トラッシュのたねポケモンの順に続く。
+/// 使えるカードが、進化前のカード（下から）、ベンチ、どうぐ、場のたねポケモン、おたがいの場、
+/// 相手のバトルポケモン、トラッシュのたねポケモンの順に続く。
 fn lenders(
     state: &GameState,
     player: PlayerId,
@@ -370,6 +402,10 @@ fn lenders(
             cards.extend(field.flat_map(|pokemon| state.text_cards(pokemon)));
         }
     }
+    if derived.may_use_attacks_of(AttackLender::OpponentsActive) {
+        let active = state.zones(player.opponent()).active().into_iter();
+        cards.extend(active.flat_map(|pokemon| state.text_cards(pokemon)));
+    }
     if derived.may_use_attacks_of(AttackLender::OwnDiscardedBasics) {
         let without_rule = |&card: &CardIdx| {
             let id = state.card(card).map(CardInstance::id);
@@ -408,7 +444,11 @@ impl Declaring<'_> {
         let named = (self.derived).named_cost_change(self.state.catalog(), attack);
         let cost = (self.derived).attack_cost(own, named, &printed.cost, CostBasis::Printed);
         let pays = |cost: &Cost| self.derived.energy().pays(cost);
-        if !pays(&cost) && !self.alternate_cost(attack).is_some_and(|cost| pays(&cost)) {
+        let conditional = || {
+            let cost = alternate_cost(self.state, self.turn.player(), self.user.id(), attack)?;
+            Some((self.derived).attack_cost(None, 0, &cost, CostBasis::Conditional))
+        };
+        if !pays(&cost) && !conditional().is_some_and(|cost| pays(&cost)) {
             return false;
         }
         let named = |attack| printed_attack(self.state, attack).map(|attack| &attack.name);
@@ -417,6 +457,10 @@ impl Declaring<'_> {
             .iter()
             .any(|&forbidden| forbidden == attack || named(forbidden) == Some(&printed.name))
         {
+            return false;
+        }
+        let chosen = |&only: &AttackRef| only == attack || named(only) == Some(&printed.name);
+        if !self.derived.only_attacks().iter().all(chosen) {
             return false;
         }
         let Some(def) = attack_def(self.state, attack) else {
@@ -438,19 +482,6 @@ impl Declaring<'_> {
         self.derived.may(PokemonAction::Attack, by_rule)
             && condition_holds(self.state, &def, player, self.user.id())
             && rule_allows(self.state, player, self.user.id(), attack, &def)
-    }
-}
-
-impl Declaring<'_> {
-    /// 効果文の条件を満たすときの、ワザ `attack` に必要なエネルギー。条件が無いか、満たさなければ `None`。
-    fn alternate_cost(&self, attack: AttackRef) -> Option<Cost> {
-        let def = attack_def(self.state, attack)?;
-        let (cond, cost) = def.alternate_cost.as_ref()?;
-        let (player, pokemon) = (self.turn.player(), Some(self.user.id()));
-        holds_now(self.state, cond, player, pokemon).then(|| {
-            self.derived
-                .attack_cost(None, 0, cost, CostBasis::Conditional)
-        })
     }
 }
 

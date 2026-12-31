@@ -19,6 +19,9 @@ use crate::testing::{attack, trainer};
 /// 場面ごとに足すカード。
 const EXTRA: CardId = CardId(40);
 const SWITCH: &str = "自分のバトルポケモンをベンチポケモンと入れ替える。";
+const SWELL: &str = "おたがいのプレイヤーが、手札から別の名前のスタジアムを場に出したとき、このスタジアムをトラッシュしたあと、そのスタジアムもトラッシュする。（新しく出たスタジアムの効果ははたらかない。）";
+const ISLAND: &str = "おたがいのプレイヤーが、自分のどくのバトルポケモンをトレーナーズの効果でベンチポケモンと入れ替えたとき、新しく出てきたポケモンが、そのどくを引きつぐ。（どくでのせるダメカンの数が増えているなら、その数も引きつぐ。）";
+const WICKED: &str = "次の相手の番の終わりまで、おたがいの場の「ポケモンのどうぐ」「スタジアム」の効果は、すべてなくなる。（新しく場に出したカードもふくむ。）";
 
 /// 「リーリエのピッピ人形」。
 fn doll(id: CardId) -> CardData {
@@ -313,11 +316,7 @@ const TOOL_TEXT: &str = "このカードをつけているポケモンが、相�
     "おたがいのプレイヤーが、手札から別の名前のスタジアムを場に出したとき、このスタジアムをトラッシュしたあと、そのスタジアムもトラッシュする。（新しく出たスタジアムの効果ははたらかない。）"
 )]
 fn a_swell_takes_the_next_stadium_with_it() {
-    let swell = trainer(
-        CARD.0,
-        TrainerKind::Stadium,
-        "おたがいのプレイヤーが、手札から別の名前のスタジアムを場に出したとき、このスタジアムをトラッシュしたあと、そのスタジアムもトラッシュする。（新しく出たスタジアムの効果ははたらかない。）",
-    );
+    let swell = trainer(CARD.0, TrainerKind::Stadium, SWELL);
     let you = mine()
         .active(FIGHTER)
         .hand([STADIUM, STADIUM])
@@ -352,19 +351,61 @@ fn poison_follows_a_switch_by_a_trainer() {
         let foe = theirs().active(FIGHTER);
         scenario_with(named(USER, "ためす"), island, vec![switch], you, foe).build()
     };
-    let text = "おたがいのプレイヤーが、自分のどくのバトルポケモンをトレーナーズの効果でベンチポケモンと入れ替えたとき、新しく出てきたポケモンが、そのどくを引きつぐ。（どくでのせるダメカンの数が増えているなら、その数も引きつぐ。）";
-    let mut game = start(text);
+    let mut game = start(ISLAND);
     game.play(EXTRA);
     settle(&mut game);
     assert_eq!(active(&game, YOU), FIGHTER);
     assert!(poisoned(&game, YOU));
     assert!(game.bench(YOU, 0).conditions() == &Default::default());
 
-    let mut retreated = start(text);
+    let mut retreated = start(ISLAND);
     retreated.apply(Choice::Retreat);
     settle(&mut retreated);
     assert_eq!(active(&retreated, YOU), FIGHTER);
     assert!(!poisoned(&retreated, YOU));
+}
+
+/// 「よこしまなかぜ」の間は、混沌のうねりの効果もなくなり、新しいスタジアムは場に残る。
+#[test]
+fn a_wicked_wind_stops_a_swell() {
+    let stays = |text: &str| {
+        let swell = trainer(CARD.0, TrainerKind::Stadium, SWELL);
+        let you = mine().active(USER).stadium(CARD);
+        let foe = theirs().active(FIGHTER).hand([STADIUM]);
+        let user = attacker(Some(10), text);
+        let mut game = scenario_with(user, swell, Vec::new(), you, foe).build();
+        game.use_attack(0);
+        assert_main(&mut game, OPPONENT);
+        game.play(STADIUM);
+        assert_main(&mut game, OPPONENT);
+        assert!(game.ids(YOU, Zone::Stadium).is_empty());
+        assert_eq!(game.ids(YOU, Zone::Discard), [CARD]);
+        game.ids(OPPONENT, Zone::Stadium) == [STADIUM]
+    };
+    assert!(!stays(""));
+    assert!(stays(WICKED));
+}
+
+/// 「よこしまなかぜ」の間は、ダストアイランドの効果もなくなり、どくを引きつがない。
+#[test]
+fn a_wicked_wind_stops_a_dust_island() {
+    let follows = |text: &str| {
+        let island = trainer(CARD.0, TrainerKind::Stadium, ISLAND);
+        let switch = trainer(EXTRA.0, TrainerKind::Item, SWITCH);
+        let sick = pokemon(PLAIN).condition(SpecialCondition::Poisoned);
+        let you = mine().active(USER).stadium(CARD);
+        let foe = theirs().active(sick).bench(FIGHTER).hand([EXTRA]);
+        let user = attacker(Some(10), text);
+        let mut game = scenario_with(user, island, vec![switch], you, foe).build();
+        game.use_attack(0);
+        assert_main(&mut game, OPPONENT);
+        game.play(EXTRA);
+        settle(&mut game);
+        assert_eq!(active(&game, OPPONENT), FIGHTER);
+        poisoned(&game, OPPONENT)
+    };
+    assert!(follows(""));
+    assert!(!follows(WICKED));
 }
 
 /// 答えるまで置いたカードは手札にあり、正解なら相手が、不正解なら自分が引く。

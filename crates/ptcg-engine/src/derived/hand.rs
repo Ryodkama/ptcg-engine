@@ -75,7 +75,6 @@ impl HandEffect {
             | ContinuousEffect::WeaknessTimes(..)
             | ContinuousEffect::NoResistance
             | ContinuousEffect::ResistanceMinus(..)
-            | ContinuousEffect::MaxHpAtRetreatCost { .. }
             | ContinuousEffect::CannotUseGxAttacks
             | ContinuousEffect::GxAttackAgain
             | ContinuousEffect::AnyNumberOfEnergiesFromHand
@@ -186,7 +185,13 @@ impl HandEffect {
             | ContinuousEffect::KeepsBasicEnergies
             | ContinuousEffect::EnergiesAre(..)
             | ContinuousEffect::TypeIs(..)
-            | ContinuousEffect::MaxHpIs(..) => Self::Other,
+            | ContinuousEffect::MaxHpIs(..)
+            | ContinuousEffect::OnlyAttackOf(..)
+            | ContinuousEffect::CoinsOfAttack { .. }
+            | ContinuousEffect::TurnDraw(..)
+            | ContinuousEffect::CalculatesWeaknessOnBench
+            | ContinuousEffect::TypesOfOpponentsActive
+            | ContinuousEffect::NegateStadiums => Self::Other,
         }
     }
 

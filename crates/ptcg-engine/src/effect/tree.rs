@@ -609,8 +609,8 @@ pub enum Effect {
         /// 回復する特殊状態。
         condition: Option<SpecialCondition>,
     },
-    /// 場の外の「ポケモンのどうぐ」`cards` を、持ち主の場の `to`（最初の 1 匹）につける。もうどうぐがついて
-    /// いるか、つけられなければ、つけない。
+    /// 「ポケモンのどうぐ」`cards` を、持ち主の場の `to`（最初の 1 匹）につける。もうどうぐがついて
+    /// いるか、つけられなければ、つけない。場のポケモンについているどうぐは、同じ側の場の `to` につけ替える。
     AttachTool {
         /// つけるカードを入れた変数。
         cards: Var,
@@ -732,8 +732,26 @@ pub enum Effect {
         target: Target,
         /// 使えないワザ。
         attack: Var,
+        /// 変数のワザの代わりに、ほかのワザを使えなくするか（「選ばれたワザしか使えない」）。
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        others: bool,
         /// 働く期間。
         duration: Duration,
+    },
+    /// 変数に入れたスタジアムを、持ち主の場に出す。場にスタジアムがあれば、先にトラッシュする。手札から出したことには
+    /// ならず、番に 1 枚の決まりとも別（公式 Q&A のフーディンEX「テレポートルーム」）。
+    PutStadiumInPlay {
+        /// 出すスタジアム。
+        card: Var,
+        /// 上側の効果を相手に向けるか。上下の向きを選んで出すスタジアムで `None` なら、自分が選ぶ。
+        turned: Option<bool>,
+    },
+    /// `target` のポケモンがどくなら、そのどくでのせるダメカンを、`count` 個多くする。どくが回復するまで続き、重なる。
+    MorePoisonCounters {
+        /// どくのポケモン。
+        target: Target,
+        /// 多くする個数。
+        count: u8,
     },
     /// カード固有の処理。カードの定義（[`CardCatalog::custom_effect`](crate::CardCatalog::custom_effect)）から引く。
     Custom(CustomId),
@@ -921,6 +939,8 @@ pub enum PokemonFilter {
     SharesTypeWithActive(PlayerSpec),
     /// 「ポケモンのどうぐ」か特殊エネルギーがついているポケモン。
     WithToolOrSpecialEnergy,
+    /// 変数に入れた、場のポケモンについているどうぐ（最初の 1 枚）を、つけ替えられる、同じ側の別のポケモン。
+    TakesTool(Var),
 }
 
 /// [`PokemonFilter::AllOf`] の条件。`None` と `false` の条件は見ない。
@@ -1133,6 +1153,8 @@ pub enum CardFilter {
     DifferentNameFromPicked,
     /// `PlayerSpec` のトラッシュにあるポケモンのどれかと、同じ名前のポケモン。
     SameNameAsDiscarded(PlayerSpec),
+    /// 1 枚で場に出せる、変数に入れたカードとは別の名前のスタジアム。
+    OtherStadium(Var),
 }
 
 /// 選ぶ数。
@@ -1416,6 +1438,10 @@ pub enum Cond {
     /// （「追加で炎水雷エネルギーが1個ずつついているなら」）。同じタイプを 2 つ挙げれば、2 個。どのワザと比べるかは
     /// [`Cond::EnergiesOverCost`] と同じ。
     EnergiesOverCostOfEach(Vec<EnergyType>),
+    /// 変数に入れたワザに必要なエネルギーが、このポケモンについている。カードに書かれたエネルギーで比べ、減らす効果は
+    /// 働かない（公式 Q&A のメタモン「どこでもコピー」とカウンターゲイン）。ワザの効果文の条件でエネルギーが要らない
+    /// なら、ついているとみなす（同じくヤドキング「まるごし」）。
+    HasEnergyFor(Var),
     /// 対象のどれかがバトル場にいる（「このカードをつけているポケモンがバトル場にいるなら」）。
     IsActive(Target),
     /// 対象のどれかの抵抗力が、このタイプ。抵抗力をなくす効果を反映する（公式 Q&A のガントル「うちおとす」）。
@@ -1534,6 +1560,7 @@ impl Effect {
             | Effect::SwapPrize { prize: cards, .. }
             | Effect::PutInPrizes { cards }
             | Effect::SwapPrizeWithDeckTop { prize: cards }
+            | Effect::PutStadiumInPlay { card: cards, .. }
             | Effect::ShuffleToDeckBottom { cards } => Recipient::HoldersOf(*cards),
             Effect::Draw { player, .. }
             | Effect::DrawFromBottom { player, .. }
@@ -1560,6 +1587,7 @@ impl Effect {
             | Effect::ApplyContinuous { target, .. }
             | Effect::GrantAbility { target, .. }
             | Effect::ForbidAttack { target, .. }
+            | Effect::MorePoisonCounters { target, .. }
             | Effect::RecoverConditions { target }
             | Effect::RecoverCondition { target, .. }
             | Effect::AttachTool { to: target, .. }
@@ -2304,6 +2332,7 @@ impl CardFilter {
             | CardFilter::EvolvesFromNameContains(_)
             | CardFilter::DifferentNameFromPicked
             | CardFilter::SameNameAsDiscarded(_)
+            | CardFilter::OtherStadium(_)
             | CardFilter::EvolvesFrom(..)
             | CardFilter::ResistsType(_)
             | CardFilter::PokemonOfBasicEnergyOn(_)
@@ -2348,6 +2377,7 @@ impl CardFilter {
             | CardFilter::EvolvesFromNameContains(_)
             | CardFilter::DifferentNameFromPicked
             | CardFilter::SameNameAsDiscarded(_)
+            | CardFilter::OtherStadium(_)
             | CardFilter::EvolvesFrom(..)
             | CardFilter::ResistsType(_)
             | CardFilter::PokemonOfBasicEnergyOn(_)

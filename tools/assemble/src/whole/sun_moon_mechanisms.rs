@@ -523,7 +523,11 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
         key: "このカードをつけているにげるためのエネルギーが{n}個のポケモンの最大HPは「{n}」大きくなる。",
         build: |p, _| {
             let (cost, amount) = (small(p.n(0)?)?, amount(p, 1)?);
-            let hp = this(ContinuousEffect::MaxHpAtRetreatCost { cost, amount });
+            let exactly = PassiveCondition::HolderRetreatCost {
+                at_least: cost,
+                at_most: cost,
+            };
+            let hp = this(ContinuousEffect::MaxHp(amount)).only_while(exactly);
             Ok(TrainerText::Passives(vec![hp]))
         },
     },

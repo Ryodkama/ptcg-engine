@@ -478,7 +478,9 @@ impl<'a> Writer<'a> {
             }
             PassiveCondition::OwnFirstTurn
             | PassiveCondition::OwnFieldNotLarger
-            | PassiveCondition::OwnFieldSmaller => {
+            | PassiveCondition::OwnFieldSmaller
+            | PassiveCondition::ActiveInOpponentsTurn
+            | PassiveCondition::HolderRetreatCost { .. } => {
                 let condition = self.name("PassiveCondition", &condition);
                 let _ = write!(code, ".only_while({condition})");
             }
@@ -593,6 +595,7 @@ impl<'a> Writer<'a> {
                 format!("EnergiesOnThis({})", self.name("EnergyType", &energy))
             }
             PassiveCount::Discarded(card) => format!("Discarded({})", self.card(card)?),
+            PassiveCount::OpponentsActiveRetreatCost => "OpponentsActiveRetreatCost".to_owned(),
         };
         Ok(format!("PassiveCount::{count}"))
     }
@@ -1376,6 +1379,14 @@ impl<'a> Writer<'a> {
                 self.var(*prize),
                 self.var(*card)
             ),
+            Effect::PutStadiumInPlay { card, turned } => format!(
+                "Effect::PutStadiumInPlay {{ card: {}, turned: {turned:?} }}",
+                self.var(*card)
+            ),
+            Effect::MorePoisonCounters { target, count } => format!(
+                "Effect::MorePoisonCounters {{ target: {}, count: {count} }}",
+                self.target(*target)
+            ),
             Effect::SwapPrizeWithDeckTop { prize } => format!(
                 "Effect::SwapPrizeWithDeckTop {{ prize: {} }}",
                 self.var(*prize)
@@ -1387,9 +1398,10 @@ impl<'a> Writer<'a> {
             Effect::ForbidAttack {
                 target,
                 attack,
+                others,
                 duration,
             } => format!(
-                "Effect::ForbidAttack {{ target: {}, attack: {}, duration: {} }}",
+                "Effect::ForbidAttack {{ target: {}, attack: {}, others: {others}, duration: {} }}",
                 self.target(*target),
                 self.var(*attack),
                 self.name("Duration", duration)
@@ -1791,6 +1803,7 @@ impl<'a> Writer<'a> {
                 )
             }
             Cond::EnergiesOverCost(more) => format!("Cond::EnergiesOverCost({more})"),
+            Cond::HasEnergyFor(attack) => format!("Cond::HasEnergyFor({})", self.var(*attack)),
             Cond::EnergiesOverCostOfEach(types) => {
                 let types: Vec<String> = types
                     .iter()
@@ -2147,7 +2160,6 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::NoDamageFromOwnAttacks
             | ContinuousEffect::KeepsBasicEnergies
             | ContinuousEffect::MaxHpIs(_)
-            | ContinuousEffect::MaxHpAtRetreatCost { .. }
             | ContinuousEffect::ResistanceMinus(_)
             | ContinuousEffect::CannotUseGxAttacks
             | ContinuousEffect::GxAttackAgain
@@ -2161,6 +2173,10 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::TypesOfOwnBasicEnergy
             | ContinuousEffect::AttackAsleepOrParalyzed
             | ContinuousEffect::EnergyFromHandNeedsHeads
+            | ContinuousEffect::TurnDraw(_)
+            | ContinuousEffect::CalculatesWeaknessOnBench
+            | ContinuousEffect::TypesOfOpponentsActive
+            | ContinuousEffect::NegateStadiums
             | ContinuousEffect::AttackCostLess(_) => self.name("ContinuousEffect", &effect),
             ContinuousEffect::NegateToolsExcept(card) => {
                 format!("ContinuousEffect::NegateToolsExcept({})", self.card(card)?)
@@ -2196,6 +2212,11 @@ impl<'a> Writer<'a> {
             }
             ContinuousEffect::AttackCostNamed { attack, amount } => format!(
                 "ContinuousEffect::AttackCostNamed {{ attack: {}({})?, amount: {amount} }}",
+                self.helper("attack_name"),
+                self.skill_name(attack)?
+            ),
+            ContinuousEffect::CoinsOfAttack { attack, count } => format!(
+                "ContinuousEffect::CoinsOfAttack {{ attack: {}({})?, count: {count} }}",
                 self.helper("attack_name"),
                 self.skill_name(attack)?
             ),
@@ -2271,7 +2292,9 @@ impl<'a> Writer<'a> {
                 self.knock_out_condition(when)?
             ),
             // ほかのカードのワザの形は、かけるときにエンジンが作る。
-            ContinuousEffect::CannotUseAttackOf(_) | ContinuousEffect::AttackDamageOf { .. } => {
+            ContinuousEffect::CannotUseAttackOf(_)
+            | ContinuousEffect::OnlyAttackOf(_)
+            | ContinuousEffect::AttackDamageOf { .. } => {
                 return Err(unsupported(&effect));
             }
         })
@@ -2879,6 +2902,9 @@ impl<'a> Writer<'a> {
                 "CardFilter::EvolvesFromNameContains({})",
                 self.name_part(*part)?
             ),
+            CardFilter::OtherStadium(var) => {
+                format!("CardFilter::OtherStadium({})", self.var(*var))
+            }
             CardFilter::DifferentNameFromPicked => "CardFilter::DifferentNameFromPicked".to_owned(),
             CardFilter::SameNameAsDiscarded(player) => format!(
                 "CardFilter::SameNameAsDiscarded({})",
@@ -2927,6 +2953,9 @@ impl<'a> Writer<'a> {
             )),
             PokemonFilter::WithSkill(skill) => {
                 Ok(format!("PokemonFilter::WithSkill({})", self.skill(skill)?))
+            }
+            PokemonFilter::TakesTool(tool) => {
+                Ok(format!("PokemonFilter::TakesTool({})", self.var(tool)))
             }
             PokemonFilter::WithToolOrSpecialEnergy => {
                 Ok("PokemonFilter::WithToolOrSpecialEnergy".to_owned())

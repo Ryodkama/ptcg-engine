@@ -2903,6 +2903,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::ForbidAttack {
                     target: Target::Active(PlayerSpec::Opponent),
                     attack: Var(0),
+                    others: false,
                     duration: Duration::OpponentsNextTurn,
                 },
             ])))
@@ -2926,6 +2927,32 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::ForbidAttack {
                     target: Target::Active(PlayerSpec::Opponent),
                     attack: Var(0),
+                    others: false,
+                    duration: Duration::OpponentsNextTurn,
+                },
+            ])))
+        },
+    },
+    // 全体 相手のバトルポケモンが持っているワザを1つ選ぶ。次の相手の番、このワザを受けた相手のバトルポケモンは、選ばれたワザしか使えない。
+    Entry {
+        key: "相手のバトルポケモンが持っているワザを1つ選ぶ。\
+              次の相手の番、このワザを受けた相手のバトルポケモンは、\
+              選ばれたワザしか使えない。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseAttack {
+                    chooser: PlayerSpec::You,
+                    from: AttackSource::Pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::Any,
+                    ),
+                    optional: false,
+                    store: Var(0),
+                },
+                Effect::ForbidAttack {
+                    target: Target::Active(PlayerSpec::Opponent),
+                    attack: Var(0),
+                    others: true,
                     duration: Duration::OpponentsNextTurn,
                 },
             ])))
@@ -2950,8 +2977,33 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::ForbidAttack {
                     target: Target::Active(PlayerSpec::Opponent),
                     attack: Var(0),
+                    others: false,
                     duration: Duration::OpponentsNextTurn,
                 },
+            ])))
+        },
+    },
+    // 全体 相手のバトルポケモンが持っているワザを1つ選ぶ。選んだワザに必要なエネルギーが、このポケモンについているなら、選んだワザをこのワザとして使う。
+    Entry {
+        key: "相手のバトルポケモンが持っているワザを1つ選ぶ。\
+              選んだワザに必要なエネルギーが、このポケモンについているなら、\
+              選んだワザをこのワザとして使う。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseAttack {
+                    chooser: PlayerSpec::You,
+                    from: AttackSource::Pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::Any,
+                    ),
+                    optional: false,
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::Not(Box::new(Cond::HasEnergyFor(Var(0)))),
+                    Effect::FailAttack,
+                ),
+                Effect::UseAttack(Var(0)),
             ])))
         },
     },
@@ -3010,6 +3062,7 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::ForbidAttack {
                     target: Target::Active(PlayerSpec::Opponent),
                     attack: Var(0),
+                    others: false,
                     duration: Duration::OpponentsNextTurn,
                 },
             ])))
@@ -3699,6 +3752,32 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     SpecialCondition::Burned,
                 ),
             )))
+        },
+    },
+    // 全体 相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。次の相手の番、このワザを受けたポケモンは、にげられない。
+    Entry {
+        key: "相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。\
+              次の相手の番、このワザを受けたポケモンは、にげられない。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                    filter: PokemonFilter::Any,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::Switch {
+                    player: PlayerSpec::Opponent,
+                    with: Var(0),
+                    receiver: SwitchReceiver::Benched,
+                },
+                continuous(
+                    Target::Chosen(Var(0)),
+                    ContinuousEffect::Cannot(PokemonAction::Retreat),
+                    Duration::OpponentsNextTurn,
+                ),
+            ])))
         },
     },
     // 全体 相手のポケモン{n}匹と、ついているすべてのカードを、トラッシュする。追加で{type}エネルギーが{n}個ついているなら、トラッシュするポケモンの数は{n}匹になる。（値 1、闘、3、2）
