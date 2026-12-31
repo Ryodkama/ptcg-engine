@@ -1307,6 +1307,16 @@ impl Forget for DerivedCache {
             self.before = Some(derived);
         }
     }
+
+    /// 山札、手札、トラッシュ、ロストゾーンのカードと、これまでに起きたことは、数える効果が場にあるときだけ読む。
+    fn forget_if_minor_matters(&mut self) {
+        if self
+            .now()
+            .is_some_and(|derived| derived.inputs.reads_counts())
+        {
+            self.forget();
+        }
+    }
 }
 
 impl DerivedCache {
