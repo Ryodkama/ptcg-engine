@@ -8,7 +8,7 @@
 
 ## カードのデータを作る
 
-データの収集には [ptcg-ai-toolkit](https://github.com/Ryodkama/ptcg-ai-toolkit) を使います。初回は 5 時間ほどかかります。
+データの収集には [ptcg-ai-toolkit](https://github.com/Ryodkama/ptcg-ai-toolkit) を使います。初回は 5 時間ほどかかります。Windows では WSL で行ってください。
 
 1. ptcg-engine の隣に ptcg-ai-toolkit をクローンし、データを集めます。詳しい手順は[ptcg-ai-toolkit の開発の手引き](https://github.com/Ryodkama/ptcg-ai-toolkit/blob/main/docs/DEVELOPMENT.md)にあります。
 
@@ -19,7 +19,7 @@
    mise run collect
    ```
 
-2. ptcg-engine に移り、索引に無いカード（BREAK進化ポケモンなど）を取ります。BREAK進化のカードを使わないなら、この手順は飛ばせます。
+2. ptcg-engine に移り、索引に無いカードを取ります。BREAK進化ポケモンと、イマクニ？などの 5 枚です。対戦に使うだけで、これらが要らなければ、この手順は飛ばせます。
 
    ```sh
    cd ../ptcg-engine
@@ -71,4 +71,11 @@ bin/ptcg-cli deck check data/decks/my-deck.txt
 - カード：`crates/ptcg-py/tests/data/cards.json`
 - デッキ：`crates/ptcg-py/tests/data/fire.txt`、`crates/ptcg-py/tests/data/water.txt`
 
-`random`、`replay`、`bench` のコマンドは `--cards` を省くと架空のカードで動きます。
+デッキは同じ場所の `cards.json` と一緒に使います。
+
+```sh
+D=crates/ptcg-py/tests/data
+bin/ptcg-cli random --games 50 --cards $D/cards.json --deck $D/fire.txt --deck $D/water.txt
+```
+
+`random`、`replay`、`bench` のコマンドは `--cards` を省いても動きます。このとき使う架空のカードは上のファイルとは別のもので、上のデッキは使えません。

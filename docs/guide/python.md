@@ -50,7 +50,7 @@ print(game.outcome.kind, game.outcome.winner, game.turn)
 
 ## たくさんの対戦を並列に進める
 
-学習には `VecEnv` を使います。終わった対戦は自動で次の対戦に替わります。
+学習には `VecEnv` を使います。終わった対戦は自動で次の対戦に替わります。ここから先の例には NumPy が要ります（`python -m pip install numpy`）。
 
 ```python
 import numpy as np
@@ -71,8 +71,7 @@ while finished < 100:
     finished += len(batch.finished)
 ```
 
-この例には NumPy が要ります。
-
+- `VecEnv` の `decks` は候補の一覧です。対戦ごとに両者のデッキを無作為に選ぶので、同じデッキどうしにもなります。選ばれたデッキの番号は `env.deck_indices(i)` で分かります。
 - 2 人の対戦なので、答えるプレイヤーは対戦ごとに違います。`batch.players` で確かめてください。
 - `batch.dones[i]` が真のとき、`batch.rewards[i]` は終わった対戦の報酬、`batch.players[i]` は次の対戦のものです。
 - `encode=True` を付けると、観測と行動を数の配列にした `batch.encoded` が入ります。配列の列の意味は `ptcg_py.encoding_schema()` で確かめられます。
@@ -108,7 +107,15 @@ game.step(int(rewards.mean(axis=0).argmax()))
 
 仮定した対戦で選べる行動は元の対戦と番号の順まで同じです。選んだ番号を、そのまま元の対戦に渡せます。
 
-効果の処理の途中など、見える情報だけでは表せない場面では、`information_set` で例外 `HiddenChoiceError` か `HiddenCardInEffectError` が起きます。仮定したデッキがこれまでに見えたカードと合わなければ `DeckMismatchError` になります。
+対戦の中で繰り返し探索するときは、`determinize_many` と `rollout` の `seed` を判断ごとに変えてください。同じ値を使い続けると、似た割り当てと同じコインが繰り返され、結果が偏ります。
+
+失敗したときは、次の例外が起きます。
+
+| 例外 | 起きるとき |
+| --- | --- |
+| `HiddenChoiceError`、`HiddenCardInEffectError` | 相手が答える判断の間に、`information_set(player)` で自分に見えるものを取り出そうとした。次の自分の判断まで待つ |
+| `DeckMismatchError` | `determinize_many` などに渡したデッキが、これまでに見えたカードと合わない |
+| `DeckError` | 渡したデッキが、デッキの条件に合わない |
 
 ## 例
 

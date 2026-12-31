@@ -18,6 +18,15 @@ mise exec -- cargo build --release -p ptcg-ffi
 mise run ffi:test
 ```
 
+自分のプログラムは macOS と Linux なら次のようにコンパイルします。
+
+```sh
+cc -std=c11 -I crates/ptcg-ffi/include main.c -o main \
+  -L target/release -lptcg_ffi -Wl,-rpath,"$PWD/target/release"
+```
+
+静的ライブラリを使うときに要るシステムのライブラリの調べ方は、`ptcg.h` の先頭にあります。
+
 ## 関数の種類
 
 | 名前の始まり | 内容 |
@@ -48,15 +57,20 @@ int play(uint64_t cards, const uint32_t deck[60]) {
         return 1;
     }
     ptcg_status status;
-    while (ptcg_game_status(game, &status) == PTCG_OK &&
-           status.waiting == PTCG_WAITING_DECISION) {
+    int32_t code = ptcg_game_status(game, &status);
+    while (code == PTCG_OK && status.waiting == PTCG_WAITING_DECISION) {
         int32_t index = 0; /* ここで行動を選ぶ */
-        if (ptcg_game_choose(game, status.player, index) != PTCG_OK) {
-            break;
+        code = ptcg_game_choose(game, status.player, index);
+        if (code == PTCG_OK) {
+            code = ptcg_game_status(game, &status);
         }
     }
-    printf("勝ったプレイヤー: %d\n", (int)status.winner);
-    return ptcg_game_free(game) == PTCG_OK ? 0 : 1;
+    if (code == PTCG_OK) {
+        /* 引き分けと打ち切りでは -1 */
+        printf("勝ったプレイヤー: %d\n", (int)status.winner);
+    }
+    ptcg_game_free(game);
+    return code == PTCG_OK ? 0 : 1;
 }
 ```
 

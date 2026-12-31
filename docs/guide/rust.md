@@ -18,11 +18,13 @@ ptcg-api = { git = "https://github.com/Ryodkama/ptcg-engine" }
 ptcg-cards = { git = "https://github.com/Ryodkama/ptcg-engine" }
 ```
 
+`GameState` を直接使うときは、`ptcg-engine` も同じ形で加えます。
+
 Rust 1.100.1 で確かめています。型と関数の説明は、リポジトリで `mise exec -- cargo doc --no-deps --open` を実行すると読めます。
 
 ## 対戦を最後まで進める
 
-リポジトリに入っている架空のカードで動く例です。
+リポジトリに入っている架空のカードで動く例です。カードのファイルのパスは ptcg-engine のリポジトリの一番上から見たものです。自分のプロジェクトでは、ファイルをコピーしてパスを書き換えてください。
 
 ```rust
 use std::error::Error;
@@ -73,7 +75,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 - `view` の 2 つ目の引数は何番目の出来事から受け取るかです。0 を渡すと、つなぎ直した画面にも始めからの出来事を送れます。
 - 画面から `Answer` を受け取ったら、`Game::apply` に渡します。古い画面からの答え、選べない答え、相手の番の答えはエラーになり、対戦の状態は変わりません。
 - 投了と時間切れは `Game::forfeit` で伝えます。通信、本人の確認、時間の計測は使う側で用意します。
-- `Game::save` と `Game::restore` で、サーバーを再起動しても対戦を続けられます。
+- `Game::save` と `Game::restore` で、サーバーを再起動しても対戦を続けられます。エンジンのバージョンかカードの定義が変わると、前の保存は読めません。
 
 画面とサーバーが JSON だけをやり取りする例が `crates/ptcg-api/examples/json_table/` にあります。
 
@@ -84,8 +86,9 @@ mise exec -- cargo run -p ptcg-api --example json_table two    # 2 人で対戦�
 
 ## 探索や学習で使う
 
-`ptcg-engine` の `GameState` を直接使うと、出来事の記録などを省けます。
+`ptcg-engine` の `GameState` を直接使うと、答えの検査などを省けます。
 
+- `GameState::set_event_recording(EventRecording::Off)` を呼ぶと、画面に出すための出来事の記録も省けます。既定は `On` で、保存から復元したあとも `On` に戻ります。
 - `GameState::step` は、次の判断か決着まで進めます。`GameState::apply` で答えます。
 - `GameState` は安く複製できるので、枝分かれする探索に使えます。
 - `GameState::information_set` で、1 人のプレイヤーに見えるものだけを取り出せます。`InformationSet::determinize` は、見えないカードを仮定で埋めた状態を作ります。

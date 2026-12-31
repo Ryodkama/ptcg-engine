@@ -18,13 +18,15 @@ macOS で C のコンパイルに失敗するときは、環境変数 `SDKROOT` 
 | コマンド | 内容 |
 | --- | --- |
 | `mise run fmt` | Rust と TOML を整形する |
-| `mise run check` | 静的解析、整形の確認、clippy、テスト。CI と同じ内容 |
+| `mise run check` | 静的解析、整形の確認、clippy、Rust のテスト |
 | `mise run py:test` | Python のテスト |
 | `mise run ffi:test` | C の例のビルドと実行 |
 
+CI は `check`、`py:test`、`ffi:test` と、コミットの件名の検査を行います。
+
 `mise run check` は、脆弱性の情報を取得するためにネットワークにつながります。
 
-ルールや速さに関わる変更では、変更の前後で `bin/ptcg-cli random` の「結果の要約」を比べます。結果を変えないはずの変更なら、同じ値になります。
+ルールや速さに関わる変更では、変更の前後で `bin/ptcg-cli random` の「結果の要約」を比べます。結果を変えないはずの変更なら、同じ値になります。比べる前に、変更の前後それぞれで `mise run build` をやり直し、`--cards`、`--deck`、`--seed`、`--games` をそろえてください。`--deck` を省いたデッキにはトレーナーズと特殊エネルギーが入らないので、効果に関わる変更では、そのカードを入れたデッキを渡します。
 
 ## コードの構成
 
@@ -48,12 +50,14 @@ macOS で C のコンパイルに失敗するときは、環境変数 `SDKROOT` 
 
 ## 新しいカードに対応する
 
-1. カードのデータを取り直し、`data/cards.json` を作り直します（[カードのデータの用意](card-data.md)）。
+1. カードのデータを取り直し、`data/cards.json` を作り直します（[カードのデータの用意](card-data.md)）。索引に無いカードを取る手順も飛ばさないでください。次の手順は `data/cards.json` にある効果文だけからコードを作り直すので、足りないカードの効果が消えます。`carddata` が表示する、読めなかったカードの一覧も確かめます。
 2. 効果を組み立て直します。
 
    ```sh
    mise exec -- cargo run --release -p assemble -- generate --cards data/cards.json
    ```
+
+   `git diff` で、意図しない効果が消えていないかを見ます。
 
 3. 対応していない効果文を確かめます。
 

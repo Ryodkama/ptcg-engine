@@ -17,7 +17,9 @@
 
 ## すぐに試す
 
-[mise](https://mise.jdx.dev/) を入れてから、次のコマンドを実行します。カードのデータが無くても、架空のカードで動きます。
+[mise](https://mise.jdx.dev/) と C のコンパイラーが要ります。コンパイラーは、macOS なら `xcode-select --install`、Ubuntu なら `build-essential`、Windows なら Visual Studio Build Tools の C++ で入ります。
+
+次のコマンドを実行します。カードのデータが無くても、架空のカードで動きます。
 
 ```sh
 git clone https://github.com/Ryodkama/ptcg-engine.git
