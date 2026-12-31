@@ -313,6 +313,9 @@ pub enum Effect {
     LosePokemon {
         /// 置くポケモン。
         target: Target,
+        /// 置くのが、いちばん上のカードだけか（「このカードを」。公式 Q&A のカプ・コケコ◇「せんじんのまい」と
+        /// 「へんしん」）。下のカードもトラッシュする。
+        card_only: bool,
     },
     /// バトル場が空いていれば、`card` の山札かベンチのポケモン（最初の 1 枚）を、持ち主のバトル場に出す（「このポケモンが
     /// いた場所に、選んだポケモンを出す」）。
@@ -1442,6 +1445,9 @@ pub enum Cond {
     SameNameMayRemain(PlayerSpec),
     /// おたがいの手札に、同じ名前のカードがある。
     HandsShareName,
+    /// 相手プレイヤーが、この効果を受ける（「相手は相手自身の〜を選び」など、相手が行う文の条件。ガラガラ
+    /// 「ようじんぼう」）。
+    OpponentIsAffected,
 }
 
 /// [`Cond::AttackedLastTurn`] の、ワザを使ったポケモン。
@@ -1584,7 +1590,7 @@ impl Effect {
             }
             | Effect::Devolve { target, .. }
             | Effect::ReturnToHand { target }
-            | Effect::LosePokemon { target }
+            | Effect::LosePokemon { target, .. }
             | Effect::ApplyCondition { target, .. } => Recipient::Pokemon(*target),
             Effect::Evolve { pokemon, .. } | Effect::AttachEnergyToEach { to: pokemon, .. } => {
                 Recipient::Pokemon(Target::Chosen(*pokemon))

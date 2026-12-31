@@ -1318,6 +1318,10 @@ impl<'a> Scope<'a> {
                         name.contains(part.as_str())
                     })
             }
+            Cond::OpponentIsAffected => {
+                let affects = |origin| !opponent_ignores(self.state, origin, self.owner);
+                self.source.is_none_or(affects)
+            }
             Cond::HandsShareName => {
                 let names = |player| {
                     let hand = self.hand(player);

@@ -7675,6 +7675,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     ])
                     .and_then(Effect::LosePokemon {
                         target: Target::This,
+                        card_only: true,
                     }),
                 )
                 .when(Cond::And(vec![
@@ -19507,6 +19508,7 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     )
                     .and_then(Effect::LosePokemon {
                         target: Target::This,
+                        card_only: false,
                     }),
                 ),
             ))

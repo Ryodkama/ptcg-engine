@@ -24612,13 +24612,16 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "相手は相手自身のポケモンを1匹選ぶ。そのポケモンに、90ダメージ。\
               ［ベンチは弱点・抵抗力を計算しない。］",
         build: |_| {
-            Ok(before_damage(Effect::ChoosePokemon {
-                chooser: PlayerSpec::Opponent,
-                from: PokemonGroup::Field(PlayerSpec::Opponent),
-                filter: PokemonFilter::Any,
-                selection: Selection::Exactly(n(1)),
-                store: Var(0),
-            })
+            Ok(before_damage(Effect::when(
+                Cond::OpponentIsAffected,
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::Opponent,
+                    from: PokemonGroup::Field(PlayerSpec::Opponent),
+                    filter: PokemonFilter::Any,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+            ))
             .and(also_damage(Target::Chosen(Var(0)), 90))
             .and(unprinted()))
         },

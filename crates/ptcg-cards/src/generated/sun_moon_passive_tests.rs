@@ -821,24 +821,36 @@ fn the_owner_orders_a_u_turn_board_and_a_lost_out() {
     assert_eq!(after(EXTRA), (false, 3));
 }
 
-/// 手札にもどす基本エネルギーは、ロストゾーンに置く前にもどす（公式の記述なし）。
+/// エネルギーポーチとの順番も、持ち主が選ぶ（Uターンボードの公式 Q&A からの類推）。基本エネルギーが無ければ聞かない。
 #[test]
-fn a_pouch_saves_the_energies_from_a_lost_out() {
+fn the_owner_orders_a_pouch_and_a_lost_out() {
     let pouch = "このカードをつけているポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、そのポケモンについていたすべての基本エネルギーを、トラッシュせずに手札にもどす。";
-    let mut rival = gifted(LOST_OUT);
-    rival.id = EXTRA;
-    let active = pokemon(USER).tools([CARD]).counters(17).energies([FIRE]);
-    let you = mine().active(active).bench(PLAIN);
-    let card = trainer(CARD.0, TrainerKind::Tool, pouch);
-    let extra = vec![CardData::Pokemon(rival)];
-    let foe = theirs().active(EXTRA);
-    let mut game = scenario_with(named(USER, "うける"), card, extra, you, foe).build();
-    game.end_turn();
-    game.use_attack(0);
-    settle(&mut game);
-    assert!(game.ids(YOU, Zone::Hand).contains(&FIRE));
-    assert_eq!(count(&game, YOU, Zone::LostZone), 2);
-    assert_eq!(count(&game, YOU, Zone::Discard), 0);
+    let after = |first: Option<CardId>| {
+        let mut rival = gifted(LOST_OUT);
+        rival.id = EXTRA;
+        let active = pokemon(USER).tools([CARD]).counters(17);
+        let energies = first.map(|_| WATER);
+        let you = mine().active(active.energies(energies)).bench(PLAIN);
+        let card = trainer(CARD.0, TrainerKind::Tool, pouch);
+        let extra = vec![CardData::Pokemon(rival)];
+        let foe = theirs().active(EXTRA);
+        let mut game = scenario_with(named(USER, "うける"), card, extra, you, foe).build();
+        game.end_turn();
+        game.use_attack(0);
+        if let Some(first) = first {
+            assert_eq!(game.waiting(), (YOU, ON_KNOCK_OUT));
+            assert_eq!(offered(&mut game), [CARD, EXTRA]);
+            choose(&mut game, first);
+        }
+        assert_ne!(game.waiting().1, ON_KNOCK_OUT);
+        settle(&mut game);
+        assert_eq!(count(&game, YOU, Zone::Discard), 0);
+        let returned = game.ids(YOU, Zone::Hand).contains(&WATER);
+        (returned, count(&game, YOU, Zone::LostZone))
+    };
+    assert_eq!(after(Some(CARD)), (true, 2));
+    assert_eq!(after(Some(EXTRA)), (false, 3));
+    assert_eq!(after(None).1, 2);
 }
 
 /// 「ときをかける」のコインが先で、オモテなら、ロストゾーンには置かない（公式 Q&A の「ときをかける」とエネルギー

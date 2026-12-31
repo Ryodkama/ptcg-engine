@@ -2736,10 +2736,14 @@ impl EffectFrame {
                     }
                 }
             }
-            Effect::LosePokemon { target } => {
+            Effect::LosePokemon { target, card_only } => {
                 for card in self.target_cards(state, target) {
                     if !shielded.contains(&card) {
-                        state.lose_pokemon(card)?;
+                        if card_only {
+                            state.lose_top_card(card)?;
+                        } else {
+                            state.lose_pokemon(card)?;
+                        }
                         self.mark_performed();
                     }
                 }
@@ -2874,21 +2878,14 @@ impl EffectFrame {
             {
                 false
             }
-            // 相手は選ばない（公式 Q&A のガラガラとマネネ、スリープ「むりやりねかす」）。
+            // 相手は選ばない（公式 Q&A のガラガラとマネネ）。相手が選ぶポケモンの入れ替えは、ポケモンが受けるので
+            // 行う。相手が行う文は、[`Cond::OpponentIsAffected`] で分ける。
             Effect::ChooseAttack {
                 chooser: PlayerSpec::Opponent,
                 store,
                 ..
             } => {
                 self.vars.clear(*store);
-                true
-            }
-            Effect::ChoosePokemon {
-                chooser: PlayerSpec::Opponent,
-                store,
-                ..
-            } if by_attack => {
-                self.vars.set(*store, Value::Pokemon(Vec::new()));
                 true
             }
             Effect::ChooseCards {
@@ -2922,6 +2919,12 @@ impl EffectFrame {
             } => {
                 self.set_cards(*store, Vec::new(), Watchers::EVERYONE);
                 true
+            }
+            // 「インジェクションGX」も、相手のサイドを変えない（「スティンガーGX」からの類推）。
+            Effect::PutInPrizes { cards } => {
+                let mut cards = self.vars.cards(*cards).iter();
+                let opponent = self.owner.opponent();
+                cards.any(|&card| state.card(card).is_some_and(|c| c.owner() == opponent))
             }
             // 相手のサイドは、そのまま残る（公式 Q&A のガラガラとアーゴヨンGX「スティンガーGX」）。
             Effect::CollectPrizes {
@@ -3063,7 +3066,6 @@ impl EffectFrame {
             | Effect::CollectPrizes { .. }
             | Effect::PutDeckTopInPrizes { .. }
             | Effect::PutDeckTopOnBottom { .. }
-            | Effect::PutInPrizes { .. }
             | Effect::LookAtPrizes { .. }
             | Effect::ShufflePrizes { .. }
             | Effect::ShowPrize { .. }

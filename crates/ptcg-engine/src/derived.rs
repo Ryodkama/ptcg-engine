@@ -859,17 +859,16 @@ impl PokemonDerived {
         self.received.as_deref()?.replacements.to_lost_zone
     }
 
-    /// `owner` のこのポケモンがきぜつしたとき、付いている基本エネルギーを手札にもどすか。
+    /// `owner` のこのポケモンがきぜつしたとき、付いている基本エネルギーを手札にもどす効果のカード。
     pub(crate) fn knocked_out_energies_to_hand(
         &self,
         catalog: &Catalog,
         attack: Option<AttackKnockOut>,
         owner: PlayerId,
-    ) -> bool {
-        self.rare().is_some_and(|rare| {
-            let mut conditions = rare.energies_to_hand.iter();
-            conditions.any(|when| when.holds(catalog, attack, owner))
-        })
+    ) -> Option<CardIdx> {
+        let mut effects = self.rare()?.energies_to_hand.iter();
+        let holds = effects.find(|(when, _)| when.holds(catalog, attack, owner));
+        holds.map(|&(_, card)| card)
     }
 
     /// `owner` のこのポケモンがきぜつしたとき、相手がとるサイドの枚数。`printed` はカードの枚数。
@@ -3369,7 +3368,7 @@ struct RareLists {
     /// [`ContinuousEffect::CoinsOfAttack`]
     coins_of_attack: Vec<(SkillNameId, u8)>,
     /// [`ContinuousEffect::KnockedOutEnergiesToHand`]
-    energies_to_hand: Vec<KnockOutCondition>,
+    energies_to_hand: Vec<(KnockOutCondition, CardIdx)>,
 }
 
 /// 受けている [`ContinuousEffect::KeepsEnergies`] の種類の組。1 つの種類を 1 ビットで表す。
@@ -3771,7 +3770,8 @@ impl Received {
             }
             ContinuousEffect::KnockedOutToHand(when) => self.replacements.to_hand.push(when),
             ContinuousEffect::KnockedOutEnergiesToHand(when) => {
-                self.rare_mut().energies_to_hand.push(when);
+                let card = entry.source.printed_on();
+                self.rare_mut().energies_to_hand.push((when, card));
             }
             ContinuousEffect::KnocksOutToLostZone => self.knocks_out_to_lost_zone = true,
             ContinuousEffect::KnockedOutToLostZone => {

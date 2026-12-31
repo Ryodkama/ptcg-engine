@@ -6,7 +6,8 @@ use ptcg_engine::testing::{Game, OPPONENT, YOU};
 use ptcg_engine::{CardId, Choice, SpecialCondition, Stage, TrainerKind, Zone};
 
 use super::more_tests::{
-    CARD, DARK, FIGHTER, FIRE, PLAIN, PSYCHIC, USER, WATER, assert_main, count, scenario_with,
+    CARD, DARK, FIGHTER, FIRE, PLAIN, PSYCHIC, USER, WATER, assert_main, choose, count,
+    scenario_with,
 };
 use super::xy_mechanism_tests::{attacker, counters, evolves, mine, named, seen, theirs};
 use crate::data::{CardData, Pokemon};
@@ -160,4 +161,51 @@ fn a_guarded_players_turn_still_ends_by_its_pokemon() {
     let to = game.active(OPPONENT).card();
     game.apply(Choice::Attach { energy, to });
     assert_main(&mut game, YOU);
+}
+
+/// 入れ替えは、ポケモンが受けるので行い、出すポケモンは相手が選ぶ。
+#[test]
+fn a_guarded_players_pokemon_is_still_switched() {
+    let throw = "相手のバトルポケモンをベンチポケモンと入れ替える。［バトル場に出すポケモンは相手が選ぶ。］";
+    let clutch = "相手のバトルポケモンをベンチポケモンと入れ替える（バトル場に出すポケモンは相手が選ぶ）。その後、新しく出てきたポケモンに160ダメージ。";
+    for (text, dealt) in [(throw, 0), (clutch, 16)] {
+        let mut game = attacked(text, GUARD);
+        assert_eq!(game.waiting().0, OPPONENT);
+        choose(&mut game, GUARD);
+        assert_main(&mut game, OPPONENT);
+        assert_eq!(game.id_of(game.active(OPPONENT).card()), GUARD);
+        assert_eq!(counters(&mut game, OPPONENT), dealt);
+    }
+}
+
+/// 「相手は相手自身のポケモンを1匹選ぶ」は行わず、ダメージも無い（「むりやりねかす」からの類推）。
+#[test]
+fn a_guarded_player_does_not_choose_who_is_hit() {
+    let stamp = "相手は相手自身のポケモンを1匹選ぶ。そのポケモンに、90ダメージ。［ベンチは弱点・抵抗力を計算しない。］";
+    let mut game = attacked(stamp, GUARD);
+    assert_main(&mut game, OPPONENT);
+    assert_eq!(counters(&mut game, OPPONENT), 0);
+}
+
+/// 相手のサイドをふやすワザも、働かない（「スティンガーGX」からの類推）。
+#[test]
+fn a_guarded_players_prizes_do_not_grow() {
+    let parasite = "相手の山札を上から2枚、相手のサイドとして置く。［対戦中、自分はGXワザを1回しか使えない。］";
+    let injection = "相手のトラッシュにある好きなカードを1枚、相手に見せてから、ウラにして相手のサイドとして置く。［対戦中、自分はGXワザを1回しか使えない。］";
+    for (bench, more) in [(GUARD, 0), (PSYCHIC, 1)] {
+        for (text, added) in [(parasite, 2), (injection, 1)] {
+            let you = mine().active(USER).bench(PLAIN);
+            let foe = theirs().active(FIGHTER).bench(bench).discard([FIRE]);
+            let extra = vec![CardData::Pokemon(guard())];
+            let mut game = scenario_with(attacker(None, text), item(), extra, you, foe).build();
+            let before = game.state().zones(OPPONENT).prizes().len();
+            game.use_attack(0);
+            while game.waiting().0 == YOU {
+                let first = game.decision().choices()[0];
+                game.apply(first);
+            }
+            let after = game.state().zones(OPPONENT).prizes().len();
+            assert_eq!(after, before + more * added);
+        }
+    }
 }

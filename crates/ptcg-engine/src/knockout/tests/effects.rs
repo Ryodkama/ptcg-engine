@@ -576,7 +576,7 @@ fn a_saved_trash_frame_with_a_duplicated_pokemon_is_inconsistent() {
         pokemon,
         prizes: 1,
         to_hand: false,
-        energies_to_hand: false,
+        energies_to_hand: None,
         lost_by: None,
         all_lost_by: None,
         returned_first: Vec::new(),

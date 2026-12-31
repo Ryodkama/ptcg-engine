@@ -1929,6 +1929,24 @@ impl GameState {
         self.move_only_pokemon(pokemon, Zone::LostZone)
     }
 
+    /// 場のポケモン `pokemon` のいちばん上のカードをロストゾーンに置き、ほかのカードをすべてトラッシュする。
+    ///
+    /// # Errors
+    ///
+    /// `pokemon` が場のポケモンでない：[`ZoneError::NotInPlay`]
+    pub(crate) fn lose_top_card(&mut self, pokemon: CardIdx) -> Result<(), ZoneError> {
+        let from = self
+            .find_pokemon(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        let discard = Location::new(from.player, Zone::Discard);
+        self.move_card(pokemon, from, discard)?;
+        // ◇ のカードなら、もうロストゾーンにある。
+        if self.zones(from.player).contains(Zone::Discard, pokemon) {
+            self.move_card(pokemon, discard, Location::new(from.player, Zone::LostZone))?;
+        }
+        Ok(())
+    }
+
     /// 場のポケモン `pokemon` についているエネルギーとどうぐ。
     pub(crate) fn cards_attached_to(&self, pokemon: CardIdx) -> Vec<CardIdx> {
         let mut zones = PlayerId::ALL.into_iter().map(|player| self.zones(player));

@@ -9,8 +9,8 @@ use ptcg_engine::{
 };
 
 use super::more_tests::{
-    CARD, DARK, FIGHTER, FIRE, MIST, PLAIN, TOOL, USER, WATER, ability_of, active_ability,
-    assert_main, choose, count, offered, plain_card, scenario_with,
+    CARD, DARK, FIGHTER, FIRE, LIGHTNING, MIST, PLAIN, TOOL, USER, WATER, ability_of,
+    active_ability, assert_main, choose, count, offered, plain_card, scenario_with,
 };
 use super::xy_mechanism_tests::{
     counters, evolves, gifted, max_hp, mine, named, seen, theirs, with_extra,
@@ -221,5 +221,42 @@ fn a_celebi_goes_before_its_pouch() {
         choose(&mut game, DARK);
         let kept = game.ids(OPPONENT, Zone::Hand).contains(&WATER);
         assert_eq!(kept, face == CoinFace::Tails);
+    }
+}
+
+/// 「このカードを」ロストゾーンに置く特性では、下のカードはトラッシュする（公式 Q&A のメタモンとカプ・コケコ◇
+/// 「せんじんのまい」）。
+#[test]
+fn a_ditto_is_discarded_when_only_the_top_card_is_lost() {
+    let dance = "このポケモンがベンチにいるなら、自分の番に1回使える。自分のベンチポケモン2匹に、トラッシュにある雷エネルギーを1枚ずつつける。その後、このカードをロストゾーンに置く。（ついているカードは、すべてトラッシュする。）";
+    for prism in [true, false] {
+        let mut dancer = named(EXTRA, "おどる");
+        dancer.abilities.push(ability(dance));
+        if prism {
+            dancer.tags = CardTags::new([CardTag::PrismStar]).unwrap();
+        }
+        let ditto = pokemon(USER).energies([FIRE]);
+        let you = mine()
+            .active(FIGHTER)
+            .bench(ditto)
+            .bench(PLAIN)
+            .bench(PLAIN);
+        let you = you.hand([EXTRA]).discard([LIGHTNING; 2]);
+        let foe = theirs().active(FIGHTER);
+        let mut game = with_extra(gifted(TRANSFORM), [dancer], you, foe);
+        let transform = ability_of(game.bench(YOU, 0).card());
+        game.apply(transform);
+        choose(&mut game, EXTRA);
+        assert_main(&mut game, YOU);
+        let dance = ability_of(game.bench(YOU, 0).card());
+        game.apply(dance);
+        while game.decision().kind() != DecisionKind::MainAction {
+            let last = *game.decision().choices().last().unwrap();
+            game.apply(last);
+        }
+        assert_eq!(game.ids(YOU, Zone::LostZone), [EXTRA]);
+        let discard = game.ids(YOU, Zone::Discard);
+        assert!(discard.contains(&USER) && discard.contains(&FIRE));
+        assert_restores(&game);
     }
 }

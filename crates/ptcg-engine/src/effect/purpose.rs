@@ -526,7 +526,7 @@ impl<'a> Tracer<'a> {
             Effect::ReturnToHand { target } => {
                 self.add_if(self.aims_at(*target), Purpose::ToHand);
             }
-            Effect::LosePokemon { target } => {
+            Effect::LosePokemon { target, .. } => {
                 self.add_if(self.aims_at(*target), Purpose::ToLostZone);
             }
             Effect::DiscardPokemon { pokemon, .. } => {

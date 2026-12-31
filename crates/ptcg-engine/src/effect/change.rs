@@ -757,7 +757,7 @@ impl<'a> Walker<'a> {
             }
             // 手札にもどせないポケモンにも使え、何も起きない（公式 Q&A のミロカロスとフトゥー博士のシナリオ、
             // サカキのカリスマ）。
-            Effect::ReturnToHand { target } | Effect::LosePokemon { target } => {
+            Effect::ReturnToHand { target } | Effect::LosePokemon { target, .. } => {
                 self.any_target(*target, |_| true)
             }
             Effect::PutInActive { card } => {
@@ -1291,6 +1291,7 @@ impl<'a> Walker<'a> {
             Cond::KnockedOutByThisAttack(_) => None,
             // 相手の手札は見えない。選ぶワザも、使う前には決まらない。
             Cond::HandsShareName | Cond::HasEnergyFor(_) => None,
+            Cond::OpponentIsAffected => Some(self.scope.holds(cond)),
             Cond::Matches(target, filter) => {
                 let of_chosen = matches!(target, Target::Chosen(_)) || filter_uses_vars(*filter);
                 (!of_chosen).then(|| self.scope.holds(cond))

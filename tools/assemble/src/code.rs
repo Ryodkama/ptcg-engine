@@ -1325,8 +1325,9 @@ impl<'a> Writer<'a> {
                     self.target(*target)
                 )
             }
-            Effect::LosePokemon { target } => {
-                format!("Effect::LosePokemon {{ target: {} }}", self.target(*target))
+            Effect::LosePokemon { target, card_only } => {
+                let target = self.target(*target);
+                format!("Effect::LosePokemon {{ target: {target}, card_only: {card_only} }}")
             }
             Effect::DiscardPokemon { player, pokemon } => format!(
                 "Effect::DiscardPokemon {{ player: {}, pokemon: {} }}",
@@ -1749,6 +1750,7 @@ impl<'a> Writer<'a> {
             }
             Cond::IsActive(target) => format!("Cond::IsActive({})", self.target(*target)),
             Cond::HandsShareName => "Cond::HandsShareName".to_owned(),
+            Cond::OpponentIsAffected => "Cond::OpponentIsAffected".to_owned(),
             Cond::VstarPowerUsed(player) => {
                 format!("Cond::VstarPowerUsed({})", self.name("PlayerSpec", player))
             }

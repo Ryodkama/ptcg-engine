@@ -141,8 +141,28 @@ pub struct FieldPokemon {
     knocked_out: bool,
     /// `evolved_from` のうち、進化前ではないカードの枚数。組み合わせて 1 匹になっているほかのカード（ポケモン
     /// V-UNION。種類の順）か、上にかさねたポケモンになったカード（メタモン「へんしん」）。
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(
+        default,
+        alias = "united",
+        deserialize_with = "read_beneath",
+        skip_serializing_if = "is_zero"
+    )]
     beneath: u8,
+}
+
+/// 前の版は、組み合わせて 1 匹になっているか（`united`）だけを保存していた。
+fn read_beneath<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Count(u8),
+        United(bool),
+    }
+    Ok(match Saved::deserialize(deserializer)? {
+        Saved::Count(count) => count,
+        // ポケモン V-UNION は、4 種類を 1 枚ずつ組み合わせる。
+        Saved::United(united) => 3 * u8::from(united),
+    })
 }
 
 // 2 進化の下に重なるのは 2 枚。エネルギーは 4 個までなら、ヒープを確保せずに複製できる。
@@ -967,6 +987,22 @@ mod tests {
     /// 何も付いていない、番号がカードの添字と同じポケモン。
     fn pokemon(card: u16) -> FieldPokemon {
         FieldPokemon::new(CardIdx(card), PokemonId(u32::from(card)), None)
+    }
+
+    /// 前の版の保存データの、組み合わせて 1 匹になっているポケモンも読める。
+    #[test]
+    fn a_united_pokemon_of_an_older_save_is_read() {
+        let mut union = pokemon(0);
+        for card in 1..4 {
+            union.unite(CardIdx(card));
+        }
+        let mut saved = serde_json::to_value(&union).unwrap();
+        assert_eq!(saved["beneath"], 3);
+        let fields = saved.as_object_mut().unwrap();
+        fields.remove("beneath");
+        fields.insert("united".to_owned(), true.into());
+        let read: FieldPokemon = serde_json::from_value(saved).unwrap();
+        assert_eq!(read, union);
     }
 
     #[test]

@@ -242,6 +242,7 @@ fn of_cond(cond: &Cond, depth: u32) -> Option<u64> {
         | Cond::WeakToTypeOf(..)
         | Cond::UsedAbilityNamed(..)
         | Cond::HandsShareName
+        | Cond::OpponentIsAffected
         | Cond::VstarPowerUsed(_)
         | Cond::GxAttackUsed(_)
         | Cond::GxAttackedLastTurn(_) => Some(1),

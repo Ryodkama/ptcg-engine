@@ -80,6 +80,7 @@ fn lost_cards() -> Arc<dyn CardCatalog> {
                     },
                     Effect::LosePokemon {
                         target: Target::This,
+                        card_only: false,
                     },
                 ),
         )
@@ -232,6 +233,7 @@ fn losing_a_pokemon_keeps_only_its_pokemon_cards_out_of_the_discard() {
         },
         Effect::LosePokemon {
             target: Target::Chosen(V0),
+            card_only: false,
         },
     ]);
     game.resolve(lose);

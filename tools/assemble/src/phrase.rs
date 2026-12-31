@@ -3725,6 +3725,7 @@ pub(crate) fn indicator(cond: &Cond) -> Expr {
         | Cond::Resists(..)
         | Cond::WeakToTypeOf(..)
         | Cond::HandsShareName
+        | Cond::OpponentIsAffected
         | Cond::Matches(..)
         | Cond::UsedAbilityNamed(..)
         | Cond::VstarPowerUsed(_)

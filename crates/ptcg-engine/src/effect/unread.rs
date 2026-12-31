@@ -207,7 +207,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::ChangePrizes { target, .. }
         | Effect::Devolve { target, .. }
         | Effect::ReturnToHand { target }
-        | Effect::LosePokemon { target }
+        | Effect::LosePokemon { target, .. }
         | Effect::RecoverCondition { target, .. }
         | Effect::RecoverConditions { target } => Use::reading(in_target(*target, var)),
         Effect::ChooseAttack { from, store, .. } => {
@@ -472,6 +472,7 @@ pub(super) fn in_cond(cond: &Cond, var: Var) -> bool {
         | Cond::EnergiesOverCostOfEach(_)
         | Cond::UsedAbilityNamed(..)
         | Cond::HandsShareName
+        | Cond::OpponentIsAffected
         | Cond::VstarPowerUsed(_)
         | Cond::GxAttackUsed(_)
         | Cond::GxAttackedLastTurn(_) => false,
