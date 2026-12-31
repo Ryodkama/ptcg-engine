@@ -36,6 +36,7 @@ pub(super) fn on_pokemon(db: &CardDb, turn: i32, view: &PokemonEffectView) -> Ef
     let attack_card = match view.effect() {
         PokemonEffect::Continuous(
             ContinuousEffect::CannotUseAttackOf(attack)
+            | ContinuousEffect::OnlyAttackOf(attack)
             | ContinuousEffect::AttackDamageOf { attack, change: _ },
         ) => card_number(db, attack.card),
         PokemonEffect::Continuous(_) | PokemonEffect::Listener(_) | PokemonEffect::Ability(_) => 0,
@@ -225,6 +226,9 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::CannotUseGxAttacks
         | E::CannotPlayFromHand
         | E::AnyNumberOfEnergiesFromHand
+        | E::CalculatesWeaknessOnBench
+        | E::TypesOfOpponentsActive
+        | E::NegateStadiums
         | E::RetreatNeedsHeads => NOTHING,
         E::AddType(energy_type)
         | E::TypeIs(energy_type)
@@ -248,6 +252,9 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::SleepCoins(count)
         | E::SupportersOnlyDraw(count)
         | E::AttackCostLess(count)
+        | E::TurnDraw(count)
+        // どのワザかは `signature` で見分ける。
+        | E::CoinsOfAttack { attack: _, count }
         | E::AttackCostBecomes {
             attack: _,
             energy_type: EnergyType::Colorless,
@@ -278,7 +285,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         } => amount(change),
         E::Cannot(action) | E::Can(action) => argument(Argument::Action(action)),
         E::CannotUseAttack(attack) => amount(attack.0),
-        E::CannotUseAttackOf(attack) => amount(attack.attack.0),
+        E::CannotUseAttackOf(attack) | E::OnlyAttackOf(attack) => amount(attack.attack.0),
         E::UseAttacksOf(lender) => argument(Argument::AttacksOf(lender)),
         E::AttackTwice { own_only: true } => argument(Argument::OwnAttacks),
         E::AttackTwice { own_only: false } => NOTHING,
@@ -385,11 +392,6 @@ fn continuous(effect: ContinuousEffect) -> Detail {
             sets_amount: true,
             ..amount(times)
         },
-        // にげるためのエネルギーの数は `signature` で見分ける。
-        E::MaxHpAtRetreatCost {
-            cost: _,
-            amount: change,
-        } => amount(change),
         E::ResistanceMinus(minus) => Detail {
             sets_amount: true,
             ..amount(minus)

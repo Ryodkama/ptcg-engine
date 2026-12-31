@@ -30,7 +30,7 @@ use crate::event::Event;
 use crate::history::Happening;
 use crate::ids::{AttackRef, CardIdx, CardName, PlayerId, PokemonId};
 use crate::knockout::{self, AttackKnockOut, Survivor};
-use crate::play::{self, has_room_for_tool, trainer_effect_usable, trainer_usage};
+use crate::play::{self, has_room_for_tool, replace_stadium, trainer_effect_usable, trainer_usage};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, Sight, Watchers, ZoneError};
@@ -42,6 +42,7 @@ use super::custom::{CustomCtx, CustomStage, CustomStep};
 use super::eval::{
     Scope, UsedAttacks, Value, Vars, attached_unit, can_enter_bench, can_skip_stage1,
     enters_only_by_replacing, field_pokemon, may_leave_hand_to_evolve, opponent_ignores, same_name,
+    takes_moved_tool,
 };
 use super::purpose::{ChoicePurpose, Purpose, Tracer};
 use super::size::{MAX_WORK, repeated, work};
@@ -1864,7 +1865,11 @@ impl EffectFrame {
             } => {
                 let flips = match flips {
                     Flips::Times(times) => {
-                        let times = self.scope(state).eval(&times);
+                        let changed = match player {
+                            PlayerSpec::You => self.coins_of_attack(state),
+                            PlayerSpec::Opponent => None,
+                        };
+                        let times = changed.unwrap_or_else(|| self.scope(state).eval(&times));
                         Flips::Times(Expr::Const(u16::try_from(times).unwrap_or(u16::MAX)))
                     }
                     Flips::UntilTails => Flips::UntilTails,
@@ -2370,6 +2375,24 @@ impl EffectFrame {
                     }
                 }
             }
+            Effect::MorePoisonCounters { target, count } => {
+                for card in self.target_cards(state, target) {
+                    let conditions = state.pokemon_id(card);
+                    let conditions = conditions.and_then(|id| field_pokemon(state, id));
+                    let conditions = conditions.map(FieldPokemon::conditions);
+                    let poisoned = conditions.filter(|own| own.has(SpecialCondition::Poisoned));
+                    let Some(poisoned) = poisoned.filter(|_| !shielded.contains(&card)) else {
+                        continue;
+                    };
+                    let kind = crate::catalog::CounterCondition::Poisoned;
+                    let now = poisoned.inflicted_counters(kind);
+                    let now = now.unwrap_or_else(|| kind.default_counters());
+                    let more = Some(now.saturating_add(count));
+                    if state.apply_condition(card, SpecialCondition::Poisoned, more)? {
+                        self.mark_performed();
+                    }
+                }
+            }
             Effect::RecoverConditions { target } => {
                 for card in self.target_cards(state, target) {
                     if shielded.contains(&card) {
@@ -2422,10 +2445,13 @@ impl EffectFrame {
                     return Ok(());
                 };
                 for tool in self.vars.cards(cards).to_vec() {
-                    if self.stuck_in_hand(state, tool) {
+                    let kept = shielded.contains(&pokemon)
+                        || !shielded.is_empty()
+                            && holder(state, tool).is_some_and(|from| shielded.contains(&from));
+                    if kept || self.stuck_in_hand(state, tool) {
                         continue;
                     }
-                    if !shielded.contains(&pokemon) && attach_tool(state, tool, pokemon)? {
+                    if attach_tool(state, tool, pokemon)? {
                         self.moved(tool);
                         self.mark_performed();
                     }
@@ -2600,6 +2626,23 @@ impl EffectFrame {
                 };
                 self.watchers.insert(prize, watchers);
             }
+            Effect::PutStadiumInPlay { card, turned } => {
+                let Some(&stadium) = self.vars.cards(card).first() else {
+                    return Ok(());
+                };
+                let id = state.card(stadium).map(CardInstance::id);
+                if turned.is_none() && id.is_some_and(|id| state.catalog().stadium_has_sides(id)) {
+                    let options = [false, true].map(|turned| Effect::PutStadiumInPlay {
+                        card,
+                        turned: Some(turned),
+                    });
+                    let options = options.to_vec();
+                    self.ask(PlayerSpec::You, AskKind::Option { options });
+                } else if put_stadium_in_play(state, stadium, turned == Some(true))? {
+                    self.moved(stadium);
+                    self.mark_performed();
+                }
+            }
             Effect::SwapPrizeWithDeckTop { prize } => {
                 let prize = self.vars.cards(prize).first().copied();
                 if prize.is_some_and(|prize| state.swap_prize_with_deck_top(prize)) {
@@ -2618,6 +2661,7 @@ impl EffectFrame {
             Effect::ForbidAttack {
                 target,
                 attack,
+                others,
                 duration,
             } => {
                 let Some(attack) = self.vars.attack(attack) else {
@@ -2627,7 +2671,11 @@ impl EffectFrame {
                     if shielded.contains(&card) {
                         continue;
                     }
-                    let kind = AppliedKind::Continuous(ContinuousEffect::CannotUseAttackOf(attack));
+                    let kind = AppliedKind::Continuous(if others {
+                        ContinuousEffect::OnlyAttackOf(attack)
+                    } else {
+                        ContinuousEffect::CannotUseAttackOf(attack)
+                    });
                     state.apply_effect(card, kind, duration, self.origin, self.owner)?;
                     self.mark_performed();
                 }
@@ -2947,6 +2995,8 @@ impl EffectFrame {
             | Effect::SwapPrizeWithDeckTop { .. }
             | Effect::PutInPlaceOf { .. }
             | Effect::ForbidAttack { .. }
+            | Effect::PutStadiumInPlay { .. }
+            | Effect::MorePoisonCounters { .. }
             | Effect::Custom(_) => {
                 effect.recipient() == Recipient::Player(PlayerSpec::Opponent)
                     && !reaches_field(effect)
@@ -3020,9 +3070,10 @@ impl EffectFrame {
                 .filter_map(|card| holder(state, card))
                 .collect(),
         };
-        // つけ替えるエネルギーがついているポケモンも、エネルギーを失う効果を受ける。
-        if let Effect::AttachEnergy { cards, .. } | Effect::AttachEnergyToEach { cards, .. } =
-            effect
+        // つけ替えるエネルギーやどうぐがついているポケモンも、それを失う効果を受ける。
+        if let Effect::AttachEnergy { cards, .. }
+        | Effect::AttachEnergyToEach { cards, .. }
+        | Effect::AttachTool { cards, .. } = effect
         {
             let attached = self.vars.cards(*cards).iter();
             receivers.extend(attached.filter_map(|&card| holder(state, card)));
@@ -3374,7 +3425,8 @@ impl EffectFrame {
                 .find_pokemon(target)
                 .is_some_and(|at| at.player != self.owner);
             if by_opponent && knockout::is_lethal(state, &derived, target, amount) {
-                let survival = knockout::survival_tool(state, &derived, target);
+                let survival = knockout::survival_tool(state, &derived, target)
+                    .filter(|_| !self.negates_tools_next(state, &derived, target));
                 if survival.is_some() {
                     amount = knockout::counters_to_survive(state, &derived, target, amount);
                 }
@@ -3461,6 +3513,43 @@ impl EffectFrame {
             state.discard_tool(pokemon, tool)?;
         }
         Ok(true)
+    }
+
+    /// このあとのワザの効果で、`target` のどうぐの効果がなくなるか。きぜつするかを決めるときには、もう働いていない
+    /// （公式 Q&A のダーテング「よこしまなかぜ」ときあいのタスキ）。
+    fn negates_tools_next(&self, state: &GameState, derived: &Derived, target: CardIdx) -> bool {
+        fn negates(effect: &Effect) -> bool {
+            if let Effect::Seq(effects) = effect {
+                return effects.iter().any(negates);
+            }
+            matches!(
+                effect,
+                Effect::ApplyContinuousToPlayer {
+                    effect: ContinuousEffect::NegateTools,
+                    ..
+                }
+            )
+        }
+        // ほかのワザの効果で使うワザの効果は、このフレームに積んである。
+        let mut next = self.tasks.iter();
+        let queued = next.any(|task| matches!(task, Task::Run(effect) if negates(effect)));
+        let written = || {
+            let def = self.attack().and_then(|attack| attack_def(state, attack));
+            def.is_some_and(|def| def.effects.as_ref().is_some_and(negates))
+        };
+        let owner = self.owner.opponent();
+        (queued || written())
+            && !(derived.pokemon(target))
+                .is_some_and(|values| values.blocks_attack_effects(self.owner, owner))
+    }
+
+    /// 使ったポケモンが受けている効果で変わる、今のワザで自分が投げるコインの回数。
+    fn coins_of_attack(&self, state: &GameState) -> Option<u32> {
+        let attack = self.attack()?;
+        let user = field_pokemon(state, self.pokemon?)?.card();
+        let values = state.derived().pokemon(user)?;
+        let count = values.coins_of_attack(state.catalog(), attack)?;
+        Some(count.into())
     }
 
     /// 今のワザでダメージを与えるポケモン。場の `on_field` か、場を離れていれば、カードのタイプ `types` を持つ
@@ -5126,14 +5215,38 @@ fn stays_on_field(state: &GameState, card: CardIdx) -> bool {
     values.is_some_and(PokemonDerived::cannot_return_to_hand)
 }
 
-/// 山札か手札かトラッシュの「ポケモンのどうぐ」`tool` を、持ち主の場のポケモン `pokemon` につける。つけられ
-/// なければ、何もせず `false`。
+/// 山札、手札、トラッシュ、サイドのどれかにある `card` を、持ち主のスタジアムとして場に出す。場のスタジアムは、先に
+/// トラッシュする。
+fn put_stadium_in_play(
+    state: &mut GameState,
+    card: CardIdx,
+    turned: bool,
+) -> Result<bool, ZoneError> {
+    let Some(Place::Pile(from)) = locate(state, card) else {
+        return Ok(false);
+    };
+    replace_stadium(state, &[card], from, turned)?;
+    Ok(true)
+}
+
+/// 山札か手札かトラッシュの「ポケモンのどうぐ」`tool` を、持ち主の場のポケモン `pokemon` につける。場のポケモンに
+/// ついているなら、同じ側の `pokemon` につけ替える。つけられなければ、何もせず `false`。
 fn attach_tool(state: &mut GameState, tool: CardIdx, pokemon: CardIdx) -> Result<bool, ZoneError> {
     let Some(instance) = state.card(tool) else {
         return Err(ZoneError::UnknownCard(tool));
     };
     let (id, owner) = (instance.id(), instance.owner());
     let is_tool = state.catalog().kind(id) == Some(CardKind::Trainer(TrainerKind::Tool));
+    if let Some(Place::Tool(_)) = locate(state, tool) {
+        let to = state
+            .pokemon_id(pokemon)
+            .and_then(|id| field_pokemon(state, id));
+        if !to.is_some_and(|to| takes_moved_tool(state, tool, to)) {
+            return Ok(false);
+        }
+        state.move_tool(tool, pokemon)?;
+        return Ok(true);
+    }
     let free = state
         .zones(owner)
         .find_pokemon(pokemon)

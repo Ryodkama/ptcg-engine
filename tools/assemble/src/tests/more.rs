@@ -8,9 +8,14 @@ use super::usage::{ability_steps, trainer_steps};
 use super::*;
 use crate::phrase::{cards, field, fossils, lost_zone, sun_moon};
 
-/// 登録の鍵を、ワザの効果文にする。名前は 2 つ目のワザの名前で、「ワザ「●●」を持つ」だけは一覧にあるワザの名前。
+/// 登録の鍵を、ワザの効果文にする。名前は 2 つ目のワザの名前で、「ワザ「●●」を持つ」と「「●●」で投げるコイン」だけは
+/// 一覧にあるワザの名前。
 pub(super) fn attack_text(key: &str) -> String {
     let key = key.replace("ワザ「{card_name}」を持つ", "ワザ「ほっぺすりすり」を持つ");
+    let key = key.replace(
+        "「{card_name}」で投げるコイン",
+        "「チクチクニードル」で投げるコイン",
+    );
     normalize(&key.replace("{card_name}", ATTACKS[1]))
 }
 

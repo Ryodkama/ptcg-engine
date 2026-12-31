@@ -178,6 +178,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         Effect::Draw { count, .. }
         | Effect::DrawFromBottom { count, .. }
         | Effect::PutDeckTopInPrizes { count, .. } => Use::reading(in_expr(count, var)),
+        Effect::PutStadiumInPlay { card, .. } => Use::reading(*card == var),
         Effect::ForbidAttack { target, attack, .. } => {
             Use::reading(*attack == var || in_target(*target, var))
         }
@@ -200,6 +201,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
         | Effect::ApplyContinuous { target, .. }
         | Effect::GrantAbility { target, .. }
         | Effect::ApplyCondition { target, .. }
+        | Effect::MorePoisonCounters { target, .. }
         | Effect::KnockOut { target }
         | Effect::ChangePrizes { target, .. }
         | Effect::Devolve { target, .. }
@@ -304,6 +306,7 @@ pub(super) fn in_pokemon_filter(filter: PokemonFilter, var: Var) -> bool {
         | PokemonFilter::OtherOfType(read, _)
         | PokemonFilter::EvolvesInto(read, _)
         | PokemonFilter::SkipsStage1Into(read)
+        | PokemonFilter::TakesTool(read)
         | PokemonFilter::SkipsStage1AnyTimeInto(read) => read == var,
         PokemonFilter::Any
         | PokemonFilter::Evolved
@@ -340,6 +343,7 @@ pub(super) fn in_card_filter(filter: &CardFilter, var: Var) -> bool {
         }
         CardFilter::NotChosen(read)
         | CardFilter::PokemonOfTypeAmong(read)
+        | CardFilter::OtherStadium(read)
         | CardFilter::DifferentTypeFrom(read) => *read == var,
         CardFilter::AllOf(filters) | CardFilter::AnyOf(filters) => {
             filters.iter().any(|filter| in_card_filter(filter, var))
@@ -448,6 +452,7 @@ pub(super) fn in_cond(cond: &Cond, var: Var) -> bool {
         | Cond::InCondition(target, _)
         | Cond::Resists(target, _)
         | Cond::IsActive(target) => in_target(*target, var),
+        Cond::HasEnergyFor(attack) => *attack == var,
         Cond::WeakToTypeOf(weak, of) => in_target(*weak, var) || in_target(*of, var),
         Cond::Matches(target, filter) => in_target(*target, var) || in_pokemon_filter(*filter, var),
         // 解決しているワザのきぜつは、変数とは別に持つ。

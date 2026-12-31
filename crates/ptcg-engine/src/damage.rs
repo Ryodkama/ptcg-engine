@@ -341,6 +341,8 @@ pub(crate) fn attack_damage(
     let calculates_weakness = match spec.weakness {
         WeaknessRule::ActiveOnly | WeaknessRule::NoWeakness | WeaknessRule::NoResistance => {
             at.zone == Zone::Active
+                || at.player != user
+                    && (attacker.values()).is_some_and(PokemonDerived::calculates_weakness_on_bench)
         }
         WeaknessRule::Always => true,
         WeaknessRule::Never => false,

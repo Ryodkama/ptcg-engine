@@ -183,6 +183,7 @@ const OTHER_ARGUMENTS: &[&str] = &[
     "own_benched_or_discarded_gx_or_ex",
     "gx_attack",
     "v_union",
+    "opponents_active",
 ];
 
 /// [`ARGUMENT`] の値。
@@ -255,6 +256,7 @@ impl Argument {
             Argument::AttacksOf(AttackLender::OwnBenchedOrDiscardedGxOrEx) => 30,
             Argument::GxAttack => 31,
             Argument::Stage(Stage::VUnion) => 32,
+            Argument::AttacksOf(AttackLender::OpponentsActive) => 33,
             Argument::Type(energy_type) => types + energy_type_code(energy_type),
             Argument::Condition(condition) => conditions + condition_code(condition),
             Argument::Trainer(kind) => trainers + trainer_code(kind),
@@ -599,11 +601,17 @@ names! {
             ContinuousEffect::LessAttackDamageOnHeads(_),
         AddTag "AddTag" = ContinuousEffect::AddTag(_),
         ResistanceMinus "ResistanceMinus" = ContinuousEffect::ResistanceMinus(_),
-        MaxHpAtRetreatCost "MaxHpAtRetreatCost" = ContinuousEffect::MaxHpAtRetreatCost { .. },
         CannotUseGxAttacks "CannotUseGxAttacks" = ContinuousEffect::CannotUseGxAttacks,
         CannotPlayFromHand "CannotPlayFromHand" = ContinuousEffect::CannotPlayFromHand,
         AnyNumberOfEnergiesFromHand "AnyNumberOfEnergiesFromHand" =
             ContinuousEffect::AnyNumberOfEnergiesFromHand,
+        OnlyAttackOf "OnlyAttackOf" = ContinuousEffect::OnlyAttackOf(_),
+        CoinsOfAttack "CoinsOfAttack" = ContinuousEffect::CoinsOfAttack { .. },
+        TurnDraw "TurnDraw" = ContinuousEffect::TurnDraw(_),
+        CalculatesWeaknessOnBench "CalculatesWeaknessOnBench" =
+            ContinuousEffect::CalculatesWeaknessOnBench,
+        TypesOfOpponentsActive "TypesOfOpponentsActive" = ContinuousEffect::TypesOfOpponentsActive,
+        NegateStadiums "NegateStadiums" = ContinuousEffect::NegateStadiums,
     }
 }
 

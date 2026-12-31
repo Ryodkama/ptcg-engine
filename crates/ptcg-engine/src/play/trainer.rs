@@ -14,7 +14,7 @@ use crate::history::Happening;
 use crate::ids::{CardId, CardIdx, PlayerId};
 use crate::knockout::KnockOutFrame;
 use crate::stack::Frame;
-use crate::state::GameState;
+use crate::state::{GameState, ZoneError};
 use crate::turn::{OncePerTurn, TurnFrame, TurnInfo};
 use crate::zones::{FieldPokemon, Location, Zone};
 
@@ -343,22 +343,7 @@ pub(crate) fn play(
         Some(TrainerKind::Stadium) => {
             let cards = played_together(state, player, card, together)
                 .ok_or(InternalError::UnexpectedChoice(Choice::Play { card }))?;
-            // 場のスタジアムは、出した人のトラッシュへ移してから入れ替える。
-            for owner in PlayerId::ALL {
-                if let Some(old) = state.zones(owner).stadium() {
-                    state.move_card(
-                        old,
-                        Location::new(owner, Zone::Stadium),
-                        Location::new(owner, Zone::Discard),
-                    )?;
-                }
-            }
-            for &card in &cards {
-                state.move_card(card, hand, Location::new(player, Zone::Stadium))?;
-            }
-            if way == PlayWay::Turned {
-                state.zones_mut(player).turn_stadium();
-            }
+            replace_stadium(state, &cards, hand, way == PlayWay::Turned)?;
             state.mark_used(OncePerTurn::PlayStadium)?;
             let turn = state.turn();
             // どちらを選んでも、両者に見える記録が同じになるように、場のスタジアムを指すカードで残す。
@@ -400,6 +385,32 @@ pub(crate) fn play(
     }
 }
 
+/// `from` の `cards` を、`from` のプレイヤーのスタジアムとして場に出す。場のスタジアムは、出した人のトラッシュへ
+/// 移してから入れ替える。
+pub(crate) fn replace_stadium(
+    state: &mut GameState,
+    cards: &[CardIdx],
+    from: Location,
+    turned: bool,
+) -> Result<(), ZoneError> {
+    for owner in PlayerId::ALL {
+        if let Some(old) = state.zones(owner).stadium() {
+            state.move_card(
+                old,
+                Location::new(owner, Zone::Stadium),
+                Location::new(owner, Zone::Discard),
+            )?;
+        }
+    }
+    for &card in cards {
+        state.move_card(card, from, Location::new(from.player, Zone::Stadium))?;
+    }
+    if turned {
+        state.zones_mut(from.player).turn_stadium();
+    }
+    Ok(())
+}
+
 /// `player` が、この番にサポートをまだ使えるか。
 fn supporters_left(state: &GameState, turn: TurnInfo, player: PlayerId) -> bool {
     if !turn.has_used(OncePerTurn::PlaySupporter) {
@@ -424,7 +435,8 @@ fn stadium_effect(state: &GameState) -> Option<(CardIdx, &crate::catalog::UseEff
         .into_iter()
         .find_map(|player| state.zones(player).stadium())?;
     let id = state.card(card)?.id();
-    Some((card, state.catalog().trainer_effect(id)?))
+    let usage = state.catalog().trainer_effect(id)?;
+    (!state.derived().stadiums_negated()).then_some((card, usage))
 }
 
 /// 手番のプレイヤーが、場のスタジアムの効果を使えるか。どちらが出したスタジアムでも、

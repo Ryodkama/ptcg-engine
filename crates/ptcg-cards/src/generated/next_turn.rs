@@ -11,7 +11,7 @@ use ptcg_engine::{
     TriggerWhen, Var, Whose,
 };
 
-use super::{continuous, n, sub};
+use super::{attack_name, continuous, n, sub};
 use crate::registry::{
     AttackText, Entry, before_damage, effects, gx_attack, usable_when, vstar_power,
 };
@@ -2758,6 +2758,37 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(gx_attack()))
         },
     },
+    // 全体 次の相手の番の終わりまで、おたがいの場の「ポケモンのどうぐ」「スタジアム」の効果は、すべてなくなる。（新しく場に出したカードもふくむ。）
+    Entry {
+        key: "次の相手の番の終わりまで、\
+              おたがいの場の「ポケモンのどうぐ」「スタジアム」の効果は、\
+              すべてなくなる。（新しく場に出したカードもふくむ。）",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ApplyContinuousToPlayer {
+                    player: PlayerSpec::You,
+                    recipients: Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                    effect: ContinuousEffect::NegateTools,
+                    duration: Duration::UntilEndOfOpponentsNextTurn,
+                    per: None,
+                },
+                Effect::ApplyContinuousToPlayer {
+                    player: PlayerSpec::Opponent,
+                    recipients: Recipients::Field(FieldFilter::new(Whose::Own, Position::Any)),
+                    effect: ContinuousEffect::NegateTools,
+                    duration: Duration::UntilEndOfOpponentsNextTurn,
+                    per: None,
+                },
+                Effect::ApplyContinuousToPlayer {
+                    player: PlayerSpec::You,
+                    recipients: Recipients::Players(Whose::Both),
+                    effect: ContinuousEffect::NegateStadiums,
+                    duration: Duration::UntilEndOfOpponentsNextTurn,
+                    per: None,
+                },
+            ])))
+        },
+    },
     // 全体 次の相手の番の終わりまで、相手の場・手札・トラッシュのカードに書かれている特性は、すべてなくなる。（新しく場に出したカードもふくむ。）
     Entry {
         key: "次の相手の番の終わりまで、\
@@ -2780,6 +2811,21 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     per: None,
                 },
             ])))
+        },
+    },
+    // 全体 次の自分の番、このポケモンが「{card_name}」で投げるコインの数は{n}回になる。（値 6）
+    Entry {
+        key: "次の自分の番、\
+              このポケモンが「{card_name}」で投げるコインの数は6回になる。",
+        build: |p| {
+            Ok(effects(continuous(
+                Target::This,
+                ContinuousEffect::CoinsOfAttack {
+                    attack: attack_name(p.card_name(0)?)?,
+                    count: 6,
+                },
+                Duration::OwnNextTurn,
+            )))
         },
     },
     // 句 次の自分の番、このポケモンの「{card_name}」のダメージは「+{n}」される。（値 100）

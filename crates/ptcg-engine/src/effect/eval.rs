@@ -18,6 +18,7 @@ use crate::derived::{EnergyUnit, PokemonDerived};
 use crate::history::{Happening, KnockOutRecord};
 use crate::ids::{AttackIndex, AttackRef, CardId, CardIdx, PlayerId, PokemonId, Skill};
 use crate::knockout::AttackKnockOut;
+use crate::play::has_room_for_tool;
 use crate::state::GameState;
 use crate::trigger::EventFacts;
 use crate::turn::{TurnInfo, evolution_timing_allows};
@@ -594,6 +595,10 @@ impl<'a> Scope<'a> {
                 }
                 PokemonFilter::AllOf(traits) => self.has_traits(pokemon, traits),
                 PokemonFilter::WithSkill(skill) => self.has_skill(pokemon, skill),
+                PokemonFilter::TakesTool(tool) => {
+                    let tool = self.vars.cards(tool).first();
+                    tool.is_some_and(|&tool| takes_moved_tool(self.state, tool, pokemon))
+                }
                 PokemonFilter::WithToolOrSpecialEnergy => {
                     let special = |&card: &CardIdx| {
                         let kind = self.state.card(card);
@@ -800,6 +805,7 @@ impl<'a> Scope<'a> {
             PokemonFilter::SharesTypeWithField(_)
             | PokemonFilter::SharesTypeWithActive(_)
             | PokemonFilter::WithToolOrSpecialEnergy
+            | PokemonFilter::TakesTool(_)
             | PokemonFilter::WithSkill(Skill::Ability(_))
             | PokemonFilter::Damaged
             | PokemonFilter::Other(_)
@@ -1261,6 +1267,12 @@ impl<'a> Scope<'a> {
                 });
                 holds.unwrap_or(false)
             }
+            &Cond::HasEnergyFor(attack) => {
+                let user = self.pokemon.zip(self.vars.attack(attack));
+                user.is_some_and(|(pokemon, attack)| {
+                    crate::attack::has_printed_energy(self.state, pokemon, attack)
+                })
+            }
             Cond::UsedAbilityNamed(player, part) => {
                 self.state
                     .used_abilities()
@@ -1685,6 +1697,11 @@ impl Scope<'_> {
                 kind.is_pokemon()
                     && discarded.any(|card| is_pokemon(card) && same_name(state, *card, id))
             }
+            CardFilter::OtherStadium(var) => {
+                kind.trainer() == Some(TrainerKind::Stadium)
+                    && catalog.stadium_partner(id).is_none()
+                    && !(self.vars.cards(*var).iter()).any(|&other| same_name(state, other, id))
+            }
             CardFilter::NotChosen(var) => !self.vars.cards(*var).contains(&card),
             CardFilter::EvolvesFrom(target, timing) => self
                 .targets(*target)
@@ -1712,6 +1729,21 @@ impl Scope<'_> {
             }
         }
     }
+}
+
+/// 場のポケモンについているどうぐ `tool` を、同じ側の別の `pokemon` につけ替えられるか。
+pub(crate) fn takes_moved_tool(state: &GameState, tool: CardIdx, pokemon: &FieldPokemon) -> bool {
+    let holder = PlayerId::ALL.into_iter().find_map(|player| {
+        let (_, holder) = state.zones(player).holder_of_tool(tool)?;
+        Some((player, holder))
+    });
+    let at = state.find_pokemon(pokemon.card());
+    holder.zip(at).is_some_and(|((player, holder), at)| {
+        player == at.player
+            && holder != pokemon.card()
+            && has_room_for_tool(state, pokemon)
+            && can_attach(state, tool, pokemon.card())
+    })
 }
 
 /// 場に出ていない `card`（ID は `id`）の、名前とタイプと区分のほかを調べられないか。

@@ -673,6 +673,7 @@ fn later_pokemon() -> [(CardId, TestPokemon); 6] {
         Effect::ForbidAttack {
             target: opponent_active(),
             attack: V1,
+            others: false,
             duration: Duration::OpponentsNextTurn,
         },
     ]);

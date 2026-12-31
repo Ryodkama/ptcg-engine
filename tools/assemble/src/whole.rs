@@ -6,6 +6,7 @@
 //! 1 か所だけにするため。
 
 pub(crate) mod black_white;
+pub(crate) mod bw_xy_rest;
 pub(crate) mod decks;
 pub(crate) mod evolving;
 pub(crate) mod obsidian;

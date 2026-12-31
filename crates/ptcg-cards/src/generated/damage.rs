@@ -3,12 +3,12 @@
 //! @generated `tools/assemble` の `generate` が書く。手で直さない。
 
 use ptcg_engine::{
-    AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond, ContinuousEffect,
-    DamageCondition, DamageSpec, Destination, Duration, Effect, EnergyFilter, EnergyType, Expr,
-    FieldFilter, Flips, Hp, KnockOutCondition, LastAttacker, PlayerSpec, PokemonAction,
-    PokemonFilter, PokemonGroup, PokemonTraits, Position, PrizeSource, Recipients, RetreatCost,
-    Selection, SpecialCondition, Stage, TagFilter, Target, TrainerKind, Trigger, TriggerWhen, Var,
-    WeaknessRule, Whose,
+    AttackSource, AttackerKind, CardFilter, CardSource, CardTag, CardZone, Cmp, Cond,
+    ContinuousEffect, DamageCondition, DamageSpec, Destination, Duration, Effect, EnergyFilter,
+    EnergyType, Expr, FieldFilter, Flips, Hp, KnockOutCondition, LastAttacker, PlayerSpec,
+    PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits, Position, PrizeSource, Recipients,
+    RetreatCost, Selection, SpecialCondition, Stage, TagFilter, Target, TrainerKind, Trigger,
+    TriggerWhen, Var, WeaknessRule, Whose,
 };
 
 use super::{
@@ -23265,6 +23265,30 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ))
         },
     },
+    // 全体 相手の場のポケモンが持っているワザを1つ選び、このワザとして使う。選んだワザに必要なエネルギーがこのポケモンについていなければ、このワザは失敗。
+    Entry {
+        key: "相手の場のポケモンが持っているワザを1つ選び、このワザとして使う。\
+              選んだワザに必要なエネルギーがこのポケモンについていなければ、\
+              このワザは失敗。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseAttack {
+                    chooser: PlayerSpec::You,
+                    from: AttackSource::Pokemon(
+                        PokemonGroup::Field(PlayerSpec::Opponent),
+                        PokemonFilter::Any,
+                    ),
+                    optional: false,
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::Not(Box::new(Cond::HasEnergyFor(Var(0)))),
+                    Effect::FailAttack,
+                ),
+                Effect::UseAttack(Var(0)),
+            ])))
+        },
+    },
     // 句 {count}×{n}ダメージ。（値 20、相手のポケモン全員についているエネルギーの数）
     Entry {
         key: "相手の場のポケモンについているエネルギーの合計×20ダメージ。",
@@ -32094,6 +32118,42 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                 Effect::Heal {
                     target: Target::Chosen(Var(0)),
                     amount: mul(Expr::EnergiesOf(Target::This, EnergyType::Water), n(10)),
+                },
+            ])))
+        },
+    },
+    // 全体 自分または相手の場のポケモンについている「ポケモンのどうぐ」を1枚選び、選んだ側の場のポケモンにつけ替える。（選んだ「ポケモンのどうぐ」をつけられるポケモンがいない場合、このワザは失敗。）
+    Entry {
+        key: "自分または相手の場のポケモンについている「ポケモンのどうぐ」を1枚選び、\
+              選んだ側の場のポケモンにつけ替える。\
+              （選んだ「ポケモンのどうぐ」をつけられるポケモンがいない場合、\
+              このワザは失敗。）",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Tools(Target::BothFields),
+                    filter: CardFilter::Any,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::Not(Box::new(Cond::has_pokemon(
+                        PokemonGroup::BothFields,
+                        PokemonFilter::TakesTool(Var(0)),
+                    ))),
+                    Effect::FailAttack,
+                ),
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::BothFields,
+                    filter: PokemonFilter::TakesTool(Var(0)),
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(1),
+                },
+                Effect::AttachTool {
+                    cards: Var(0),
+                    to: Target::Chosen(Var(1)),
                 },
             ])))
         },

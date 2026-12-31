@@ -194,6 +194,16 @@ pub(crate) fn energies_needed(
     Some(cost_of(state, pokemon, attack)?.total())
 }
 
+/// 場のポケモン `pokemon` に、カードに書かれている、ワザ `attack` に必要なエネルギーがついているか。
+pub(crate) fn has_printed_energy(state: &GameState, pokemon: PokemonId, attack: AttackRef) -> bool {
+    let printed = printed_attack(state, attack);
+    let values =
+        field_pokemon(state, pokemon).and_then(|pokemon| state.derived().pokemon(pokemon.card()));
+    printed
+        .zip(values)
+        .is_some_and(|(printed, values)| values.energy().pays(&Cost::printed(&printed.cost)))
+}
+
 /// 場のポケモン `pokemon` についている `energy_type` のエネルギーのうち、ワザ `attack` を使うのに要らない個数。
 pub(crate) fn spare_energies(
     state: &GameState,
@@ -326,7 +336,8 @@ fn bench_attacks(state: &GameState, turn: TurnInfo, pokemon: &FieldPokemon) -> V
 }
 
 /// 場の `user` が、いちばん上のカードのほかに、ワザを使えるカード。BREAK進化ポケモンが引きつぐカードのあとに、効果で
-/// 使えるカードが、進化前のカード（下から）、ベンチ、どうぐ、場のたねポケモン、おたがいの場、トラッシュのたねポケモンの順に続く。
+/// 使えるカードが、進化前のカード（下から）、ベンチ、どうぐ、場のたねポケモン、おたがいの場、
+/// 相手のバトルポケモン、トラッシュのたねポケモンの順に続く。
 fn lenders(
     state: &GameState,
     player: PlayerId,
@@ -369,6 +380,10 @@ fn lenders(
             let field = state.zones(player).field();
             cards.extend(field.flat_map(|pokemon| state.text_cards(pokemon)));
         }
+    }
+    if derived.may_use_attacks_of(AttackLender::OpponentsActive) {
+        let active = state.zones(player.opponent()).active().into_iter();
+        cards.extend(active.flat_map(|pokemon| state.text_cards(pokemon)));
     }
     if derived.may_use_attacks_of(AttackLender::OwnDiscardedBasics) {
         let without_rule = |&card: &CardIdx| {
@@ -417,6 +432,10 @@ impl Declaring<'_> {
             .iter()
             .any(|&forbidden| forbidden == attack || named(forbidden) == Some(&printed.name))
         {
+            return false;
+        }
+        let chosen = |&only: &AttackRef| only == attack || named(only) == Some(&printed.name);
+        if !self.derived.only_attacks().iter().all(chosen) {
             return false;
         }
         let Some(def) = attack_def(self.state, attack) else {

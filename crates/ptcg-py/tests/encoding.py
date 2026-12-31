@@ -306,7 +306,7 @@ def expected(cards, observation):
         ):
             amount = 0
         attack_card = 0
-        if name == "CannotUseAttackOf":
+        if name in ("CannotUseAttackOf", "OnlyAttackOf"):
             attack_card = detail["card"]
         elif name == "AttackDamageOf":
             attack_card = detail["attack"]["card"]

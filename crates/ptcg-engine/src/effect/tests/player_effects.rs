@@ -4,7 +4,8 @@ use super::prizes::assert_hides;
 use super::*;
 use crate::applied::{Duration, EffectPeriod};
 use crate::catalog::{
-    ContinuousEffect, FieldFilter, Hp, Passive, Position, PrizeSource, Recipients, UseEffect, Whose,
+    ContinuousEffect, FieldFilter, Hp, Passive, PassiveCondition, Position, PrizeSource,
+    Recipients, UseEffect, Whose,
 };
 use crate::testing::{OPPONENT, pokemon};
 
@@ -57,12 +58,13 @@ fn cards() -> Arc<dyn CardCatalog> {
         .attack(&[], 200)
         .effect(push);
     let next = TestPokemon::basic(EnergyType::Fire, 90).evolves_from(Stage::Stage1, MON);
-    let pad = ContinuousEffect::MaxHpAtRetreatCost {
-        cost: 4,
-        amount: 50,
+    let four = PassiveCondition::HolderRetreatCost {
+        at_least: 4,
+        at_most: 4,
     };
+    let pad = Passive::new(Recipients::This, ContinuousEffect::MaxHp(50)).only_while(four);
     catalog()
-        .add_tool(TOOL, [Passive::new(Recipients::This, pad)])
+        .add_tool(TOOL, [pad])
         .add_pokemon(CALLER, caller)
         .add_pokemon(PUSHER, pusher)
         .add_pokemon(NEXT, next)

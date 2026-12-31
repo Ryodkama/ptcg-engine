@@ -442,13 +442,21 @@ fn vocabulary_names_match_the_dictionary() {
                 energy_type: T::Darkness,
             },
             E::ResistanceMinus(40),
-            E::MaxHpAtRetreatCost {
-                cost: 4,
-                amount: 50,
-            },
             E::CannotUseGxAttacks,
             E::CannotPlayFromHand,
             E::AnyNumberOfEnergiesFromHand,
+            E::OnlyAttackOf(AttackRef {
+                card: CardId(1),
+                attack: AttackIndex(0),
+            }),
+            E::CoinsOfAttack {
+                attack: SkillNameId(0),
+                count: 6,
+            },
+            E::TurnDraw(2),
+            E::CalculatesWeaknessOnBench,
+            E::TypesOfOpponentsActive,
+            E::NegateStadiums,
         ],
     );
     check_names(
@@ -517,6 +525,10 @@ fn every_tag_has_its_own_code() {
         (
             v::Argument::AttacksOf(AttackLender::BothFields),
             "both_fields",
+        ),
+        (
+            v::Argument::AttacksOf(AttackLender::OpponentsActive),
+            "opponents_active",
         ),
         (v::Argument::RemainingHpAtMost, "remaining_hp_at_most"),
         (v::Argument::OfAttackersWeakness, "of_attackers_weakness"),

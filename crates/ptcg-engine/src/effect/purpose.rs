@@ -527,6 +527,12 @@ impl<'a> Tracer<'a> {
                 self.add_if(self.holds(*pokemon), Purpose::Discard);
             }
             Effect::PutInActive { card } => self.add_if(self.holds(*card), Purpose::ToActive),
+            Effect::PutStadiumInPlay { card, .. } => {
+                self.add_if(self.holds(*card), Purpose::Unknown);
+            }
+            Effect::MorePoisonCounters { target, .. } => {
+                self.add_if(self.aims_at(*target), Purpose::ReceiveEffect);
+            }
             Effect::ForbidAttack { target, attack, .. } => {
                 self.add_if(self.holds(*attack), Purpose::ForbidAttack);
                 self.add_if(self.aims_at(*target), Purpose::ReceiveEffect);
@@ -753,6 +759,7 @@ mod tests {
         let forbid = |target, attack| Effect::ForbidAttack {
             target,
             attack,
+            others: false,
             duration: Duration::OpponentsNextTurn,
         };
         assert_eq!(

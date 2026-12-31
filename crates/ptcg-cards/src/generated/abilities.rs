@@ -1384,6 +1384,24 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             }))
         },
     },
+    // 全体 このポケモンが、相手のポケモンから受けるワザのダメージは、相手のバトルポケモンのにげるために必要なエネルギーの数×{n}ダメージぶん、小さくなる。（値 10）
+    Entry {
+        key: "このポケモンが、相手のポケモンから受けるワザのダメージは、\
+              相手のバトルポケモンのにげるために必要なエネルギーの数×10ダメージぶん\
+              、小さくなる。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::DamageTaken {
+                        amount: -10,
+                        when: DamageCondition::OpponentsPokemon,
+                    },
+                )
+                .per(PassiveCount::OpponentsActiveRetreatCost),
+            ]))
+        },
+    },
     // 全体 このポケモンが、相手のポケモン（{type}ポケモンをのぞく）から受けるワザのダメージは「-{n}」される。（値 炎、30）
     Entry {
         key: "このポケモンが、\
@@ -5354,6 +5372,20 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     Whose::Own,
                     Position::Active,
                 ))),
+            ]))
+        },
+    },
+    // 全体 このポケモンがバトル場にいるかぎり、相手の番に、相手が投げるコインは、すべてウラとしてあつかう。
+    Entry {
+        key: "このポケモンがバトル場にいるかぎり、相手の番に、相手が投げるコインは、\
+              すべてウラとしてあつかう。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::Players(Whose::Opponent),
+                    ContinuousEffect::CoinsAreTails,
+                )
+                .only_while(PassiveCondition::ActiveInOpponentsTurn),
             ]))
         },
     },
@@ -9628,6 +9660,38 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 全体 このポケモンは、バトル場にいるかぎり、相手のバトルポケモンが持っているワザを使える。［ワザを使うためのエネルギーは必要。］
+    Entry {
+        key: "このポケモンは、バトル場にいるかぎり、\
+              相手のバトルポケモンが持っているワザを使える。\
+              ［ワザを使うためのエネルギーは必要。］",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::UseAttacksOf(AttackLender::OpponentsActive),
+                )
+                .only_while(PassiveCondition::Holder(FieldFilter::new(
+                    Whose::Own,
+                    Position::Active,
+                ))),
+            ]))
+        },
+    },
+    // 全体 このポケモンは、バトル場にいるかぎり、相手のバトルポケモンと同じタイプになる。
+    Entry {
+        key: "このポケモンは、バトル場にいるかぎり、\
+              相手のバトルポケモンと同じタイプになる。",
+        build: |_| {
+            Ok(passives(vec![
+                Passive::new(Recipients::This, ContinuousEffect::TypesOfOpponentsActive)
+                    .only_while(PassiveCondition::Holder(FieldFilter::new(
+                        Whose::Own,
+                        Position::Active,
+                    ))),
+            ]))
+        },
+    },
     // 句 このポケモンは、ベンチにいるかぎり、ワザのダメージを受けない。
     Entry {
         key: "このポケモンは、ベンチにいるかぎり、ワザのダメージを受けない。",
@@ -12316,6 +12380,46 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     Cmp::Ge,
                     n(1),
                 )),
+            ))
+        },
+    },
+    // 全体 場に出ているスタジアムをトラッシュする。その後、自分のトラッシュから別の名前のスタジアムを1枚選び、場に出す。この特性は、自分の番に1回使える。
+    Entry {
+        key: "場に出ているスタジアムをトラッシュする。\
+              その後、自分のトラッシュから別の名前のスタジアムを1枚選び、場に出す。\
+              この特性は、自分の番に1回使える。",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::OncePerTurn,
+                UseEffect::new(
+                    Effect::seq([
+                        Effect::CollectCards {
+                            from: CardSource::Stadium,
+                            filter: CardFilter::Any,
+                            store: Var(0),
+                        },
+                        Effect::MoveCards {
+                            cards: Var(0),
+                            to: Destination::Discard,
+                        },
+                    ])
+                    .and_then(Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Discard,
+                            },
+                            filter: CardFilter::OtherStadium(Var(0)),
+                            selection: Selection::Exactly(n(1)),
+                            store: Var(1),
+                        },
+                        Effect::PutStadiumInPlay {
+                            card: Var(1),
+                            turned: None,
+                        },
+                    ])),
+                ),
             ))
         },
     },
