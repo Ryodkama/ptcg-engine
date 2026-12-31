@@ -32,6 +32,11 @@ run = [
   "if [ -f target/release/ptcg-cli.exe ]; then cp target/release/ptcg-cli.exe bin/; else cp target/release/ptcg-cli bin/; fi",
 ]
 
+[tasks."build:pgo"]
+description = "ptcg-cli と ptcg-py の wheel を、対戦の記録で最適化（PGO）して target/pgo/dist に作る"
+shell = "bash -c"
+run = "scripts/pgo-build.sh"
+
 [tasks.lint]
 description = "静的解析（依存、TOML、シェル、GitHub Actions、綴り）"
 # Windows でも glob を展開するため

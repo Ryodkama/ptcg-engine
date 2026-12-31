@@ -21,6 +21,14 @@ mise exec -- maturin develop --release --manifest-path crates/ptcg-py/Cargo.toml
 mise exec -- maturin build --release --manifest-path crates/ptcg-py/Cargo.toml --out dist
 ```
 
+学習や探索でたくさんの対戦を回すなら、より速い wheel を作れます。実際に対戦を進めて記録を取り、その記録を使ってビルドし直すので、2 回分のビルドの時間がかかります。
+
+```sh
+mise run build:pgo
+```
+
+`target/pgo/dist` に `ptcg_py` の wheel と `ptcg-cli` ができます。対戦の結果はふだんのビルドと変わりません。`data/` に実際のカードとデッキがあれば、その対戦を記録します。注意することと測った値は[設計書の 4.8](../design-runtime.md)にあります。
+
 ## 1 つの対戦を進める
 
 リポジトリに入っている架空のカードで動く例です。

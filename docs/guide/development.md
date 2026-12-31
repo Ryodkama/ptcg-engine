@@ -21,6 +21,7 @@ macOS で C のコンパイルに失敗するときは、環境変数 `SDKROOT` 
 | `mise run check` | 静的解析、整形の確認、clippy、Rust のテスト |
 | `mise run py:test` | Python のテスト |
 | `mise run ffi:test` | C の例のビルドと実行 |
+| `mise run build:pgo` | 対戦の記録で最適化した `ptcg-cli` と Python の wheel を作る |
 
 CI は `check`、`py:test`、`ffi:test` と、コミットの件名の検査を行います。
 
