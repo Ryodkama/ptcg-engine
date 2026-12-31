@@ -3001,6 +3001,7 @@ impl GameState {
                     )
             )
         });
+        debug_assert!((self.cards().iter()).all(|card| self.catalog.hears_all_of(card.id())));
         if self.core.board.cards.len() > MAX_CARDS {
             violations.push(InvariantViolation::TooManyCards {
                 len: self.core.board.cards.len(),

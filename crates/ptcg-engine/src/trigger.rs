@@ -66,6 +66,58 @@ pub enum TriggerTiming {
     Checkup,
 }
 
+impl TriggerWhen {
+    /// この出来事を照合する時期。同じ出来事の [`TriggerEvent::timing`] と合わせる。
+    fn timing(self) -> TriggerTiming {
+        match self {
+            TriggerWhen::Damaged
+            | TriggerWhen::DamagedInActiveByOpponent
+            | TriggerWhen::DamagedByOpponent
+            | TriggerWhen::OwnDamagedInActiveByOpponent(_)
+            | TriggerWhen::OwnNamedDamagedInActiveByOpponent(_) => TriggerTiming::OnDamaged,
+            TriggerWhen::OpponentsActiveBenched(_)
+            | TriggerWhen::OpponentRetreated
+            | TriggerWhen::EvolvedFromHand(_)
+            | TriggerWhen::BasicPutOnBench { .. }
+            | TriggerWhen::BasicPlayedToBench
+            | TriggerWhen::OwnActiveBenched => TriggerTiming::OnBenched,
+            TriggerWhen::EnergyAttachedFromHand(_)
+            | TriggerWhen::EnergyOfAttachedFromHand(_)
+            | TriggerWhen::EnergyAttached(_)
+            | TriggerWhen::AttachedFromHand(_) => TriggerTiming::OnAttachEnergy,
+            TriggerWhen::DiscardedByHoldersAttack(_) => TriggerTiming::AfterAttack,
+            TriggerWhen::DiscardedFromDeckByOpponent | TriggerWhen::DiscardedFromHandByOpponent => {
+                TriggerTiming::OnDiscardedFromDeck
+            }
+            TriggerWhen::DiscardedByOwnTrainer(_) => TriggerTiming::OnDiscardedByTrainer,
+            TriggerWhen::EndOfTurn(_) => TriggerTiming::EndOfTurn,
+            TriggerWhen::Checkup | TriggerWhen::StayedAsleep => TriggerTiming::Checkup,
+            TriggerWhen::KnockedOut { .. } => TriggerTiming::OnKnockOut,
+        }
+    }
+}
+
+/// 時期の集まり。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct TimingSet(u16);
+
+impl TimingSet {
+    /// `triggers` を照合する時期を足す。
+    pub(crate) fn add<'a>(&mut self, triggers: impl IntoIterator<Item = &'a Trigger>) {
+        for trigger in triggers {
+            self.0 |= Self::bit(trigger.when.timing());
+        }
+    }
+
+    fn contains(self, timing: TriggerTiming) -> bool {
+        self.0 & Self::bit(timing) != 0
+    }
+
+    fn bit(timing: TriggerTiming) -> u16 {
+        1 << timing as u16
+    }
+}
+
 impl TriggerTiming {
     /// 同時に働く効果の順番を決めるプレイヤー（docs/design-effects.md 6.1 の表）。
     /// `turn` は今の番で、ポケモンチェックの間は終えた番。
@@ -331,7 +383,7 @@ fn heard_damage(state: &GameState, events: &[TriggerEvent]) -> Vec<TriggerEvent>
     let Some(turn) = state.turn().filter(|_| events.iter().any(received)) else {
         return Vec::new();
     };
-    let listeners = listeners(state, turn);
+    let listeners = listeners(state, turn, TriggerTiming::OnDamaged);
     let mut heard = Vec::new();
     for &event in events {
         let mut origins: Vec<Origin> = Vec::new();
@@ -379,6 +431,14 @@ enum Occasion {
 }
 
 impl Occasion {
+    fn timing(self) -> TriggerTiming {
+        match self {
+            Occasion::Event(event) => event.timing(),
+            Occasion::EndOfTurn => TriggerTiming::EndOfTurn,
+            Occasion::Checkup => TriggerTiming::Checkup,
+        }
+    }
+
     fn facts(self) -> EventFacts {
         match self {
             Occasion::Event(event) => event.facts(),
@@ -596,7 +656,7 @@ pub(crate) fn take_matches(state: &mut GameState, timing: TriggerTiming) -> Opti
     if occasions.is_empty() {
         return None;
     }
-    let pending = collect(state, &occasions);
+    let pending = collect(state, timing, &occasions);
     (!pending.is_empty()).then(|| TriggerFrame::new(timing, pending))
 }
 
@@ -610,7 +670,7 @@ pub(crate) fn add_checkup_events(
         return remaining;
     }
     let occasions: Vec<Occasion> = events.into_iter().map(Occasion::Event).collect();
-    let pending = collect(state, &occasions);
+    let pending = collect(state, TriggerTiming::Checkup, &occasions);
     match remaining {
         Some(remaining) => Some(remaining.with_more(pending)),
         None if pending.is_empty() => None,
@@ -618,13 +678,13 @@ pub(crate) fn add_checkup_events(
     }
 }
 
-/// `occasions` のそれぞれに働く効果を、機会の順、聞いているものの順に並べる。
+/// `timing` の `occasions` のそれぞれに働く効果を、機会の順、聞いているものの順に並べる。
 /// 受けている効果は、番の中かポケモンチェックの中かで働くものを選ぶ。
-fn collect(state: &GameState, occasions: &[Occasion]) -> Vec<Pending> {
+fn collect(state: &GameState, timing: TriggerTiming, occasions: &[Occasion]) -> Vec<Pending> {
     let Some(turn) = state.turn() else {
         return Vec::new();
     };
-    let listeners = listeners(state, turn);
+    let listeners = listeners(state, turn, timing);
     // 重ならない特性は、持ち主ごとに 1 匹ぶんだけ働く。同じ特性かは、名前で決める。
     let mut worked: Vec<(PlayerId, &str)> = Vec::new();
     let mut same_damage: Vec<TriggerEvent> = Vec::new();
@@ -823,10 +883,7 @@ fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pend
             | TriggerWhen::KnockedOut { .. },
         ) => false,
     };
-    if state.derived().stadiums_negated() {
-        return Vec::new();
-    }
-    PlayerId::ALL
+    let pending: Vec<Pending> = PlayerId::ALL
         .into_iter()
         .filter_map(|player| state.zones(player).stadium())
         .filter_map(|stadium| Some((stadium, state.card(stadium)?.id())))
@@ -842,14 +899,20 @@ fn of_stadium(state: &GameState, occasion: Occasion, turn: TurnInfo) -> Vec<Pend
                 attached_to: occasion.attached_to(state),
             })
         })
-        .collect()
+        .collect();
+    unless_negated(state, pending)
+}
+
+/// スタジアムの効果 `pending` を、スタジアムの効果がなくなっていれば捨てる。
+fn unless_negated(state: &GameState, pending: Vec<Pending>) -> Vec<Pending> {
+    if pending.is_empty() || state.derived().stadiums_negated() {
+        return Vec::new();
+    }
+    pending
 }
 
 /// 場のスタジアムの、ポケモンチェックのたびに働く効果。使うのはスタジアムの持ち主。
 fn stadium_at_checkup(state: &GameState) -> Vec<Pending> {
-    if state.derived().stadiums_negated() {
-        return Vec::new();
-    }
     let stadiums = PlayerId::ALL.into_iter();
     let stadiums = stadiums.filter_map(|player| Some((player, state.zones(player).stadium()?)));
     let triggers = stadiums.flat_map(|(owner, stadium)| {
@@ -858,7 +921,7 @@ fn stadium_at_checkup(state: &GameState) -> Vec<Pending> {
         let triggers = triggers.unwrap_or_default().iter();
         triggers.map(move |trigger| (owner, stadium, trigger))
     });
-    triggers
+    let pending = triggers
         .filter(|(.., trigger)| trigger.when == TriggerWhen::Checkup)
         .map(|(owner, stadium, trigger)| Pending {
             origin: Origin::Trainer(stadium),
@@ -868,8 +931,8 @@ fn stadium_at_checkup(state: &GameState) -> Vec<Pending> {
             decider: None,
             event: Occasion::Checkup.facts(),
             attached_to: None,
-        })
-        .collect()
+        });
+    unless_negated(state, pending.collect())
 }
 
 /// 出来事を聞いているもの。特性か、場のポケモンかプレイヤーの期限付きのリスナー。
@@ -886,20 +949,27 @@ struct Listener<'a> {
     once: Option<&'a str>,
 }
 
-/// 今聞いているもの。番のプレイヤー、相手の順に、バトル場、ベンチの順で、特性（表記の順）、
+/// `timing` の出来事を、今聞いているもの。番のプレイヤー、相手の順に、バトル場、ベンチの順で、特性（表記の順）、
 /// 付いているどうぐ（つけた順）、付いている特殊エネルギー（つけた順）、受けたリスナー（受けた順）、そのあとに
 /// プレイヤーのリスナー（使った順）と並べる。
 /// 並びは順番を選ぶ判断の選択肢の並びにだけ使う。
-fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
+///
+/// ほとんどの出来事は、聞くものが場に無い。聞くものがあるときだけ、なくなっているかを派生値で見る。
+fn listeners(state: &GameState, turn: TurnInfo, timing: TriggerTiming) -> Vec<Listener<'_>> {
     let phase = state.phase();
-    let special_energy = state.derived().special_energy_in_play();
+    let in_time = |trigger: &&Trigger| trigger.when.timing() == timing;
+    // 対戦のどのカードも聞かない時期なら、場のカードを調べない。
+    let heard = state.catalog().heard_timings();
+    let by_ability = heard.abilities.contains(timing);
+    let by_tool = heard.trainers.contains(timing);
+    let by_energy = heard.energies.contains(timing);
     let mut listeners = Vec::new();
     for player in [turn.player(), turn.player().opponent()] {
         for pokemon in state.zones(player).field() {
             let card = pokemon.card();
             let id = pokemon.id();
             let holder = Some(id);
-            for of in state.text_cards(pokemon) {
+            for of in state.text_cards(pokemon).take_while(|_| by_ability) {
                 let Some(instance) = state.card(of) else {
                     continue;
                 };
@@ -910,13 +980,13 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
                             .pokemon(card)
                             .is_some_and(PokemonDerived::abilities_active)
                     };
-                    if ability.triggers.is_empty() || !is_active() {
+                    if !ability.triggers.iter().any(|t| in_time(&t)) || !is_active() {
                         continue;
                     }
                     // 「このカードを手札から出して進化させたとき」は、BREAK進化のカードを出したときには働かない
                     // （`declared`）。
                     let of_this_card = TriggerWhen::EvolvedFromHand(TriggerPokemon::This);
-                    let triggers = ability.triggers.iter();
+                    let triggers = ability.triggers.iter().filter(in_time);
                     let triggers = triggers.filter(|t| of == card || t.when != of_this_card);
                     listeners.extend(triggers.map(|trigger| Listener {
                         holder,
@@ -928,7 +998,7 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
                     }));
                 }
             }
-            for &tool in pokemon.tools() {
+            for &tool in pokemon.tools().iter().take_while(|_| by_tool) {
                 let Some(instance) = state.card(tool) else {
                     continue;
                 };
@@ -939,10 +1009,10 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
                         .pokemon(card)
                         .is_some_and(|values| values.tool_negated(tool))
                 };
-                if triggers.is_empty() || is_negated() {
+                if !triggers.iter().any(|t| in_time(&t)) || is_negated() {
                     continue;
                 }
-                listeners.extend(triggers.iter().map(|trigger| Listener {
+                listeners.extend(triggers.iter().filter(in_time).map(|trigger| Listener {
                     holder,
                     user: player,
                     decider: None,
@@ -951,15 +1021,10 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
                     once: None,
                 }));
             }
-            let energies = if special_energy {
-                pokemon.energies()
-            } else {
-                &[]
-            };
-            for &energy in energies {
+            for &energy in pokemon.energies().iter().take_while(|_| by_energy) {
                 let def =
                     (state.card(energy)).and_then(|card| state.catalog().special_energy(card.id()));
-                let Some(def) = def.filter(|def| !def.triggers.is_empty()) else {
+                let Some(def) = def.filter(|def| def.triggers.iter().any(|t| in_time(&t))) else {
                     continue;
                 };
                 let is_negated = state
@@ -969,7 +1034,7 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
                 if is_negated {
                     continue;
                 }
-                listeners.extend(def.triggers.iter().map(|trigger| Listener {
+                listeners.extend(def.triggers.iter().filter(in_time).map(|trigger| Listener {
                     holder,
                     user: player,
                     decider: None,
@@ -981,6 +1046,7 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
             listeners.extend(
                 state
                     .listeners_on(id, phase)
+                    .filter(|(trigger, ..)| in_time(trigger))
                     .map(|(trigger, origin, user)| Listener {
                         holder,
                         user,
@@ -992,6 +1058,7 @@ fn listeners(state: &GameState, turn: TurnInfo) -> Vec<Listener<'_>> {
             );
         }
         let own = state.listeners_of(player, phase);
+        let own = own.filter(|(trigger, ..)| in_time(trigger));
         listeners.extend(own.map(|(trigger, origin, decider)| Listener {
             holder: None,
             user: player,
@@ -1046,6 +1113,12 @@ impl Listener<'_> {
         {
             return false;
         }
+        let heard = self.hears_when(state, occasion, turn);
+        debug_assert!(!heard || self.trigger.when.timing() == occasion.timing());
+        heard
+    }
+
+    fn hears_when(&self, state: &GameState, occasion: Occasion, turn: TurnInfo) -> bool {
         match self.trigger.when {
             TriggerWhen::Damaged => matches!(
                 occasion,

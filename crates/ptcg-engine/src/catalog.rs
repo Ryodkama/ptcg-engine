@@ -23,6 +23,7 @@ use crate::ids::{
     AbilityIndex, AttackIndex, AttackRef, CardId, CardName, DefId, NameId, NamePartId, Skill,
     SkillNameId,
 };
+use crate::trigger::TimingSet;
 
 pub use energy::{AttachTo, DiscardTurn, Provides, ProvidesWhen, Provision, SpecialEnergyDef};
 pub use passive::{
@@ -763,16 +764,48 @@ pub(crate) fn stadium_cards(catalog: &dyn CardCatalog, id: CardId) -> ArrayVec<C
 ///
 /// 定義は保存せず、比べもしない。保存と比較の対象は対戦の様子で、定義は復元する側が渡す。
 #[derive(Clone)]
-pub(crate) struct Catalog(Arc<dyn CardCatalog>, RareTraits);
+pub(crate) struct Catalog(Arc<dyn CardCatalog>, RareTraits, HeardTimings);
+
+/// 対戦のどれかのカードに書かれた効果が、聞く時期。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct HeardTimings {
+    pub(crate) abilities: TimingSet,
+    /// どうぐとスタジアム。
+    pub(crate) trainers: TimingSet,
+    pub(crate) energies: TimingSet,
+}
 
 impl Catalog {
     pub(crate) fn new(catalog: Arc<dyn CardCatalog>) -> Self {
-        Self(catalog, RareTraits::default())
+        Self(catalog, RareTraits::default(), HeardTimings::default())
     }
 
     /// 対戦にカード `id` があることを伝える。
     pub(crate) fn add_card(&mut self, id: CardId) {
         self.1 = self.1.or(self.0.rare_traits(id));
+        self.2 = self.with_heard(id);
+    }
+
+    /// 聞く時期に、カード `id` の効果のものを足したもの。
+    fn with_heard(&self, id: CardId) -> HeardTimings {
+        let abilities = self.0.abilities(id).iter();
+        let energy = self.0.special_energy(id);
+        let mut heard = self.2;
+        (heard.abilities).add(abilities.flat_map(|ability| &ability.triggers));
+        heard.trainers.add(self.0.trainer_triggers(id));
+        (heard.energies).add(energy.into_iter().flat_map(|energy| &energy.triggers));
+        heard
+    }
+
+    /// カード `id` の効果が聞く時期を、伝えられているか。
+    pub(crate) fn hears_all_of(&self, id: CardId) -> bool {
+        self.with_heard(id) == self.2
+    }
+
+    /// 対戦のどれかのカードに書かれた効果が、聞く時期。
+    #[inline]
+    pub(crate) fn heard_timings(&self) -> &HeardTimings {
+        &self.2
     }
 
     /// 対戦のどれかのカードが持つ性質。
