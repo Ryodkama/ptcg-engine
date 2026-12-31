@@ -613,6 +613,10 @@ names! {
             ContinuousEffect::CalculatesWeaknessOnBench,
         TypesOfOpponentsActive "TypesOfOpponentsActive" = ContinuousEffect::TypesOfOpponentsActive,
         NegateStadiums "NegateStadiums" = ContinuousEffect::NegateStadiums,
+        KnockedOutEnergiesToHand "KnockedOutEnergiesToHand" =
+            ContinuousEffect::KnockedOutEnergiesToHand(_),
+        NoAttackEffectsOnPlayer "NoAttackEffectsOnPlayer" =
+            ContinuousEffect::NoAttackEffectsOnPlayer,
     }
 }
 

@@ -1055,6 +1055,11 @@ impl<'a> Writer<'a> {
             Effect::UseTrainerEffect(card) => {
                 format!("Effect::UseTrainerEffect({})", self.var(*card))
             }
+            Effect::Cover { card, pokemon } => format!(
+                "Effect::Cover {{ card: {}, pokemon: {} }}",
+                self.var(*card),
+                self.target(*pokemon)
+            ),
             Effect::ReplaceCard { card, pokemon } => format!(
                 "Effect::ReplaceCard {{ card: {}, pokemon: {} }}",
                 self.var(*card),
@@ -2090,6 +2095,7 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::KeepsEnergies { .. }
             | ContinuousEffect::SupportersOnlyDraw(_)
             | ContinuousEffect::NoSupporterEffectsOnPlayer
+            | ContinuousEffect::NoAttackEffectsOnPlayer
             | ContinuousEffect::CoinsAreTails
             | ContinuousEffect::CannotEvolveByHand
             | ContinuousEffect::SleepCoins(_)
@@ -2228,6 +2234,10 @@ impl<'a> Writer<'a> {
                 "ContinuousEffect::AttackDamage {{ attack: {}, change: {} }}",
                 self.attack(attack)?,
                 self.name("BaseDamageChange", &change)
+            ),
+            ContinuousEffect::KnockedOutEnergiesToHand(when) => format!(
+                "ContinuousEffect::KnockedOutEnergiesToHand({})",
+                self.knock_out_condition(when)?
             ),
             ContinuousEffect::KnockedOutToHand(when) => format!(
                 "ContinuousEffect::KnockedOutToHand({})",

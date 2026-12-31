@@ -119,7 +119,7 @@ impl Pile {
 pub struct FieldPokemon {
     card: CardIdx,
     id: PokemonId,
-    /// 下から順。進化（#18）で重なる。`united` なら、組み合わせているほかのカードを種類の順に持つ。
+    /// 下から順。はじめの `beneath` 枚のほかは、進化（#18）で重なったもの。
     evolved_from: EvolvedFrom,
     /// つけた順。
     energies: AttachedEnergies,
@@ -139,13 +139,18 @@ pub struct FieldPokemon {
     /// 効果できぜつさせられ、きぜつの処理を待っているか。
     #[serde(default)]
     knocked_out: bool,
-    /// 何枚かを組み合わせて 1 匹になっているか（ポケモン V-UNION）。
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    united: bool,
+    /// `evolved_from` のうち、進化前ではないカードの枚数。組み合わせて 1 匹になっているほかのカード（ポケモン
+    /// V-UNION。種類の順）か、上にかさねたポケモンになったカード（メタモン「へんしん」）。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    beneath: u8,
 }
 
 // 2 進化の下に重なるのは 2 枚。エネルギーは 4 個までなら、ヒープを確保せずに複製できる。
 type EvolvedFrom = SmallVec<[CardIdx; 2]>;
+fn is_zero(count: &u8) -> bool {
+    *count == 0
+}
+
 type AttachedEnergies = SmallVec<[CardIdx; 4]>;
 type AttachedTools = SmallVec<[CardIdx; 1]>;
 
@@ -179,7 +184,7 @@ impl FieldPokemon {
             damage: DamageCounters::default(),
             conditions: SpecialConditions::default(),
             knocked_out: false,
-            united: false,
+            beneath: 0,
         }
     }
 
@@ -213,19 +218,30 @@ impl FieldPokemon {
     /// 下に重なっている進化前のカード。下から順。
     #[must_use]
     pub fn evolved_from(&self) -> &[CardIdx] {
-        if self.united { &[] } else { &self.evolved_from }
+        self.evolved_from.get(self.beneath()..).unwrap_or_default()
     }
 
-    /// [`FieldPokemon::card`] と組み合わせて、1 匹のポケモンになっているカード。種類の順。1 枚で 1 匹なら空。
+    /// 進化前ではないのに、[`FieldPokemon::card`] と合わせて 1 匹のポケモンになっているカード。組み合わせたカード
+    /// （種類の順）か、上にかさねたポケモンになったカード（下から順）。
     #[must_use]
     pub fn united_with(&self) -> &[CardIdx] {
-        if self.united { &self.evolved_from } else { &[] }
+        self.evolved_from.get(..self.beneath()).unwrap_or_default()
+    }
+
+    fn beneath(&self) -> usize {
+        usize::from(self.beneath).min(self.evolved_from.len())
     }
 
     /// `card` を組み合わせる。
     pub(crate) fn unite(&mut self, card: CardIdx) {
-        self.united = true;
-        self.evolved_from.push(card);
+        self.evolved_from.insert(self.beneath(), card);
+        self.beneath = self.beneath.saturating_add(1);
+    }
+
+    /// `card` を上にかさねて、そのポケモンになる。もとのカードは、進化前ではないカードとして下に残る。
+    pub(crate) fn cover(&mut self, card: CardIdx) {
+        let old = std::mem::replace(&mut self.card, card);
+        self.unite(old);
     }
 
     /// 付いているエネルギー。並びはつけた順。
@@ -294,7 +310,7 @@ impl FieldPokemon {
     /// いちばん上の進化カードをはがし、下のカードを上にする。その番には進化できない。進化前のカードが無ければ
     /// `None`。
     pub(crate) fn devolve(&mut self, turn: NonZeroU32) -> Option<CardIdx> {
-        if self.united {
+        if self.evolved_from().is_empty() {
             return None;
         }
         let base = self.evolved_from.pop()?;
@@ -318,15 +334,13 @@ impl FieldPokemon {
         self.devolved
     }
 
-    /// いちばん上のカードを `card` に替える。組み合わせていたカードははずして返し、1 枚で 1 匹のポケモンになる。
-    /// ほかはすべて残る。
+    /// いちばん上のカードを `card` に替える。[`FieldPokemon::united_with`] のカードは、はずして返す。ほかはすべて
+    /// 残る。
     pub(crate) fn replace_card(&mut self, card: CardIdx) -> Vec<CardIdx> {
         self.card = card;
-        if std::mem::take(&mut self.united) {
-            self.evolved_from.drain(..).collect()
-        } else {
-            Vec::new()
-        }
+        let beneath = self.beneath();
+        self.beneath = 0;
+        self.evolved_from.drain(..beneath).collect()
     }
 
     /// このポケモンのすべてのカード。上のカード、進化前（上から順）か組み合わせているカード、エネルギー、どうぐの順。

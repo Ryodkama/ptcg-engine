@@ -307,6 +307,8 @@ impl<'a> CardPool<'a> {
             .iter()
             .flat_map(|text| text.split('「').skip(1))
             .filter_map(|rest| rest.split_once('」').map(|(name, _)| name))
+            // 「クワガノン（GXをふくむ）」
+            .map(|name| name.split_once('（').map_or(name, |(name, _)| name))
             .collect();
         let mut found = Vec::new();
         for name in names {

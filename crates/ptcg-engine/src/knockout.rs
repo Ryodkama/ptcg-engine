@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::applied::Phase;
 use crate::attachment;
 use crate::card::CardInstance;
-use crate::catalog::{ContinuousEffect, Hp};
+use crate::catalog::{CardKind, ContinuousEffect, Hp};
 use crate::config::RuleSet;
 use crate::damage::DamageCounters;
 use crate::decision::{
@@ -31,7 +31,7 @@ use crate::state::{GameState, ZoneError};
 use crate::trigger::{self, TriggerEvent, TriggerTiming};
 use crate::turn::TurnFrame;
 use crate::victory::conclude;
-use crate::zones::{FieldPokemon, Location, Zone};
+use crate::zones::{FieldPokemon, Location, Pile, Zone};
 
 /// きぜつの処理の 1 段。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -241,6 +241,9 @@ pub(crate) struct KnockedOut {
     prizes: u8,
     /// トラッシュせず、手札にもどすか。`prizes` と同じく、きぜつしたときに決まる。
     to_hand: bool,
+    /// 付いている基本エネルギーを、トラッシュせずに手札にもどすか。`to_hand` と同じく、きぜつしたときに決まる。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    energies_to_hand: bool,
     /// トラッシュせず、ロストゾーンに置く効果のカード。`to_hand` と同じく、きぜつしたときに決まる。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lost_by: Option<CardIdx>,
@@ -416,11 +419,14 @@ fn begin(
         let once = values.map(|p| p.prizes_taken_once(catalog, attack, owner));
         let no_prizes = values.is_some_and(|p| p.takes_no_prizes(catalog, attack, owner));
         let to_hand = values.is_some_and(|p| p.knocked_out_to_hand(catalog, attack, owner));
+        let energies_to_hand =
+            values.is_some_and(|p| p.knocked_out_energies_to_hand(catalog, attack, owner));
         let prizes_discarded = values.is_some_and(|p| p.discards_prizes(catalog, attack, owner));
         knocked_out.push(KnockedOut {
             pokemon,
             prizes: change_once(state, owner, once.unwrap_or_default(), prizes),
             to_hand,
+            energies_to_hand,
             lost_by: values.and_then(PokemonDerived::knocked_out_to_lost_zone),
             no_prizes,
             prizes_discarded,
@@ -629,6 +635,9 @@ fn trash(
     let attached: Vec<_> = attached.collect();
     for (owner, card, ko) in moves {
         let from = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;
+        if ko.energies_to_hand {
+            return_basic_energies(state, card)?;
+        }
         if ko.to_hand {
             state.return_pokemon_to_hand(card)?;
         } else if ko.lost_by.is_some() {
@@ -643,6 +652,23 @@ fn trash(
         {
             state.attach_energy(card, Location::new(owner, Zone::Discard), to)?;
         }
+    }
+    Ok(())
+}
+
+/// 場のポケモン `pokemon`（いちばん上のカード）についている基本エネルギーを、持ち主の手札にもどす。
+fn return_basic_energies(state: &mut GameState, pokemon: CardIdx) -> Result<(), ZoneError> {
+    let zones = PlayerId::ALL.map(|player| state.zones(player).find_pokemon(pokemon));
+    let attached = zones.into_iter().flatten();
+    let is_basic = |&energy: &CardIdx| {
+        let id = state.card(energy).map(CardInstance::id);
+        let kind = id.and_then(|id| state.catalog().kind(id));
+        matches!(kind, Some(CardKind::BasicEnergy { .. }))
+    };
+    let energies = attached.flat_map(|(_, pokemon)| pokemon.energies());
+    let energies: Vec<CardIdx> = energies.copied().filter(is_basic).collect();
+    for energy in energies {
+        state.detach_energy(energy, Pile::Hand)?;
     }
     Ok(())
 }

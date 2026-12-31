@@ -141,6 +141,7 @@ impl HandEffect {
             | ContinuousEffect::KeepsEnergies { .. }
             | ContinuousEffect::SupportersOnlyDraw(..)
             | ContinuousEffect::NoSupporterEffectsOnPlayer
+            | ContinuousEffect::NoAttackEffectsOnPlayer
             | ContinuousEffect::CoinsAreTails
             | ContinuousEffect::SleepCoins(..)
             | ContinuousEffect::OnlyInSetup
@@ -157,6 +158,7 @@ impl HandEffect {
             | ContinuousEffect::LessAttackDamageOnHeads(..)
             | ContinuousEffect::SurviveAttackOnHeads
             | ContinuousEffect::KnockedOutToHand(..)
+            | ContinuousEffect::KnockedOutEnergiesToHand(..)
             | ContinuousEffect::KnockedOutToLostZone
             | ContinuousEffect::PrizesToLostZone
             | ContinuousEffect::PrizesTaken { .. }

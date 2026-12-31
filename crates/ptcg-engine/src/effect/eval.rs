@@ -235,12 +235,20 @@ fn total(removed: &[(PokemonId, DamageCounters)]) -> u32 {
     })
 }
 
-/// `owner` が手札から使ったサポートの効果 `origin` を、相手プレイヤーとその手札が受けないか。
+/// `owner` が手札から使ったサポートか、`owner` のポケモンが使うワザの効果 `origin` を、相手プレイヤーとその手札が
+/// 受けないか。
 pub(super) fn opponent_ignores(state: &GameState, origin: Origin, owner: PlayerId) -> bool {
-    state.catalog().traits_in_game().shields_player
-        && matches!(origin, Origin::Trainer(card)
-            if trainer_kind(state, card) == Some(TrainerKind::Supporter))
-        && state.derived().no_supporter_effects(owner.opponent())
+    if !state.catalog().traits_in_game().shields_player {
+        return false;
+    }
+    match origin {
+        Origin::Trainer(card) => {
+            trainer_kind(state, card) == Some(TrainerKind::Supporter)
+                && state.derived().no_supporter_effects(owner.opponent())
+        }
+        Origin::Attack(_) => state.derived().no_attack_effects(owner.opponent()),
+        Origin::Ability(_) | Origin::Tool(_) | Origin::Energy(_) => false,
+    }
 }
 
 /// 式と条件を求めるときの文脈。効果を使ったプレイヤーと出どころのポケモン、変数。
@@ -1570,8 +1578,8 @@ impl Scope<'_> {
         {
             kind = catalog.kind_in_play(id).unwrap_or(kind);
         }
-        if catalog.has_attached_pokemon() && is_attached(state, card) {
-            kind = catalog.kind_attached(id).unwrap_or(kind);
+        if catalog.has_attached_pokemon() {
+            kind = kind_where_it_is(state, card, id, kind);
         }
         match filter {
             CardFilter::Any => true,
@@ -1736,12 +1744,15 @@ impl Scope<'_> {
     }
 }
 
-/// `card` が、場のポケモンについているか。
-fn is_attached(state: &GameState, card: CardIdx) -> bool {
-    PlayerId::ALL.into_iter().any(|player| {
+/// `kind` の種類の `card` が場のポケモンについているなら、ついているときの種類。
+#[cold]
+fn kind_where_it_is(state: &GameState, card: CardIdx, id: CardId, kind: CardKind) -> CardKind {
+    let attached = PlayerId::ALL.into_iter().any(|player| {
         let zones = state.zones(player);
         zones.holder_of_tool(card).is_some() || zones.holder_of_energy(card).is_some()
-    })
+    });
+    let attached = attached.then(|| state.catalog().kind_attached(id));
+    attached.flatten().unwrap_or(kind)
 }
 
 /// 場のポケモンについているどうぐ `tool` を、同じ側の別の `pokemon` につけ替えられるか。

@@ -2182,6 +2182,7 @@ pub(crate) fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -
         | Effect::UseAttack(_)
         | Effect::UseTrainerEffect(_)
         | Effect::ReplaceCard { .. }
+        | Effect::Cover { .. }
         | Effect::PutInPlaceOf { .. }
         | Effect::Custom(_)
         | Effect::FlipCoins { .. }

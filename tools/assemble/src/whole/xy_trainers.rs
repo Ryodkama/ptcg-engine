@@ -673,20 +673,13 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
     Whole {
         key: "このカードをつけているポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、\
               そのポケモンについていたすべての基本エネルギーを、トラッシュせずに手札にもどす。",
-        build: |_, v| {
-            let energies = v.fresh()?;
-            let from = CardSource::Attached(Target::EventPokemon);
+        build: |_, _| {
             let by_attack = KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon);
-            Ok(TrainerText::from(Trigger {
-                when: TriggerWhen::KnockedOut {
-                    pokemon: TriggerPokemon::This,
-                    when: by_attack,
-                },
-                effect: Effect::seq([
-                    collect(from, CardFilter::BasicEnergy, energies),
-                    move_to(energies, Destination::Hand),
-                ]),
-            }))
+            let kept = ContinuousEffect::KnockedOutEnergiesToHand(by_attack);
+            Ok(TrainerText::Passives(vec![Passive::new(
+                Recipients::This,
+                kept,
+            )]))
         },
     },
     Whole {

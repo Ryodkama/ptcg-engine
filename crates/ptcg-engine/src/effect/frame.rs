@@ -2532,6 +2532,17 @@ impl EffectFrame {
                     self.mark_performed();
                 }
             }
+            Effect::Cover { card, pokemon } => {
+                if let (Some(&card), Some(&pokemon)) = (
+                    self.vars.cards(card).first(),
+                    self.target_cards(state, pokemon).first(),
+                ) && !shielded.contains(&pokemon)
+                    && !self.stuck_in_hand(state, card)
+                    && state.cover(card, pokemon)?
+                {
+                    self.mark_performed();
+                }
+            }
             Effect::PutInPlaceOf { card, pokemon } => {
                 if let (Some(&card), Some(&pokemon)) = (
                     self.vars.cards(card).first(),
@@ -2844,7 +2855,42 @@ impl EffectFrame {
             player: PlayerSpec::Opponent,
             zone: CardZone::Hand,
         };
+        let by_attack = matches!(self.origin, Origin::Attack(_));
         match effect {
+            // ワザは、プレイヤーと手札が受けるものだけを防ぐ。山札とポケモンのトラッシュは行う（公式 Q&A のガラガラと
+            // ノコッチ「ほるほる」）。
+            Effect::DiscardDeckTop { .. }
+            | Effect::LoseDeckTop { .. }
+            | Effect::DiscardPokemon { .. }
+                if by_attack =>
+            {
+                false
+            }
+            // 相手は選ばない（公式 Q&A のガラガラとマネネ、スリープ「むりやりねかす」）。
+            Effect::ChooseAttack {
+                chooser: PlayerSpec::Opponent,
+                store,
+                ..
+            } => {
+                self.vars.clear(*store);
+                true
+            }
+            Effect::ChoosePokemon {
+                chooser: PlayerSpec::Opponent,
+                store,
+                ..
+            } if by_attack => {
+                self.vars.set(*store, Value::Pokemon(Vec::new()));
+                true
+            }
+            Effect::ChooseCards {
+                chooser: PlayerSpec::Opponent,
+                store,
+                ..
+            } if by_attack => {
+                self.set_cards(*store, Vec::new(), Watchers::EVERYONE);
+                true
+            }
             Effect::ChooseCards { from, store, .. } | Effect::CollectCards { from, store, .. }
                 if *from == opponents_hand =>
             {
@@ -2867,6 +2913,14 @@ impl EffectFrame {
                 ..
             } => {
                 self.set_cards(*store, Vec::new(), Watchers::EVERYONE);
+                true
+            }
+            // 相手のサイドは、そのまま残る（公式 Q&A のガラガラとアーゴヨンGX「スティンガーGX」）。
+            Effect::CollectPrizes {
+                player: PlayerSpec::Opponent,
+                store,
+            } => {
+                self.set_cards(*store, Vec::new(), Watchers::NOBODY);
                 true
             }
             Effect::PlayRockPaperScissors { store }
@@ -2954,6 +3008,7 @@ impl EffectFrame {
             | Effect::ChooseAttack { .. }
             | Effect::UseAttack(_)
             | Effect::ReplaceCard { .. }
+            | Effect::Cover { .. }
             | Effect::Devolve { .. }
             | Effect::ReturnToHand { .. }
             | Effect::LosePokemon { .. }

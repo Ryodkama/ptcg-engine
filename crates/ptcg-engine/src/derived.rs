@@ -836,6 +836,19 @@ impl PokemonDerived {
         self.received.as_deref()?.replacements.to_lost_zone
     }
 
+    /// `owner` のこのポケモンがきぜつしたとき、付いている基本エネルギーを手札にもどすか。
+    pub(crate) fn knocked_out_energies_to_hand(
+        &self,
+        catalog: &Catalog,
+        attack: Option<AttackKnockOut>,
+        owner: PlayerId,
+    ) -> bool {
+        self.rare().is_some_and(|rare| {
+            let mut conditions = rare.energies_to_hand.iter();
+            conditions.any(|when| when.holds(catalog, attack, owner))
+        })
+    }
+
     /// `owner` のこのポケモンがきぜつしたとき、相手がとるサイドの枚数。`printed` はカードの枚数。
     /// 「とれない」は増減より優先し、増減は合計して 0 枚より少なくはしない（ガイドに記述なし）。
     pub(crate) fn prizes_taken(
@@ -1014,6 +1027,11 @@ impl Derived {
     /// `player` とその手札が、相手が手札から使ったサポートの効果を受けないか。
     pub(crate) fn no_supporter_effects(&self, player: PlayerId) -> bool {
         self.rules(player).no_supporter_effects
+    }
+
+    /// `player` とその手札が、相手のポケモンが使うワザの効果を受けないか。
+    pub(crate) fn no_attack_effects(&self, player: PlayerId) -> bool {
+        self.rules(player).no_attack_effects
     }
 
     /// `player` が投げるコインが、すべてウラになるか。
@@ -1314,6 +1332,7 @@ struct PlayerRules {
     keeps_trainers_in_discard: bool,
     supporters_only_draw: Option<u8>,
     no_supporter_effects: bool,
+    no_attack_effects: bool,
     coins_are_tails: bool,
     loses_prizes: bool,
     attaches_any_number: bool,
@@ -1345,6 +1364,8 @@ impl PlayerRules {
             self.supporters_only_draw = self.supporters_only_draw.max(Some(count));
         } else if effect == ContinuousEffect::NoSupporterEffectsOnPlayer {
             self.no_supporter_effects = true;
+        } else if effect == ContinuousEffect::NoAttackEffectsOnPlayer {
+            self.no_attack_effects = true;
         } else if effect == ContinuousEffect::CoinsAreTails {
             self.coins_are_tails = true;
         } else if effect == ContinuousEffect::PrizesToLostZone {
@@ -3303,6 +3324,8 @@ struct RareLists {
     only_attacks: Vec<AttackRef>,
     /// [`ContinuousEffect::CoinsOfAttack`]
     coins_of_attack: Vec<(SkillNameId, u8)>,
+    /// [`ContinuousEffect::KnockedOutEnergiesToHand`]
+    energies_to_hand: Vec<KnockOutCondition>,
 }
 
 /// 受けている [`ContinuousEffect::KeepsEnergies`] の種類の組。1 つの種類を 1 ビットで表す。
@@ -3697,6 +3720,9 @@ impl Received {
                 self.replacements.survive_attack.push((full_hp, when));
             }
             ContinuousEffect::KnockedOutToHand(when) => self.replacements.to_hand.push(when),
+            ContinuousEffect::KnockedOutEnergiesToHand(when) => {
+                self.rare_mut().energies_to_hand.push(when);
+            }
             ContinuousEffect::KnockedOutToLostZone => {
                 let first = self.replacements.to_lost_zone;
                 self.replacements.to_lost_zone = first.or(Some(entry.source.printed_on()));
@@ -3721,6 +3747,7 @@ impl Received {
             | ContinuousEffect::KeepsTrainersInDiscard
             | ContinuousEffect::SupportersOnlyDraw(_)
             | ContinuousEffect::NoSupporterEffectsOnPlayer
+            | ContinuousEffect::NoAttackEffectsOnPlayer
             | ContinuousEffect::CoinsAreTails
             | ContinuousEffect::PrizesToLostZone
             | ContinuousEffect::TurnDraw(_)

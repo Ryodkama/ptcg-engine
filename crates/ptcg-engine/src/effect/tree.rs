@@ -282,6 +282,14 @@ pub enum Effect {
         /// 入れ替えるポケモン。
         pokemon: Target,
     },
+    /// 手札の `card` を `pokemon` の上にかさねて、そのポケモンにする。進化ではなく、もとのカードは下に残る。
+    /// 付いているカード、ダメカン、特殊状態、受けている効果、場に出た番は、そのまま引きつぐ。
+    Cover {
+        /// 上にかさねるカード。
+        card: Var,
+        /// かさねられるポケモン。
+        pokemon: Target,
+    },
     /// `target` のポケモンそれぞれから、いちばん上の「進化カード」を 1 枚はがして退化させ、はがしたカードを
     /// 持ち主の `to`（手札か山札の上）に動かす。進化前のカードの無いポケモンは退化しない（公式 Q&A の
     /// 「デヴォリューション」と、特性で直接場に出たレントラー）。「ふしぎなアメ」で進化した 2 進化ポケモンは、
@@ -1439,6 +1447,15 @@ impl Effect {
         matches!(self, Effect::AttachThisCard { .. })
     }
 
+    /// 続けて行う効果の中に、このポケモンに手札のカードをかさねるもの（[`Effect::Cover`]）があるか。
+    pub(crate) fn covers_this_pokemon(&self) -> bool {
+        if let Effect::Seq(steps) = self {
+            return steps.iter().any(Effect::covers_this_pokemon);
+        }
+        let this = Target::This;
+        matches!(self, Effect::Cover { pokemon, .. } if *pokemon == this)
+    }
+
     /// この命令の効果を受ける側。命令を組み合わせるものは、中の命令がそれぞれ受ける側を持つので
     /// [`Recipient::Nobody`] を返す。
     #[must_use]
@@ -1525,6 +1542,9 @@ impl Effect {
                 pokemon: target, ..
             }
             | Effect::ReplaceCard {
+                pokemon: target, ..
+            }
+            | Effect::Cover {
                 pokemon: target, ..
             }
             | Effect::Devolve { target, .. }

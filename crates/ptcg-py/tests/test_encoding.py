@@ -170,6 +170,8 @@ EFFECTS = [
     "CalculatesWeaknessOnBench",
     "TypesOfOpponentsActive",
     "NegateStadiums",
+    {"KnockedOutEnergiesToHand": "Any"},
+    "NoAttackEffectsOnPlayer",
     {"NegateAbilitiesOutOfPlay": "Any"},
     {"NegateAbilitiesOutOfPlay": "AnyInDiscard"},
 ]

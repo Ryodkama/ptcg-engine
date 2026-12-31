@@ -880,7 +880,7 @@ impl<'a> Walker<'a> {
                         !(to_hand && values.is_some_and(PokemonDerived::cannot_return_to_hand))
                     })
             }
-            Effect::PutInPlaceOf { card, pokemon } => {
+            Effect::Cover { card, pokemon } | Effect::PutInPlaceOf { card, pokemon } => {
                 self.known.filled.contains(*card)
                     && !self.stuck_in_hand(*card)
                     && self.any_target(*pokemon, |_| true)

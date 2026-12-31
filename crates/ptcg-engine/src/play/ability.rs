@@ -89,7 +89,9 @@ pub(crate) fn hand_ability_choices(
         let derived = state.derived();
         moves_itself(&usage.effect, Destination::Bench)
             && !derived.may_play_card(state, player, card)
-            || usage.effect.attaches_this_card() && !derived.may_attach_card(state, player, card)
+            || state.catalog().has_attached_pokemon()
+                && usage.effect.attaches_this_card()
+                && !derived.may_attach_card(state, player, card)
     };
     usable_outside_play(state, player, card, id, |ability| {
         let activated = ability.activated_in_hand.as_ref()?;

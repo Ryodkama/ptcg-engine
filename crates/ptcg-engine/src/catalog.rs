@@ -344,9 +344,11 @@ pub struct RareTraits {
     pub ability_order_matters: bool,
     /// 場にあるかぎり、手札のサポートの効果を変える（[`ContinuousEffect::SupportersOnlyDraw`]）。
     pub changes_supporters: bool,
-    /// 場にあるかぎり、プレイヤーが相手のサポートの効果を受けない
-    /// （[`ContinuousEffect::NoSupporterEffectsOnPlayer`]）。
+    /// 場にあるかぎり、プレイヤーが相手のサポートかワザの効果を受けない
+    /// （[`ContinuousEffect::NoSupporterEffectsOnPlayer`]、[`ContinuousEffect::NoAttackEffectsOnPlayer`]）。
     pub shields_player: bool,
+    /// `shields_player` のうち、すでに受けている効果もなくすもの。
+    pub clears_player: bool,
     /// トラッシュから使える（[`UseFrom::Discard`]）。
     pub used_from_discard: bool,
     /// 番のはじめに引いたとき、手札に加える前に使える（[`UseFrom::Drawn`]）。
@@ -430,7 +432,10 @@ impl RareTraits {
         );
         self.makes_coins_tails |= *effect == ContinuousEffect::CoinsAreTails;
         self.changes_supporters |= matches!(effect, ContinuousEffect::SupportersOnlyDraw(_));
-        self.shields_player |= *effect == ContinuousEffect::NoSupporterEffectsOnPlayer;
+        let from_attacks = *effect == ContinuousEffect::NoAttackEffectsOnPlayer;
+        self.clears_player |= from_attacks;
+        self.shields_player |=
+            from_attacks || *effect == ContinuousEffect::NoSupporterEffectsOnPlayer;
     }
 
     /// 特性 `abilities` か、`from` から使えるかを `trainer` が答えるトレーナーズの効果を、場にも手札にも無いときに
@@ -486,6 +491,7 @@ impl RareTraits {
             ability_order_matters: self.ability_order_matters || other.ability_order_matters,
             changes_supporters: self.changes_supporters || other.changes_supporters,
             shields_player: self.shields_player || other.shields_player,
+            clears_player: self.clears_player || other.clears_player,
             used_from_discard: self.used_from_discard || other.used_from_discard,
             used_when_drawn: self.used_when_drawn || other.used_when_drawn,
             united_in_discard: self.united_in_discard || other.united_in_discard,
@@ -793,6 +799,15 @@ impl Catalog {
     }
 
     /// 組み合わせて 1 匹のポケモンになるカード `id` の、同じ刷りのすべての種類。
+    /// `id` が、手札のポケモンを上にかさねる特性（メタモン「へんしん」）を持つか。
+    pub(crate) fn may_be_covered(&self, id: CardId) -> bool {
+        let mut abilities = self.abilities(id).iter();
+        abilities.any(|ability| {
+            let activated = ability.activated.as_ref();
+            activated.is_some_and(|activated| activated.usage.effect.covers_this_pokemon())
+        })
+    }
+
     pub(crate) fn union_parts(&self, id: CardId) -> &[CardId] {
         self.0.union_parts(id)
     }

@@ -1779,6 +1779,18 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             )]))
         },
     },
+    // 全体 このポケモンがいるかぎり、このカードの持ち主とその手札は、相手のポケモンが使うワザの効果を受けない。すでに受けている効果は、すべてなくなる。
+    Entry {
+        key: "このポケモンがいるかぎり、このカードの持ち主とその手札は、\
+              相手のポケモンが使うワザの効果を受けない。\
+              すでに受けている効果は、すべてなくなる。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::Players(Whose::Own),
+                ContinuousEffect::NoAttackEffectsOnPlayer,
+            )]))
+        },
+    },
     // 規則 このポケモンがいるかぎり、 ＋ 句 {field}の弱点は、すべてなくなる。（値 エネルギーがついている自分のポケモン全員）
     Entry {
         key: "このポケモンがいるかぎり、\
@@ -4607,6 +4619,47 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                     Destination::Bench,
                     Var(0),
                 ),
+            }))
+        },
+    },
+    // 全体 このポケモンがきぜつしたとき、自分はコインを1回投げる。オモテなら、相手はサイドをとれず、このポケモンと、ついているすべてのカードを、自分の山札にもどす。そして山札を切る。
+    Entry {
+        key: "このポケモンがきぜつしたとき、自分はコインを1回投げる。\
+              オモテなら、相手はサイドをとれず、このポケモンと、\
+              ついているすべてのカードを、自分の山札にもどす。そして山札を切る。",
+        build: |_| {
+            Ok(triggered(Trigger {
+                when: TriggerWhen::KnockedOut {
+                    pokemon: TriggerPokemon::This,
+                    when: KnockOutCondition::Any,
+                },
+                effect: Effect::seq([
+                    Effect::FlipCoins {
+                        player: PlayerSpec::You,
+                        flips: Flips::Times(n(1)),
+                        store: Var(1),
+                    },
+                    Effect::when(
+                        Cond::heads(Var(1)),
+                        Effect::seq([
+                            Effect::ChangePrizes {
+                                target: Target::EventPokemon,
+                                change: PrizeChange::NoPrizes,
+                            },
+                            Effect::CollectPokemon {
+                                target: Target::EventPokemon,
+                                store: Var(0),
+                            },
+                            Effect::MoveCards {
+                                cards: Var(0),
+                                to: Destination::DeckTop,
+                            },
+                            Effect::ShuffleDeck {
+                                player: PlayerSpec::You,
+                            },
+                        ]),
+                    ),
+                ]),
             }))
         },
     },
@@ -10619,6 +10672,37 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
                 Recipients::This,
                 ContinuousEffect::EvolvesFromHandHealingAs(p.card(0)?),
             )]))
+        },
+    },
+    // 全体 このポケモンは、自分の番に、手札からたねポケモンをこのカードの上にかさねて、そのポケモンになれる。（このポケモンについていたカード・ダメカン・特殊状態・効果などは、すべてかさねたポケモンに引きつぐ。）
+    Entry {
+        key: "このポケモンは、自分の番に、\
+              手札からたねポケモンをこのカードの上にかさねて、そのポケモンになれる。\
+              （このポケモンについていたカード・ダメカン・特殊状態・効果などは、\
+              すべてかさねたポケモンに引きつぐ。）",
+        build: |_| {
+            Ok(activated_when(
+                AbilityLimit::Unlimited,
+                UseEffect::new(Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::AllOf(vec![
+                            CardFilter::BasicPokemon,
+                            CardFilter::CanBeBenched,
+                        ]),
+                        selection: Selection::Exactly(n(1)),
+                        store: Var(0),
+                    },
+                    Effect::Cover {
+                        card: Var(0),
+                        pokemon: Target::This,
+                    },
+                ])),
+            ))
         },
     },
     // 句 このポケモンは{condition}にならない。（値 こんらん）

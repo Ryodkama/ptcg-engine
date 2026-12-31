@@ -1,26 +1,29 @@
 //! BW 期と XY 期の残りのカードの、効果文の全体の型（[`super`]、#364）。
 
 use ptcg_cards::parts::{
-    AttackText, TrainerText, activated_in_hand, effects, passives, placed_going_second,
+    AttackText, TrainerText, activated_in_hand, activated_when, effects, passives,
+    placed_going_second, triggered,
 };
 use ptcg_cards::skill_name_id;
 use ptcg_engine::{
-    Ability, AttachedForm, AttackLender, AttackSource, AttackerKind, CardFilter, CardSource,
-    CardTag, Cond, ConditionImmunity, ContinuousEffect, DamageCondition, Duration, Effect,
-    FieldFilter, KnockOutCondition, Passive, PassiveCondition, PassiveCount, PlayerSpec,
-    PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits, Position, Provides, Recipients,
-    SpecialCondition, SpecialEnergyDef, SwitchReceiver, Target, TrainerKind, Trigger, TriggerWhen,
-    UseEffect, Var, Whose,
+    Ability, AbilityLimit, AttachedForm, AttackLender, AttackSource, AttackerKind, CardFilter,
+    CardSource, CardTag, Cond, ConditionImmunity, ContinuousEffect, DamageCondition, Destination,
+    Duration, Effect, Expr, FieldFilter, Flips, KnockOutCondition, Passive, PassiveCondition,
+    PassiveCount, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits, Position,
+    PrizeChange, Provides, Recipients, SpecialCondition, SpecialEnergyDef, SwitchReceiver, Target,
+    TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseEffect, Var, Whose,
 };
 
 use super::Whole;
 use super::black_white::flip;
 use super::decks::{choose_and_restrict_attack, small, spread_counters_of};
+use super::pool_attacks::when_heads;
 use super::sword_shield::once_a_turn;
 use crate::phrase::field::own_discard;
 use crate::phrase::passive::at;
 use crate::phrase::{
-    Bound, BuildError, Vars, choose_pokemon, continuous, discard_all, exactly, not, own_deck, up_to,
+    Bound, BuildError, Vars, choose_pokemon, continuous, discard_all, exactly, hand_of, not,
+    own_deck, up_to,
 };
 use crate::slot::traits;
 
@@ -425,6 +428,66 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             Ok(passives(vec![
                 less.per(PassiveCount::OpponentsActiveRetreatCost),
             ]))
+        },
+    },
+    Whole {
+        key: "このポケモンがいるかぎり、このカードの持ち主とその手札は、\
+              相手のポケモンが使うワザの効果を受けない。すでに受けている効果は、すべてなくなる。",
+        build: |_, _| {
+            let owner = Recipients::Players(Whose::Own);
+            let shield = ContinuousEffect::NoAttackEffectsOnPlayer;
+            Ok(passives(vec![Passive::new(owner, shield)]))
+        },
+    },
+    // 重ねたカードが場に出せるかは、ベンチに出すときと同じ（公式 Q&A のヌケニンとチリーン「ちんもくのすず」）。
+    Whole {
+        key: "このポケモンは、自分の番に、手札からたねポケモンをこのカードの上にかさねて、そのポケモンになれる。\
+              （このポケモンについていたカード・ダメカン・特殊状態・効果などは、\
+              すべてかさねたポケモンに引きつぐ。）",
+        build: |_, v| {
+            let card = v.fresh()?;
+            let basic = CardFilter::BasicPokemon.and(CardFilter::CanBeBenched);
+            let become_it = Effect::seq([
+                choose_card(hand_of(YOU), basic, card),
+                Effect::Cover {
+                    card,
+                    pokemon: Target::This,
+                },
+            ]);
+            let usage = UseEffect::new(become_it);
+            Ok(activated_when(AbilityLimit::Unlimited, usage))
+        },
+    },
+    // コインは、きぜつしたときの効果として投げる。ほかの、きぜつしたときの効果との順番は選べる（公式 Q&A の
+    // セレビィとねがいのバトン）。
+    Whole {
+        key: "このポケモンがきぜつしたとき、自分はコインを1回投げる。\
+              オモテなら、相手はサイドをとれず、このポケモンと、ついているすべてのカードを、\
+              自分の山札にもどす。そして山札を切る。",
+        build: |_, v| {
+            let cards = v.fresh()?;
+            let escape = Effect::seq([
+                Effect::ChangePrizes {
+                    target: Target::EventPokemon,
+                    change: PrizeChange::NoPrizes,
+                },
+                Effect::CollectPokemon {
+                    target: Target::EventPokemon,
+                    store: cards,
+                },
+                Effect::MoveCards {
+                    cards,
+                    to: Destination::DeckTop,
+                },
+                Effect::ShuffleDeck { player: YOU },
+            ]);
+            Ok(triggered(Trigger {
+                when: TriggerWhen::KnockedOut {
+                    pokemon: TriggerPokemon::This,
+                    when: KnockOutCondition::Any,
+                },
+                effect: when_heads(Flips::Times(Expr::Const(1)), v.fresh()?, escape),
+            }))
         },
     },
 ];

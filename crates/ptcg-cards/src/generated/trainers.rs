@@ -9758,23 +9758,12 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
               そのポケモンについていたすべての基本エネルギーを、\
               トラッシュせずに手札にもどす。",
         build: |_| {
-            Ok(Trigger {
-                when: TriggerWhen::KnockedOut {
-                    pokemon: TriggerPokemon::This,
-                    when: KnockOutCondition::AttackDamage(DamageCondition::OpponentsPokemon),
-                },
-                effect: Effect::seq([
-                    Effect::CollectCards {
-                        from: CardSource::Attached(Target::EventPokemon),
-                        filter: CardFilter::BasicEnergy,
-                        store: Var(0),
-                    },
-                    Effect::MoveCards {
-                        cards: Var(0),
-                        to: Destination::Hand,
-                    },
-                ]),
-            }
+            Ok(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::KnockedOutEnergiesToHand(KnockOutCondition::AttackDamage(
+                    DamageCondition::OpponentsPokemon,
+                )),
+            )]
             .into())
         },
     },

@@ -458,6 +458,8 @@ fn vocabulary_names_match_the_dictionary() {
             E::CalculatesWeaknessOnBench,
             E::TypesOfOpponentsActive,
             E::NegateStadiums,
+            E::KnockedOutEnergiesToHand(KnockOutCondition::Any),
+            E::NoAttackEffectsOnPlayer,
         ],
     );
     check_names(
