@@ -23,6 +23,9 @@ use ptcg_engine::EventRecording;
 use crate::deck::{DeckFile, DeckPool, Decks};
 use crate::random::{Check, Settings, Summary};
 
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// ポケモンカードゲームのシミュレータのコマンド。
 #[derive(Parser)]
 #[command(version)]

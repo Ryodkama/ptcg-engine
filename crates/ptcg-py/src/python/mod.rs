@@ -12,6 +12,10 @@ mod vec_env;
 
 use pyo3::prelude::*;
 
+// 拡張モジュールの中だけで使う。Python とほかのライブラリの確保は変わらない。
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// ポケモンカードゲームのシミュレータ。
 #[pymodule]
 mod ptcg_py {

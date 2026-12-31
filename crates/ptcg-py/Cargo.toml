@@ -12,9 +12,13 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 # Python の拡張モジュール。既定では外し、`cargo test` が Python を要らないようにする。
-python = ["dep:pyo3", "dep:pythonize"]
+python = ["dep:mimalloc", "dep:pyo3", "dep:pythonize"]
 
 [dependencies]
+# Linux で、実行中に読み込むライブラリに入れるための設定
+mimalloc = { workspace = true, features = [
+  "local_dynamic_tls",
+], optional = true }
 ptcg-api = { path = "../ptcg-api" }
 ptcg-cards = { path = "../ptcg-cards" }
 ptcg-engine = { path = "../ptcg-engine" }
