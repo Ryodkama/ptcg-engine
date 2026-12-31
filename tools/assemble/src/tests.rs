@@ -1800,7 +1800,8 @@ fn committed_registrations_match_the_phrases() {
         .chain(whole::vstar::ATTACKS)
         .chain(whole::sword_shield::ATTACKS)
         .chain(whole::sword_shield::small::ATTACKS)
-        .chain(whole::pool_attacks::ATTACKS);
+        .chain(whole::pool_attacks::ATTACKS)
+        .chain(whole::bw_xy_rest::ATTACKS);
     let types = types.map(|whole| whole.key);
     assert_wholes_are_listed(TextKind::Attack, types, &wholes);
 }

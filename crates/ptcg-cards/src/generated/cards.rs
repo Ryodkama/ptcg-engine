@@ -115,6 +115,57 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 「ポケモンのどうぐ」がついていない自分のベンチポケモンを{n}匹まで選ぶ。その後、選んだ数ぶんまでの「ポケモンのどうぐ」を自分の山札から選び、選んだポケモンそれぞれにつける。そして山札を切る。（値 2）
+    Entry {
+        key: "「ポケモンのどうぐ」がついていない自分のベンチポケモンを2匹まで選ぶ。\
+              その後、選んだ数ぶんまでの「ポケモンのどうぐ」を自分の山札から選び、\
+              選んだポケモンそれぞれにつける。そして山札を切る。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::CollectPokemonMatching {
+                    from: PokemonGroup::Bench(PlayerSpec::You),
+                    filter: PokemonFilter::AllOf(PokemonTraits {
+                        with_tool: true,
+                        ..PokemonTraits::default()
+                    }),
+                    store: Var(0),
+                },
+                Effect::ChoosePokemon {
+                    chooser: PlayerSpec::You,
+                    from: PokemonGroup::Bench(PlayerSpec::You),
+                    filter: PokemonFilter::Other(Var(0)),
+                    selection: Selection::UpTo(n(2)),
+                    store: Var(1),
+                },
+                Effect::ForEachPokemon {
+                    pokemon: Var(1),
+                    each: Var(2),
+                    body: Box::new(Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Deck,
+                            },
+                            filter: CardFilter::AllOf(vec![
+                                CardFilter::Trainer(TrainerKind::Tool),
+                                CardFilter::Not(Box::new(CardFilter::WithTag(CardTag::FlareGear))),
+                            ]),
+                            selection: Selection::UpTo(n(1)),
+                            store: Var(3),
+                        },
+                        Effect::AttachTool {
+                            cards: Var(3),
+                            to: Target::Chosen(Var(2)),
+                        },
+                    ])),
+                },
+                Effect::ShuffleDeck {
+                    player: PlayerSpec::You,
+                },
+            ])))
+        },
+    },
     // 全体 「ポケモンのどうぐ」がついていない自分のベンチポケモンを好きなだけ選ぶ。その後、選んだ数ぶんまでの「ポケモンのどうぐ」を自分の山札から選び、選んだポケモンにそれぞれつける。そして山札を切る。
     Entry {
         key: "「ポケモンのどうぐ」がついていない自分のベンチポケモンを好きなだけ選ぶ。\
@@ -2449,6 +2500,30 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                             pokemon: Var(1),
                         },
                     ]),
+                ),
+            ])))
+        },
+    },
+    // 全体 コインを1回投げオモテなら、次の相手の番のはじめに、相手は山札を引けない。
+    Entry {
+        key: "コインを1回投げオモテなら、次の相手の番のはじめに、\
+              相手は山札を引けない。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::FlipCoins {
+                    player: PlayerSpec::You,
+                    flips: Flips::Times(n(1)),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::heads(Var(0)),
+                    Effect::ApplyContinuousToPlayer {
+                        player: PlayerSpec::Opponent,
+                        recipients: Recipients::Players(Whose::Own),
+                        effect: ContinuousEffect::TurnDraw(0),
+                        duration: Duration::OpponentsNextTurn,
+                        per: None,
+                    },
                 ),
             ])))
         },

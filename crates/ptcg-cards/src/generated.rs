@@ -21,6 +21,8 @@ mod black_white_tests;
 mod borrowing_tests;
 #[cfg(test)]
 mod break_tests;
+#[cfg(test)]
+mod bw_xy_rest_tests;
 mod cards;
 mod damage;
 #[cfg(test)]

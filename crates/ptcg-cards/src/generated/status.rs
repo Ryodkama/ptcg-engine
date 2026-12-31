@@ -1542,6 +1542,17 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             .and(unprinted()))
         },
     },
+    // 全体 このワザを受けたポケモンがどくなら、ポケモンチェックのとき、そのどくでのせるダメカンの数が{n}個多くなる。（この効果は重なる。）（値 3）
+    Entry {
+        key: "このワザを受けたポケモンがどくなら、ポケモンチェックのとき、\
+              そのどくでのせるダメカンの数が3個多くなる。（この効果は重なる。）",
+        build: |_| {
+            Ok(effects(Effect::MorePoisonCounters {
+                target: Target::Active(PlayerSpec::Opponent),
+                count: 3,
+            }))
+        },
+    },
     // 規則 〜なら、：この番、このポケモンが「{card_name}」から進化していた ＋ 句 相手のバトルポケモンを{condition}と{condition}にする。（値 どく、マヒ）
     Entry {
         key: "この番、このポケモンが「{card_name}」から進化していたなら、\
@@ -4698,6 +4709,62 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                         ]),
                     )),
                 },
+            ])))
+        },
+    },
+    // 全体 相手のベンチポケモンにのっているダメカンを好きなだけ選び、相手の場のポケモンに好きなようにのせ替える。
+    Entry {
+        key: "相手のベンチポケモンにのっているダメカンを好きなだけ選び、\
+              相手の場のポケモンに好きなようにのせ替える。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::CollectPokemon {
+                    target: Target::Bench(PlayerSpec::Opponent),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::Compare(
+                        Expr::PokemonCount(Target::Field(PlayerSpec::Opponent)),
+                        Cmp::Ge,
+                        n(2),
+                    ),
+                    Effect::Repeat {
+                        times: Expr::DamageCounters(Target::Bench(PlayerSpec::Opponent)),
+                        body: Box::new(Effect::when(
+                            Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                            Effect::seq([
+                                Effect::ChoosePokemon {
+                                    chooser: PlayerSpec::You,
+                                    from: PokemonGroup::Bench(PlayerSpec::Opponent),
+                                    filter: PokemonFilter::Damaged,
+                                    selection: Selection::UpTo(n(1)),
+                                    store: Var(0),
+                                },
+                                Effect::when(
+                                    Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                                    Effect::seq([
+                                        Effect::ChoosePokemon {
+                                            chooser: PlayerSpec::You,
+                                            from: PokemonGroup::Field(PlayerSpec::Opponent),
+                                            filter: PokemonFilter::Other(Var(0)),
+                                            selection: Selection::Exactly(n(1)),
+                                            store: Var(1),
+                                        },
+                                        Effect::RemoveDamageCounters {
+                                            target: Target::Chosen(Var(0)),
+                                            count: n(1),
+                                            store: Var(2),
+                                        },
+                                        Effect::PlaceDamageCounters {
+                                            target: Target::Chosen(Var(1)),
+                                            count: Expr::Count(Var(2)),
+                                        },
+                                    ]),
+                                ),
+                            ]),
+                        )),
+                    },
+                ),
             ])))
         },
     },

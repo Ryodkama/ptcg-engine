@@ -132,6 +132,8 @@ pub(crate) struct Reads {
     pub(crate) played: Option<CardId>,
     /// このプレイヤーのトラッシュに、名前にこの言葉がつくカードがあるか。
     pub(crate) discarded_part: Option<(Whose, NamePartId)>,
+    /// 今がどちらの番か。
+    pub(crate) turn_player: bool,
 }
 
 impl ContinuousEffect {
@@ -167,11 +169,13 @@ impl Passive {
             PassiveCondition::OwnDiscardedAtLeast(kind, _) => reads.discarded_trainers = Some(kind),
             PassiveCondition::PlayedThisTurn(card) => reads.played = Some(card),
             PassiveCondition::Prizes(_) => reads.prizes = true,
+            PassiveCondition::ActiveInOpponentsTurn => reads.turn_player = true,
             PassiveCondition::HolderWhilePrizes(wanted, _) => {
                 filter(wanted);
                 reads.prizes = true;
             }
-            PassiveCondition::Always
+            PassiveCondition::HolderRetreatCost { .. }
+            | PassiveCondition::Always
             | PassiveCondition::MorePrizesRemaining
             | PassiveCondition::StadiumInPlay(_)
             | PassiveCondition::ToolAttached(_)
@@ -190,7 +194,8 @@ impl Passive {
             Some(PassiveCount::Pokemon(wanted)) => reads.field_state |= wanted.state.is_some(),
             Some(PassiveCount::PrizesTaken(_)) => reads.prizes = true,
             Some(PassiveCount::Discarded(named)) => reads.discarded = Some(named),
-            Some(PassiveCount::EnergiesOnThis(_)) | None => {}
+            Some(PassiveCount::EnergiesOnThis(_) | PassiveCount::OpponentsActiveRetreatCost)
+            | None => {}
         }
         reads
     }
@@ -243,6 +248,8 @@ pub enum PassiveCount {
     EnergiesOnThis(EnergyType),
     /// 自分のトラッシュにある、このカードと同じ名前のカード。
     Discarded(CardId),
+    /// 相手のバトルポケモンの、増減したあとの、にげるためのエネルギー。
+    OpponentsActiveRetreatCost,
 }
 
 /// 場にある継続効果が働く条件。派生値を求めるたびに判定する。
@@ -316,6 +323,18 @@ pub enum PassiveCondition {
     OwnFieldSmaller,
     /// どうぐが付いているポケモンが条件に合い、サイドの残り枚数の条件も満たすあいだ。
     HolderWhilePrizes(FieldFilter, PrizeCondition),
+    /// 相手の番に、特性を持つポケモンがバトル場にいるあいだ。番のあとのポケモンチェックは含まない（公式 Q&A の
+    /// カラマネロ「あまのじゃく」）。
+    ActiveInOpponentsTurn,
+    /// 特性を持つポケモンか、どうぐが付いているポケモンの、にげるためのエネルギーが、この範囲の個数のあいだ。増減した
+    /// あとの数で見る（公式 Q&A の「ムキムキパッド」と「ヘビーブーツ」）。にげるためのエネルギーを増減する効果には
+    /// 使えない。
+    HolderRetreatCost {
+        /// 最も少ない個数。
+        at_least: u8,
+        /// 最も多い個数。
+        at_most: u8,
+    },
 }
 
 /// [`PassiveCondition::Prizes`] の、サイドの残り枚数の条件。
@@ -718,14 +737,6 @@ pub enum ContinuousEffect {
     /// 層 2：最大 HP がこの値になる。増減は、そのあとに足す（公式 Q&A のパンプジン「ビッグぼっちゃ」と
     /// トレーニングセンター）。
     MaxHpIs(u16),
-    /// 層 2：にげるためのエネルギーが、ちょうど `cost` 個なら、最大 HP を増減する。にげるためのエネルギーは、増減したあとの
-    /// 数で見る（公式 Q&A の「ムキムキパッド」）。
-    MaxHpAtRetreatCost {
-        /// にげるためのエネルギーの数。
-        cost: u8,
-        /// 増減する量。
-        amount: i16,
-    },
     /// 層 2：弱点がなくなる。
     NoWeakness,
     /// 層 2：弱点がこのタイプだけになる。弱点の計算のしかたはカードのまま（公式 Q&A のポリゴン
@@ -1209,6 +1220,24 @@ pub enum ContinuousEffect {
     BasicRetreatEnergyToHand,
     /// 自分の番に使えるサポートの枚数が、この枚数になる。プレイヤーが受ける。
     SupporterLimit(u8),
+    /// 層 4：ワザを使えるなら、このワザ（同じ名前のワザを含む）だけ（「選ばれたワザしか使えない」）。
+    OnlyAttackOf(AttackRef),
+    /// 層 4：この名前のワザの効果で、使ったプレイヤーが決まった回数投げるコインが、この回数になる。
+    CoinsOfAttack {
+        /// ワザの名前。
+        attack: SkillNameId,
+        /// 投げる回数。
+        count: u8,
+    },
+    /// 層 4：プレイヤーが、自分の番のはじめに引く山札の枚数が、この枚数になる。2 つ以上なら、多い枚数にする（公式 Q&A の
+    /// 「殿堂ベルト」）。0 枚（「山札を引けない」）なら、ほかより優先する。[`Recipients::Players`] と組み合わせる。
+    TurnDraw(u8),
+    /// 層 5：このポケモンが使うワザの、相手のベンチポケモンへのダメージも、弱点・抵抗力の計算をする。
+    CalculatesWeaknessOnBench,
+    /// 層 2：相手のバトルポケモンと同じタイプになる。
+    TypesOfOpponentsActive,
+    /// 層 1：場のスタジアムの効果が、すべてなくなる。[`Recipients::Players`] と組み合わせ、プレイヤーにかけて使う。
+    NegateStadiums,
 }
 
 impl ContinuousEffect {
@@ -1375,6 +1404,8 @@ pub enum AttackLender {
     OwnBasics,
     /// おたがいの場のポケモン。
     BothFields,
+    /// 相手のバトルポケモン。
+    OpponentsActive,
 }
 
 /// [`ContinuousEffect::NoCondition`] でならない特殊状態。

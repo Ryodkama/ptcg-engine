@@ -145,6 +145,8 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::SwapPrize { .. }
         | Effect::SwapPrizeWithDeckTop { .. }
         | Effect::ForbidAttack { .. }
+        | Effect::PutStadiumInPlay { .. }
+        | Effect::MorePoisonCounters { .. }
         | Effect::EndTurn
         | Effect::ExtraTurn
         | Effect::WinGame { .. }
@@ -222,6 +224,7 @@ fn of_cond(cond: &Cond, depth: u32) -> Option<u64> {
         | Cond::HasPreEvolution(_)
         | Cond::EnergiesOverCost(_)
         | Cond::EnergiesOverCostOfEach(_)
+        | Cond::HasEnergyFor(_)
         | Cond::SameNameMayRemain(_)
         | Cond::ToolAttachedFromHand(_)
         | Cond::MovedFromBench(_)
@@ -283,6 +286,7 @@ fn of_filter(filter: &CardFilter, depth: u32) -> Option<u64> {
         | CardFilter::EvolvesFromNameContains(_)
         | CardFilter::DifferentNameFromPicked
         | CardFilter::SameNameAsDiscarded(_)
+        | CardFilter::OtherStadium(_)
         | CardFilter::SameNameAsField(_)
         | CardFilter::SharesTypeWithField(_) => Some(1),
     }

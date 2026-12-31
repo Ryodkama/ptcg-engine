@@ -263,6 +263,9 @@ pub(crate) enum TurnFrame {
     Drawn {
         /// 引いたカード。
         card: CardIdx,
+        /// 同時に引いた、まだ聞いていないもう 1 枚。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        also: Option<CardIdx>,
     },
     /// 番の中の行動を選ぶ。行動のあとは、番を終えるまでこのフレームをもう一度積む。
     Main,
@@ -326,6 +329,14 @@ pub(crate) enum TurnFrame {
     Ended,
 }
 
+/// 引いたカード 1 枚について聞いたあとに進むところ。`also` は、同時に引いた、まだ聞いていないカード。
+fn after_drawn(also: Option<CardIdx>) -> TurnFrame {
+    also.map_or(TurnFrame::Main, |card| TurnFrame::Drawn {
+        card,
+        also: None,
+    })
+}
+
 impl TurnFrame {
     pub(crate) fn decision(&self, state: &GameState) -> Option<PendingDecision> {
         match *self {
@@ -338,7 +349,7 @@ impl TurnFrame {
                     Picks::ONE,
                 )
             }
-            TurnFrame::Drawn { card } => {
+            TurnFrame::Drawn { card, .. } => {
                 let player = state.turn()?.player();
                 let choices = play::drawn_choices(state, player, card);
                 or_done(player, DecisionKind::DrawnCard { card }, choices)
@@ -406,21 +417,35 @@ impl TurnFrame {
                     return Ok(Progress::Running);
                 }
                 let player = turn.player();
+                let count = state.derived().turn_draw(player);
+                // 「山札を引けない」番は、山札が無くても負けない（公式の記述なし）。
+                if count == 0 {
+                    state.push_frame(Frame::Turn(TurnFrame::Main));
+                    return Ok(Progress::Running);
+                }
                 // 山札切れは番の最初に引くときだけ判定する（上級ガイド p.13、docs/design-effects.md 7.3）。
                 let cannot_draw = state.zones(player).deck().is_empty().then_some(player);
                 if let Some(progress) = conclude(state, cannot_draw)? {
                     return Ok(progress);
                 }
-                let card = state.move_deck_top(player, Location::new(player, Zone::Hand))?;
+                let hand = Location::new(player, Zone::Hand);
+                let card = state.move_deck_top(player, hand)?;
+                let mut also = None;
+                for _ in 1..count {
+                    if state.zones(player).deck().is_empty() {
+                        break;
+                    }
+                    also = Some(state.move_deck_top(player, hand)?);
+                }
                 state.push_frame(Frame::Turn(
                     if state.catalog().traits_in_game().used_when_drawn {
-                        TurnFrame::Drawn { card }
+                        TurnFrame::Drawn { card, also }
                     } else {
                         TurnFrame::Main
                     },
                 ));
             }
-            TurnFrame::Drawn { .. } => state.push_frame(Frame::Turn(TurnFrame::Main)),
+            TurnFrame::Drawn { also, .. } => state.push_frame(Frame::Turn(after_drawn(also))),
             TurnFrame::RetreatCoin { cost } => return actions::flip_to_retreat(state, cost),
             TurnFrame::TrainerCoin { choice } => return actions::flip_to_play(state, choice),
             TurnFrame::AttachCoin { energy, to } => {
@@ -507,13 +532,22 @@ impl TurnFrame {
     pub(crate) fn answer(self, state: &mut GameState, choice: Choice) -> Result<(), InternalError> {
         match self {
             TurnFrame::Main => actions::answer_main(state, choice),
-            TurnFrame::Drawn { .. } if choice == Choice::Done => {
-                state.push_frame(Frame::Turn(TurnFrame::Main));
+            TurnFrame::Drawn { also, .. } if choice == Choice::Done => {
+                state.push_frame(Frame::Turn(after_drawn(also)));
                 Ok(())
             }
-            TurnFrame::Drawn { .. } => {
+            TurnFrame::Drawn { also, .. } => {
                 let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
-                play::use_drawn(state, player, choice)
+                play::use_drawn(state, player, choice)?;
+                // 使い終えたら、もう 1 枚について聞いてから、番の中の行動に進む。
+                if also.is_some() {
+                    for frame in state.frames_mut() {
+                        if matches!(frame, Frame::Turn(TurnFrame::Main)) {
+                            *frame = Frame::Turn(after_drawn(also));
+                        }
+                    }
+                }
+                Ok(())
             }
             TurnFrame::RetreatEnergy {
                 cost,
@@ -598,9 +632,10 @@ impl TurnFrame {
                 let zones = state.zones(turn.player());
                 zones.hand().contains(&card) && zones.find_pokemon(target).is_some()
             }),
-            TurnFrame::Drawn { card } => state
-                .turn()
-                .is_some_and(|turn| state.zones(turn.player()).hand().contains(&card)),
+            TurnFrame::Drawn { card, also } => state.turn().is_some_and(|turn| {
+                let hand = state.zones(turn.player()).hand();
+                hand.contains(&card) && also.is_none_or(|also| hand.contains(&also))
+            }),
             TurnFrame::Draw
             | TurnFrame::Main
             | TurnFrame::RetreatSwitch

@@ -1462,6 +1462,40 @@ impl GameState {
         Ok(())
     }
 
+    /// 場のポケモンに付いているどうぐ `tool` を、場のポケモン `pokemon`（いちばん上のカード）につけ替える。
+    ///
+    /// # Errors
+    ///
+    /// [`GameState::move_energy`] と同じ。
+    pub(crate) fn move_tool(&mut self, tool: CardIdx, pokemon: CardIdx) -> Result<(), ZoneError> {
+        let Some((from, holder)) = PlayerId::ALL.into_iter().find_map(|player| {
+            let (zone, holder) = self.zones(player).holder_of_tool(tool)?;
+            Some((Location::new(player, zone), holder))
+        }) else {
+            return Err(ZoneError::NotAttached(tool));
+        };
+        let to = self
+            .find_pokemon(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        if holder == pokemon {
+            return Err(ZoneError::SameLocation(from));
+        }
+        if let Some(source) = self.zones_mut(from.player).pokemon_mut(holder) {
+            source.detach_tool(tool);
+        }
+        if let Some(target) = self.zones_mut(to.player).pokemon_mut(pokemon) {
+            target.attach_tool(tool);
+        }
+        if let (Some(tool), Some(pokemon)) = (self.card_view(tool), self.pokemon_ref(pokemon)) {
+            self.emit(Event::ToolAttached {
+                tool,
+                from,
+                pokemon,
+            });
+        }
+        Ok(())
+    }
+
     /// 場のポケモンに付いている `energy` を、持ち主のトラッシュへ移す。
     ///
     /// # Errors

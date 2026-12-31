@@ -432,6 +432,7 @@ impl Assembler {
                 whole::sun_moon_mechanisms::ATTACKS,
                 whole::sun_moon_singles::ATTACKS,
                 whole::sun_moon_passives::ATTACKS,
+                whole::bw_xy_rest::ATTACKS,
             ])
             .map_err(table_error)?,
             whole_abilities: Matcher::of_tables(&[
@@ -459,6 +460,7 @@ impl Assembler {
                 whole::sun_moon_mechanisms::ABILITIES,
                 whole::sun_moon_singles::ABILITIES,
                 whole::sun_moon_passives::ABILITIES,
+                whole::bw_xy_rest::ABILITIES,
             ])
             .map_err(table_error)?,
             whole_trainers: Matcher::of_tables(&[
@@ -488,6 +490,7 @@ impl Assembler {
                 whole::sun_moon_singles::TRAINERS,
                 whole::prism_stadiums::TRAINERS,
                 whole::sun_moon_passives::TRAINERS,
+                whole::bw_xy_rest::TRAINERS,
             ])
             .map_err(table_error)?,
             phrases: Matcher::of_tables(phrase::TABLES).map_err(table_error)?,
@@ -2102,6 +2105,7 @@ fn settled_before_attack(cond: &Cond) -> bool {
         | Cond::InCondition(..)
         | Cond::EnergiesOverCost(_)
         | Cond::EnergiesOverCostOfEach(_)
+        | Cond::HasEnergyFor(_)
         | Cond::Resists(..)
         | Cond::WeakToTypeOf(..)
         | Cond::HandsShareName
@@ -2255,6 +2259,8 @@ pub(crate) fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -
         | Effect::ShowPrize { .. }
         | Effect::SwapPrize { .. }
         | Effect::SwapPrizeWithDeckTop { .. }
+        | Effect::PutStadiumInPlay { .. }
+        | Effect::MorePoisonCounters { .. }
         | Effect::ForbidAttack { .. }
         | Effect::TakePrizes { .. } => pred(effect),
     }

@@ -540,6 +540,7 @@ fn a_chosen_attack_can_be_forbidden() {
         Effect::ForbidAttack {
             target: Target::Active(THEIRS),
             attack: V0,
+            others: false,
             duration: Duration::OpponentsNextTurn,
         },
     ]));

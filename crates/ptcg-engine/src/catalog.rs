@@ -386,6 +386,7 @@ impl RareTraits {
                     ContinuousEffect::NoStadiumEffects
                         | ContinuousEffect::TypesOfOwnBasicEnergy
                         | ContinuousEffect::TypeIs(_)
+                        | ContinuousEffect::TypesOfOpponentsActive
                 );
         }
         for passive in others {

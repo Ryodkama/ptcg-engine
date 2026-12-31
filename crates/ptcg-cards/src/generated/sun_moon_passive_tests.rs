@@ -109,6 +109,27 @@ fn a_prism_stadium_ignores_items_and_supporters_only() {
     }
 }
 
+/// スタジアムの効果がなくなっているあいだは、グッズでトラッシュされる（公式 Q&A に答えなし。#364）。
+#[test]
+fn a_negated_prism_stadium_is_discarded_by_an_item() {
+    const NEGATE: &str = "次の相手の番の終わりまで、おたがいの場の「ポケモンのどうぐ」「スタジアム」の効果は、すべてなくなる。（新しく場に出したカードもふくむ。）";
+    for (text, left) in [("", 1), (NEGATE, 0)] {
+        let blower = trainer(EXTRA.0, TrainerKind::Item, BLOWER);
+        let foe = theirs()
+            .active(pokemon(FIGHTER).tools([TOOL]))
+            .hand([EXTRA]);
+        let user = attacker(Some(10), text);
+        let mut game = on_stadium(HEAT_FACTORY, user, vec![blower], mine().active(USER), foe);
+        game.use_attack(0);
+        assert_main(&mut game, OPPONENT);
+        game.play(EXTRA);
+        choose(&mut game, TOOL);
+        choose(&mut game, CARD);
+        assert_main(&mut game, OPPONENT);
+        assert_eq!(stadiums(&game), left);
+    }
+}
+
 /// 山札が無くても使える（公式 Q&A のヒートファクトリー◇）。
 #[effect_test(
     "おたがいのプレイヤーは、自分の番ごとに1回、自分の手札にある炎エネルギーを、1枚トラッシュしてよい。トラッシュした場合、自分の山札を3枚引く。 このスタジアムは、場に出ているかぎり、おたがいのプレイヤーが手札からグッズまたはサポートを出して使ったとき、その効果を受けない。"
