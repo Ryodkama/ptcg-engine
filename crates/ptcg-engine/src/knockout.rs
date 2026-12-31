@@ -1309,10 +1309,19 @@ impl KnockOutFrame {
                     ko.to_hand = false;
                     ko.all_lost_by = None;
                 } else if ko.all_lost_by == Some(first) {
-                    ko.to_hand = false;
                     ko.lost_by = None;
                     ko.energies_to_hand = None;
-                    ko.first = FirstMove::AllLost;
+                    if ko.first == FirstMove::ToHand {
+                        // ポケモンは手札にもどすので、ついているカードだけを置く（公式 Q&A のスプラッシュ
+                        // エネルギーと「ロストアウト」）。
+                        let returned = ko.returned_first.clone();
+                        if let Some(top) = top {
+                            state.lose_attached(top, &returned)?;
+                        }
+                    } else {
+                        ko.to_hand = false;
+                        ko.first = FirstMove::AllLost;
+                    }
                 } else if ko.energies_to_hand == Some(first) {
                     ko.energies_to_hand = None;
                     if let Some(top) = top {
