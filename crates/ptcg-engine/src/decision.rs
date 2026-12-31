@@ -252,6 +252,8 @@ impl Picks {
 pub enum DecisionKind {
     /// コインに勝った側が、先攻か後攻かを選ぶ。
     ChooseTurnOrder,
+    /// 先攻と後攻を決める前に、使えば先攻になるカードを、デッキから使うか。[`Choice::Yes`] で使う。
+    FirstTurnCard,
     /// 相手の引き直しの回数まで、追加で引く枚数を選ぶ。
     MulliganExtraDraw {
         /// 引ける枚数の最大。

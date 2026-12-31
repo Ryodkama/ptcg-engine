@@ -595,7 +595,7 @@ fn has_special_energy(state: &GameState, pokemon: &FieldPokemon) -> bool {
     energies.any(|&energy| {
         state
             .card(energy)
-            .and_then(|card| state.catalog().kind(card.id()))
+            .and_then(|card| state.catalog().kind_attached(card.id()))
             == Some(CardKind::SpecialEnergy)
     })
 }

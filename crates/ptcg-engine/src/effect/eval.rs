@@ -602,7 +602,8 @@ impl<'a> Scope<'a> {
                 PokemonFilter::WithToolOrSpecialEnergy => {
                     let special = |&card: &CardIdx| {
                         let kind = self.state.card(card);
-                        let kind = kind.and_then(|card| self.state.catalog().kind(card.id()));
+                        let catalog = self.state.catalog();
+                        let kind = kind.and_then(|card| catalog.kind_attached(card.id()));
                         matches!(kind, Some(CardKind::SpecialEnergy))
                     };
                     !pokemon.tools().is_empty() || pokemon.energies().iter().any(special)
@@ -704,6 +705,7 @@ impl<'a> Scope<'a> {
                 }
             })
             && (!traits.with_tool || !pokemon.tools().is_empty())
+            && (!traits.tool_room || has_room_for_tool(self.state, pokemon))
             && traits.tool.is_none_or(|tool| {
                 let mut tools = pokemon.tools().iter();
                 tools.any(|&card| self.matches(card, &CardFilter::SameName(tool), &[]))
@@ -1568,6 +1570,9 @@ impl Scope<'_> {
         {
             kind = catalog.kind_in_play(id).unwrap_or(kind);
         }
+        if catalog.has_attached_pokemon() && is_attached(state, card) {
+            kind = catalog.kind_attached(id).unwrap_or(kind);
+        }
         match filter {
             CardFilter::Any => true,
             CardFilter::Pokemon => kind.is_pokemon(),
@@ -1729,6 +1734,14 @@ impl Scope<'_> {
             }
         }
     }
+}
+
+/// `card` が、場のポケモンについているか。
+fn is_attached(state: &GameState, card: CardIdx) -> bool {
+    PlayerId::ALL.into_iter().any(|player| {
+        let zones = state.zones(player);
+        zones.holder_of_tool(card).is_some() || zones.holder_of_energy(card).is_some()
+    })
 }
 
 /// 場のポケモンについているどうぐ `tool` を、同じ側の別の `pokemon` につけ替えられるか。

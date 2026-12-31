@@ -131,6 +131,7 @@ fn setup_choice(pending: &PendingDecision) -> Choice {
         | DecisionKind::SetupActive
         | DecisionKind::MulliganExtraDraw { .. }
         | DecisionKind::Mulligan
+        | DecisionKind::FirstTurnCard
         | DecisionKind::MainAction
         | DecisionKind::RetreatEnergy { .. }
         | DecisionKind::UseCost { .. }

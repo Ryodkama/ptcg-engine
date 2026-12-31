@@ -193,6 +193,7 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
             Use::reading(in_target(spec.target, var) || in_expr(&spec.base, var))
         }
         Effect::AttachEnergy { cards, to } => Use::reading(*cards == var || in_target(*to, var)),
+        Effect::AttachThisCard { to } => Use::reading(in_target(*to, var)),
         Effect::AttachTool { cards, to } => Use::reading(*cards == var || in_target(*to, var)),
         Effect::SetNumber { value, store } => Use::storing(in_expr(value, var), *store, var),
         Effect::AttachEnergyToEach { cards, to } => Use::reading(*cards == var || *to == var),

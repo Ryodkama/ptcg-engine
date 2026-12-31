@@ -1119,6 +1119,18 @@ impl Derived {
         })
     }
 
+    /// `player` が、手札の `card` をポケモンにつけられるか。つけられるポケモンがいるかは見ない。
+    pub(crate) fn may_attach_card(
+        &self,
+        state: &GameState,
+        player: PlayerId,
+        card: CardIdx,
+    ) -> bool {
+        let limits = self.hand_limits(player);
+        let id = state.card(card).map(CardInstance::id);
+        !id.is_some_and(|id| limits.forbids_attaching(state.catalog(), id))
+    }
+
     /// `player` の `zone`（手札かトラッシュ）にあるポケモン `id` の特性が、なくなっているか。
     pub(crate) fn negates_out_of_play(
         &self,
@@ -3837,10 +3849,11 @@ fn attached_energy(board: Board<'_>, pokemon: &OnField<'_>) -> EnergyUnits {
                     let units = units.map(|&(_, units)| units).max();
                     (Provides::Type(energy_type), units.unwrap_or(1))
                 }
-                (CardKind::SpecialEnergy, Some(units)) => {
+                // ポケモンのカードは、特殊エネルギーとしてついている。
+                (CardKind::SpecialEnergy | CardKind::Pokemon { .. }, Some(units)) => {
                     (Provides::Type(EnergyType::Colorless), units)
                 }
-                (CardKind::SpecialEnergy, None) => {
+                (CardKind::SpecialEnergy | CardKind::Pokemon { .. }, None) => {
                     let mut provisions = catalog.special_energy(id)?.provisions.iter().rev();
                     let provision = provisions.find(|provision| {
                         let mut when = provision.when.iter();
@@ -3848,7 +3861,7 @@ fn attached_energy(board: Board<'_>, pokemon: &OnField<'_>) -> EnergyUnits {
                     })?;
                     (provision.provides, provision.units)
                 }
-                (CardKind::Pokemon { .. } | CardKind::Trainer(_), _) => return None,
+                (CardKind::Trainer(_), _) => return None,
             };
             Some(EnergyUnit {
                 card,
@@ -3886,7 +3899,7 @@ fn provides_when(board: Board<'_>, pokemon: &OnField<'_>, when: ProvidesWhen) ->
 /// `pokemon` に付いている特殊エネルギーの枚数。
 fn special_energies(board: Board<'_>, pokemon: &OnField<'_>) -> usize {
     let is_special =
-        |energy: &&Placed| board.catalog.kind(energy.id) == Some(CardKind::SpecialEnergy);
+        |energy: &&Placed| board.catalog.kind_attached(energy.id) == Some(CardKind::SpecialEnergy);
     pokemon.energies.iter().filter(is_special).count()
 }
 

@@ -36,6 +36,7 @@ fn simple(decision: &PendingDecision) -> Choice {
         DecisionKind::SetupBench => Choice::Done,
         DecisionKind::MulliganExtraDraw { .. } => *choices.last().unwrap(),
         DecisionKind::ChooseTurnOrder
+        | DecisionKind::FirstTurnCard
         | DecisionKind::Mulligan
         | DecisionKind::SetupActive
         | DecisionKind::MainAction

@@ -120,6 +120,14 @@ pub(crate) enum KnockOutFrame {
         /// ロストゾーンに置く効果のカード。
         lost_by: CardIdx,
     },
+    /// 効果できぜつさせた `pokemon` のきぜつの処理を始め、トラッシュするときに、いちばん上のカードを `to` に
+    /// つける（マルマイン「エネエネサンダー」）。
+    AttachInstead {
+        /// きぜつさせたポケモン。
+        pokemon: PokemonId,
+        /// つけるポケモン。
+        to: PokemonId,
+    },
     /// 勝敗を判定し、決まらなければ 5. 空のバトル場に次のバトルポケモンを出させる。
     Judge,
     /// 残り HP がなくなったポケモンがいれば、きぜつの処理を始める（上級ガイド p.12 の 1.）。
@@ -242,6 +250,9 @@ pub(crate) struct KnockedOut {
     /// 相手がとるサイドを、手札に加えず、トラッシュするか。`prizes` と同じく、きぜつしたときに決まる。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     prizes_discarded: bool,
+    /// いちばん上のカードを、トラッシュする代わりにつける、場のポケモン。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attach_to: Option<PokemonId>,
 }
 
 /// きぜつしたポケモン `pokemon` の、相手がとるサイドの枚数を変える。きぜつしたときの効果が使う。もう処理を
@@ -413,6 +424,7 @@ fn begin(
             lost_by: values.and_then(PokemonDerived::knocked_out_to_lost_zone),
             no_prizes,
             prizes_discarded,
+            attach_to: None,
         });
     }
     state.push_frame(Frame::KnockOut(KnockOutFrame::Trash {
@@ -611,6 +623,10 @@ fn trash(
         }
         moves.push((owner, card, ko));
     }
+    let attached = moves
+        .iter()
+        .filter_map(|&(_, card, ko)| Some((card, ko.attach_to?)));
+    let attached: Vec<_> = attached.collect();
     for (owner, card, ko) in moves {
         let from = state.find_pokemon(card).ok_or(ZoneError::NotInPlay(card))?;
         if ko.to_hand {
@@ -619,6 +635,13 @@ fn trash(
             state.lose_pokemon(card)?;
         } else {
             state.move_card(card, from, Location::new(owner, Zone::Discard))?;
+        }
+    }
+    for (card, to) in attached {
+        if let Some(to) = field_card(state, to)
+            && let Some(owner) = state.card(card).map(CardInstance::owner)
+        {
+            state.attach_energy(card, Location::new(owner, Zone::Discard), to)?;
         }
     }
     Ok(())
@@ -992,6 +1015,7 @@ impl KnockOutFrame {
             KnockOutFrame::Trash { .. }
             | KnockOutFrame::Resume { .. }
             | KnockOutFrame::Judge
+            | KnockOutFrame::AttachInstead { .. }
             | KnockOutFrame::Check => None,
         }
     }
@@ -1030,6 +1054,7 @@ impl KnockOutFrame {
             | KnockOutFrame::TrimTools { .. }
             | KnockOutFrame::Resume { .. }
             | KnockOutFrame::Judge
+            | KnockOutFrame::AttachInstead { .. }
             | KnockOutFrame::Check => None,
         }
     }
@@ -1073,6 +1098,15 @@ impl KnockOutFrame {
             // 場を離れていれば、選ばない。
             KnockOutFrame::HandOrLostZone { .. } | KnockOutFrame::DiscardOrLostZone { .. } => {}
             KnockOutFrame::Check => check(state)?,
+            KnockOutFrame::AttachInstead { pokemon, to } => {
+                begin(state, &[], None)?;
+                if let Some(ko) = pending(state, pokemon) {
+                    // 手札にもどす効果などより、つけるこの効果が先に決まっている。
+                    ko.to_hand = false;
+                    ko.lost_by = None;
+                    ko.attach_to = Some(to);
+                }
+            }
             KnockOutFrame::Resume { damaged, owed } => begin(state, &damaged, owed)?,
             KnockOutFrame::TrimTools {
                 pokemon, picked, ..
@@ -1268,6 +1302,7 @@ impl KnockOutFrame {
             | KnockOutFrame::Resume { .. }
             | KnockOutFrame::HandOrLostZone { .. }
             | KnockOutFrame::Judge
+            | KnockOutFrame::AttachInstead { .. }
             | KnockOutFrame::Check => false,
         }
     }
@@ -1328,7 +1363,10 @@ impl KnockOutFrame {
                 picked.iter().all(|tool| tools.contains(tool))
             }
             KnockOutFrame::HandOrLostZone { pokemon, .. } => field_card(state, pokemon).is_some(),
-            KnockOutFrame::Resume { .. } | KnockOutFrame::Judge | KnockOutFrame::Check => true,
+            KnockOutFrame::Resume { .. }
+            | KnockOutFrame::AttachInstead { .. }
+            | KnockOutFrame::Judge
+            | KnockOutFrame::Check => true,
         }
     }
 }

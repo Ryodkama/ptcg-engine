@@ -119,6 +119,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::AttachEnergy { .. }
         | Effect::AttachEnergyToEach { .. }
         | Effect::AttachTool { .. }
+        | Effect::AttachThisCard { .. }
         | Effect::ApplyContinuous { .. }
         | Effect::GrantAbility { .. }
         | Effect::EndAttackEffects { .. }

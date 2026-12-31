@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use ptcg_engine::{
-    Ability, AbilityIndex, AbilityLimit, Attack, AttackDef, AttackIndex, CardId, CardTags,
-    EffectSlot, Passive, RareTraits, SpecialEnergyDef, TrainerKind, Trigger, TriggerPokemon,
-    TriggerWhen, UseCost, UseEffect, UseFrom, Whose,
+    Ability, AbilityIndex, AbilityLimit, AttachedForm, Attack, AttackDef, AttackIndex, CardId,
+    CardTags, EffectSlot, Passive, RareTraits, SpecialEnergyDef, TrainerKind, Trigger,
+    TriggerPokemon, TriggerWhen, UseCost, UseEffect, UseFrom, Whose,
 };
 
 use super::CardDbError;
@@ -62,7 +62,8 @@ impl CardEffects {
                 self.trainer_effect_from(from).is_some()
             })
             .with_tags(tags)
-            .with_energy(self.energy.as_ref());
+            .with_energy(self.energy.as_ref())
+            .with_first_turn(self.takes_first_turn());
         Self {
             reads_counts,
             rare_traits,
@@ -79,6 +80,7 @@ impl CardEffects {
             TrainerText::Passives(_)
             | TrainerText::WhenDrawn(_)
             | TrainerText::WhenTakenAsPrize(_)
+            | TrainerText::TakesFirstTurn
             | TrainerText::ReplacingStadium { .. }
             | TrainerText::SidedStadium(_)
             | TrainerText::Triggers(_)
@@ -103,6 +105,7 @@ impl CardEffects {
                 | TrainerText::UseAndFromDiscard { .. }
                 | TrainerText::WhenDrawn(_)
                 | TrainerText::WhenTakenAsPrize(_)
+                | TrainerText::TakesFirstTurn
                 | TrainerText::Passives(_)
                 | TrainerText::ReplacingStadium { .. }
                 | TrainerText::SidedStadium(_)
@@ -113,6 +116,11 @@ impl CardEffects {
                 UseFrom::Discard | UseFrom::Drawn | UseFrom::Prize,
             ) => None,
         }
+    }
+
+    /// 先攻と後攻を決めるときに使うカードか。
+    pub(crate) fn takes_first_turn(&self) -> bool {
+        self.trainer == Some(TrainerText::TakesFirstTurn)
     }
 
     pub(crate) fn trainer_passives(&self) -> &[Passive] {
@@ -132,6 +140,7 @@ impl CardEffects {
                 | TrainerText::UseAndFromDiscard { .. }
                 | TrainerText::WhenDrawn(_)
                 | TrainerText::WhenTakenAsPrize(_)
+                | TrainerText::TakesFirstTurn
                 | TrainerText::Triggers(_),
             )
             | None => &[],
@@ -149,6 +158,7 @@ impl CardEffects {
                 | TrainerText::UseAndFromDiscard { .. }
                 | TrainerText::WhenDrawn(_)
                 | TrainerText::WhenTakenAsPrize(_)
+                | TrainerText::TakesFirstTurn
                 | TrainerText::StadiumUse(_)
                 | TrainerText::Passives(_)
                 | TrainerText::ReplacingStadium { .. }
@@ -243,7 +253,7 @@ pub enum EffectError {
     Attack(AttackTextError),
     /// トレーナーズの種類と、登録の定義の形（使う効果か、場にあるかぎり働く効果か）が合わない。
     TrainerKind(TrainerKind),
-    /// 手札にあるときに使う特性（[`Ability::activated_in_hand`]）が、コストでそのカードが手札を離れるものでも、名前で
+    /// 手札にあるときに使う特性（[`Ability::activated_in_hand`]）が、そのカードが手札を離れるものでも、名前で
     /// 1 回に限られるものでもない。
     HandAbilityCost,
     /// サイドからとったときに使う効果に、コストがある。
@@ -420,6 +430,7 @@ fn attacks_and_abilities(
         let in_hand = built.activated_in_hand.as_ref();
         let leaves = |usage: &UseEffect| {
             matches!(usage.cost, Some(UseCost::DiscardThis | UseCost::BenchThis))
+                || usage.effect.attaches_this_card()
         };
         if in_hand.is_some_and(|activated| match activated.limit {
             AbilityLimit::Unlimited => !leaves(&activated.usage),
@@ -433,6 +444,15 @@ fn attacks_and_abilities(
             return Err(fail(EffectError::PrizeCost));
         }
         effects.sources.push((slot, source));
+        // ついているあいだのことは、ふつうのどうぐと特殊エネルギーと同じところで答える。
+        match &built.attached {
+            Some(AttachedForm::Tool { passives, triggers }) => {
+                let text = TrainerText::PassivesAndTriggers(passives.clone(), triggers.clone());
+                effects.trainer = Some(text);
+            }
+            Some(AttachedForm::Energy(def)) => effects.energy = Some(def.clone()),
+            None => {}
+        }
         effects.abilities.push(Ability {
             name: ability.name.clone(),
             ..built
@@ -517,7 +537,8 @@ fn trainer(
         && match &built {
             TrainerText::Fossil(_)
             | TrainerText::WhenDrawn(_)
-            | TrainerText::WhenTakenAsPrize(_) => t.trainer_kind == TrainerKind::Item,
+            | TrainerText::WhenTakenAsPrize(_)
+            | TrainerText::TakesFirstTurn => t.trainer_kind == TrainerKind::Item,
             TrainerText::Use(_)
             | TrainerText::UseWithPassives(..)
             | TrainerText::UseAndFromDiscard { .. } => {

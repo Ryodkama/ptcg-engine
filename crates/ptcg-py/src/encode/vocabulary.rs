@@ -329,6 +329,7 @@ names! {
         TrimTools "TrimTools" = DecisionKind::TrimTools { .. },
         DrawnCard "DrawnCard" = DecisionKind::DrawnCard { .. },
         TakenPrizes "TakenPrizes" = DecisionKind::TakenPrizes,
+        FirstTurnCard "FirstTurnCard" = DecisionKind::FirstTurnCard,
     }
 }
 

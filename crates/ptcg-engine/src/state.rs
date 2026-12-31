@@ -2948,7 +2948,7 @@ impl GameState {
                     });
                 }
                 for &card in pokemon.energies() {
-                    if !self.has_kind(card, CardKind::is_energy) {
+                    if !self.is_attached_as(card, CardKind::is_energy) {
                         violations.push(InvariantViolation::AttachedNotEnergy {
                             card,
                             pokemon: pokemon.card(),
@@ -2956,7 +2956,8 @@ impl GameState {
                     }
                 }
                 for &card in pokemon.tools() {
-                    if !self.has_kind(card, |kind| kind.trainer() == Some(TrainerKind::Tool)) {
+                    let is_tool = |kind: CardKind| kind.trainer() == Some(TrainerKind::Tool);
+                    if !self.is_attached_as(card, is_tool) {
                         violations.push(InvariantViolation::AttachedNotTool {
                             card,
                             pokemon: pokemon.card(),
@@ -3153,6 +3154,13 @@ impl GameState {
     fn has_kind(&self, card: CardIdx, is: impl Fn(CardKind) -> bool) -> bool {
         self.card(card)
             .and_then(|instance| self.catalog.kind(instance.id()))
+            .is_some_and(is)
+    }
+
+    /// ポケモンについている `card` の種類が `is` を満たすか。
+    fn is_attached_as(&self, card: CardIdx, is: impl Fn(CardKind) -> bool) -> bool {
+        self.card(card)
+            .and_then(|instance| self.catalog.kind_attached(instance.id()))
             .is_some_and(is)
     }
 

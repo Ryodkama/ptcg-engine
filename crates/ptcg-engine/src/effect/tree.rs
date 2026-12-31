@@ -587,6 +587,13 @@ pub enum Effect {
         /// つけるポケモン。
         to: Target,
     },
+    /// このカードを、[`Ability::attached`](crate::Ability::attached) の種類で、持ち主の場の `to`（最初の 1 匹）に
+    /// つける。このカードが場のポケモンなら、ついているカードと下に重なっているカードは、すべてトラッシュする。
+    /// [`Effect::KnockOut`] できぜつさせていれば、きぜつしてトラッシュするときに、トラッシュする代わりにつける。
+    AttachThisCard {
+        /// つけるポケモン。
+        to: Target,
+    },
     /// `value` を数えて `store` に入れる。あとの文が、このあと変わる数の、今の値を使うときのもの。
     /// [`Expr::Count`] で読む。
     SetNumber {
@@ -929,6 +936,9 @@ pub struct PokemonTraits {
     /// 「ポケモンのどうぐ」がついている。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub with_tool: bool,
+    /// 「ポケモンのどうぐ」を、もう 1 枚つけられる。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tool_room: bool,
     /// 特性を持つ。特性がなくなっているポケモンは含まない（上級ガイド p.47）。
     pub with_ability: bool,
     /// ついているエネルギー。
@@ -1420,6 +1430,15 @@ pub enum Recipient {
 }
 
 impl Effect {
+    /// 続けて行う効果の中に、このカードをつけるもの（[`Effect::AttachThisCard`]）があるか。
+    #[must_use]
+    pub fn attaches_this_card(&self) -> bool {
+        if let Effect::Seq(steps) = self {
+            return steps.iter().any(Effect::attaches_this_card);
+        }
+        matches!(self, Effect::AttachThisCard { .. })
+    }
+
     /// この命令の効果を受ける側。命令を組み合わせるものは、中の命令がそれぞれ受ける側を持つので
     /// [`Recipient::Nobody`] を返す。
     #[must_use]
@@ -1501,6 +1520,7 @@ impl Effect {
             | Effect::RecoverConditions { target }
             | Effect::RecoverCondition { target, .. }
             | Effect::AttachTool { to: target, .. }
+            | Effect::AttachThisCard { to: target }
             | Effect::PutInPlaceOf {
                 pokemon: target, ..
             }

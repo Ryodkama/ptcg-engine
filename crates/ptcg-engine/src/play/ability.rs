@@ -83,9 +83,13 @@ pub(crate) fn hand_ability_choices(
         derived.negates_out_of_play(state.catalog(), player, id, Zone::Hand)
     };
     // 手札から出せないカードで、ベンチに出したあとの効果だけを使わせない（公式 Q&A のロケット団のアーボック）。
+    // 特殊エネルギーとしてつけるのも、特殊エネルギーを出せない番には使えない（公式 Q&A のデンヂムシ「バッテリー」
+    // とドンカラスGX「よるのしはいしゃ」）。
     let stuck = |usage: &UseEffect| {
+        let derived = state.derived();
         moves_itself(&usage.effect, Destination::Bench)
-            && !state.derived().may_play_card(state, player, card)
+            && !derived.may_play_card(state, player, card)
+            || usage.effect.attaches_this_card() && !derived.may_attach_card(state, player, card)
     };
     usable_outside_play(state, player, card, id, |ability| {
         let activated = ability.activated_in_hand.as_ref()?;

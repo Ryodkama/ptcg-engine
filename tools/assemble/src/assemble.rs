@@ -2230,6 +2230,7 @@ pub(crate) fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -
         | Effect::RecoverConditions { .. }
         | Effect::RecoverCondition { .. }
         | Effect::AttachTool { .. }
+        | Effect::AttachThisCard { .. }
         | Effect::SetNumber { .. }
         | Effect::WinGame { .. }
         | Effect::Evolve { .. }

@@ -315,6 +315,20 @@ impl HandLimits {
             })
     }
 
+    /// カード `id` を、手札からポケモンにつけられないか。ポケモンのカードも、ついているときの種類で見る。
+    pub(super) fn forbids_attaching(&self, catalog: &Catalog, id: CardId) -> bool {
+        if !self.forbids_any() {
+            return false;
+        }
+        let barred = match catalog.kind_attached(id) {
+            Some(CardKind::SpecialEnergy) => self.special_energy,
+            Some(CardKind::Trainer(kind)) => self.trainers.contains(&kind),
+            Some(CardKind::BasicEnergy { .. } | CardKind::Pokemon { .. }) | None => false,
+        };
+        let tags = catalog.tags(id);
+        barred || self.anything || self.tags.iter().any(|&tag| tags.contains(tag))
+    }
+
     /// カード `id` を、タグ、特殊エネルギー、特性、タイプによって出せないか。`negated` は、手札のポケモン `id` の特性が
     /// なくなっているか。
     pub(super) fn forbids(

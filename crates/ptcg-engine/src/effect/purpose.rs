@@ -473,6 +473,9 @@ impl<'a> Tracer<'a> {
                 self.add_if(self.holds(*cards), Purpose::Attach);
                 self.add_if(self.aims_at(*to), Purpose::ReceiveEffect);
             }
+            Effect::AttachThisCard { to } => {
+                self.add_if(self.aims_at(*to), Purpose::ReceiveEffect);
+            }
             Effect::SetNumber { value, store } => {
                 self.measure(value);
                 self.store(*store, false);

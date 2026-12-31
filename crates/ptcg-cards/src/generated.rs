@@ -10,6 +10,8 @@ mod ability_tests;
 #[cfg(test)]
 mod ancient_trait_tests;
 #[cfg(test)]
+mod attached_card_tests;
+#[cfg(test)]
 mod attack_tests;
 #[cfg(test)]
 mod black_white_mechanism_tests;

@@ -814,6 +814,7 @@ impl<'a> Walker<'a> {
             // 効果をかけるので、かける先がいれば変わる。
             Effect::Listen { target, .. }
             | Effect::ApplyContinuous { target, .. }
+            | Effect::AttachThisCard { to: target }
             | Effect::GrantAbility { target, .. } => self.any_target(*target, |_| true),
             // 特性をなくす効果は重ねても変わらない（公式 Q&A のキャンセルコロン：同じ番に 2 枚は使えない）。
             Effect::ApplyContinuousToPlayer {

@@ -578,6 +578,7 @@ fn a_saved_trash_frame_with_a_duplicated_pokemon_is_inconsistent() {
         lost_by: None,
         no_prizes: false,
         prizes_discarded: false,
+        attach_to: None,
     };
     let frame = |knocked_out: Vec<KnockedOut>| KnockOutFrame::Trash {
         knocked_out,

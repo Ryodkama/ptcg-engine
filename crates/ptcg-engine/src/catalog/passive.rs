@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use super::trigger::{Declared, Trigger};
 use super::{
-    Activated, CardTag, CardTags, Catalog, EnergyType, Hp, Stage, TrainerKind, UseEffect, UseFrom,
+    Activated, CardTag, CardTags, Catalog, EnergyType, Hp, SpecialEnergyDef, Stage, TrainerKind,
+    UseEffect, UseFrom,
 };
 use crate::condition::{SpecialCondition, SpecialConditions};
 use crate::effect::{Cond, Effect};
@@ -39,6 +40,10 @@ pub struct Ability {
     /// たねポケモンでなくてもよいが、「手札にたねポケモンがある」ことにはならない。
     #[serde(default)]
     pub active_in_setup: bool,
+    /// 「自分が後攻プレイヤーなら、対戦準備でポケモンを場に出すとき、このカードを手札からウラにして出してよい」。
+    /// [`Ability::active_in_setup`] と違い、ベンチにも出せる。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub placed_in_setup_going_second: bool,
     /// 「自分の番に、このカードが手札にあり、〜なら、1回使える。このカードをベンチに出す」の、使える条件。
     /// 進化ポケモンでも、そのままベンチに出す。手札にあるので、場の特性をなくす効果ではなくならない
     /// （公式 Q&A のファイアローex「エキサイトダイブ」）。
@@ -73,9 +78,39 @@ pub struct Ability {
     /// [`Ability::triggers`] は、持ち主ごとに 1 匹ぶんだけ働く。
     #[serde(default)]
     pub triggers_once: bool,
+    /// 「このポケモンを「ポケモンのどうぐ」として、自分のポケモンにつける」の、ポケモンについているあいだの働き。
+    /// つけるのは [`Effect::AttachThisCard`](crate::Effect::AttachThisCard)。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attached: Option<AttachedForm>,
+}
+
+/// ポケモンのカードが、場のポケモンについているあいだに、ポケモンとしてではなく働くときの種類と効果。
+/// ついているあいだはポケモンとして数えず、場を離れるとポケモンのカードにもどる（公式 Q&A のクレッフィ
+/// 「ワンダーロック」とマルマイン「エネエネサンダー」）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AttachedForm {
+    /// 「ポケモンのどうぐ」。効果はどうぐの効果で、特性ではない（公式 Q&A のクレッフィとダストダス
+    /// 「ダストオキシン」）。
+    Tool {
+        /// ついているかぎり働く効果。
+        passives: Vec<Passive>,
+        /// 出来事に合わせて働く効果。
+        triggers: Vec<Trigger>,
+    },
+    /// 特殊エネルギー。
+    Energy(SpecialEnergyDef),
 }
 
 impl Ability {
+    /// このカードがポケモンについているあいだ、`form` として働くようにする。
+    #[must_use]
+    pub fn attached_as(self, form: AttachedForm) -> Self {
+        Self {
+            attached: Some(form),
+            ..self
+        }
+    }
+
     /// 場にも手札にも無いとき、`from` から使う効果。
     pub(crate) fn used_from(&self, from: UseFrom) -> Option<&UseEffect> {
         match from {

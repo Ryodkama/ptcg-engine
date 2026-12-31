@@ -1,12 +1,16 @@
 //! BW 期と XY 期の残りのカードの、効果文の全体の型（[`super`]、#364）。
 
-use ptcg_cards::parts::{AttackText, TrainerText, effects, passives};
+use ptcg_cards::parts::{
+    AttackText, TrainerText, activated_in_hand, effects, passives, placed_going_second,
+};
 use ptcg_cards::skill_name_id;
 use ptcg_engine::{
-    Ability, AttackLender, AttackSource, CardFilter, CardSource, CardTag, Cond, ConditionImmunity,
-    ContinuousEffect, DamageCondition, Duration, Effect, FieldFilter, Passive, PassiveCondition,
-    PassiveCount, PlayerSpec, PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits, Position,
-    Recipients, SpecialCondition, SwitchReceiver, Target, TrainerKind, UseEffect, Var, Whose,
+    Ability, AttachedForm, AttackLender, AttackSource, AttackerKind, CardFilter, CardSource,
+    CardTag, Cond, ConditionImmunity, ContinuousEffect, DamageCondition, Duration, Effect,
+    FieldFilter, KnockOutCondition, Passive, PassiveCondition, PassiveCount, PlayerSpec,
+    PokemonAction, PokemonFilter, PokemonGroup, PokemonTraits, Position, Provides, Recipients,
+    SpecialCondition, SpecialEnergyDef, SwitchReceiver, Target, TrainerKind, Trigger, TriggerWhen,
+    UseEffect, Var, Whose,
 };
 
 use super::Whole;
@@ -16,7 +20,7 @@ use super::sword_shield::once_a_turn;
 use crate::phrase::field::own_discard;
 use crate::phrase::passive::at;
 use crate::phrase::{
-    BuildError, Vars, choose_pokemon, continuous, discard_all, exactly, not, own_deck, up_to,
+    Bound, BuildError, Vars, choose_pokemon, continuous, discard_all, exactly, not, own_deck, up_to,
 };
 use crate::slot::traits;
 
@@ -35,6 +39,29 @@ fn choose_card(from: CardSource, filter: CardFilter, store: Var) -> Effect {
         selection: exactly(1),
         store,
     }
+}
+
+/// このポケモンを、「ポケモンのどうぐ」をまだつけられる、自分の別のポケモンにつける。
+fn as_tool(v: &mut Vars) -> Result<UseEffect, BuildError> {
+    let to = v.fresh()?;
+    let other = traits(PokemonTraits {
+        except_this: true,
+        tool_room: true,
+        ..PokemonTraits::default()
+    });
+    Ok(UseEffect::new(Effect::seq([
+        choose_pokemon(PokemonGroup::Field(YOU), other, 1, to),
+        Effect::AttachThisCard {
+            to: Target::Chosen(to),
+        },
+    ])))
+}
+
+/// 「このカードは、ポケモンについているかぎり、`energy_type` 番目のタイプのエネルギー●個ぶんとしてはたらく」。
+fn energy_form(p: &Bound, energy_type: usize) -> Result<AttachedForm, BuildError> {
+    let provides = Provides::Type(p.params.energy_type(energy_type)?);
+    let units = small(p.n(0)?)?;
+    Ok(AttachedForm::Energy(SpecialEnergyDef::new(provides, units)))
 }
 
 /// `from` のワザを 1 つ選び、必要なエネルギーがこのポケモンについていれば、このワザとして使う。GX ワザなどの残りを
@@ -264,6 +291,98 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             Ok(passives(vec![borrow.only_while(at(Position::Active))]))
         },
     },
+    // どうぐの効果をなくすポケモンにもつけられ、なくなっていれば、相手の番の終わりにトラッシュしない（公式 Q&A の
+    // クレッフィとツールジャマー、フラダリラボ）。
+    Whole {
+        key: "この特性は、このポケモンがベンチにいるなら、自分の番に1回使える。\
+              このポケモンについているすべてのカードをトラッシュし、\
+              このポケモンを「ポケモンのどうぐ」として自分のポケモンにつける。\
+              このカードをつけているポケモンは、相手のM進化ポケモンからワザのダメージを受けない。\
+              ポケモンについているこのカードは、相手の番の終わりにトラッシュする。",
+        build: |_, v| {
+            let mega = AttackerKind::WithTag(CardTag::MegaEvolution);
+            let guard = this(ContinuousEffect::NoAttackDamageFromOpponents(mega));
+            let benched = not(Cond::IsActive(Target::This));
+            let discard = Trigger {
+                when: TriggerWhen::EndOfTurn(Whose::Opponent),
+                effect: discard_all(CardSource::ThisCard, CardFilter::Any, v.fresh()?),
+            };
+            let form = AttachedForm::Tool {
+                passives: vec![guard],
+                triggers: vec![discard],
+            };
+            Ok(once_a_turn(as_tool(v)?.when(benched)).attached_as(form))
+        },
+    },
+    // きぜつさせたので、相手はサイドをとる。ほかに雷ポケモンがいなければ使えない（公式 Q&A のマルマイン）。
+    Whole {
+        key: "この特性は、自分の番に1回使える。\
+              このポケモンをきぜつさせ、このカードを特殊エネルギーとして自分の{type}ポケモンにつける\
+              （このカード以外のカードはすべてトラッシュする）。\
+              このカードは、ポケモンについているかぎり{type}エネルギー{n}個ぶんとしてはたらく。",
+        build: |p, v| {
+            let to = v.fresh()?;
+            let other = traits(PokemonTraits {
+                energy_type: Some(p.params.energy_type(0)?),
+                except_this: true,
+                ..PokemonTraits::default()
+            });
+            let field = PokemonGroup::Field(YOU);
+            let attach = Effect::seq([
+                choose_pokemon(field, other, 1, to),
+                Effect::KnockOut {
+                    target: Target::This,
+                },
+                Effect::AttachThisCard {
+                    to: Target::Chosen(to),
+                },
+            ]);
+            let usage = UseEffect::new(attach).when(Cond::has_pokemon(field, other));
+            Ok(once_a_turn(usage).attached_as(energy_form(p, 1)?))
+        },
+    },
+    Whole {
+        key: "自分の番に1回使える。このポケモンについているカードをすべてトラッシュし、\
+              このポケモンを「ポケモンのどうぐ」として、自分のポケモンにつける。\
+              このカードをつけているポケモンがきぜつしたとき、相手がとるサイドは1枚少なくなる。",
+        build: |_, v| {
+            let fewer = this(ContinuousEffect::PrizesTaken {
+                amount: -1,
+                when: KnockOutCondition::Any,
+            });
+            let form = AttachedForm::Tool {
+                passives: vec![fewer],
+                triggers: Vec::new(),
+            };
+            Ok(once_a_turn(as_tool(v)?).attached_as(form))
+        },
+    },
+    Whole {
+        key: "このカードが手札にあるなら、自分の番に1回使える。\
+              このカードを特殊エネルギーとして自分の「{card_name}（GXをふくむ）」につける。\
+              このカードは、ポケモンについているかぎり{type}エネルギー{n}個ぶんとしてはたらく。",
+        build: |p, v| {
+            let to = v.fresh()?;
+            let holder = traits(PokemonTraits {
+                name: Some(p.params.card(0)?),
+                or_name: Some(p.params.gx_card(0)?),
+                ..PokemonTraits::default()
+            });
+            let attach = Effect::seq([
+                choose_pokemon(PokemonGroup::Field(YOU), holder, 1, to),
+                Effect::AttachThisCard {
+                    to: Target::Chosen(to),
+                },
+            ]);
+            Ok(activated_in_hand(UseEffect::new(attach)).attached_as(energy_form(p, 0)?))
+        },
+    },
+    // 出しても、たねポケモンがあることにはならない（公式 Q&A のライボルト）。
+    Whole {
+        key: "自分が後攻プレイヤーなら、対戦準備でポケモンを場に出すとき、このカードを手札からウラにして\
+              出してよい。",
+        build: |_, _| Ok(placed_going_second()),
+    },
     // スタジアムが無ければ使えない（公式 Q&A のゴチルゼル）。別の名前のスタジアムがトラッシュに無くても、前半は行える。
     Whole {
         key: "場に出ているスタジアムをトラッシュする。\
@@ -353,5 +472,11 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
             let received = received.map(|effect| this(effect).only_while(heavy));
             Ok(TrainerText::Passives(received.to_vec()))
         },
+    },
+    Whole {
+        key: "このカードは、対戦準備のジャンケンで先攻と後攻の順番を決めるとき、1枚だけ使える。\
+              あなたの先攻で対戦をスタートする。\
+              相手も「ファーストチケット」を使った場合、ジャンケンで先攻と後攻の順番を決める。",
+        build: |_, _| Ok(TrainerText::TakesFirstTurn),
     },
 ];
