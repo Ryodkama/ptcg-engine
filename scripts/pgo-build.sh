@@ -5,8 +5,11 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-start=$PWD
+# mise は、タスクをリポジトリの一番上に移ってから動かす。
+start=${MISE_ORIGINAL_CWD:-$PWD}
 cd "$root"
+# 記録の置き場所の指定より優先されるため。
+unset LLVM_PROFILE_FILE
 
 if [ $# -eq 0 ]; then
   if [ -f data/cards.json ] && compgen -G "data/decks/*.txt" >/dev/null; then
@@ -17,7 +20,10 @@ if [ $# -eq 0 ]; then
   start=$root
 fi
 py_tests="$root/crates/ptcg-py/tests/data"
+sample=
 if [ "$1" = --sample ]; then
+  [ $# -eq 1 ] || { echo "--sample にはほかの引数を付けられない" >&2; exit 2; }
+  sample=1
   echo "架空のカードの対戦を記録する"
   # ptcg-cli は、カードを渡さないと、対戦ごとに架空のデッキを組む。
   cli_args=()
@@ -35,20 +41,31 @@ else
   for deck in "${py_args[@]:1}"; do cli_args+=(--deck "$deck"); done
 fi
 
-# 記録をまとめるツールは、rustc と同じ版の LLVM でないと読めない。
-profdata="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-profdata"
-[ -x "$profdata" ] || rustup component add llvm-tools
-
 target="${CARGO_TARGET_DIR:-$root/target}"
 case "$target" in /*) ;; *) target="$root/$target" ;; esac
 pgo="$target/pgo"
 raw="$pgo/raw"
 profile="$pgo/merged.profdata"
 dist="$pgo/dist"
+# 途中で失敗したとき、前にできたものを新しいものと間違えないようにする。
+rm -rf "$dist"
+
+# 記録をまとめるツールは、rustc と同じ版の LLVM でないと読めない。
+profdata="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-profdata"
+[ -x "$profdata" ] || rustup component add llvm-tools
+
+# 利用者の指定に足す。cargo と同じく、CARGO_ENCODED_RUSTFLAGS があれば RUSTFLAGS は見ない。
+separator=$'\x1f'
+if [ -n "${CARGO_ENCODED_RUSTFLAGS+set}" ]; then
+  user_flags=$CARGO_ENCODED_RUSTFLAGS
+else
+  read -r -d '' -a words <<<"${RUSTFLAGS:-}" || true
+  user_flags=$(IFS=$separator; echo "${words[*]-}")
+fi
 
 # build <段階> <rustc の指定>：ふだんのビルドとは別の場所に作る。
 build() {
-  export CARGO_TARGET_DIR="$pgo/$1" CARGO_ENCODED_RUSTFLAGS="$2"
+  export CARGO_TARGET_DIR="$pgo/$1" CARGO_ENCODED_RUSTFLAGS="${user_flags:+$user_flags$separator}$2"
   cargo build --release --locked -p ptcg-cli
   rm -rf "$pgo/$1/dist"
   maturin build --release --locked --manifest-path crates/ptcg-py/Cargo.toml --out "$pgo/$1/dist"
@@ -76,8 +93,10 @@ if [ "$before" != "$after" ]; then
   exit 1
 fi
 
-rm -rf "$dist"
 mkdir -p "$dist"
 cp "$pgo/use/release/ptcg-cli" "$pgo"/use/dist/*.whl "$dist/"
 echo "できたもの:"
 ls "$dist"/*
+if [ -n "$sample" ]; then
+  echo "架空のカードで記録した。実カードで記録するより効果が小さい"
+fi

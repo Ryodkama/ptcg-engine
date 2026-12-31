@@ -461,11 +461,12 @@ M3 の 4 デッキ（ドラパルトex、メガルカリオex、メガフシギ�
 - 記録は実カードの対戦から作るので、`target/` の下に置き、リポジトリには入れません。
 - `ptcg-py` では、数の配列を作る `VecEnv`、観測と出来事を読む対戦、探索（`determinize_many` と `rollout`）を記録します（`scripts/pgo-record.py`）。記録に無い処理は、めったに通らないものとして扱われ、遅くなることがあります。よく使う口を足したら、ここにも足します。
 - **記録はほかのビルドに使い回せません。** 関数の名前に、ワークスペースとクレートごとに違う印が入るためです。`ptcg-cli` と `ptcg-py` でも違います。ptcg-table-lab の `bridge/` のように別のワークスペースから使うときは、そのプログラムで記録します。
-- 記録をまとめる `llvm-profdata` は、rustc と同じ版の LLVM のものが要ります。`mise.toml` の Rust の部品に `llvm-tools` を入れています。
+- 記録をまとめる `llvm-profdata` は、rustc と同じ版の LLVM のものが要ります。無ければスクリプトが `rustup component add llvm-tools` で入れます。全員と CI のダウンロードを増やさないよう、`mise.toml` には入れていません。
+- `RUSTFLAGS` か `CARGO_ENCODED_RUSTFLAGS` の指定は、PGO の指定と合わせて使います。設定ファイルの `build.rustflags` は、環境変数があると cargo が見ないので効きません。
 - 途中に出る `Unable to track new values` は、値の記録の一部を省いたという知らせで、ビルドは続きます。
 - 確かめたのは macOS（Apple M1 Max）だけです。
 
-測った値（2026-12-31、ふだんのビルドと交互に動かした中央値。`ptcg-cli` は 7 回、`VecEnv` は 5 回）。記録に使ったのは dragapult-ex と mega-lucario-ex です。
+測った値（2026-12-31、コミット `202297c4`（#375 の前）、ふだんのビルドと交互に動かした中央値。`ptcg-cli` は 7 回、`VecEnv` は 5 回）。記録に使ったのは dragapult-ex と mega-lucario-ex です。
 
 | `ptcg-cli random` の 1 対戦の命令数 | ふだん | PGO | 差 | 架空のカードで記録 |
 | --- | --- | --- | --- | --- |

@@ -1,5 +1,5 @@
 [tools]
-rust = { version = "1.100.1", components = "rustfmt,clippy,llvm-tools" }
+rust = { version = "1.100.1", components = "rustfmt,clippy" }
 # 静的解析
 "aqua:EmbarkStudios/cargo-deny" = "0.22.3"
 "github:bnjbvr/cargo-machete" = "0.10.1"
