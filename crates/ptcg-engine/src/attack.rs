@@ -943,8 +943,9 @@ impl AttackFrame {
             .pokemon(card)
             .map(|values| values.attack_coins().to_vec())
             .unwrap_or_default();
+        let owner = state.card(card)?.owner();
         for source in sources.into_iter().skip(self.ctx.fail_coins.into()) {
-            let face = state.flip_coin_of(card)?;
+            let face = state.flip_effect_coin(owner)?;
             if let Some(source) = state.card_view(source.card()) {
                 state.emit(Event::EffectCoinFlipped { source, face });
             }

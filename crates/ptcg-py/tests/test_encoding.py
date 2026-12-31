@@ -181,6 +181,7 @@ EFFECTS = [
     {"NoOwnersTrainerEffects": "item"},
     "GxAttackAgain",
     "DiscardsNextStadium",
+    "ChoosesNextCoin",
     "PoisonFollowsTrainerSwitch",
     "ReturnsFromActiveToDeck",
 ]

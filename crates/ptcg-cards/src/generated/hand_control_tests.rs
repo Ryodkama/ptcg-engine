@@ -294,6 +294,85 @@ fn a_supporter_may_return_to_the_opponents_hand() {
     }
 }
 
+const WILL: &str = "この番、このカードを使ったあとに、ワザ・特性・トレーナーズの効果で自分が次に投げるコインは、最初の1回だけ、オモテかウラか選べる。";
+
+/// 「イツキ」（[`EXTRA`]）を使わせたあと、2 回目のワザを使うところ。
+fn after_will(supporter: &str, more: Vec<CardData>, foe: Side) -> Game {
+    let mut user = attacker(None, HAND_CONTROL);
+    user.abilities.push(ability("このポケモンは、ワザを2回連続で使える。（1回目のワザで相手のバトルポケモンがきぜつしたなら、次のバトルポケモンが出たあと、2回目のワザを使う。）"));
+    let mut extra = vec![trainer(EXTRA.0, TrainerKind::Supporter, WILL)];
+    extra.extend(more);
+    let supporter = trainer(CARD.0, TrainerKind::Supporter, supporter);
+    let mut game = scenario_with(user, supporter, extra, me(), foe).build();
+    game.use_attack(0);
+    choose(&mut game, EXTRA);
+    assert_eq!(game.waiting(), (YOU, DecisionKind::SecondAttack));
+    assert_consistent(&game);
+    game
+}
+
+/// 「イツキ」を使わせたあとに相手が投げる最初のコインは、ワザを使ったプレイヤーが結果を選ぶ（類推）。
+fn pick_face(game: &mut Game, face: CoinFace) {
+    let (player, kind) = game.waiting();
+    assert_eq!(player, YOU);
+    let is_face = matches!(kind, DecisionKind::EffectChoice { prompt, .. } if prompt == EffectPrompt::CoinFace);
+    assert!(is_face, "{kind:?}");
+    assert_consistent(game);
+    game.choose_option(u8::from(face == CoinFace::Tails));
+}
+
+/// 続けて使わせたサポートのコイン。
+#[test]
+fn the_attacker_decides_the_coin_of_the_next_supporter() {
+    let text = "コインを1回投げる。オモテなら4枚、ウラなら2枚、自分の山札を引く。";
+    for face in [CoinFace::Heads, CoinFace::Tails] {
+        let mut game = after_will(text, Vec::new(), foe([EXTRA]));
+        game.use_attack(0);
+        choose(&mut game, CARD);
+        pick_face(&mut game, face);
+        assert_main(&mut game, OPPONENT);
+        assert_consistent(&game);
+        // 番のはじめの 1 枚を足した枚数。
+        let hand = if face == CoinFace::Heads { 5 } else { 3 };
+        assert_eq!(count(&game, OPPONENT, Zone::Hand), hand);
+    }
+}
+
+/// 2 回目のワザのダメージで相手が投げるコイン（エルフーンGX「ふわふわコットン」）。使わせた番のうちなので選べる。
+#[test]
+fn the_attacker_decides_the_coin_of_the_opponents_ability() {
+    let mut fluffy = named(CARD, "ふわふわ");
+    fluffy.id = CardId(41);
+    fluffy.abilities.push(ability("このポケモンがワザのダメージを受けるとき、自分はコインを1回投げる。オモテなら、このポケモンはそのダメージを受けない。"));
+    let foe = theirs().active(fluffy.id).hand([EXTRA]);
+    let mut game = after_will(HAU, vec![CardData::Pokemon(fluffy)], foe);
+    game.use_attack(1);
+    pick_face(&mut game, CoinFace::Tails);
+    assert_main(&mut game, OPPONENT);
+    assert_eq!(game.damage_counters(OPPONENT).0, 5);
+}
+
+/// 続くワザが無ければ、使わせた番だけの効果なので、次の相手の番のコインは選べない。
+#[test]
+fn the_coin_choice_ends_with_the_turn() {
+    let hammer = trainer(
+        41,
+        TrainerKind::Item,
+        "コインを1回投げオモテなら、自分の山札を3枚引く。",
+    );
+    let will = trainer(CARD.0, TrainerKind::Supporter, WILL);
+    let foe = foe([CardId(41)]);
+    let user = attacker(None, HAND_CONTROL);
+    let scene = scenario_with(user, will, vec![hammer], me(), foe);
+    let mut game = scene.coins([CoinFace::Heads]).build();
+    game.use_attack(0);
+    choose(&mut game, CARD);
+    assert_main(&mut game, OPPONENT);
+    game.play(CardId(41));
+    assert_main(&mut game, OPPONENT);
+    assert_eq!(game.coins_left(), 0);
+}
+
 /// 次の相手の番は、すぐには終わらない（公式 Q&A のカキ）。
 #[test]
 fn a_supporter_that_ends_the_turn_does_not_end_the_next_one() {

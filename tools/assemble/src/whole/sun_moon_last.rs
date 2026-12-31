@@ -3,8 +3,8 @@
 use ptcg_cards::parts::{AttackText, TrainerText, declared, effects, passives, triggered};
 use ptcg_cards::skill_name_id;
 use ptcg_engine::{
-    Ability, CardFilter, ContinuousEffect, Declared, DeclaredWhen, Destination, Effect, Expr,
-    FieldFilter, Flips, KnockOutCondition, Passive, PlayerSpec, PokemonAction, Position,
+    Ability, CardFilter, ContinuousEffect, Declared, DeclaredWhen, Destination, Duration, Effect,
+    Expr, FieldFilter, Flips, KnockOutCondition, Passive, PlayerSpec, PokemonAction, Position,
     Recipients, Skill, SpecialCondition, Target, Trigger, TriggerPokemon, TriggerWhen, Whose,
 };
 
@@ -171,5 +171,23 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
               ベンチポケモンと入れ替えたとき、新しく出てきたポケモンが、そのどくを引きつぐ。\
               （どくでのせるダメカンの数が増えているなら、その数も引きつぐ。）",
         build: |_, _| Ok(for_both(ContinuousEffect::PoisonFollowsTrainerSwitch)),
+    },
+    // もう受けているのに使うと、何も変わらない。
+    Whole {
+        key: "この番、このカードを使ったあとに、ワザ・特性・トレーナーズの効果で自分が次に投げるコインは、\
+              最初の{n}回だけ、オモテかウラか選べる。",
+        build: |p, _| {
+            if p.n(0)? != 1 {
+                return Err(BuildError::Unsupported("結果を選べるコインは 1 回だけ"));
+            }
+            let choice = Effect::ApplyContinuousToPlayer {
+                player: YOU,
+                recipients: Recipients::Players(Whose::Own),
+                effect: ContinuousEffect::ChoosesNextCoin,
+                duration: Duration::ThisTurn,
+                per: None,
+            };
+            Ok(choice.into())
+        },
     },
 ];

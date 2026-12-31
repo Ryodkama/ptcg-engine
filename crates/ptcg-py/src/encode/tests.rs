@@ -73,7 +73,7 @@ fn decision_kinds() -> Vec<DecisionKind> {
     kinds
 }
 
-const PROMPTS: [EffectPrompt; 11] = [
+const PROMPTS: [EffectPrompt; 12] = [
     EffectPrompt::Cards,
     EffectPrompt::Pokemon,
     EffectPrompt::Order,
@@ -89,6 +89,7 @@ const PROMPTS: [EffectPrompt; 11] = [
     },
     EffectPrompt::RockPaperScissors { round: 2 },
     EffectPrompt::PokemonType,
+    EffectPrompt::CoinFace,
 ];
 
 const TIMINGS: [TriggerTiming; 9] = [
@@ -469,6 +470,7 @@ fn vocabulary_names_match_the_dictionary() {
             E::NoAttackEffectsOnPlayer,
             E::GxAttackAgain,
             E::DiscardsNextStadium,
+            E::ChoosesNextCoin,
             E::PoisonFollowsTrainerSwitch,
             E::ReturnsFromActiveToDeck,
         ],

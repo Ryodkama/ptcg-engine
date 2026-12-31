@@ -1120,7 +1120,15 @@ fn hammer() -> Effect {
 fn prize_pokemon() -> [(CardId, TestPokemon); 2] {
     use EnergyType::{Colorless, Fire};
     let bench = this_to(Destination::Bench);
+    let choose = Effect::ApplyContinuousToPlayer {
+        player: PlayerSpec::You,
+        recipients: Recipients::Players(Whose::Own),
+        effect: ContinuousEffect::ChoosesNextCoin,
+        duration: Duration::ThisTurn,
+        per: None,
+    };
     let more = Effect::seq([
+        choose,
         Effect::FlipCoins {
             player: PlayerSpec::You,
             flips: Flips::Times(Expr::Const(1)),

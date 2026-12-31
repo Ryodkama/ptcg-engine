@@ -67,6 +67,8 @@ mod status;
 #[cfg(test)]
 mod sun_moon_borrowed_tests;
 #[cfg(test)]
+mod sun_moon_coin_tests;
+#[cfg(test)]
 mod sun_moon_last_tests;
 #[cfg(test)]
 mod sun_moon_mechanism_tests;

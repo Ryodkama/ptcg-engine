@@ -637,7 +637,7 @@ pub(super) fn flip_to_play(
     let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
     let card = trainer_to_play(state, choice).ok_or(InternalError::UnexpectedChoice(choice))?;
     let source = state.derived().trainer_coin(player);
-    let Some(face) = state.flip_coin_by(player) else {
+    let Some(face) = state.flip_effect_coin(player) else {
         state.push_frame(Frame::Turn(TurnFrame::TrainerCoin { choice }));
         return Ok(Progress::Flipping);
     };
@@ -670,7 +670,7 @@ pub(super) fn flip_to_attach(
 ) -> Result<Progress, InternalError> {
     let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
     let source = state.derived().energy_coin(player);
-    let Some(face) = state.flip_coin() else {
+    let Some(face) = state.flip_effect_coin(player) else {
         state.push_frame(Frame::Turn(TurnFrame::AttachCoin { energy, to }));
         return Ok(Progress::Flipping);
     };
@@ -701,7 +701,7 @@ pub(super) fn flip_to_attach_together(
 ) -> Result<Progress, InternalError> {
     let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
     let source = state.derived().energy_coin(player);
-    let Some(face) = state.flip_coin() else {
+    let Some(face) = state.flip_effect_coin(player) else {
         state.push_frame(Frame::Turn(TurnFrame::AttachCoins {
             energy,
             second,
@@ -747,7 +747,7 @@ fn retreat_coin(state: &GameState, player: PlayerId) -> Option<Source> {
 pub(super) fn flip_to_retreat(state: &mut GameState, cost: u8) -> Result<Progress, InternalError> {
     let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
     let source = retreat_coin(state, player);
-    let Some(face) = state.flip_coin_by(player) else {
+    let Some(face) = state.flip_effect_coin(player) else {
         state.push_frame(Frame::Turn(TurnFrame::RetreatCoin { cost }));
         return Ok(Progress::Flipping);
     };

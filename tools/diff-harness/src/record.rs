@@ -549,6 +549,12 @@ impl Recorder {
                 return Err(Skip::Unmapped("ウラのポケモンのタイプ".to_owned()));
             }
             DecisionKind::EffectChoice {
+                prompt: EffectPrompt::CoinFace,
+                ..
+            } => {
+                return Err(Skip::Unmapped("選んだコインの結果".to_owned()));
+            }
+            DecisionKind::EffectChoice {
                 prompt: EffectPrompt::RockPaperScissors { .. },
                 ..
             } => {
