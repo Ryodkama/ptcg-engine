@@ -3732,7 +3732,7 @@ pub enum InvariantViolation {
     InconsistentFrame,
     /// 判断待ちのフレームが、今の盤面で選択肢を作れない。
     NoDecision,
-    /// 対戦のカードについて定義から先に引いておいたこと（効果が聞く時期など）が、足りないか、今の定義と違う。
+    /// 対戦のカードについて定義から先に引いておいたこと（種類、性質、効果が聞く時期など）が、足りないか、今の定義と違う。
     StaleCatalog,
     /// 覚えている派生値が、今の盤面から求め直した値と違う。
     StaleDerived,
@@ -3814,23 +3814,33 @@ mod tests {
         Location::new(player, zone)
     }
 
-    /// カードが加わったのに聞く時期を足し忘れた状態は、不変条件の違反になる。
+    /// カードが加わったのに、聞く時期か性質を足し忘れた状態は、不変条件の違反になる。
     #[test]
-    fn heard_timings_must_cover_every_card() {
-        use crate::catalog::{EnergyType, TriggerWhen};
+    fn timings_and_traits_must_cover_every_card() {
+        use crate::catalog::{
+            ContinuousEffect, EnergyType, Passive, Recipients, TriggerWhen, Whose,
+        };
         use crate::effect::Effect;
         use crate::testing::{TestCatalog, TestPokemon};
 
+        let tails = Passive::new(
+            Recipients::Players(Whose::Opponent),
+            ContinuousEffect::CoinsAreTails,
+        );
         let cards = TestCatalog::new()
             .add_pokemon(CardId(1), TestPokemon::basic(EnergyType::Fire, 100))
+            .add_tool(CardId(3), [tails])
             .add_tool_trigger(CardId(2), TriggerWhen::Checkup, Effect::Seq(Vec::new()))
             .build();
-        let decks = [deck(&[1; 10]), deck(&[1, 2])];
-        let mut state = GameState::with_decks(cards, decks, [0; 32]).unwrap();
+        let decks = [deck(&[1; 10]), deck(&[1, 2, 3])];
+        let state = GameState::with_decks(cards, decks, [0; 32]).unwrap();
         assert_eq!(state.check_invariants(), Ok(()));
-        state.catalog.forget_heard_timings();
-        let stale = vec![InvariantViolation::StaleCatalog];
-        assert_eq!(state.check_invariants(), Err(stale));
+        for forget in [Catalog::forget_heard_timings, Catalog::forget_rare_traits] {
+            let mut state = state.clone();
+            forget(&mut state.catalog);
+            let stale = vec![InvariantViolation::StaleCatalog];
+            assert_eq!(state.check_invariants(), Err(stale));
+        }
     }
 
     #[test]

@@ -831,8 +831,15 @@ impl Catalog {
     pub(crate) fn is_current(&self, ids: impl IntoIterator<Item = CardId>) -> bool {
         self.3.matches(self.0.as_ref())
             && ids.into_iter().all(|id| {
-                self.with_heard(id) == self.2 && (self.facts(id).is_some() || self.3.is_full())
+                self.1.or(self.0.rare_traits(id)) == self.1
+                    && self.with_heard(id) == self.2
+                    && (self.facts(id).is_some() || self.3.is_full())
             })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn forget_rare_traits(&mut self) {
+        self.1 = RareTraits::default();
     }
 
     #[cfg(test)]
@@ -1385,7 +1392,8 @@ pub(crate) mod testing {
 mod tests {
     use super::testing::*;
     use super::*;
-    use crate::testing::TestCatalog;
+    use crate::effect::Effect;
+    use crate::testing::{TestCatalog, TestPokemon};
 
     #[test]
     fn only_basic_pokemon_is_basic() {
@@ -1412,22 +1420,60 @@ mod tests {
 
     #[test]
     fn facts_of_cards_in_the_game_match_their_definitions() {
-        let all = [BASIC, STAGE1, OTHER_BASIC, ENERGY, CardId(999)];
-        let plain = Catalog::new(sample());
-        let mut known = Catalog::new(sample());
-        for id in all {
+        let usage = || UseEffect::new(Effect::Seq(Vec::new()));
+        let tails = Passive::new(
+            Recipients::Players(Whose::Opponent),
+            ContinuousEffect::CoinsAreTails,
+        );
+        let mon = || TestPokemon::basic(EnergyType::Fire, 100);
+        let with_ability = mon().activated_ability("特性", AbilityLimit::OncePerTurn, usage());
+        // 定義の種類ごとに 1 枚。最後の 1 枚は、定義が無い。
+        let cards = TestCatalog::new()
+            .add_pokemon(CardId(1), mon())
+            .add_pokemon(CardId(2), with_ability)
+            .add_energy(CardId(3), EnergyType::Fire)
+            .add_special_energy(CardId(4), Provides::AllTypes, 1)
+            .add_item(CardId(5), usage())
+            .add_tool(CardId(6), [tails.clone()])
+            .add_tool_trigger(CardId(7), TriggerWhen::Checkup, Effect::Seq(Vec::new()))
+            .add_stadium(CardId(8), [tails])
+            .add_union(&[CardId(9), CardId(10)], &mon())
+            .build();
+        let all: Vec<CardId> = (1..=11).map(CardId).collect();
+        let plain = Catalog::new(Arc::clone(&cards));
+        let mut known = Catalog::new(cards);
+        for &id in &all {
             known.add_card(id);
         }
-        for id in all {
+        let (mut some, mut none) = ([false; 7], [false; 7]);
+        for &id in &all {
             assert!(plain.facts(id).is_none() && known.facts(id).is_some());
             assert_eq!(known.kind(id), plain.kind(id));
             assert_eq!(known.name_id(id), plain.name_id(id));
             assert_eq!(known.def_id(id), plain.def_id(id));
             assert_eq!(known.tags(id), plain.tags(id));
-            assert_eq!(known.pokemon(id).is_some(), plain.pokemon(id).is_some());
+            assert_eq!(known.reads_counts(id), plain.reads_counts(id));
             assert_eq!(known.is_fossil(id), plain.is_fossil(id));
+            let has = |catalog: &Catalog| {
+                [
+                    catalog.pokemon(id).is_some(),
+                    !catalog.abilities(id).is_empty(),
+                    !catalog.trainer_passives(id).is_empty(),
+                    !catalog.trainer_triggers(id).is_empty(),
+                    catalog.trainer_effect(id).is_some(),
+                    catalog.special_energy(id).is_some(),
+                    !catalog.union_parts(id).is_empty(),
+                ]
+            };
+            assert_eq!(has(&known), has(&plain), "{id:?}");
+            for (i, has) in has(&plain).into_iter().enumerate() {
+                some[i] |= has;
+                none[i] |= !has;
+            }
         }
-        assert!(known.is_current(all));
+        // どの定義にも、あるカードと無いカードがある。
+        assert_eq!((some, none), ([true; 7], [true; 7]));
+        assert!(known.is_current(all.iter().copied()));
         assert!(!plain.is_current(all));
     }
 
