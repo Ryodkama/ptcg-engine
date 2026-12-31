@@ -656,6 +656,7 @@ fn used(kind: TrainerKind, text: &str) -> UseEffect {
         TrainerText::Passives(_)
         | TrainerText::WhenDrawn(_)
         | TrainerText::WhenTakenAsPrize(_)
+        | TrainerText::TakesFirstTurn
         | TrainerText::Triggers(_)
         | TrainerText::PassivesAndTriggers(..)
         | TrainerText::ReplacingStadium { .. }

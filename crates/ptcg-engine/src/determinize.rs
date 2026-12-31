@@ -28,7 +28,7 @@ use crate::effect::{EffectFrame, ToldCard};
 use crate::ids::{CardId, CardIdx, CardName, PlayerId};
 use crate::observe::Observation;
 use crate::rng::GameRng;
-use crate::setup::SetupFrame;
+use crate::setup::{SetupFrame, goes_second};
 use crate::stack::Frame;
 use crate::state::GameState;
 use crate::turn::TurnFrame;
@@ -397,12 +397,15 @@ impl GameState {
             }
         }
         // 準備のベンチは、手札にたねポケモンが残っているときだけ聞かれる。引き直すかは、バトル場にだけ出せる
-        // カードがあって、たねポケモンが無いときだけ聞かれる。
+        // カードがあって、たねポケモンが無いときだけ聞かれる。先攻にするカードも、デッキにあるときだけ聞かれる。
         let asked = self.is_waiting()
             && matches!(
                 self.frames().next(),
-                Some(Frame::Setup(SetupFrame::Bench { player, .. } | SetupFrame::Announce { player }))
-                    if *player != me
+                Some(Frame::Setup(
+                    SetupFrame::Bench { player, .. }
+                        | SetupFrame::Announce { player }
+                        | SetupFrame::FirstTurnCard { player, .. }
+                )) if *player != me
             );
         if asked {
             return Err(DeterminizeError::HiddenChoice);
@@ -652,10 +655,11 @@ impl InformationSet {
         rng: &mut GameRng,
     ) -> Result<(), DeterminizeError> {
         let catalog = self.base.catalog();
+        let second = goes_second(&self.base, self.me.opponent());
         let is_basic = |card| id_of(card).is_some_and(|id| catalog.is_basic_pokemon(id));
-        let may_bench = |card| id_of(card).is_some_and(|id| catalog.may_start_on_bench(id));
-        let may_start =
-            |card| is_basic(card) || id_of(card).is_some_and(|id| catalog.may_start_in_active(id));
+        let may_bench = |card| id_of(card).is_some_and(|id| catalog.may_start_on_bench(id, second));
+        let starts = |id| catalog.may_start_in_active(id, second);
+        let may_start = |card| is_basic(card) || id_of(card).is_some_and(starts);
         let [active, bench] = face_down;
         // ベンチに出せるカードは、どれもバトル場に出せるので、先に取っておく。
         bring_forward(order, bench, &may_bench, rng)?;

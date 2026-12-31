@@ -78,7 +78,7 @@ fn attribute_texts(source: &str) -> Result<Vec<String>, usize> {
     Ok(texts)
 }
 
-/// `rest` の先頭の文字列リテラルの中身。`\` での改行と、`\"`、`\\` だけを読む。
+/// `rest` の先頭の文字列リテラルの中身。`\` での改行と、`\"`、`\\`、`\n` だけを読む。
 fn string_literal(rest: &str) -> Option<String> {
     let mut chars = rest.strip_prefix('"')?.chars().peekable();
     let mut text = String::new();
@@ -87,6 +87,7 @@ fn string_literal(rest: &str) -> Option<String> {
             '"' => return Some(text),
             '\\' => match chars.next()? {
                 '\n' => while chars.next_if(|c| c.is_whitespace()).is_some() {},
+                'n' => text.push('\n'),
                 escaped @ ('"' | '\\') => text.push(escaped),
                 _ => return None,
             },

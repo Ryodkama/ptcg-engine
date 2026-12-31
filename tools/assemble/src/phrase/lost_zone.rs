@@ -132,6 +132,7 @@ pub(crate) const PHRASES: &[Phrase] = &[
         build: |_, _| {
             effect(Effect::LosePokemon {
                 target: Target::This,
+                card_only: false,
             })
         },
         follow: Follow::RequiredNote("（ポケモン以外のカードは、すべてトラッシュする。）"),

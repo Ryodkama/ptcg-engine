@@ -564,8 +564,9 @@ pub(super) fn retreat_energy_choices(
     let after = |more: usize| cards.saturating_add(u8::try_from(more).unwrap_or(u8::MAX));
     let least = energy.fewest_cards(count.saturating_sub(paid));
     let picks = Picks::new(after(least), after(most))?.with_picked(cards)?;
+    // ポケモンのカードも、エネルギーとしてついている。
     let choices = state
-        .distinct_cards(attached, CardKind::is_energy)
+        .distinct_cards(attached, |_| true)
         .into_iter()
         .map(Choice::Card)
         .collect();

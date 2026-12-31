@@ -26,11 +26,11 @@ use crate::ids::{
 
 pub use energy::{AttachTo, DiscardTurn, Provides, ProvidesWhen, Provision, SpecialEnergyDef};
 pub use passive::{
-    Ability, AbilityHolder, AttackLender, AttackerKind, BaseDamageChange, BeforeEvolving,
-    ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, DamageCondition,
-    DamageReceiver, DamageSize, EnergyFilter, FieldFilter, FieldState, HandCondition,
-    KnockOutCondition, Passive, PassiveCondition, PassiveCount, PokemonAction, Position,
-    PrizeCondition, PrizeSource, Recipients, ReflipLimit, Stacking, TagFilter, Whose,
+    Ability, AbilityHolder, AttachedForm, AttackLender, AttackerKind, BaseDamageChange,
+    BeforeEvolving, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
+    DamageCondition, DamageReceiver, DamageSize, EnergyFilter, FieldFilter, FieldState,
+    HandCondition, KnockOutCondition, Passive, PassiveCondition, PassiveCount, PokemonAction,
+    Position, PrizeCondition, PrizeSource, Recipients, ReflipLimit, Stacking, TagFilter, Whose,
 };
 pub(crate) use passive::{AttackerTraits, Reads};
 pub use pokemon::{
@@ -271,6 +271,12 @@ pub trait CardCatalog: Send + Sync {
         &[]
     }
 
+    /// `id` のトレーナーズが、対戦準備で先攻と後攻を決めるときに使って、使ったプレイヤーを先攻にするものか。
+    /// 知らない ID なら `false`。
+    fn takes_first_turn(&self, _id: CardId) -> bool {
+        false
+    }
+
     /// `id` の特殊エネルギーの定義。特殊エネルギーでないか、知らない ID なら `None`。
     fn special_energy(&self, _id: CardId) -> Option<&SpecialEnergyDef> {
         None
@@ -321,6 +327,7 @@ pub trait CardCatalog: Send + Sync {
         })
         .with_tags(self.tags(id))
         .with_energy(self.special_energy(id))
+        .with_first_turn(self.takes_first_turn(id))
     }
 }
 
@@ -337,9 +344,11 @@ pub struct RareTraits {
     pub ability_order_matters: bool,
     /// 場にあるかぎり、手札のサポートの効果を変える（[`ContinuousEffect::SupportersOnlyDraw`]）。
     pub changes_supporters: bool,
-    /// 場にあるかぎり、プレイヤーが相手のサポートの効果を受けない
-    /// （[`ContinuousEffect::NoSupporterEffectsOnPlayer`]）。
+    /// 場にあるかぎり、プレイヤーが相手のサポートかワザの効果を受けない
+    /// （[`ContinuousEffect::NoSupporterEffectsOnPlayer`]、[`ContinuousEffect::NoAttackEffectsOnPlayer`]）。
     pub shields_player: bool,
+    /// `shields_player` のうち、すでに受けている効果もなくすもの。
+    pub clears_player: bool,
     /// トラッシュから使える（[`UseFrom::Discard`]）。
     pub used_from_discard: bool,
     /// 番のはじめに引いたとき、手札に加える前に使える（[`UseFrom::Drawn`]）。
@@ -365,6 +374,10 @@ pub struct RareTraits {
     pub shelters_field: bool,
     /// 使うポケモンの残り HP で、ワザのダメージを変える（[`FieldState::DamagedWithHpAtMost`]）。
     pub strengthens_hurt_user: bool,
+    /// ポケモンのカードなのに、「ポケモンのどうぐ」か特殊エネルギーとしてポケモンにつく（[`Ability::attached`]）。
+    pub attached_as_other: bool,
+    /// 対戦準備で先攻と後攻を決めるときに使う（[`CardCatalog::takes_first_turn`]）。
+    pub takes_first_turn: bool,
     /// 自分のトレーナーズの効果でトラッシュされたときに働く（[`TriggerWhen::DiscardedByOwnTrainer`]）。
     pub heard_when_discarded: bool,
     /// 相手のポケモンがにげたときに働く（[`TriggerWhen::OpponentRetreated`]）。
@@ -430,18 +443,22 @@ impl RareTraits {
         self.two_energies_from_hand |= *effect == ContinuousEffect::TwoEnergiesFromHand;
         self.makes_coins_tails |= *effect == ContinuousEffect::CoinsAreTails;
         self.changes_supporters |= matches!(effect, ContinuousEffect::SupportersOnlyDraw(_));
+        let from_attacks = *effect == ContinuousEffect::NoAttackEffectsOnPlayer;
+        self.clears_player |= from_attacks;
+        self.shields_player |=
+            from_attacks || *effect == ContinuousEffect::NoSupporterEffectsOnPlayer;
         self.returned_when_discarded |= *effect == ContinuousEffect::DiscardedToHand;
-        self.shields_player |= *effect == ContinuousEffect::NoSupporterEffectsOnPlayer;
     }
 
     /// 特性 `abilities` か、`from` から使えるかを `trainer` が答えるトレーナーズの効果を、場にも手札にも無いときに
-    /// 使えるかを足す。
+    /// 使えるかと、特性でポケモンにつくかを足す。
     #[must_use]
     pub fn with_uses(self, abilities: &[Ability], trainer: impl Fn(UseFrom) -> bool) -> Self {
         let used = |from| trainer(from) || abilities.iter().any(|a| a.used_from(from).is_some());
         Self {
             used_from_discard: used(UseFrom::Discard),
             used_when_drawn: used(UseFrom::Drawn),
+            attached_as_other: abilities.iter().any(|a| a.attached.is_some()),
             hears_played_cards: (abilities.iter().filter_map(|a| a.declared.as_ref())).any(
                 |declared| {
                     let when = declared.when;
@@ -482,6 +499,15 @@ impl RareTraits {
         }
     }
 
+    /// 先攻と後攻を決めるときに使うカードか（`takes`）を足す。
+    #[must_use]
+    pub fn with_first_turn(self, takes: bool) -> Self {
+        Self {
+            takes_first_turn: takes,
+            ..self
+        }
+    }
+
     /// どちらかが持つ性質。
     #[must_use]
     fn or(self, other: Self) -> Self {
@@ -491,6 +517,7 @@ impl RareTraits {
             ability_order_matters: self.ability_order_matters || other.ability_order_matters,
             changes_supporters: self.changes_supporters || other.changes_supporters,
             shields_player: self.shields_player || other.shields_player,
+            clears_player: self.clears_player || other.clears_player,
             used_from_discard: self.used_from_discard || other.used_from_discard,
             used_when_drawn: self.used_when_drawn || other.used_when_drawn,
             united_in_discard: self.united_in_discard || other.united_in_discard,
@@ -502,6 +529,8 @@ impl RareTraits {
             changes_energy_types: self.changes_energy_types || other.changes_energy_types,
             shelters_field: self.shelters_field || other.shelters_field,
             strengthens_hurt_user: self.strengthens_hurt_user || other.strengthens_hurt_user,
+            attached_as_other: self.attached_as_other || other.attached_as_other,
+            takes_first_turn: self.takes_first_turn || other.takes_first_turn,
             heard_when_discarded: self.heard_when_discarded || other.heard_when_discarded,
             hears_retreat: self.hears_retreat || other.hears_retreat,
             hears_played_cards: self.hears_played_cards || other.hears_played_cards,
@@ -747,8 +776,9 @@ impl Catalog {
     }
 
     /// 対戦のどれかのカードが持つ性質。
-    pub(crate) fn traits_in_game(&self) -> RareTraits {
-        self.1
+    #[inline]
+    pub(crate) fn traits_in_game(&self) -> &RareTraits {
+        &self.1
     }
 
     /// 対戦のどれかのカードがBREAK進化ポケモンか。盤面を調べるたびに見るので、ほかの性質を写さない。
@@ -772,16 +802,23 @@ impl Catalog {
         self.kind(id).is_some_and(CardKind::is_basic_pokemon) && !self.enters_only_by_replacing(id)
     }
 
-    /// `id` が、たねポケモンでなくても、対戦準備でバトル場に出せるカードか。
-    pub(crate) fn may_start_in_active(&self, id: CardId) -> bool {
-        let by_ability = self.kind(id).is_some_and(CardKind::is_pokemon)
-            && self.abilities(id).iter().any(|a| a.active_in_setup);
-        by_ability || self.enters_only_in_setup(id)
+    /// `id` が、たねポケモンでなくても、対戦準備でバトル場に出せるカードか。`second` は、後攻プレイヤーのカードか。
+    pub(crate) fn may_start_in_active(&self, id: CardId, second: bool) -> bool {
+        self.placed_by_ability(id, |a| {
+            a.active_in_setup || second && a.placed_in_setup_going_second
+        }) || self.enters_only_in_setup(id)
     }
 
-    /// `id` が、対戦準備でベンチに出せるカードか。
-    pub(crate) fn may_start_on_bench(&self, id: CardId) -> bool {
-        self.is_basic_pokemon(id) || self.enters_only_in_setup(id)
+    /// `id` が、対戦準備でベンチに出せるカードか。`second` は、後攻プレイヤーのカードか。
+    pub(crate) fn may_start_on_bench(&self, id: CardId, second: bool) -> bool {
+        self.is_basic_pokemon(id)
+            || self.enters_only_in_setup(id)
+            || second && self.placed_by_ability(id, |a| a.placed_in_setup_going_second)
+    }
+
+    /// ポケモン `id` が、対戦準備で場に出せるようにする特性 `placed` を持つか。
+    fn placed_by_ability(&self, id: CardId, placed: impl Fn(&Ability) -> bool) -> bool {
+        self.kind(id).is_some_and(CardKind::is_pokemon) && self.abilities(id).iter().any(placed)
     }
 
     /// `id` が、対戦準備でだけ、たねポケモンとして場に出せるトレーナーズか。
@@ -816,6 +853,15 @@ impl Catalog {
     }
 
     /// 組み合わせて 1 匹のポケモンになるカード `id` の、同じ刷りのすべての種類。
+    /// `id` が、手札のポケモンを上にかさねる特性（メタモン「へんしん」）を持つか。
+    pub(crate) fn may_be_covered(&self, id: CardId) -> bool {
+        let mut abilities = self.abilities(id).iter();
+        abilities.any(|ability| {
+            let activated = ability.activated.as_ref();
+            activated.is_some_and(|activated| activated.usage.effect.covers_this_pokemon())
+        })
+    }
+
     pub(crate) fn union_parts(&self, id: CardId) -> &[CardId] {
         self.0.union_parts(id)
     }
@@ -842,6 +888,38 @@ impl Catalog {
             });
         }
         Some(kind)
+    }
+
+    /// ポケモンについている `id` のカードの種類。「ポケモンのどうぐ」か特殊エネルギーとしてついているポケモンの
+    /// カードは、その種類。
+    #[inline]
+    pub(crate) fn kind_attached(&self, id: CardId) -> Option<CardKind> {
+        let kind = self.kind(id)?;
+        if kind.is_pokemon() && self.has_attached_pokemon() {
+            return Some(self.attached_form(id).unwrap_or(kind));
+        }
+        Some(kind)
+    }
+
+    #[cold]
+    fn attached_form(&self, id: CardId) -> Option<CardKind> {
+        let mut abilities = self.abilities(id).iter();
+        let form = abilities.find_map(|ability| ability.attached.as_ref())?;
+        Some(match form {
+            AttachedForm::Tool { .. } => CardKind::Trainer(TrainerKind::Tool),
+            AttachedForm::Energy(_) => CardKind::SpecialEnergy,
+        })
+    }
+
+    /// 対戦のどれかのカードが、ポケモンのカードなのに、どうぐか特殊エネルギーとしてつくか。
+    #[inline]
+    pub(crate) fn has_attached_pokemon(&self) -> bool {
+        self.1.attached_as_other
+    }
+
+    /// `id` が、先攻と後攻を決めるときに使うカードか。
+    pub(crate) fn takes_first_turn(&self, id: CardId) -> bool {
+        self.0.takes_first_turn(id)
     }
 
     /// 場の `id` のポケモンの、進化段階と、にげるためのエネルギーの数。ポケモンでなければ `None`。

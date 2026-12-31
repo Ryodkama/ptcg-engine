@@ -1863,6 +1863,42 @@ impl GameState {
         Ok(true)
     }
 
+    /// 持ち主の手札の `card` を、場のポケモン `pokemon`（いちばん上のカード）の上にかさね、そのポケモンにする。進化では
+    /// ないので、付いているカード、ダメカン、特殊状態、受けている効果、場に出た番は、すべて残る（公式 Q&A の
+    /// メタモン「へんしん」）。`card` が手札に無ければ、何もせず `false`。
+    ///
+    /// # Errors
+    ///
+    /// `pokemon` が場のポケモンでない：[`ZoneError::NotInPlay`]
+    pub(crate) fn cover(&mut self, card: CardIdx, pokemon: CardIdx) -> Result<bool, ZoneError> {
+        let at = self
+            .find_pokemon(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        let hand = Location::new(at.player, Zone::Hand);
+        if !self.zones(at.player).contains(Zone::Hand, card) {
+            return Ok(false);
+        }
+        let blind = self.blind_viewers(card, hand, at, Facing::Up, Sight::default());
+        if let (Some(id), Some(old)) = (self.pokemon_id(pokemon), self.card(pokemon)) {
+            let old = old.id();
+            self.effects_mut().name_attacks_of(id, old);
+        }
+        let zones = self.zones_mut(at.player);
+        zones.remove(Zone::Hand, card);
+        if let Some(target) = zones.pokemon_mut(pokemon) {
+            target.cover(card);
+        }
+        self.update_knowledge(card, hand, at, Facing::Up, Watchers::NOBODY, &blind);
+        if let (Some(new), Some(old)) = (self.pokemon_ref(card), self.card_view(pokemon)) {
+            self.emit(Event::CardReplaced {
+                pokemon: new,
+                old,
+                with: at,
+            });
+        }
+        Ok(true)
+    }
+
     /// 場のポケモン `pokemon`（いちばん上のカード）のいちばん上の進化カードをはがし、持ち主の `to` に置く。
     /// 付いているカードとダメカンは残り、受けていた効果と特殊状態は解除する（上級ガイド p.9、33）。進化前の
     /// カードが無ければ、何もせず `false`。
@@ -1932,6 +1968,24 @@ impl GameState {
     /// `pokemon` が場のポケモンでない：[`ZoneError::NotInPlay`]
     pub(crate) fn lose_pokemon(&mut self, pokemon: CardIdx) -> Result<(), ZoneError> {
         self.move_only_pokemon(pokemon, Zone::LostZone)
+    }
+
+    /// 場のポケモン `pokemon` のいちばん上のカードをロストゾーンに置き、ほかのカードをすべてトラッシュする。
+    ///
+    /// # Errors
+    ///
+    /// `pokemon` が場のポケモンでない：[`ZoneError::NotInPlay`]
+    pub(crate) fn lose_top_card(&mut self, pokemon: CardIdx) -> Result<(), ZoneError> {
+        let from = self
+            .find_pokemon(pokemon)
+            .ok_or(ZoneError::NotInPlay(pokemon))?;
+        let discard = Location::new(from.player, Zone::Discard);
+        self.move_card(pokemon, from, discard)?;
+        // ◇ のカードなら、もうロストゾーンにある。
+        if self.zones(from.player).contains(Zone::Discard, pokemon) {
+            self.move_card(pokemon, discard, Location::new(from.player, Zone::LostZone))?;
+        }
+        Ok(())
     }
 
     /// 場のポケモン `pokemon` についているエネルギーとどうぐ。
@@ -3044,7 +3098,7 @@ impl GameState {
                     });
                 }
                 for &card in pokemon.energies() {
-                    if !self.has_kind(card, CardKind::is_energy) {
+                    if !self.is_attached_as(card, CardKind::is_energy) {
                         violations.push(InvariantViolation::AttachedNotEnergy {
                             card,
                             pokemon: pokemon.card(),
@@ -3052,7 +3106,8 @@ impl GameState {
                     }
                 }
                 for &card in pokemon.tools() {
-                    if !self.has_kind(card, |kind| kind.trainer() == Some(TrainerKind::Tool)) {
+                    let is_tool = |kind: CardKind| kind.trainer() == Some(TrainerKind::Tool);
+                    if !self.is_attached_as(card, is_tool) {
                         violations.push(InvariantViolation::AttachedNotTool {
                             card,
                             pokemon: pokemon.card(),
@@ -3229,18 +3284,20 @@ impl GameState {
 }
 
 impl GameState {
-    /// 組み合わせて 1 匹になるポケモンなら、すべての種類が順にそろい、ほかのポケモンなら 1 枚だけか。
+    /// 組み合わせて 1 匹になるポケモンなら、すべての種類が順にそろい、ほかのポケモンなら、合わせて 1 匹になっている
+    /// カードが、どれも上にかさねられるものか。
     fn is_united_correctly(&self, pokemon: &FieldPokemon) -> bool {
         let Some(id) = self.card(pokemon.card()).map(CardInstance::id) else {
             return true;
         };
         let def = |id| self.catalog.def_id(id);
-        let others = pokemon.united_with().iter();
-        let others = others.map(|&card| self.card(card).and_then(|card| def(card.id())));
         let parts = self.catalog.union_parts(id);
+        let mut others = pokemon.united_with().iter();
         if parts.is_empty() {
-            return others.count() == 0;
+            let id = |card: CardIdx| self.card(card).map(CardInstance::id);
+            return others.all(|&card| id(card).is_none_or(|id| self.catalog.may_be_covered(id)));
         }
+        let others = others.map(|&card| self.card(card).and_then(|card| def(card.id())));
         let wanted = parts.iter().map(|&part| def(part));
         wanted.eq(std::iter::once(def(id)).chain(others))
     }
@@ -3249,6 +3306,13 @@ impl GameState {
     fn has_kind(&self, card: CardIdx, is: impl Fn(CardKind) -> bool) -> bool {
         self.card(card)
             .and_then(|instance| self.catalog.kind(instance.id()))
+            .is_some_and(is)
+    }
+
+    /// ポケモンについている `card` の種類が `is` を満たすか。
+    fn is_attached_as(&self, card: CardIdx, is: impl Fn(CardKind) -> bool) -> bool {
+        self.card(card)
+            .and_then(|instance| self.catalog.kind_attached(instance.id()))
             .is_some_and(is)
     }
 

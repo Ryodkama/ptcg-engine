@@ -9,6 +9,7 @@ use crate::card::CardInstance;
 use crate::effect::ToldCard;
 use crate::ids::{CardId, CardIdx, CardName, PlayerId};
 use crate::rng::GameRng;
+use crate::setup::goes_second;
 use crate::zones::PlayerZones;
 
 /// 山札とサイドの中身の指定。分かっているカードも含めた、その領域のすべてのカードを書く。
@@ -283,8 +284,11 @@ impl InformationSet {
             self.check_cards(zone, len, given)?;
             let catalog = self.base.catalog();
             let starts = zone == AssumedZone::OpponentActive;
-            let may_place =
-                |&id| catalog.may_start_on_bench(id) || starts && catalog.may_start_in_active(id);
+            let second = goes_second(&self.base, opponent);
+            let may_place = |&id| {
+                catalog.may_start_on_bench(id, second)
+                    || starts && catalog.may_start_in_active(id, second)
+            };
             if !given.iter().all(may_place) {
                 return Err(zone.error(ZoneProblem::BasicPokemon));
             }
@@ -305,10 +309,13 @@ impl InformationSet {
             return if fits { Ok(()) } else { Err(error) };
         }
         let has_basic = hand.iter().any(|&id| catalog.is_basic_pokemon(id));
+        let second = goes_second(&self.base, self.me.opponent());
         // 引き直すと決めたときの手札には、たねポケモンでなくてもバトル場に出せるカードがあってもよい。
         let has_basic = has_basic
             || self.hand_rule == HandRule::HasBasic
-                && hand.iter().any(|&id| catalog.may_start_in_active(id));
+                && hand
+                    .iter()
+                    .any(|&id| catalog.may_start_in_active(id, second));
         match (self.hand_rule, has_basic) {
             (HandRule::HasBasic, false) | (HandRule::NoBasic, true) => {
                 Err(AssumedZone::OpponentHand.error(ZoneProblem::BasicPokemon))

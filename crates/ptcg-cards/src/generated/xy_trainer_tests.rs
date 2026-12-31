@@ -878,6 +878,25 @@ fn basic_energies_of_a_knocked_out_holder_return_to_the_hand() {
     );
 }
 
+/// ワザのダメージのほかできぜつしたときは、エネルギーもトラッシュする。
+#[test]
+fn basic_energies_are_discarded_after_other_knock_outs() {
+    let text = "このカードをつけているポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、そのポケモンについていたすべての基本エネルギーを、トラッシュせずに手札にもどす。";
+    let holder = pokemon(PLAIN)
+        .energies([WATER])
+        .tools([CARD])
+        .counters(9)
+        .condition(SpecialCondition::Poisoned);
+    let you = side().active(FIGHTER).deck([FIRE; 9]);
+    let foe = side().active(holder).bench(FIGHTER).deck([FIRE; 9]);
+    let mut game = with_card(TrainerKind::Tool, text, you, foe).build();
+    game.end_turn();
+    finish(&mut game);
+    assert!(!game.ids(OPPONENT, Zone::Hand).contains(&WATER));
+    let discard = sorted(game.ids(OPPONENT, Zone::Discard));
+    assert_eq!(discard, [CARD, PLAIN, WATER]);
+}
+
 /// ベンチにいても、手札からつけたときに回復する。
 #[effect_test(
     "このカードをつけているポケモンに、手札からエネルギーをつけるたび、そのポケモンのHPを「20」回復する。"

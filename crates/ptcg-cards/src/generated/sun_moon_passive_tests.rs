@@ -3,9 +3,9 @@
 use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, Side, YOU, pokemon};
 use ptcg_engine::{
-    CardId, CardTag, CardTags, Choice, CoinFace::Tails, DecisionKind, EnergyType, PlayerId,
-    RetreatCost, SpecialCondition, Stage, TrainerKind, TriggerTiming, Weakness, WeaknessModifier,
-    Zone,
+    CardId, CardTag, CardTags, Choice, CoinFace::Heads, CoinFace::Tails, DecisionKind, EnergyType,
+    PlayerId, RetreatCost, SpecialCondition, Stage, TrainerKind, TriggerTiming, Weakness,
+    WeaknessModifier, Zone,
 };
 
 use super::more_tests::{
@@ -819,6 +819,124 @@ fn the_owner_orders_a_u_turn_board_and_a_lost_out() {
     };
     assert_eq!(after(CARD), (true, 2));
     assert_eq!(after(EXTRA), (false, 3));
+}
+
+const POUCH: &str = "このカードをつけているポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、そのポケモンについていたすべての基本エネルギーを、トラッシュせずに手札にもどす。";
+
+/// エネルギーポーチとの順番も、持ち主が選ぶ（Uターンボードの公式 Q&A からの類推）。基本エネルギーが無ければ聞かない。
+#[test]
+fn the_owner_orders_a_pouch_and_a_lost_out() {
+    let after = |first: Option<CardId>| {
+        let mut rival = gifted(LOST_OUT);
+        rival.id = EXTRA;
+        let active = pokemon(USER).tools([CARD]).counters(17);
+        let energies = first.map(|_| WATER);
+        let you = mine().active(active.energies(energies)).bench(PLAIN);
+        let card = trainer(CARD.0, TrainerKind::Tool, POUCH);
+        let extra = vec![CardData::Pokemon(rival)];
+        let foe = theirs().active(EXTRA);
+        let mut game = scenario_with(named(USER, "うける"), card, extra, you, foe).build();
+        game.end_turn();
+        game.use_attack(0);
+        if let Some(first) = first {
+            assert_eq!(game.waiting(), (YOU, ON_KNOCK_OUT));
+            assert_eq!(offered(&mut game), [CARD, EXTRA]);
+            choose(&mut game, first);
+        }
+        assert_ne!(game.waiting().1, ON_KNOCK_OUT);
+        settle(&mut game);
+        assert_eq!(count(&game, YOU, Zone::Discard), 0);
+        let returned = game.ids(YOU, Zone::Hand).contains(&WATER);
+        (returned, count(&game, YOU, Zone::LostZone))
+    };
+    assert_eq!(after(Some(CARD)), (true, 2));
+    assert_eq!(after(Some(EXTRA)), (false, 3));
+    assert_eq!(after(None).1, 2);
+}
+
+/// ポケモンを手札にもどす効果を「ロストアウト」より先に行えば、ポケモンは手札にもどり、残りのカードだけがロスト
+/// ゾーンに置かれる（公式 Q&A のスプラッシュエネルギーとバンギラスGX）。
+#[test]
+fn a_pokemon_returned_first_escapes_a_lost_out() {
+    let splash = "このカードは水ポケモンにしかつけられず、ついているかぎり水エネルギー1個ぶんとしてはたらく。 このカードをつけている水ポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、トラッシュせずに手札にもどす。（ポケモン以外のカードは、すべてトラッシュする。） （このカードが水ポケモン以外についているなら、トラッシュする。）";
+    let undying = "このポケモンが、相手のポケモンからワザのダメージを受けてきぜつしたとき、トラッシュせず、手札にもどす。（ポケモン以外のカードは、すべてトラッシュする。）";
+    // 選ぶ順番ごとの、手札とロストゾーンのカード。
+    let after = |tool: &str, by_energy: bool, order: &[CardId]| {
+        let mut rival = gifted(LOST_OUT);
+        rival.id = EXTRA;
+        let mut weak = if by_energy {
+            named(USER, "うける")
+        } else {
+            gifted(undying)
+        };
+        weak.pokemon_type = EnergyType::Water;
+        let energies = [WATER].into_iter().chain(by_energy.then_some(OTHER));
+        let active = pokemon(USER).tools([CARD]).counters(17);
+        let you = mine().active(active.energies(energies)).bench(PLAIN);
+        let card = trainer(CARD.0, TrainerKind::Tool, tool);
+        let extra = vec![CardData::Pokemon(rival), special(OTHER, splash)];
+        let foe = theirs().active(EXTRA);
+        let mut game = scenario_with(weak, card, extra, you, foe).build();
+        game.end_turn();
+        game.use_attack(0);
+        for &id in order {
+            assert_eq!(game.waiting(), (YOU, ON_KNOCK_OUT));
+            choose(&mut game, id);
+        }
+        assert_ne!(game.waiting().1, ON_KNOCK_OUT);
+        settle(&mut game);
+        assert_eq!(count(&game, YOU, Zone::Discard), 0);
+        [Zone::Hand, Zone::LostZone].map(|zone| {
+            let mut ids = game.ids(YOU, zone);
+            // 炎エネルギーは、番のはじめに引いたカード。
+            ids.retain(|&id| id != FIRE);
+            ids.sort();
+            ids
+        })
+    };
+    // どうぐの効果で手札にもどるのは、Uターンボードはそのカード、エネルギーポーチは基本エネルギー。
+    for (tool, returned) in [(BOARD, CARD), (POUCH, WATER)] {
+        for by_energy in [true, false] {
+            let mut all = vec![USER, CARD, WATER];
+            all.extend(by_energy.then_some(OTHER));
+            all.sort();
+            for (order, hand) in [
+                (vec![EXTRA], vec![]),
+                (vec![USER, EXTRA], vec![USER]),
+                (vec![USER, CARD], vec![USER, returned]),
+                (vec![CARD, USER], vec![USER, returned]),
+                (vec![CARD, EXTRA], vec![returned]),
+            ] {
+                let (mut back, lost): (Vec<_>, Vec<_>) =
+                    all.iter().partition(|&id| hand.contains(id));
+                back.sort();
+                assert_eq!(after(tool, by_energy, &order), [back, lost], "{order:?}");
+            }
+        }
+    }
+}
+
+/// 「ときをかける」のコインが先で、オモテなら、ロストゾーンには置かない（公式 Q&A の「ときをかける」とエネルギー
+/// ポーチ、「ロストアウト」と「しのせんこく」からの類推）。
+#[test]
+fn an_escape_through_time_comes_before_a_lost_out() {
+    let escape = "このポケモンがきぜつしたとき、自分はコインを1回投げる。オモテなら、相手はサイドをとれず、このポケモンと、ついているすべてのカードを、自分の山札にもどす。そして山札を切る。";
+    for (coin, lost) in [(Heads, 0), (Tails, 2)] {
+        let mut rival = gifted(LOST_OUT);
+        rival.id = EXTRA;
+        let active = pokemon(USER).counters(17).energies([FIRE]);
+        let you = mine().active(active).bench(PLAIN);
+        let card = trainer(CARD.0, TrainerKind::Tool, BOARD);
+        let extra = vec![CardData::Pokemon(rival)];
+        let foe = theirs().active(EXTRA);
+        let scene = scenario_with(gifted(escape), card, extra, you, foe);
+        let mut game = scene.coins([coin]).build();
+        game.end_turn();
+        game.use_attack(0);
+        settle(&mut game);
+        assert_eq!(count(&game, YOU, Zone::LostZone), lost);
+        assert_eq!(count(&game, YOU, Zone::Discard), 0);
+    }
 }
 
 /// 番の終わりの効果がどちらも 1 匹のポケモンのものなら、その持ち主が順番を選ぶ（公式 Q&A のヨワシ「ちりぢり」と

@@ -16,8 +16,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use anyhow::{Context, Result, bail};
 use ptcg_cards::{CardData, CardDb};
 use ptcg_engine::{
-    CardId, CardIdx, CardInstance, Choice, DecisionKind, GameConfig, GameState, Outcome, PlayerId,
-    StepResult,
+    CardCatalog as _, CardId, CardIdx, CardInstance, Choice, DecisionKind, GameConfig, GameState,
+    Outcome, PlayerId, StepResult,
 };
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::{Rng, SeedableRng};
@@ -215,6 +215,12 @@ fn play(
         };
         if let Choice::Attach { energy, .. } = choice {
             uses.extend(id_of(&state, energy).map(Use::Played));
+        }
+        // 準備で使うカードは、選択肢に出てこない。
+        if decision.kind() == DecisionKind::FirstTurnCard && choice == Choice::Yes {
+            let mut deck = state.zones(decision.player()).deck().iter();
+            let mut ids = deck.by_ref().filter_map(|&card| id_of(&state, card));
+            uses.extend(ids.find(|&id| db.takes_first_turn(id)).map(Use::Played));
         }
         collect(&state, decision.player(), choice, uses);
         state.apply(choice)?;

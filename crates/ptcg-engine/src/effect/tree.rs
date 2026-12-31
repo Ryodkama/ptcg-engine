@@ -304,6 +304,14 @@ pub enum Effect {
         /// 入れ替えるポケモン。
         pokemon: Target,
     },
+    /// 手札の `card` を `pokemon` の上にかさねて、そのポケモンにする。進化ではなく、もとのカードは下に残る。
+    /// 付いているカード、ダメカン、特殊状態、受けている効果、場に出た番は、そのまま引きつぐ。
+    Cover {
+        /// 上にかさねるカード。
+        card: Var,
+        /// かさねられるポケモン。
+        pokemon: Target,
+    },
     /// `target` のポケモンそれぞれから、いちばん上の「進化カード」を 1 枚はがして退化させ、はがしたカードを
     /// 持ち主の `to`（手札か山札の上）に動かす。進化前のカードの無いポケモンは退化しない（公式 Q&A の
     /// 「デヴォリューション」と、特性で直接場に出たレントラー）。「ふしぎなアメ」で進化した 2 進化ポケモンは、
@@ -327,6 +335,9 @@ pub enum Effect {
     LosePokemon {
         /// 置くポケモン。
         target: Target,
+        /// 置くのが、いちばん上のカードだけか（「このカードを」。公式 Q&A のカプ・コケコ◇「せんじんのまい」と
+        /// 「へんしん」）。下のカードもトラッシュする。
+        card_only: bool,
     },
     /// バトル場が空いていれば、`card` の山札か手札かベンチのポケモン（最初の 1 枚）を、持ち主のバトル場に出す（「このポケモンが
     /// いた場所に、選んだポケモンを出す」）。
@@ -614,6 +625,13 @@ pub enum Effect {
     AttachTool {
         /// つけるカードを入れた変数。
         cards: Var,
+        /// つけるポケモン。
+        to: Target,
+    },
+    /// このカードを、[`Ability::attached`](crate::Ability::attached) の種類で、持ち主の場の `to`（最初の 1 匹）に
+    /// つける。このカードが場のポケモンなら、ついているカードと下に重なっているカードは、すべてトラッシュする。
+    /// [`Effect::KnockOut`] できぜつさせていれば、きぜつしてトラッシュするときに、トラッシュする代わりにつける。
+    AttachThisCard {
         /// つけるポケモン。
         to: Target,
     },
@@ -982,6 +1000,9 @@ pub struct PokemonTraits {
     /// 「ポケモンのどうぐ」がついている。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub with_tool: bool,
+    /// 「ポケモンのどうぐ」を、もう 1 枚つけられる。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tool_room: bool,
     /// 「ポケモンのどうぐ」がついていない。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub without_tool: bool,
@@ -1476,6 +1497,9 @@ pub enum Cond {
     SameNameMayRemain(PlayerSpec),
     /// おたがいの手札に、同じ名前のカードがある。
     HandsShareName,
+    /// 相手プレイヤーが、この効果を受ける（「相手は相手自身の〜を選び」など、相手が行う文の条件。ガラガラ
+    /// 「ようじんぼう」）。
+    OpponentIsAffected,
 }
 
 /// [`Cond::AttackedLastTurn`] の、ワザを使ったポケモン。
@@ -1506,6 +1530,24 @@ pub enum Recipient {
 }
 
 impl Effect {
+    /// 続けて行う効果の中に、このカードをつけるもの（[`Effect::AttachThisCard`]）があるか。
+    #[must_use]
+    pub fn attaches_this_card(&self) -> bool {
+        if let Effect::Seq(steps) = self {
+            return steps.iter().any(Effect::attaches_this_card);
+        }
+        matches!(self, Effect::AttachThisCard { .. })
+    }
+
+    /// 続けて行う効果の中に、このポケモンに手札のカードをかさねるもの（[`Effect::Cover`]）があるか。
+    pub(crate) fn covers_this_pokemon(&self) -> bool {
+        if let Effect::Seq(steps) = self {
+            return steps.iter().any(Effect::covers_this_pokemon);
+        }
+        let this = Target::This;
+        matches!(self, Effect::Cover { pokemon, .. } if *pokemon == this)
+    }
+
     /// この命令の効果を受ける側。命令を組み合わせるものは、中の命令がそれぞれ受ける側を持つので
     /// [`Recipient::Nobody`] を返す。
     #[must_use]
@@ -1591,15 +1633,19 @@ impl Effect {
             | Effect::RecoverConditions { target }
             | Effect::RecoverCondition { target, .. }
             | Effect::AttachTool { to: target, .. }
+            | Effect::AttachThisCard { to: target }
             | Effect::PutInPlaceOf {
                 pokemon: target, ..
             }
             | Effect::ReplaceCard {
                 pokemon: target, ..
             }
+            | Effect::Cover {
+                pokemon: target, ..
+            }
             | Effect::Devolve { target, .. }
             | Effect::ReturnToHand { target }
-            | Effect::LosePokemon { target }
+            | Effect::LosePokemon { target, .. }
             | Effect::ApplyCondition { target, .. } => Recipient::Pokemon(*target),
             Effect::Evolve { pokemon, .. } | Effect::AttachEnergyToEach { to: pokemon, .. } => {
                 Recipient::Pokemon(Target::Chosen(*pokemon))

@@ -526,6 +526,7 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
             ]);
             let gone = Effect::LosePokemon {
                 target: Target::This,
+                card_only: true,
             };
             let possible = Cond::And(vec![
                 not(Cond::IsActive(Target::This)),

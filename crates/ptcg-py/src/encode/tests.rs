@@ -61,6 +61,7 @@ fn decision_kinds() -> Vec<DecisionKind> {
         DecisionKind::TrimTools { count: 1 },
         DecisionKind::DrawnCard { card: CARD },
         DecisionKind::TakenPrizes,
+        DecisionKind::FirstTurnCard,
     ];
     let reasons = [NewActiveReason::Retreat, NewActiveReason::KnockedOut];
     kinds.extend(reasons.map(|reason| DecisionKind::NewActive { reason }));
@@ -464,6 +465,8 @@ fn vocabulary_names_match_the_dictionary() {
             E::CalculatesWeaknessOnBench,
             E::TypesOfOpponentsActive,
             E::NegateStadiums,
+            E::KnockedOutEnergiesToHand(KnockOutCondition::Any),
+            E::NoAttackEffectsOnPlayer,
             E::GxAttackAgain,
             E::DiscardsNextStadium,
             E::PoisonFollowsTrainerSwitch,

@@ -81,6 +81,7 @@ fn finish_setup(state: &mut GameState) -> StepResult {
             DecisionKind::MulliganExtraDraw { .. } => *choices.last().unwrap(),
             DecisionKind::ChooseTurnOrder
             | DecisionKind::Mulligan
+            | DecisionKind::FirstTurnCard
             | DecisionKind::SetupActive
             | DecisionKind::RetreatEnergy { .. }
             | DecisionKind::UseCost { .. }

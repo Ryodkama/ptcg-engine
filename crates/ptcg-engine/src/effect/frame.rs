@@ -30,7 +30,7 @@ use crate::derived::{CoinReflip, Derived, EnergyUnits, PokemonDerived, Source, m
 use crate::event::Event;
 use crate::history::Happening;
 use crate::ids::{AttackRef, CardId, CardIdx, CardName, PlayerId, PokemonId};
-use crate::knockout::{self, AttackKnockOut, Survivor};
+use crate::knockout::{self, AttackKnockOut, KnockOutFrame, Survivor};
 use crate::play::{self, has_room_for_tool, replace_stadium, trainer_effect_usable, trainer_usage};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
@@ -2358,7 +2358,9 @@ impl EffectFrame {
                     self.mark_performed();
                 }
             }
-            effect @ (Effect::AttachEnergy { .. } | Effect::AttachEnergyToEach { .. }) => {
+            effect @ (Effect::AttachEnergy { .. }
+            | Effect::AttachEnergyToEach { .. }
+            | Effect::AttachThisCard { .. }) => {
                 let waiting = self.needing_coins(state, &effect);
                 if waiting.is_empty() {
                     self.attach_energies(state, &effect, &shielded, &[])?;
@@ -2629,6 +2631,17 @@ impl EffectFrame {
                     self.mark_performed();
                 }
             }
+            Effect::Cover { card, pokemon } => {
+                if let (Some(&card), Some(&pokemon)) = (
+                    self.vars.cards(card).first(),
+                    self.target_cards(state, pokemon).first(),
+                ) && !shielded.contains(&pokemon)
+                    && !self.stuck_in_hand(state, card)
+                    && state.cover(card, pokemon)?
+                {
+                    self.mark_performed();
+                }
+            }
             Effect::PutInPlaceOf { card, pokemon } => {
                 if let (Some(&card), Some(&pokemon)) = (
                     self.vars.cards(card).first(),
@@ -2834,10 +2847,14 @@ impl EffectFrame {
                     }
                 }
             }
-            Effect::LosePokemon { target } => {
+            Effect::LosePokemon { target, card_only } => {
                 for card in self.target_cards(state, target) {
                     if !shielded.contains(&card) {
-                        state.lose_pokemon(card)?;
+                        if card_only {
+                            state.lose_top_card(card)?;
+                        } else {
+                            state.lose_pokemon(card)?;
+                        }
                         self.mark_performed();
                     }
                 }
@@ -2961,7 +2978,35 @@ impl EffectFrame {
             player: PlayerSpec::Opponent,
             zone: CardZone::Hand,
         };
+        let by_attack = matches!(self.origin, Origin::Attack(_));
         match effect {
+            // ワザは、プレイヤーと手札が受けるものだけを防ぐ。山札とポケモンのトラッシュは行う（公式 Q&A のガラガラと
+            // ノコッチ「ほるほる」）。
+            Effect::DiscardDeckTop { .. }
+            | Effect::LoseDeckTop { .. }
+            | Effect::DiscardPokemon { .. }
+                if by_attack =>
+            {
+                false
+            }
+            // 相手は選ばない（公式 Q&A のガラガラとマネネ）。相手が選ぶポケモンの入れ替えは、ポケモンが受けるので
+            // 行う。相手が行う文は、[`Cond::OpponentIsAffected`] で分ける。
+            Effect::ChooseAttack {
+                chooser: PlayerSpec::Opponent,
+                store,
+                ..
+            } => {
+                self.vars.clear(*store);
+                true
+            }
+            Effect::ChooseCards {
+                chooser: PlayerSpec::Opponent,
+                store,
+                ..
+            } if by_attack => {
+                self.set_cards(*store, Vec::new(), Watchers::EVERYONE);
+                true
+            }
             Effect::ChooseCards { from, store, .. } | Effect::CollectCards { from, store, .. }
                 if *from == opponents_hand =>
             {
@@ -2984,6 +3029,20 @@ impl EffectFrame {
                 ..
             } => {
                 self.set_cards(*store, Vec::new(), Watchers::EVERYONE);
+                true
+            }
+            // 「インジェクションGX」も、相手のサイドを変えない（「スティンガーGX」からの類推）。
+            Effect::PutInPrizes { cards } => {
+                let mut cards = self.vars.cards(*cards).iter();
+                let opponent = self.owner.opponent();
+                cards.any(|&card| state.card(card).is_some_and(|c| c.owner() == opponent))
+            }
+            // 相手のサイドは、そのまま残る（公式 Q&A のガラガラとアーゴヨンGX「スティンガーGX」）。
+            Effect::CollectPrizes {
+                player: PlayerSpec::Opponent,
+                store,
+            } => {
+                self.set_cards(*store, Vec::new(), Watchers::NOBODY);
                 true
             }
             Effect::PlayRockPaperScissors { store }
@@ -3077,6 +3136,7 @@ impl EffectFrame {
             | Effect::UseAttack(_)
             | Effect::UseRecordedAttack { .. }
             | Effect::ReplaceCard { .. }
+            | Effect::Cover { .. }
             | Effect::Devolve { .. }
             | Effect::ReturnToHand { .. }
             | Effect::LosePokemon { .. }
@@ -3112,6 +3172,7 @@ impl EffectFrame {
             | Effect::RecoverConditions { .. }
             | Effect::RecoverCondition { .. }
             | Effect::AttachTool { .. }
+            | Effect::AttachThisCard { .. }
             | Effect::SetNumber { .. }
             | Effect::WinGame { .. }
             | Effect::Evolve { .. }
@@ -3123,7 +3184,6 @@ impl EffectFrame {
             | Effect::CollectPrizes { .. }
             | Effect::PutDeckTopInPrizes { .. }
             | Effect::PutDeckTopOnBottom { .. }
-            | Effect::PutInPrizes { .. }
             | Effect::LookAtPrizes { .. }
             | Effect::ShufflePrizes { .. }
             | Effect::ShowPrize { .. }
@@ -3399,7 +3459,7 @@ impl EffectFrame {
         let is_basic = || {
             let kind = state
                 .card(card)
-                .and_then(|card| state.catalog().kind(card.id()));
+                .and_then(|card| state.catalog().kind_attached(card.id()));
             match kind {
                 Some(CardKind::BasicEnergy { .. }) => Some(true),
                 Some(CardKind::SpecialEnergy) => Some(false),
@@ -4252,6 +4312,9 @@ impl EffectFrame {
             let pokemon = self.target_cards(state, Target::Chosen(to));
             let cards = self.vars.cards(cards).iter().copied();
             cards.zip(pokemon).collect()
+        } else if let &Effect::AttachThisCard { to } = effect {
+            let to = self.target_cards(state, to).first().copied();
+            to.map(|to| (self.origin.card(), to)).into_iter().collect()
         } else {
             Vec::new()
         }
@@ -4311,6 +4374,18 @@ impl EffectFrame {
         failed: &[CardIdx],
     ) -> Result<(), InternalError> {
         let attachments = self.attachments(state, effect);
+        if matches!(effect, Effect::AttachThisCard { .. }) {
+            for (card, to) in attachments {
+                if !failed.contains(&card)
+                    && !shielded.contains(&to)
+                    && attach_this_card(state, card, to)?
+                {
+                    self.moved(card);
+                    self.mark_performed();
+                }
+            }
+            return Ok(());
+        }
         let mut attached_all = !attachments.is_empty();
         for (card, pokemon) in attachments {
             if !failed.contains(&card) && self.attach_or_pay(state, card, pokemon, shielded)? {
@@ -5458,7 +5533,7 @@ fn attach_tool(state: &mut GameState, tool: CardIdx, pokemon: CardIdx) -> Result
         return Err(ZoneError::UnknownCard(tool));
     };
     let (id, owner) = (instance.id(), instance.owner());
-    let is_tool = state.catalog().kind(id) == Some(CardKind::Trainer(TrainerKind::Tool));
+    let is_tool = state.catalog().kind_attached(id) == Some(CardKind::Trainer(TrainerKind::Tool));
     if let Some(Place::Tool(_)) = locate(state, tool) {
         let to = state
             .pokemon_id(pokemon)
@@ -5479,6 +5554,38 @@ fn attach_tool(state: &mut GameState, tool: CardIdx, pokemon: CardIdx) -> Result
     };
     state.attach_tool(tool, from, pokemon)?;
     Ok(true)
+}
+
+/// 場のポケモンか、手札などにある `card` を、[`Ability::attached`](crate::Ability::attached) の種類で `to` につける。
+/// つけられなければ、何もせず `false`。
+fn attach_this_card(state: &mut GameState, card: CardIdx, to: CardIdx) -> Result<bool, ZoneError> {
+    let id = state.card(card).ok_or(ZoneError::UnknownCard(card))?.id();
+    let is_tool = state.catalog().kind_attached(id) == Some(CardKind::Trainer(TrainerKind::Tool));
+    if let Some(Place::Pokemon(from)) = locate(state, card) {
+        let zones = state.zones(from.player);
+        let knocked_out = zones.find_pokemon(card);
+        let knocked_out = knocked_out.filter(|(_, pokemon)| pokemon.is_knocked_out_by_effect());
+        let knocked_out = knocked_out.map(|(_, pokemon)| pokemon.id());
+        let target = zones.find_pokemon(to).filter(|_| to != card);
+        let Some((_, target)) = target else {
+            return Ok(false);
+        };
+        if is_tool && !has_room_for_tool(state, target) {
+            return Ok(false);
+        }
+        if let Some(pokemon) = knocked_out {
+            let to = target.id();
+            let attach = KnockOutFrame::AttachInstead { pokemon, to };
+            state.push_frame(Frame::KnockOut(attach));
+            return Ok(true);
+        }
+        state.move_card(card, from, Location::new(from.player, Zone::Discard))?;
+    }
+    if is_tool {
+        attach_tool(state, card, to)
+    } else {
+        attach_energy(state, card, to, false, Sight::default())
+    }
 }
 
 /// `card` を受けとめる場のポケモン（いちばん上のカード）。場のポケモンならそれ自身、付いている
@@ -5512,7 +5619,8 @@ fn attach_energy(
     };
     let id = energy.id();
     // 相手のポケモンには、自分のカードをつけない。
-    if energy.owner() != holder.owner() || !catalog.kind(id).is_some_and(|kind| kind.is_energy()) {
+    let is_energy = catalog.kind_attached(id).is_some_and(CardKind::is_energy);
+    if energy.owner() != holder.owner() || !is_energy {
         return Ok(false);
     }
     let owner = energy.owner();
@@ -5521,7 +5629,7 @@ fn attach_energy(
         Some(Place::Pile(from)) => {
             // 選んだあとで、手札から出せなくなっていることもある。
             let blocked =
-                from.zone == Zone::Hand && !state.derived().may_play_card(state, owner, card);
+                from.zone == Zone::Hand && !state.derived().may_attach_card(state, owner, card);
             let skipped = match state.config().rules {
                 RuleSet::Official => false,
                 RuleSet::CabtCompatible => !allowed || refused,

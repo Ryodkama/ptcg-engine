@@ -122,7 +122,7 @@ fn bad_requests_are_refused_without_changing_the_game() {
         let reply = server.handle(PlayerId::P0, request);
         assert!(reply.starts_with(r#"{"bad_request":"#), "{reply}");
     }
-    let old = r#"{"answer": {"format": 15, "revision": 99, "choices": ["EndTurn"]}}"#;
+    let old = r#"{"answer": {"format": 16, "revision": 99, "choices": ["EndTurn"]}}"#;
     let reply = server.handle(PlayerId::P0, old);
     let stale = r#"{"refused":{"index":0,"reason":{"Stale":{"current":0}}}}"#;
     assert_eq!(reply, stale);

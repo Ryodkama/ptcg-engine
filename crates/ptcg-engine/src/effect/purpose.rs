@@ -474,6 +474,9 @@ impl<'a> Tracer<'a> {
                 self.add_if(self.holds(*cards), Purpose::Attach);
                 self.add_if(self.aims_at(*to), Purpose::ReceiveEffect);
             }
+            Effect::AttachThisCard { to } => {
+                self.add_if(self.aims_at(*to), Purpose::ReceiveEffect);
+            }
             Effect::SetNumber { value, store } => {
                 self.measure(value);
                 self.store(*store, false);
@@ -508,7 +511,9 @@ impl<'a> Tracer<'a> {
             Effect::UseTrainerEffect(card) => {
                 self.add_if(self.holds(*card), Purpose::Unknown);
             }
-            Effect::ReplaceCard { card, pokemon } | Effect::PutInPlaceOf { card, pokemon } => {
+            Effect::ReplaceCard { card, pokemon }
+            | Effect::Cover { card, pokemon }
+            | Effect::PutInPlaceOf { card, pokemon } => {
                 self.add_if(self.holds(*card), Purpose::ReplaceWith);
                 self.add_if(self.aims_at(*pokemon), Purpose::Replace);
             }
@@ -522,7 +527,7 @@ impl<'a> Tracer<'a> {
             Effect::ReturnToHand { target } => {
                 self.add_if(self.aims_at(*target), Purpose::ToHand);
             }
-            Effect::LosePokemon { target } => {
+            Effect::LosePokemon { target, .. } => {
                 self.add_if(self.aims_at(*target), Purpose::ToLostZone);
             }
             Effect::DiscardPokemon { pokemon, .. } => {

@@ -38,16 +38,17 @@ pub use applied::{Duration, EffectPeriod};
 pub use attack::{AttackDef, AttackOrder, AttackPart};
 pub use card::CardInstance;
 pub use catalog::{
-    Ability, AbilityHolder, AbilityLimit, Activated, AttachTo, AttachedTo, Attack, AttackLender,
-    AttackerKind, BaseDamageChange, BeforeEvolving, CardCatalog, CardKind, CardTag, CardTags,
-    CardTagsError, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition, Damage,
-    DamageCondition, DamageMark, DamageReceiver, DamageSize, Declared, DeclaredWhen, DiscardTurn,
-    EffectSlot, EnergyFilter, EnergyType, Evolutions, FieldFilter, FieldState, FirstTurn,
-    HandCondition, Hp, KnockOutCondition, MovedPokemon, NamedPokemon, Passive, PassiveCondition,
-    PassiveCount, PokemonAction, PokemonStats, PokemonTypes, Position, PrizeCondition, PrizeCount,
-    PrizeSource, Provides, ProvidesWhen, Provision, RareTraits, Recipients, ReflipLimit,
-    Resistance, RetreatCost, SpecialEnergyDef, Stacking, Stage, TagFilter, TrainerKind, Trigger,
-    TriggerPokemon, TriggerWhen, UseCost, UseEffect, UseFrom, Weakness, WeaknessModifier, Whose,
+    Ability, AbilityHolder, AbilityLimit, Activated, AttachTo, AttachedForm, AttachedTo, Attack,
+    AttackLender, AttackerKind, BaseDamageChange, BeforeEvolving, CardCatalog, CardKind, CardTag,
+    CardTags, CardTagsError, ConditionImmunity, ContinuousEffect, CounterChange, CounterCondition,
+    Damage, DamageCondition, DamageMark, DamageReceiver, DamageSize, Declared, DeclaredWhen,
+    DiscardTurn, EffectSlot, EnergyFilter, EnergyType, Evolutions, FieldFilter, FieldState,
+    FirstTurn, HandCondition, Hp, KnockOutCondition, MovedPokemon, NamedPokemon, Passive,
+    PassiveCondition, PassiveCount, PokemonAction, PokemonStats, PokemonTypes, Position,
+    PrizeCondition, PrizeCount, PrizeSource, Provides, ProvidesWhen, Provision, RareTraits,
+    Recipients, ReflipLimit, Resistance, RetreatCost, SpecialEnergyDef, Stacking, Stage, TagFilter,
+    TrainerKind, Trigger, TriggerPokemon, TriggerWhen, UseCost, UseEffect, UseFrom, Weakness,
+    WeaknessModifier, Whose,
 };
 pub use condition::{SpecialCondition, SpecialConditions};
 pub use config::{ChanceMode, GameConfig, RuleSet};

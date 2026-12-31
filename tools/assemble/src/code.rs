@@ -10,15 +10,15 @@ use std::fmt::{self, Write as _};
 use ptcg_cards::parts::{AttackText, TextPart, TrainerText, normalize};
 use ptcg_cards::{OWNERS, SKILL_NAMES, name_part_word};
 use ptcg_engine::{
-    Ability, AbilityHolder, AbilityLimit, Activated, AttachTo, AttachedTo, AttackIndex,
-    AttackSource, AttackerKind, BeforeEvolving, CardFilter, CardId, CardSource, CardTag, CardZone,
-    Cond, ConditionImmunity, ContinuousEffect, CustomId, DamageReceiver, DamageSpec, DeckEnd,
-    Declared, DeclaredWhen, Destination, Effect, EnergyFilter, Expr, FieldFilter, FieldState,
-    FirstTurn, Flips, KnockOutCondition, LastAttacker, MovedPokemon, NamePartId, Passive,
-    PassiveCondition, PassiveCount, PlayerSpec, PokemonFilter, PokemonGroup, PokemonTraits,
-    PrizeSource, Provides, ProvidesWhen, Provision, Recipients, Selection, Skill, SkillNameId,
-    SpecialEnergyDef, Stacking, TagFilter, Target, Trigger, TriggerPokemon, TriggerWhen, UseCost,
-    UseEffect, Var, WeaknessRule,
+    Ability, AbilityHolder, AbilityLimit, Activated, AttachTo, AttachedForm, AttachedTo,
+    AttackIndex, AttackSource, AttackerKind, BeforeEvolving, CardFilter, CardId, CardSource,
+    CardTag, CardZone, Cond, ConditionImmunity, ContinuousEffect, CustomId, DamageReceiver,
+    DamageSpec, DeckEnd, Declared, DeclaredWhen, Destination, Effect, EnergyFilter, Expr,
+    FieldFilter, FieldState, FirstTurn, Flips, KnockOutCondition, LastAttacker, MovedPokemon,
+    NamePartId, Passive, PassiveCondition, PassiveCount, PlayerSpec, PokemonFilter, PokemonGroup,
+    PokemonTraits, PrizeSource, Provides, ProvidesWhen, Provision, Recipients, Selection, Skill,
+    SkillNameId, SpecialEnergyDef, Stacking, TagFilter, Target, Trigger, TriggerPokemon,
+    TriggerWhen, UseCost, UseEffect, Var, WeaknessRule,
 };
 
 /// コードが使う名前。生成するファイルの `use` にする。
@@ -132,13 +132,23 @@ impl<'a> Writer<'a> {
             benched_by_ability,
             triggers_once,
             active_in_setup,
+            placed_in_setup_going_second,
             benched_from_hand,
             activated_in_hand,
             activated_as_prize,
             activated_in_discard,
             activated_when_drawn,
             before_evolving,
+            attached,
         } = ability;
+        if let Some(form) = attached {
+            let used = Ability {
+                attached: None,
+                ..ability.clone()
+            };
+            let (used, form) = (self.ability(&used)?, self.attached_form(form)?);
+            return Ok(format!("{used}.attached_as({form})"));
+        }
         if let Some(BeforeEvolving { into, effect }) = before_evolving {
             let (into, effect) = (self.card(*into)?, self.effect(effect)?);
             return Ok(format!(
@@ -179,6 +189,9 @@ impl<'a> Writer<'a> {
         }
         if *active_in_setup {
             return Ok(format!("{}()", self.registry("active_in_setup")));
+        }
+        if *placed_in_setup_going_second {
+            return Ok(format!("{}()", self.registry("placed_going_second")));
         }
         if let Some(name) = benched_by_ability {
             return Ok(format!("{}({name:?})", self.registry("benched_only_by")));
@@ -223,6 +236,24 @@ impl<'a> Writer<'a> {
             }
             _ => Err(unsupported(ability)),
         }
+    }
+
+    fn attached_form(&mut self, form: &AttachedForm) -> Code {
+        self.engine("AttachedForm");
+        Ok(match form {
+            AttachedForm::Tool { passives, triggers } => {
+                let triggers = triggers.iter().map(|trigger| self.trigger(trigger));
+                let triggers = triggers.collect::<Result<Vec<_>, _>>()?;
+                format!(
+                    "AttachedForm::Tool {{ passives: {}, triggers: vec![{}] }}",
+                    self.passives(passives)?,
+                    triggers.join(", ")
+                )
+            }
+            AttachedForm::Energy(def) => {
+                format!("AttachedForm::Energy({})", self.special_energy(def)?)
+            }
+        })
     }
 
     fn declared(&mut self, declared: &Declared) -> Code {
@@ -311,6 +342,9 @@ impl<'a> Writer<'a> {
                 self.registry("TrainerText"),
                 self.usage(usage)?
             ),
+            TrainerText::TakesFirstTurn => {
+                format!("{}::TakesFirstTurn", self.registry("TrainerText"))
+            }
             TrainerText::WhenTakenAsPrize(usage) => format!(
                 "{}::WhenTakenAsPrize(Box::new({}))",
                 self.registry("TrainerText"),
@@ -1072,6 +1106,11 @@ impl<'a> Writer<'a> {
             Effect::UseTrainerEffect(card) => {
                 format!("Effect::UseTrainerEffect({})", self.var(*card))
             }
+            Effect::Cover { card, pokemon } => format!(
+                "Effect::Cover {{ card: {}, pokemon: {} }}",
+                self.var(*card),
+                self.target(*pokemon)
+            ),
             Effect::ReplaceCard { card, pokemon } => format!(
                 "Effect::ReplaceCard {{ card: {}, pokemon: {} }}",
                 self.var(*card),
@@ -1099,6 +1138,9 @@ impl<'a> Writer<'a> {
                 };
                 let target = self.target(*target);
                 format!("Effect::RecoverCondition {{ target: {target}, condition: {condition} }}")
+            }
+            Effect::AttachThisCard { to } => {
+                format!("Effect::AttachThisCard {{ to: {} }}", self.target(*to))
             }
             Effect::AttachTool { cards, to } => format!(
                 "Effect::AttachTool {{ cards: {}, to: {} }}",
@@ -1315,8 +1357,9 @@ impl<'a> Writer<'a> {
                     self.target(*target)
                 )
             }
-            Effect::LosePokemon { target } => {
-                format!("Effect::LosePokemon {{ target: {} }}", self.target(*target))
+            Effect::LosePokemon { target, card_only } => {
+                let target = self.target(*target);
+                format!("Effect::LosePokemon {{ target: {target}, card_only: {card_only} }}")
             }
             Effect::DiscardPokemon { player, pokemon } => format!(
                 "Effect::DiscardPokemon {{ player: {}, pokemon: {} }}",
@@ -1743,6 +1786,7 @@ impl<'a> Writer<'a> {
             }
             Cond::IsActive(target) => format!("Cond::IsActive({})", self.target(*target)),
             Cond::HandsShareName => "Cond::HandsShareName".to_owned(),
+            Cond::OpponentIsAffected => "Cond::OpponentIsAffected".to_owned(),
             Cond::VstarPowerUsed(player) => {
                 format!("Cond::VstarPowerUsed({})", self.name("PlayerSpec", player))
             }
@@ -2136,6 +2180,7 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::KeepsEnergies { .. }
             | ContinuousEffect::SupportersOnlyDraw(_)
             | ContinuousEffect::NoSupporterEffectsOnPlayer
+            | ContinuousEffect::NoAttackEffectsOnPlayer
             | ContinuousEffect::CoinsAreTails
             | ContinuousEffect::CannotEvolveByHand
             | ContinuousEffect::SleepCoins(_)
@@ -2282,6 +2327,10 @@ impl<'a> Writer<'a> {
                 "ContinuousEffect::AttackDamage {{ attack: {}, change: {} }}",
                 self.attack(attack)?,
                 self.name("BaseDamageChange", &change)
+            ),
+            ContinuousEffect::KnockedOutEnergiesToHand(when) => format!(
+                "ContinuousEffect::KnockedOutEnergiesToHand({})",
+                self.knock_out_condition(when)?
             ),
             ContinuousEffect::KnockedOutToHand(when) => format!(
                 "ContinuousEffect::KnockedOutToHand({})",
@@ -2711,6 +2760,7 @@ impl<'a> Writer<'a> {
             except_name,
             except_this,
             with_tool,
+            tool_room,
             without_tool,
             with_ability,
             energy,
@@ -2759,6 +2809,7 @@ impl<'a> Writer<'a> {
             ("evolved", evolved),
             ("except_this", except_this),
             ("with_tool", with_tool),
+            ("tool_room", tool_room),
             ("without_tool", without_tool),
             ("with_ability", with_ability),
             ("damaged", damaged),

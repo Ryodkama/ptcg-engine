@@ -649,6 +649,7 @@ impl Encoding {
         row.max_picks = i32::from(picks.max());
         let source = match kind {
             DecisionKind::ChooseTurnOrder
+            | DecisionKind::FirstTurnCard
             | DecisionKind::Mulligan
             | DecisionKind::SetupActive
             | DecisionKind::SetupBench

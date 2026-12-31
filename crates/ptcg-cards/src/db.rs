@@ -517,6 +517,11 @@ impl CardCatalog for CardDb {
             .map_or(&[], CardEffects::trainer_triggers)
     }
 
+    fn takes_first_turn(&self, id: CardId) -> bool {
+        self.card_effects(id)
+            .is_some_and(CardEffects::takes_first_turn)
+    }
+
     fn special_energy(&self, id: CardId) -> Option<&SpecialEnergyDef> {
         self.card_effects(id)?.energy.as_ref()
     }

@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::card::CardInstance;
 use crate::catalog::{CardCatalog, CardKind};
 use crate::config::RuleSet;
 use crate::decision::{
@@ -100,6 +101,14 @@ pub(crate) enum SetupFrame {
     OpeningHands {
         /// プレイヤー 0 と 1 の分。空なら指定しない。
         hands: [Vec<CardId>; 2],
+    },
+    /// `player` が、先攻と後攻を決めるときに使うカード（「ファーストチケット」）を、デッキから使うかを選ぶ。
+    FirstTurnCard {
+        /// 選ぶプレイヤー。
+        player: PlayerId,
+        /// 先に選んだ相手が使ったか。
+        #[serde(default)]
+        opponent_used: bool,
     },
     /// コインを投げ、先攻・後攻を選ぶプレイヤーを決める。互換モードでは投げず、プレイヤー 0 が選ぶ。
     Start,
@@ -189,8 +198,38 @@ pub(crate) enum SetupFrame {
 }
 
 impl SetupFrame {
+    /// 決まっている先攻のプレイヤー。
+    fn first(&self) -> Option<PlayerId> {
+        match *self {
+            SetupFrame::Deal { first }
+            | SetupFrame::CheckBasics { first }
+            | SetupFrame::Announced { first }
+            | SetupFrame::Mulligan { first, .. }
+            | SetupFrame::Redealt { first, .. }
+            | SetupFrame::Reveal { first } => Some(first),
+            SetupFrame::OpeningHands { .. }
+            | SetupFrame::FirstTurnCard { .. }
+            | SetupFrame::Start
+            | SetupFrame::ChooseTurnOrder { .. }
+            | SetupFrame::Announce { .. }
+            | SetupFrame::Active { .. }
+            | SetupFrame::Bench { .. }
+            | SetupFrame::Prizes { .. }
+            | SetupFrame::ExtraDraw { .. } => None,
+        }
+    }
+
     pub(crate) fn decision(&self, state: &GameState) -> Option<PendingDecision> {
         match *self {
+            SetupFrame::FirstTurnCard { player, .. } => {
+                first_turn_card(state, player)?;
+                PendingDecision::new(
+                    player,
+                    DecisionKind::FirstTurnCard,
+                    vec![Choice::Yes, Choice::No],
+                    Picks::ONE,
+                )
+            }
             SetupFrame::ChooseTurnOrder { chooser } => PendingDecision::new(
                 chooser,
                 DecisionKind::ChooseTurnOrder,
@@ -209,16 +248,18 @@ impl SetupFrame {
                 player,
                 DecisionKind::SetupActive,
                 hand_choices(state, player, |card| {
-                    is_basic(state, card) || is_starter(state, card)
+                    is_basic(state, card) || is_starter(state, goes_second(state, player), card)
                 }),
                 Picks::ONE,
             ),
             SetupFrame::Bench { player, picks } => {
                 // 保存データでベンチの枠が減っていても、満杯のベンチに出す選択肢は出さない。
                 let picks = picks.capped(bench_room(state, player));
+                let second = goes_second(state, player);
                 let placeable = hand_choices(state, player, |card| {
                     let instance = state.card(card);
-                    instance.is_some_and(|card| state.catalog().may_start_on_bench(card.id()))
+                    instance
+                        .is_some_and(|card| state.catalog().may_start_on_bench(card.id(), second))
                 });
                 let choices = picks.choices(placeable)?;
                 PendingDecision::new(player, DecisionKind::SetupBench, choices, picks)
@@ -249,6 +290,11 @@ impl SetupFrame {
 
     pub(crate) fn run(self, state: &mut GameState) -> Result<Progress, InternalError> {
         match self {
+            // 使えるカードが無い。
+            SetupFrame::FirstTurnCard {
+                player,
+                opponent_used,
+            } => after_first_turn_card(state, player, [opponent_used, false]),
             SetupFrame::Start => {
                 let chooser = if cabt_procedure(state) {
                     PlayerId::P0
@@ -274,7 +320,7 @@ impl SetupFrame {
                         PlayerId::P1 => &hand1,
                     };
                     if !named.is_empty() {
-                        stack_opening_hand(state, player, named);
+                        stack_opening_hand(state, player, player != first, named);
                     }
                     draw(state, player, HAND_SIZE)?;
                 }
@@ -340,6 +386,21 @@ impl SetupFrame {
     pub(crate) fn answer(self, state: &mut GameState, choice: Choice) -> Result<(), InternalError> {
         let unexpected = InternalError::UnexpectedChoice(choice);
         match self {
+            SetupFrame::FirstTurnCard {
+                player,
+                opponent_used,
+            } => {
+                let used = choice == Choice::Yes;
+                if !used && choice != Choice::No {
+                    return Err(unexpected);
+                }
+                if let Some(card) = first_turn_card(state, player).filter(|_| used) {
+                    let [deck, discard] =
+                        [Zone::Deck, Zone::Discard].map(|zone| Location::new(player, zone));
+                    state.move_card(card, deck, discard)?;
+                }
+                after_first_turn_card(state, player, [opponent_used, used]);
+            }
             SetupFrame::ChooseTurnOrder { chooser } => {
                 let first = if choice == Choice::GoFirst {
                     chooser
@@ -422,8 +483,55 @@ pub(crate) fn start_tiebreak(state: &mut GameState) -> Result<(), InternalError>
     stack.count_tiebreak();
     let number = stack.tiebreaks();
     state.emit(Event::TiebreakStarted { number });
-    state.push_frame(Frame::Setup(SetupFrame::Start));
+    push_start(state);
     Ok(())
+}
+
+/// 準備の最初の段を積む。先攻と後攻を決めるときに使うカードがあれば、コインを投げる前に使うかを選ぶ。どちらから
+/// 選ぶかは公式の記述なし。互換モードでは使わない。
+fn push_start(state: &mut GameState) {
+    let used = state.catalog().traits_in_game().takes_first_turn && !cabt_procedure(state);
+    state.push_frame(Frame::Setup(if used {
+        SetupFrame::FirstTurnCard {
+            player: PlayerId::P0,
+            opponent_used: false,
+        }
+    } else {
+        SetupFrame::Start
+    }));
+}
+
+/// `player` のデッキの、先攻と後攻を決めるときに使えるカード。手札とサイドを置けなくなるなら使えない。
+fn first_turn_card(state: &GameState, player: PlayerId) -> Option<CardIdx> {
+    let deck = state.zones(player).deck();
+    let takes = |card: &CardIdx| {
+        let id = state.card(*card).map(CardInstance::id);
+        id.is_some_and(|id| state.catalog().takes_first_turn(id))
+    };
+    let usable = deck.iter().copied().filter(takes).min();
+    usable.filter(|_| deck.len() > MIN_DECK_SIZE)
+}
+
+/// `player` が、先攻と後攻を決めるときに使うカードを使うかを決めたあとの手順を積む。`used` は、相手と `player` が
+/// 使ったか。1 人だけが使えばその人が先攻で、2 人とも使えば、使わないときと同じように決める（カードの効果文）。
+fn after_first_turn_card(state: &mut GameState, player: PlayerId, used: [bool; 2]) {
+    let [opponent_used, own_used] = used;
+    let next = if player == PlayerId::P0 {
+        SetupFrame::FirstTurnCard {
+            player: PlayerId::P1,
+            opponent_used: own_used,
+        }
+    } else if opponent_used == own_used {
+        SetupFrame::Start
+    } else {
+        let first = if own_used { player } else { player.opponent() };
+        state.emit(Event::TurnOrderChosen {
+            chooser: first,
+            first,
+        });
+        SetupFrame::Deal { first }
+    };
+    state.push_frame(Frame::Setup(next));
 }
 
 /// 上級ガイド p.14〜15 の 5.：両者が伝えたことから、ポケモンを出すか、引き直す。
@@ -610,17 +718,35 @@ fn is_basic(state: &GameState, card: CardIdx) -> bool {
         .is_some_and(|instance| state.catalog().is_basic_pokemon(instance.id()))
 }
 
-/// たねポケモンではないが、対戦準備でバトル場に出せるカードか。
-fn is_starter(state: &GameState, card: CardIdx) -> bool {
-    state
-        .card(card)
-        .is_some_and(|instance| state.catalog().may_start_in_active(instance.id()))
+/// たねポケモンではないが、対戦準備でバトル場に出せるカードか。`second` は、後攻プレイヤーのカードか。
+fn is_starter(state: &GameState, second: bool, card: CardIdx) -> bool {
+    let id = state.card(card).map(CardInstance::id);
+    let mut placed = id.into_iter();
+    placed.any(|id| (state.catalog()).may_start_in_active(id, second))
+}
+
+/// 準備の中で、`player` が後攻に決まっているか。まだ決めていないか、準備のあとなら `false`。
+pub(crate) fn goes_second(state: &GameState, player: PlayerId) -> bool {
+    let first = state.frames().find_map(|frame| match frame {
+        Frame::Setup(setup) => setup.first(),
+        Frame::Turn(_)
+        | Frame::Attack(_)
+        | Frame::Effect(_)
+        | Frame::KnockOut(_)
+        | Frame::Play(_)
+        | Frame::Trigger(_)
+        | Frame::Checkup(_) => None,
+        #[cfg(test)]
+        Frame::Test(_) => None,
+    });
+    first.is_some_and(|first| first != player)
 }
 
 /// 手札に、たねポケモンは無いが、対戦準備でバトル場に出せるカードがあるか。
 fn has_only_starters(state: &GameState, player: PlayerId) -> bool {
     let mut hand = state.zones(player).hand().iter();
-    !has_basic(state, player) && hand.any(|&card| is_starter(state, card))
+    let second = goes_second(state, player);
+    !has_basic(state, player) && hand.any(|&card| is_starter(state, second, card))
 }
 
 /// 手札のカードのうち、`may_place` のものの選択肢。同じカードはまとめる（docs/design-decisions.md 5 章）。
@@ -678,8 +804,8 @@ fn take_opening_hands(state: &mut GameState) -> [Vec<CardId>; 2] {
 /// 切った山札の上に、最初の手札にする 7 枚を置く。`named` のほかは無作為に決める。
 ///
 /// 指定した手札を引き直しで失わないように、バトル場に出せるポケモンが無ければ、`named` のほかを
-/// 切り直す。
-fn stack_opening_hand(state: &mut GameState, player: PlayerId, named: &[CardId]) {
+/// 切り直す。`second` は、`player` が後攻か。準備のフレームを取り出してから呼ぶので、[`goes_second`] では分からない。
+fn stack_opening_hand(state: &mut GameState, player: PlayerId, second: bool, named: &[CardId]) {
     let mut rest = state.zones(player).deck().to_vec();
     let mut hand = Vec::with_capacity(HAND_SIZE);
     for &id in named {
@@ -691,7 +817,8 @@ fn stack_opening_hand(state: &mut GameState, player: PlayerId, named: &[CardId])
             hand.push(card);
         }
     }
-    let may_start = |state: &GameState, card| is_basic(state, card) || is_starter(state, card);
+    let may_start =
+        |state: &GameState, card| is_basic(state, card) || is_starter(state, second, card);
     let random = HAND_SIZE.saturating_sub(hand.len());
     if random > 0 && !hand.iter().any(|&card| may_start(state, card)) {
         for _ in 0..MAX_REDEALS {
@@ -779,7 +906,7 @@ impl GameState {
         let mut state =
             Self::with_decks(catalog, decks, seed).map_err(|_| NewGameError::TooManyCards)?;
         state.renumber_cards(seed);
-        state.push_frame(Frame::Setup(SetupFrame::Start));
+        push_start(&mut state);
         Ok(state)
     }
 
@@ -788,6 +915,7 @@ impl GameState {
     ///
     /// カードを指定したプレイヤーの手札には、バトル場に出せるポケモンが必ず入る。指定したカードに無ければ、
     /// 残りの中に入れるので、自分で引き直しを選ばないかぎり、指定した手札を失うことは無い。
+    /// 7 枚すべてを指定するときは、先攻と後攻が決まる前に確かめるので、後攻だけが出せるカードは数えない。
     ///
     /// # Errors
     ///
@@ -813,15 +941,16 @@ impl GameState {
                 return Err(NewGameError::OpeningHandNotInDeck { player, id });
             }
             let catalog = state.catalog();
-            let may_start =
-                |&id: &CardId| catalog.is_basic_pokemon(id) || catalog.may_start_in_active(id);
+            // 後攻になるかは、まだ決まっていない。
+            let starts = |id| catalog.may_start_in_active(id, false);
+            let may_start = |&id: &CardId| catalog.is_basic_pokemon(id) || starts(id);
             if len == HAND_SIZE && !hand.iter().any(may_start) {
                 return Err(NewGameError::OpeningHandWithoutBasic(player));
             }
         }
         state.stack_mut().clear_frames();
-        let frames = [SetupFrame::Start, SetupFrame::OpeningHands { hands }];
-        state.push_frames(frames.into_iter().map(Frame::Setup));
+        state.push_frame(Frame::Setup(SetupFrame::OpeningHands { hands }));
+        push_start(&mut state);
         Ok(state)
     }
 }
