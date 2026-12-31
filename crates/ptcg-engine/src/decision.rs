@@ -378,6 +378,8 @@ pub enum EffectPrompt {
     /// 相手がウラにして置いたポケモンのタイプを答える。[`Choice::Option`] で、
     /// [`EnergyType::ALL`](crate::catalog::EnergyType::ALL) の何番目かを答える。
     PokemonType,
+    /// これから効果で投げるコインの結果を選ぶ。[`Choice::Option`] で、オモテなら 0、ウラなら 1 を答える。
+    CoinFace,
     /// ジャンケンの手を選ぶ。[`Choice::HandSign`] で答える。
     ///
     /// 両者が同時に出すのと同じになるように、先に選んだ手は、両方が選び終えるまで相手に見せない。

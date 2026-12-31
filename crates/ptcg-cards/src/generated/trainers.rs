@@ -12240,6 +12240,22 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 この番、このカードを使ったあとに、ワザ・特性・トレーナーズの効果で自分が次に投げるコインは、最初の{n}回だけ、オモテかウラか選べる。（値 1）
+    Entry {
+        key: "この番、このカードを使ったあとに、\
+              ワザ・特性・トレーナーズの効果で自分が次に投げるコインは、\
+              最初の1回だけ、オモテかウラか選べる。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::ApplyContinuousToPlayer {
+                player: PlayerSpec::You,
+                recipients: Recipients::Players(Whose::Own),
+                effect: ContinuousEffect::ChoosesNextCoin,
+                duration: Duration::ThisTurn,
+                per: None,
+            })
+            .into())
+        },
+    },
     // 規則 〜なら、：この番、手札から{cards}を出して使っていた（値 サポート） ＋ 規則 プレイヤーは、自分の番ごとに1回、
     // 規則 〜してよい。 ＋ 句 {who}のHPを、それぞれ「{n}」回復する。（値 10、自分のポケモン全員）
     Entry {

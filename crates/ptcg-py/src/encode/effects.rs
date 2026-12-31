@@ -201,6 +201,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::NoStadiumEffects
         | E::KeepsDeck
         | E::DiscardsNextStadium
+        | E::ChoosesNextCoin
         | E::PoisonFollowsTrainerSwitch
         | E::ReturnsFromActiveToDeck
         | E::CannotTakeFromDiscard

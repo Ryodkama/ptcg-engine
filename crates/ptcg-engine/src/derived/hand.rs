@@ -139,6 +139,7 @@ impl HandEffect {
             | ContinuousEffect::NoCountersFromOpponentsAttacks(..)
             | ContinuousEffect::KeepsDeck
             | ContinuousEffect::DiscardsNextStadium
+            | ContinuousEffect::ChoosesNextCoin
             | ContinuousEffect::PoisonFollowsTrainerSwitch
             | ContinuousEffect::ReturnsFromActiveToDeck
             | ContinuousEffect::CannotTakeFromDiscard

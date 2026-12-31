@@ -20,8 +20,8 @@ use crate::catalog::{CardKind, ContinuousEffect, Stage};
 use crate::checkup::CheckupFrame;
 use crate::damage::DamageCounters;
 use crate::decision::{
-    AbortReason, Choice, DecisionKind, InternalError, NewActiveReason, Outcome, PendingDecision,
-    Picks,
+    AbortReason, Choice, DecisionKind, EffectPrompt, InternalError, NewActiveReason, Outcome,
+    PendingDecision, Picks,
 };
 use crate::derived::PokemonDerived;
 use crate::effect::{ChoicePurpose, Purpose};
@@ -29,6 +29,7 @@ use crate::event::Event;
 use crate::ids::{CardIdx, PlayerId, PokemonId};
 use crate::knockout;
 use crate::play;
+use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::GameState;
 use crate::trigger;
@@ -274,6 +275,11 @@ pub(crate) enum TurnFrame {
         /// にげるためのエネルギーの数。
         cost: u8,
     },
+    /// `player` が、これから効果で投げるコインの結果を選ぶ。
+    ChooseCoin {
+        /// 選ぶプレイヤー。
+        player: PlayerId,
+    },
     /// 手番のプレイヤーが手札のトレーナーズを使う前に、コインを投げる。オモテなら使い、ウラならトラッシュする。
     /// カードは手札にあるまま、相手に見せてある。
     TrainerCoin {
@@ -403,6 +409,13 @@ impl TurnFrame {
                 let choices = attack::second_attack_choices(state, turn, attacker, own);
                 or_done(turn.player(), DecisionKind::SecondAttack, choices)
             }
+            TurnFrame::ChooseCoin { player } => {
+                let source = state.player_effects().coin_chooser(player)?;
+                let prompt = EffectPrompt::CoinFace;
+                let kind = DecisionKind::EffectChoice { source, prompt };
+                let choices = (0..2).map(Choice::Option).collect();
+                PendingDecision::new(player, kind, choices, Picks::ONE)
+            }
             TurnFrame::Draw
             | TurnFrame::RetreatCoin { .. }
             | TurnFrame::TrainerCoin { .. }
@@ -458,6 +471,8 @@ impl TurnFrame {
                 ));
             }
             TurnFrame::Drawn { also, .. } => state.push_frame(Frame::Turn(after_drawn(also))),
+            // 選ぶ効果がもう無ければ、ふつうに投げる。
+            TurnFrame::ChooseCoin { .. } => {}
             TurnFrame::RetreatCoin { cost } => return actions::flip_to_retreat(state, cost),
             TurnFrame::TrainerCoin { choice } => return actions::flip_to_play(state, choice),
             TurnFrame::AttachCoin { energy, to } => {
@@ -533,6 +548,7 @@ impl TurnFrame {
             TurnFrame::Draw
             | TurnFrame::Drawn { .. }
             | TurnFrame::Main
+            | TurnFrame::ChooseCoin { .. }
             | TurnFrame::RetreatCoin { .. }
             | TurnFrame::TrainerCoin { .. }
             | TurnFrame::AttachCoin { .. }
@@ -584,6 +600,17 @@ impl TurnFrame {
                 actions::answer_declared(state, frame, choice)
             }
             TurnFrame::SecondAttack { .. } => actions::answer_second_attack(state, choice),
+            TurnFrame::ChooseCoin { player } => {
+                let face = if choice == Choice::Option(0) {
+                    CoinFace::Heads
+                } else if choice == Choice::Option(1) {
+                    CoinFace::Tails
+                } else {
+                    return Err(InternalError::UnexpectedChoice(choice));
+                };
+                state.choose_coin(player, face);
+                Ok(())
+            }
             TurnFrame::Draw
             | TurnFrame::RetreatCoin { .. }
             | TurnFrame::TrainerCoin { .. }
@@ -641,6 +668,9 @@ impl TurnFrame {
                         actions::retreat_cost(state, turn.player()) == Some(cost)
                     })
                 }
+            }
+            TurnFrame::ChooseCoin { player } => {
+                state.player_effects().coin_chooser(player).is_some()
             }
             TurnFrame::RetreatCoin { cost } => {
                 let turn = state.turn();

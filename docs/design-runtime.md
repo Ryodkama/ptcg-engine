@@ -123,6 +123,7 @@ enum Response { One(Choice), Many(Vec<Choice>) }  // Many は apply_many で適�
 - 通信対戦では、`Game` をサーバーだけが持ち、画面とは `View`、`Preview`、`Answer`、`ApplyError` の JSON だけをやり取りします（#230）。
 - 組み合わせて 1 匹になっているポケモン（V-UNION）は、観測の場のポケモンの `united_with` に、`card` のほかのカードを入れます（無ければ書きません）。版 14 の `VIEW_FORMAT` で足しました。画面への見せ方は design-effects.md の 9.5 に書きます（#195）。
 - 前の番にワザを 2 回使ったプレイヤーは、観測の `earlier_attacks` に、最後より前のワザを使った順に入れます（無ければ書きません）。ウラにして置かれたポケモンのタイプを答える判断 `PokemonType` は、`Option` で、草、炎、水、雷、超、闘、悪、鋼、ドラゴン、フェアリー、無色の何番目かを答えます。どちらも `VIEW_FORMAT` の版 15 で足しました（#344）。
+- 投げるコインの結果を選ぶ判断 `CoinFace` は、`Option` で、オモテなら 0、ウラなら 1 を答えます。選んだコインの分は、`ChanceMode::External` でも `Chance` を返しません（#344）。
 - BREAK進化ポケモンが引きついだワザと特性は、書かれているカードの番号で表します（#331）。JSON の形は変わらないので `VIEW_FORMAT` は上げませんが、画面は次の所で、番号がポケモンの `evolved_from` の最後のカードを指すことがあるものとして読みます。
   - 選択肢 `UseAbility { pokemon, ability }` の `pokemon`：下のカードのことがある。`ability` は、そのカードの中の並び順。場のポケモンは、いちばん上のカードと `evolved_from` の両方から探す。
   - 選択肢 `AttackOf { card, attack }` と `BenchAttack { of, attack, .. }`：`card` と `of` が下のカードのことがある。`attack` は、そのカードの中の並び順。
@@ -296,6 +297,7 @@ M3 の 4 デッキ（ドラパルトex、メガルカリオex、メガフシギ�
 - 版 42 で、継続効果の語彙 `StadiumIgnoresTrainers`、`WeaknessNotCalculated`、`DiscardedToHand`、`KnocksOutToLostZone`、`NoOwnersTrainerEffects` を足しました（#344）。
 - 版 43 で、継続効果の語彙 `OnlyAttackOf`、`CoinsOfAttack`、`TurnDraw`、`CalculatesWeaknessOnBench`、`TypesOfOpponentsActive`、`NegateStadiums` と、条件、数え方、ワザの借り先の語彙を足し、`MaxHpAtRetreatCost` を条件 `HolderRetreatCost` に置きかえました（#364）。
 - 版 44 で、`history` の記録 `earlier_attack_used`（最後の番に、最後より前に使ったワザ）と列 `by_gx_effect`（使ったワザの効果で GX ワザを使ったか）、聞く内容 `PokemonType`、待ち受けの語彙 `DiscardedByOwnTrainer`、`OpponentRetreated`、継続効果の語彙 `GxAttackAgain`、`DiscardsNextStadium`、`PoisonFollowsTrainerSwitch`、`ReturnsFromActiveToDeck` を足しました（#344）。
+- 版 45 で、聞く内容 `CoinFace` と、継続効果の語彙 `ChoosesNextCoin` を足しました（#344）。
 - 場のカードのために手札から出せないもの（観測の `hand_limits`、#266）は、選べる行動の一覧から分かるので、配列には入れていません。
 - 列の名前、意味、語彙は `encoding_schema` で読めます。並びか意味を変えたら `ENCODING_VERSION` を上げます。並びだけを変えて上げ忘れると、テストが失敗します。
 - カードは、ID の昇順の番号（0 は「無し」か「見えない」）で表し、性質の表を `CardDb.features` で渡します。
