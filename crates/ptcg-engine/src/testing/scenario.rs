@@ -101,7 +101,7 @@ impl Scenario {
         self
     }
 
-    /// C++ 版との互換モード（docs/design.md 7 章「C++ 版との互換モード」）にする。ほかの設定は変えない。
+    /// C++ 版との互換モード（docs/design.md 7 章「互換モード」）にする。ほかの設定は変えない。
     pub fn cabt_compatible(mut self) -> Self {
         self.config.rules = RuleSet::CabtCompatible;
         self

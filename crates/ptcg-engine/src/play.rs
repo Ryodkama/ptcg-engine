@@ -458,7 +458,7 @@ fn usable(state: &GameState, usage: &UseEffect, user: User) -> bool {
 }
 
 /// 設定のルールで、何も変わらないと分かっていても `usage` を使えるか
-/// （docs/design.md 7 章「C++ 版との互換モード」）。
+/// （docs/design.md 7 章「互換モード」）。
 fn rule_skips_check(state: &GameState, usage: &UseEffect) -> bool {
     match state.config().rules {
         RuleSet::Official => false,

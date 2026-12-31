@@ -5,7 +5,7 @@
 //! 番の進行は持たず、最後に先攻の最初の番を始める。
 //!
 //! `RuleSet::CabtCompatible` では、先攻・後攻を選ぶ人と引き直しの手順を C++ 版に合わせる
-//! （docs/design.md 7 章「C++ 版との互換モード」）。ルールの違いによる分岐は `cabt_procedure` を
+//! （docs/design.md 7 章「互換モード」）。ルールの違いによる分岐は `cabt_procedure` を
 //! 見る所だけに置く。
 
 use std::fmt;

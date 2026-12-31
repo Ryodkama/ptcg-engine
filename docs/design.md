@@ -186,12 +186,12 @@ enum Effect {
 
 ## 7. 公式ルールとの対応
 
-誤りやすい点と、互換モード（下の「互換モード」）で動きが変わる点を挙げます。既定では、どの項目も公式ルールに従います。
+誤りやすい点と、互換モード（下の「互換モード」）で動きが変わる主な点を挙げます。既定では、どの項目も公式ルールに従います。
 
 | 項目 | 公式ルール | このエンジンでの扱い | 互換モード |
 | --- | --- | --- | --- |
 | 先攻・後攻 | じゃんけん（コイン）で勝った側が選ぶ | シード付きのコイン投げで選ぶ側を決める | 常にプレイヤー 0 が選ぶ |
-| 効果を最後まで解決できないワザ | 宣言でき、解決できない効果は起きないまま番が終わる | エネルギー、特殊状態、使用の制限だけで宣言できるかを判定し、効果の成否は解決のときに判定する | 選択肢に出さない |
+| 効果を最後まで解決できないワザ | 宣言でき、解決できない効果は起きないまま番が終わる | エネルギー、特殊状態、使用の制限だけで宣言できるかを判定し、効果の成否は解決のときに判定する | ダメージの数字が書かれていないワザは、効果を解決できないとき選択肢に出さない |
 | メガジガルデex「ムニキスゼロ」 | ワザを使うプレイヤーがダメージを与える順番を選ぶ | 順番を選ぶ判断を出す | 左から右へ自動でコインを投げる |
 | 同時のきぜつのサイド | 次に番をむかえるプレイヤー、相手の順に選び、両者が同時に取る | 次に番をむかえるプレイヤーが選んで取り、そのあと相手が選んで取る（design-decisions.md 11.2 の 4.。取ったサイドは相手に見えないので、同時に取るのと結果は同じ） | どちらの番でも後攻、先攻の順に取る |
 | 同時に起きたトリガーの順番を決める人 | 時期ごとに 1 人に決まっている（上級ガイド p.14、52、54、62） | 時期ごとにガイドの表のとおりに決める | ポケモンチェックの間は、時期によらず次の番のプレイヤー |
@@ -217,7 +217,7 @@ enum Effect {
 | メガジガルデex「ムニキスゼロ」 | `attack/tests/procedure.rs` の `the_attacker_chooses_the_order_of_coins_for_each_pokemon`。効果の木の命令 `Effect::flip_coin_for_each` で、順番を選ぶ判断（`EffectPrompt::Order`）を出してから 1 匹ずつコインを投げる | `attack/tests/procedure.rs` の `coins_for_each_pokemon_go_from_left_to_right_in_compat_mode` |
 | 同時のきぜつのサイド | `knockout/tests.rs` の `simultaneous_knock_outs_follow_the_next_turn_player_first` | `knockout/tests.rs` の `simultaneous_knock_outs_let_the_second_player_take_prizes_first_in_compat_mode` |
 | 同時に起きたトリガーの順番を決める人 | `trigger/tests.rs` の `the_orderer_is_fixed_for_each_timing` | `trigger/tests.rs` の `the_orderer_during_checkup_is_the_next_player_in_compat_mode` |
-| ロケット団のエネルギーの自動トラッシュ | `attachment/tests.rs`。付いている先につけられないエネルギーを、きぜつを確かめる時点で、エネルギーの持ち主のトラッシュへ移す | 再現しない |
+| ロケット団のエネルギーの自動トラッシュ | `attachment/tests.rs`。付いている先につけられないエネルギーを、きぜつを確かめる時点で、エネルギーの持ち主のトラッシュへ移す | 既定と同じ（互換モードだけのテストは無い） |
 | マリガンの手順 | `setup/tests.rs` の `setup_without_mulligan_follows_the_official_order`、`one_players_mulligan_lets_the_opponent_draw_after_prizes` | `setup/tests.rs` の `compat_setup_without_mulligan_sets_prizes_before_bench`、`compat_mulligan_lets_the_opponent_draw_before_both_benches` |
 | 抵抗力 | `damage.rs` の `resistance_uses_the_value_on_the_card`、`attack/tests.rs` の `weakness_and_resistance_use_the_values_on_the_card` | `attack/tests.rs` の `resistance_is_fixed_at_minus_30_in_compat_mode` |
 | ワザの「好きなカードを●●枚まで」 | `attack/tests/procedure.rs` の `attacks_taking_up_to_any_cards_need_at_least_one_unless_in_compat_mode` | 同じテスト |
@@ -235,11 +235,11 @@ enum Effect {
 コンペで使われる cabt Engine に合わせた動きに、`RuleSet` で切り替えられます。
 
 - `RuleSet::Official`：既定。公式ルールどおりに動く。対戦の設定（`GameConfig::rules`）で持つ。
-- `RuleSet::CabtCompatible`：上の表の「互換モード」の列のとおりに動く。差分テスト（9 章）と、コンペに向けた検証に使う。
+- `RuleSet::CabtCompatible`：上の表の「互換モード」の列のとおりに動く。効果ごとの細かい違いは、design-effects.md の各項目に書く。差分テスト（9 章）と、コンペに向けた検証に使う。
 
-ルールの分岐は `RuleSet` を見る数か所にまとめ、効果の実装の中には持ち込みません。
+ルールの分岐はエンジンの側に置き、カードの効果の定義には持ち込みません。
 
-`RuleSet::CabtCompatible` は、差分テストを作る M4 で足しました。準備の 2 項目（先攻・後攻、マリガンの手順）は #151 で足し、分岐は `setup.rs` の 1 か所で `RuleSet` を見ます。対戦の中の項目は #152 で足しました。`RuleSet` を見るのは、項目ごとに次の関数だけです。
+`RuleSet::CabtCompatible` は、差分テストを作る M4 で足しました。準備の 2 項目（先攻・後攻、マリガンの手順）は #151 で足し、分岐は `setup.rs` の 1 か所で `RuleSet` を見ます。対戦の中の項目は #152 で足しました。主な項目で `RuleSet` を見る関数は、次のとおりです。
 
 | 項目 | `RuleSet` を見る関数 |
 | --- | --- |
@@ -247,6 +247,8 @@ enum Effect {
 | 何も変わらないと分かっている特性とトレーナーズ | `play::rule_skips_check` |
 | ムニキスゼロ | `EffectFrame::order_for_coins` |
 | 同時のきぜつのサイド | `knockout::prize_order` |
+| 2 回連続で使えるワザの 1 回目が、こんらんなどで失敗したとき | `attack::second_attack_choices` |
+| 1 枚で複数個ぶんのエネルギーを個数で選ぶとき | `derived::energy::most_more_cards` |
 | 同時に起きたトリガーの順番を決める人 | `trigger::orderer` |
 | 抵抗力 | `damage::resistance_for` |
 | ワザの「好きなカードを●●枚まで」 | `EffectFrame::any_card_rule_applies` |
@@ -279,7 +281,7 @@ enum Effect {
 
 ## 8. 決定性、並列、性能
 
-再生の記録と版の扱い、性能の目標の決め方の詳しい設計は [design-runtime.md](design-runtime.md) にあります。
+再生の記録と版の扱い、性能の測り方の詳しい設計は [design-runtime.md](design-runtime.md) にあります。
 
 - 乱数は、移植性のあるシード可能な `ChaCha8Rng` を状態の中に持ち、一緒に保存します。山札を切る処理は Fisher-Yates を自前で書き、どの OS でもビット単位で同じ結果にします。OS の乱数は最初のシードを作るときだけに使います。
 - 時間制限は判断の回数で数え、実時間に依存しないようにします。
