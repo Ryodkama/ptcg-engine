@@ -432,9 +432,12 @@ impl Encoding {
             };
             row.write(&mut self.history);
         }
-        if let Some(used) = side.view.last_attack() {
+        let earlier = side.view.earlier_attacks().iter().copied();
+        let earlier = earlier.map(|used| (EARLIER_ATTACK_USED, used));
+        let last = side.view.last_attack().map(|used| (ATTACK_USED, used));
+        for (record, used) in earlier.chain(last) {
             let row = HistoryRow {
-                record: ATTACK_USED,
+                record,
                 side: side.code,
                 card: card_number(db, used.card()),
                 turn: number(used.turn()),
@@ -954,6 +957,7 @@ const ATTACK_USED: i32 = 4;
 const ONCE_PER_GAME: i32 = 5;
 const VSTAR_POWER_USED: i32 = 6;
 const GX_ATTACK_USED: i32 = 7;
+const EARLIER_ATTACK_USED: i32 = 8;
 
 /// 語彙 [`v::ANSWER`] の番号。
 fn answer(answer: Option<bool>) -> i32 {

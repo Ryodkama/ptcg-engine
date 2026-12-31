@@ -136,6 +136,8 @@ pub struct PlayerView {
     vstar_power_used: bool,
     gx_attack_used: bool,
     last_attack: Option<LastAttackView>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    earlier_attacks: Vec<LastAttackView>,
     used_abilities: Vec<UsedAbilityView>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     hand_limits: Vec<HandLimitView>,
@@ -273,6 +275,12 @@ impl PlayerView {
     #[must_use]
     pub fn last_attack(&self) -> Option<LastAttackView> {
         self.last_attack
+    }
+
+    /// ワザを 2 回連続で使ったとき、[`PlayerView::last_attack`] と同じ番に先に使ったワザ。使った順。公開の情報。
+    #[must_use]
+    pub fn earlier_attacks(&self) -> &[LastAttackView] {
+        &self.earlier_attacks
     }
 
     /// この番に使った特性。使った順。公開の情報。
@@ -852,6 +860,7 @@ impl GameState {
             vstar_power_used: self.history().vstar_power_used(owner),
             gx_attack_used: self.history().gx_attack_used(owner),
             last_attack: self.last_attack_view(owner),
+            earlier_attacks: self.earlier_attack_views(owner),
             used_abilities: self.used_ability_views(owner),
             hand_limits: self.limit_views(limits, LimitReceiver::Player(owner)),
         }

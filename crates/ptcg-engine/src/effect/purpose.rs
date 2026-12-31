@@ -494,7 +494,7 @@ impl<'a> Tracer<'a> {
                 self.add_if(self.aims_at(*target), Purpose::RecoverConditions);
             }
             Effect::ChooseAttack { from, store, .. } => {
-                if let AttackSource::Cards(cards, _) = from {
+                if let AttackSource::Cards(cards, _) = from.any_attack() {
                     self.add_if(self.holds(*cards), Purpose::AttackSource);
                 }
                 self.store(*store, false);
@@ -503,6 +503,7 @@ impl<'a> Tracer<'a> {
                 self.add_if(self.holds(*attack), Purpose::UseAttack);
                 self.ended = true;
             }
+            Effect::UseRecordedAttack { .. } => self.ended = true,
             // どの効果になるかは、カードを見るまで分からない。
             Effect::UseTrainerEffect(card) => {
                 self.add_if(self.holds(*card), Purpose::Unknown);

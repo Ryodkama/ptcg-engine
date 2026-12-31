@@ -8,7 +8,7 @@ use crate::catalog::{EnergyType, Hp, Resistance, RetreatCost, Weakness};
 use crate::damage::DamageCounters;
 use crate::derived::PokemonDerived;
 use crate::effect::{ChoicePurpose, EffectFrame, field_pokemon};
-use crate::history::Happening;
+use crate::history::{Happening, UsedAttack};
 use crate::ids::{
     AbilityIndex, AttackIndex, AttackRef, CardId, CardIdx, CardName, PlayerId, PokemonId,
 };
@@ -399,7 +399,19 @@ impl GameState {
     }
 
     pub(super) fn last_attack_view(&self, player: PlayerId) -> Option<LastAttackView> {
-        let used = self.history().last_attack(player)?;
+        self.history()
+            .last_attack(player)
+            .and_then(|used| self.used_attack_view(used))
+    }
+
+    pub(super) fn earlier_attack_views(&self, player: PlayerId) -> Vec<LastAttackView> {
+        let earlier = self.history().earlier_attacks(player);
+        earlier
+            .filter_map(|used| self.used_attack_view(used))
+            .collect()
+    }
+
+    fn used_attack_view(&self, used: UsedAttack) -> Option<LastAttackView> {
         let card = self.card(used.card?)?.id();
         Some(LastAttackView {
             turn: used.turn.get(),

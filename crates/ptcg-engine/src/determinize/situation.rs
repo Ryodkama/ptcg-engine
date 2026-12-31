@@ -339,6 +339,9 @@ pub struct PublicSide {
     /// 最後に使ったワザ。
     #[serde(default)]
     pub last_attack: Option<LastAttackSituation>,
+    /// ワザを 2 回連続で使ったとき、`last_attack` と同じ番に先に使ったワザ。使った順。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier_attacks: Vec<LastAttackSituation>,
     /// 今の番に使った特性。使った順。
     #[serde(default)]
     pub used_abilities: Vec<UsedAbilitySituation>,
@@ -369,6 +372,7 @@ impl PublicSide {
             vstar_power_used: false,
             gx_attack_used: false,
             last_attack: None,
+            earlier_attacks: Vec::new(),
             used_abilities: Vec::new(),
             setup: SetupReport::default(),
         }

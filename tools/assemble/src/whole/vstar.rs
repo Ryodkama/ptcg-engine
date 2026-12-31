@@ -429,7 +429,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
 ];
 
 /// `from` のワザを 1 つ選び、このワザとして使う。
-fn use_one_of(from: AttackSource, attack: Var) -> Effect {
+pub(super) fn use_one_of(from: AttackSource, attack: Var) -> Effect {
     Effect::seq([
         Effect::ChooseAttack {
             chooser: YOU,

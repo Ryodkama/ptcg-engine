@@ -885,13 +885,14 @@ impl<'a> Walker<'a> {
             Effect::ChooseAttack { from, store, .. } => {
                 let nested =
                     self.reading == Reading::CabtAttack && self.scope.attacks.used.len() > 1;
-                let known = match from {
+                let known = match from.any_attack() {
                     AttackSource::Pokemon(..) if nested => return true,
                     AttackSource::EvolvedFrom(Target::Chosen(_)) => return true,
                     AttackSource::Pokemon(..) | AttackSource::EvolvedFrom(_) => {
                         Some(self.scope.attack_options(from, true).len())
                     }
                     AttackSource::Cards(var, _) => (!self.known.filled.contains(*var)).then_some(0),
+                    AttackSource::ExceptGx(_) => None,
                 };
                 self.known.chosen.remove(*store);
                 self.known.owners.remove(*store);
@@ -900,6 +901,14 @@ impl<'a> Walker<'a> {
             }
             Effect::UseAttack(from) | Effect::UseTrainerEffect(from) => {
                 self.known.filled.contains(*from)
+            }
+            &Effect::UseRecordedAttack {
+                player,
+                except_gx,
+                order,
+            } => {
+                let attacks = self.scope.recorded_attacks(player, except_gx, order);
+                !attacks.is_empty()
             }
             Effect::Evolve { card, pokemon } => {
                 self.known.filled.contains(*card) && self.known.filled.contains(*pokemon)

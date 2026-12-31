@@ -1034,6 +1034,14 @@ impl<'a> Writer<'a> {
                 self.var(*store)
             ),
             Effect::UseAttack(attack) => format!("Effect::UseAttack({})", self.var(*attack)),
+            Effect::UseRecordedAttack {
+                player,
+                except_gx,
+                order,
+            } => format!(
+                "Effect::UseRecordedAttack {{ player: {}, except_gx: {except_gx}, order: {order:?} }}",
+                self.name("PlayerSpec", player),
+            ),
             Effect::UseTrainerEffect(card) => {
                 format!("Effect::UseTrainerEffect({})", self.var(*card))
             }
@@ -3005,6 +3013,12 @@ impl<'a> Writer<'a> {
             ),
             AttackSource::EvolvedFrom(target) => {
                 format!("AttackSource::EvolvedFrom({})", self.target(*target))
+            }
+            AttackSource::ExceptGx(from) => {
+                format!(
+                    "AttackSource::ExceptGx(Box::new({}))",
+                    self.attack_source(from)?
+                )
             }
             AttackSource::Cards(cards, filter) => format!(
                 "AttackSource::Cards({}, {})",

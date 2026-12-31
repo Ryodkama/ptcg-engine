@@ -2584,6 +2584,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
               ［バトル場に出すポケモンは相手が選ぶ。］",
         build: |_| Ok(before_damage(Effect::switch_opponent_active(Var(0)))),
     },
+    // 全体 前の相手の番に、相手のポケモンがワザ（GXワザをのぞく）を使っていたなら、そのワザをこのワザとして使う。
+    Entry {
+        key: "前の相手の番に、\
+              相手のポケモンがワザ（GXワザをのぞく）を使っていたなら、\
+              そのワザをこのワザとして使う。",
+        build: |_| {
+            Ok(effects(Effect::UseRecordedAttack {
+                player: PlayerSpec::Opponent,
+                except_gx: true,
+                order: None,
+            }))
+        },
+    },
     // 句 場に出ているスタジアムをトラッシュする。
     Entry {
         key: "場に出ている「スタジアム」をトラッシュする。",
@@ -2890,6 +2903,25 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
                     attack: Var(0),
                     duration: Duration::OpponentsNextTurn,
                 },
+            ])))
+        },
+    },
+    // 全体 相手のバトルポケモンが持っているワザ（GXワザをのぞく）を1つ選び、このワザとして使う。
+    Entry {
+        key: "相手のバトルポケモンが持っているワザ（GXワザをのぞく）を1つ選び、\
+              このワザとして使う。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseAttack {
+                    chooser: PlayerSpec::You,
+                    from: AttackSource::ExceptGx(Box::new(AttackSource::Pokemon(
+                        PokemonGroup::Active(PlayerSpec::Opponent),
+                        PokemonFilter::Any,
+                    ))),
+                    optional: false,
+                    store: Var(0),
+                },
+                Effect::UseAttack(Var(0)),
             ])))
         },
     },

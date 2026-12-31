@@ -55,6 +55,8 @@ mod special_energy;
 mod special_energy_tests;
 mod status;
 #[cfg(test)]
+mod sun_moon_borrowed_tests;
+#[cfg(test)]
 mod sun_moon_mechanism_tests;
 #[cfg(test)]
 mod sun_moon_passive_tests;

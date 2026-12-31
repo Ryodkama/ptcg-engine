@@ -22,6 +22,8 @@ const WEAK: CardId = CardId(4);
 const NEGATER: CardId = CardId(5);
 const TOUGH: CardId = CardId(6);
 const FESTIVAL: CardId = CardId(7);
+/// 前の相手の番に使われたワザを使う。
+const MIMIC: CardId = CardId(8);
 
 /// 【炎】60 ダメージ。
 const HIT: u8 = 0;
@@ -107,6 +109,16 @@ fn cards() -> Arc<dyn CardCatalog> {
                 .only_while(PassiveCondition::Holder(active))]),
         )
         .add_pokemon(TOUGH, basic(200))
+        .add_pokemon(
+            MIMIC,
+            basic(200)
+                .attack_without_damage(&[])
+                .effect(Effect::UseRecordedAttack {
+                    player: PlayerSpec::Opponent,
+                    except_gx: false,
+                    order: None,
+                }),
+        )
         .add_stadium(FESTIVAL, [])
         .add_energy(FIRE_ENERGY, FIRE)
         .build()
@@ -320,5 +332,52 @@ fn the_wider_of_two_effects_applies() {
         game.apply(borrowed);
         assert_eq!(next(&mut game), SECOND, "{own_only:?}");
         assert!(game.offers(borrowed));
+    }
+}
+
+/// 前の相手の番にワザを 2 回使っていたら、どちらを使うかを選ぶ（公式 Q&A のミミッキュ「まねっこ」と「Ω連打」）。
+/// どちらも、保存、復元、見えるものからの作り直しで残る。
+#[test]
+fn either_of_two_attacks_can_be_repeated() {
+    use crate::rng::GameRng;
+    use crate::testing::{Checked, check_information_set};
+    let used = |game: &Game| {
+        let seen = game.state().observe(OPPONENT);
+        let you = seen.player(YOU);
+        let earlier = you.earlier_attacks().iter().map(|used| used.attack().0);
+        let last = you.last_attack().map(|used| used.attack().0);
+        (earlier.collect::<Vec<_>>(), last)
+    };
+    for choice in [0, 1] {
+        let you = Side::new().active(dancer()).bench(WEAK);
+        let mimic = pokemon(MIMIC).energies([FIRE_ENERGY]);
+        let mut game = scenario(you, Side::new().active(mimic).bench(WEAK)).build();
+        game.use_attack(SPEND);
+        game.use_attack(SWITCH);
+        let benched = game.bench(YOU, 0).card();
+        game.choose(benched);
+        assert_eq!(next(&mut game), OVER);
+        assert_eq!(used(&game), (vec![SPEND], Some(SWITCH)));
+        let state = game.state();
+        let mut sampler = GameRng::from_seed([5; 32]);
+        for viewer in PlayerId::ALL {
+            let cards = state.cards().iter();
+            let theirs = cards.filter(|card| card.owner() != viewer);
+            let deck: Vec<CardId> = theirs.map(|card| card.id()).collect();
+            let checked = check_information_set(state, viewer, &deck, &mut sampler);
+            assert!(matches!(checked, Checked::Ok));
+        }
+        game.use_attack(0);
+        assert_eq!(game.waiting().0, OPPONENT);
+        game.choose_option(choice);
+        if choice == 0 {
+            assert_eq!(next(&mut game), (YOU, DecisionKind::MainAction));
+            assert_eq!(game.active(OPPONENT).energies(), []);
+        } else {
+            let benched = game.bench(OPPONENT, 0).card();
+            game.choose(benched);
+            assert_eq!(next(&mut game), (YOU, DecisionKind::MainAction));
+            assert_eq!(game.id_of(game.active(OPPONENT).card()), WEAK);
+        }
     }
 }

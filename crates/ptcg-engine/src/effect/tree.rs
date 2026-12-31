@@ -272,6 +272,18 @@ pub enum Effect {
     /// ワザの定義で行い、この命令のあとの命令は行わない。「このポケモン」は、ワザを使っているポケモンのまま。
     /// 選んだワザに必要なエネルギーはいらない（公式 Q&A のピッピ「ゆびをふる」）。
     UseAttack(Var),
+    /// 1 つ前の番に `player` のポケモンが使ったワザを、[`Effect::UseAttack`] と同じように、このワザとして使う。
+    /// ほかのワザを使うワザなら、そのワザ自身を使う（公式 Q&A のミミッキュ「まねっこ」）。使っていなければ、
+    /// 何もしない。
+    UseRecordedAttack {
+        /// ワザを使ったプレイヤー。
+        player: PlayerSpec,
+        /// GX ワザを除くか。
+        except_gx: bool,
+        /// その番に何番目に使ったワザか。0 から数える。`None` なら、2 つあれば使うプレイヤーが選ぶ
+        /// （公式 Q&A の「まねっこ」と「Ω連打」）。
+        order: Option<u8>,
+    },
     /// `pokemon` のいちばん上のカードを `card` の手札か山札かトラッシュのカードと入れ替え、もとのカードを `card` が
     /// あった領域に置く（山札なら上）。手札にもどせないポケモンは、手札のカードとは入れ替わらない（公式 Q&A のヨワシ
     /// 「ぎょぐん」とバリヤード「かいしゅうふうじ」）。
@@ -787,6 +799,19 @@ pub enum AttackSource {
     Cards(Var, CardFilter),
     /// 対象のポケモンに重なっている、進化前のカード（「進化前に持っていたワザ」）。
     EvolvedFrom(Target),
+    /// GX ワザを除いたもの（「ワザ（GXワザをのぞく）」）。
+    ExceptGx(Box<AttackSource>),
+}
+
+impl AttackSource {
+    /// GX ワザを除かない、もとの元。
+    pub(crate) fn any_attack(&self) -> &AttackSource {
+        let mut from = self;
+        while let AttackSource::ExceptGx(inner) = from {
+            from = inner;
+        }
+        from
+    }
 }
 
 /// 進化の時期の制限（上級ガイド p.8）を守るか。
@@ -1463,6 +1488,7 @@ impl Effect {
             | Effect::OrderForCoins { .. }
             | Effect::ChooseAttack { .. }
             | Effect::UseAttack(_)
+            | Effect::UseRecordedAttack { .. }
             | Effect::UseTrainerEffect(_)
             | Effect::PickUnseen { .. }
             | Effect::ChooseFaceDownPrize { .. }

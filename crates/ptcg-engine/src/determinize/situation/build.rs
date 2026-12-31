@@ -9,9 +9,9 @@ use super::super::limits::{Excess, check_counts};
 use super::super::saved::BrokenBase;
 use super::super::{InformationSet, UNKNOWN, of, of_mut, sorted, subtract};
 use super::{
-    DeckSituation, DeclarableAbility, KnockOutSituation, OpponentKnowledge, PokemonSituation,
-    PrizeKnowledge, PrizeSituation, PublicSide, Scene, SeenCard, Situation, SituationError,
-    SourceCard,
+    DeckSituation, DeclarableAbility, KnockOutSituation, LastAttackSituation, OpponentKnowledge,
+    PokemonSituation, PrizeKnowledge, PrizeSituation, PublicSide, Scene, SeenCard, Situation,
+    SituationError, SourceCard,
 };
 use crate::applied::{
     AppliedEffects, AppliedKind, Exempt, Origin, PlayerEffects, PlayerListeners, Recorded,
@@ -823,28 +823,35 @@ impl<'a> Table<'a> {
         for &id in &side.once_per_game {
             self.check_defined(id)?;
         }
-        let attack = match side.last_attack {
-            None => None,
-            Some(used) => {
-                if let Some(id) = used.of {
-                    self.check_defined(id)?;
-                }
-                self.check_attack(used.of.unwrap_or(used.card), used.attack)?;
-                let number = self.past_turn(used.turn)?;
-                if !turn.is_turn_of(player, number) {
-                    let turn = used.turn;
-                    return Err(SituationError::AttackTurn { player, turn });
-                }
-                let (pokemon, card) = self.past_user(player, used.pokemon, used.card)?;
-                Some(UsedAttack {
-                    turn: number,
-                    pokemon,
-                    attack: used.attack,
-                    card: Some(card),
-                    of: used.of,
-                })
+        let mut used_attack = |used: LastAttackSituation| {
+            if let Some(id) = used.of {
+                self.check_defined(id)?;
             }
+            self.check_attack(used.of.unwrap_or(used.card), used.attack)?;
+            let number = self.past_turn(used.turn)?;
+            if !turn.is_turn_of(player, number) {
+                let turn = used.turn;
+                return Err(SituationError::AttackTurn { player, turn });
+            }
+            let (pokemon, card) = self.past_user(player, used.pokemon, used.card)?;
+            Ok(UsedAttack {
+                turn: number,
+                pokemon,
+                attack: used.attack,
+                card: Some(card),
+                of: used.of,
+            })
         };
+        // 先に使ったワザは、最後のワザと同じ番のもの。
+        let last_turn = side.last_attack.map(|last| last.turn);
+        let mut earlier = side.earlier_attacks.iter();
+        if let Some(used) = earlier.find(|used| Some(used.turn) != last_turn) {
+            let turn = used.turn;
+            return Err(SituationError::AttackTurn { player, turn });
+        }
+        let earlier = side.earlier_attacks.iter().copied().map(&mut used_attack);
+        let earlier = earlier.collect::<Result<Vec<_>, _>>()?;
+        let attack = side.last_attack.map(used_attack).transpose()?;
         let mut once_per_game = side.once_per_game.clone();
         // 組み合わせるポケモンは、対戦中に 1 回の出し方でしか場に出ないので、場にいれば、もう出している。
         for pokemon in side.field() {
@@ -857,8 +864,14 @@ impl<'a> Table<'a> {
                 once_per_game.push(id);
             }
         }
-        log.history
-            .restore_player(turn, player, knock_outs, played, once_per_game, attack);
+        log.history.restore_player(
+            turn,
+            player,
+            knock_outs,
+            played,
+            once_per_game,
+            earlier.into_iter().chain(attack).collect(),
+        );
         if side.vstar_power_used {
             log.history.record_vstar_power(player);
         }

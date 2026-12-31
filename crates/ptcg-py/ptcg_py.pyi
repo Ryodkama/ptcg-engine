@@ -691,7 +691,7 @@ class InformationSet:
         次は、選べる行動が変わるので、None のときも書く。
 
         - ポケモンの `entered_turn`：場に出した番か進化した番。準備で置いて進化していなければ None
-        - `used_abilities` と `last_attack` の `pokemon`：使ったポケモンの番号。もう場にいなければ None
+        - `used_abilities`、`last_attack`、`earlier_attacks` の `pokemon`：使ったポケモンの番号。もう場にいなければ None
 
         受けている効果（`effects`）は、カードからは作られないので書く。
 

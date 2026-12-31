@@ -455,6 +455,10 @@ def expected(cards, observation):
                 for card in view["played"]
             ]
             + [used("ability_used", number, u, u["ability"]) for u in view["used_abilities"]]
+            + [
+                used("earlier_attack_used", u["turn"], u, u["attack"])
+                for u in view.get("earlier_attacks", [])
+            ]
             + [used("attack_used", u["turn"], u, u["attack"]) for u in [view["last_attack"]] if u]
             + [
                 {

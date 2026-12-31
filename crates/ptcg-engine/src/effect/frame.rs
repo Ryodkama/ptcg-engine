@@ -288,6 +288,7 @@ fn changes_nothing(effect: &Effect) -> bool {
             | Effect::OrderForCoins { .. }
             | Effect::ChooseAttack { .. }
             | Effect::UseAttack(_)
+            | Effect::UseRecordedAttack { .. }
     )
 }
 
@@ -2470,6 +2471,29 @@ impl EffectFrame {
                     self.tasks.clear();
                 }
             }
+            Effect::UseRecordedAttack {
+                player,
+                except_gx,
+                order,
+            } => {
+                let attacks = self.scope(state).recorded_attacks(player, except_gx, order);
+                match attacks.as_slice() {
+                    [] => {}
+                    &[(_, attack)] => {
+                        self.using.get_or_insert_default().next = Some(attack);
+                        self.tasks.clear();
+                    }
+                    several => {
+                        let options = several.iter().map(|&(order, _)| Effect::UseRecordedAttack {
+                            player,
+                            except_gx,
+                            order: Some(order),
+                        });
+                        let options = options.collect();
+                        self.ask(PlayerSpec::You, AskKind::Option { options });
+                    }
+                }
+            }
             Effect::UseTrainerEffect(card) => {
                 let card = self.vars.cards(card).first().copied();
                 self.vars = Vars::default();
@@ -2909,6 +2933,7 @@ impl EffectFrame {
             | Effect::ShuffleToDeckBottom { .. }
             | Effect::ChooseAttack { .. }
             | Effect::UseAttack(_)
+            | Effect::UseRecordedAttack { .. }
             | Effect::ReplaceCard { .. }
             | Effect::Devolve { .. }
             | Effect::ReturnToHand { .. }

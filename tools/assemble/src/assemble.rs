@@ -431,6 +431,7 @@ impl Assembler {
                 whole::xy_mechanisms::ATTACKS,
                 whole::sun_moon_mechanisms::ATTACKS,
                 whole::sun_moon_singles::ATTACKS,
+                whole::sun_moon_borrowed::ATTACKS,
                 whole::sun_moon_passives::ATTACKS,
             ])
             .map_err(table_error)?,
@@ -2184,6 +2185,7 @@ pub(crate) fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -
         | Effect::CollectPokemonMatching { .. }
         | Effect::ChooseAttack { .. }
         | Effect::UseAttack(_)
+        | Effect::UseRecordedAttack { .. }
         | Effect::UseTrainerEffect(_)
         | Effect::ReplaceCard { .. }
         | Effect::PutInPlaceOf { .. }

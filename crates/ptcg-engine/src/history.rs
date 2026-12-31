@@ -70,6 +70,9 @@ pub(crate) struct History {
     /// プレイヤー 0 と 1 が、最後にワザを使った番と、使ったポケモンとワザ。ワザを使ったことに
     /// ならなかった宣言は数えない（上級ガイド p.39）。
     attacks: [Option<UsedAttack>; 2],
+    /// ワザを 2 回連続で使ったプレイヤーの、`attacks` と同じ番に先に使ったワザ。使った順。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    earlier_attacks: Vec<(PlayerId, UsedAttack)>,
     /// プレイヤー 0 と 1 の、「対戦中、1回しかはたらかない」効果が働いたカード。名前が同じカードは、1 枚だけ
     /// 記録する。
     #[serde(default)]
@@ -160,7 +163,8 @@ pub(crate) struct UsedAttack {
 }
 
 impl History {
-    /// `player` の記録を、あとから足す。`knock_outs` は起きた順、`played` は今の番 `turn` のもの。
+    /// `player` の記録を、あとから足す。`knock_outs` と `attacks` は起きた順、`played` は今の番 `turn` の
+    /// もの。
     pub(crate) fn restore_player(
         &mut self,
         turn: TurnInfo,
@@ -168,8 +172,9 @@ impl History {
         knock_outs: Vec<KnockOutRecord>,
         played: Vec<CardIdx>,
         once_per_game: Vec<CardId>,
-        attack: Option<UsedAttack>,
+        mut attacks: Vec<UsedAttack>,
     ) {
+        let attack = attacks.pop();
         for record in &knock_outs {
             let turns = self.knocked_out_mut(player);
             if turns[0] != Some(record.turn) {
@@ -187,6 +192,8 @@ impl History {
             PlayerId::P0 => self.attacks[0] = attack,
             PlayerId::P1 => self.attacks[1] = attack,
         }
+        let earlier = attacks.into_iter().map(|used| (player, used));
+        self.earlier_attacks.extend(earlier);
     }
 
     /// 今の番 `turn` に、`pokemon` に `happening` が起きたと記録する。準備の間と、どちらの番にも含まない
@@ -459,6 +466,7 @@ impl History {
             knocked_out,
             records,
             attacks,
+            earlier_attacks,
             once_per_game: _,
             knock_outs,
             played: _,
@@ -475,7 +483,8 @@ impl History {
         for record in records {
             shift(&mut record.turn);
         }
-        for used in attacks.iter_mut().flatten() {
+        let earlier_attacks = earlier_attacks.iter_mut().map(|(_, used)| used);
+        for used in attacks.iter_mut().flatten().chain(earlier_attacks) {
             shift(&mut used.turn);
         }
         for record in knock_outs.iter_mut() {
@@ -498,6 +507,7 @@ impl History {
             knocked_out: _,
             records,
             attacks: _,
+            earlier_attacks,
             once_per_game: [p0, p1],
             knock_outs,
             played,
@@ -510,6 +520,7 @@ impl History {
         [records.len(), p0.len(), p1.len(), played.len()]
             .into_iter()
             .chain([knock_outs.len(), attack_damage.len(), prizes_taken.len()])
+            .chain([earlier_attacks.len()])
             .chain(types)
             .fold(0, usize::saturating_add)
     }
@@ -521,6 +532,7 @@ impl History {
             knocked_out: _,
             records: _,
             attacks,
+            earlier_attacks,
             knock_outs,
             played,
             attack_damage: _,
@@ -530,7 +542,9 @@ impl History {
             // カードの種類だけで、どのカードかは指さない。
             once_per_game: _,
         } = self;
-        let attacks = attacks.iter().flatten().filter_map(|used| used.card);
+        let earlier_attacks = earlier_attacks.iter().map(|(_, used)| used);
+        let attacks = attacks.iter().flatten().chain(earlier_attacks);
+        let attacks = attacks.filter_map(|used| used.card);
         attacks
             .chain(knock_outs.iter().map(|record| record.card))
             .chain(played.iter().map(|played| played.card))
@@ -666,13 +680,38 @@ impl History {
             PlayerId::P0 => &mut self.attacks[0],
             PlayerId::P1 => &mut self.attacks[1],
         };
-        *slot = Some(UsedAttack {
+        let before = slot.replace(UsedAttack {
             turn,
             pokemon,
             attack,
             card: Some(card),
             of,
         });
+        self.earlier_attacks
+            .retain(|(user, used)| *user != player || used.turn == turn);
+        if let Some(before) = before.filter(|before| before.turn == turn) {
+            self.earlier_attacks.push((player, before));
+        }
+    }
+
+    /// `player` が、[`History::last_attack`] と同じ番に先に使ったワザ。使った順。
+    pub(crate) fn earlier_attacks(&self, player: PlayerId) -> impl Iterator<Item = UsedAttack> {
+        let earlier = self.earlier_attacks.iter();
+        earlier
+            .filter(move |(user, _)| *user == player)
+            .map(|&(_, used)| used)
+    }
+
+    /// 今の番 `turn` の 1 つ前の番に、`player` が使ったワザ。使った順。
+    pub(crate) fn attacks_last_turn(
+        &self,
+        turn: Option<TurnInfo>,
+        player: PlayerId,
+    ) -> impl Iterator<Item = UsedAttack> {
+        let previous = turn.and_then(|turn| turn.number().checked_sub(1));
+        self.earlier_attacks(player)
+            .chain(self.last_attack(player))
+            .filter(move |used| Some(used.turn.get()) == previous)
     }
 
     /// `player` が最後にワザを使ったことの記録。
@@ -723,5 +762,23 @@ mod tests {
         assert!(history.knocked_out_last_turn(turn(5), PlayerId::P0));
         assert!(!history.knocked_out_last_turn(turn(6), PlayerId::P0));
         assert!(!history.knocked_out_last_turn(turn(4), PlayerId::P1));
+    }
+
+    #[test]
+    fn only_the_attacks_of_one_turn_are_kept() {
+        let card = CardIdx(0);
+        let mut history = History::default();
+        let mut attack = |number, attack| {
+            let attack = AttackIndex(attack);
+            history.record_attack(turn(number), PlayerId::P0, PokemonId(0), card, attack, None);
+            let of = |history: &History, now| -> Vec<u8> {
+                let used = history.attacks_last_turn(turn(now), PlayerId::P0);
+                used.map(|used| used.attack.0).collect()
+            };
+            [number + 1, number + 2].map(|now| of(&history, now))
+        };
+        assert_eq!(attack(3, 0), [vec![0], vec![]]);
+        assert_eq!(attack(3, 1), [vec![0, 1], vec![]]);
+        assert_eq!(attack(5, 1), [vec![1], vec![]]);
     }
 }
