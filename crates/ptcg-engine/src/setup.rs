@@ -248,7 +248,7 @@ impl SetupFrame {
                 player,
                 DecisionKind::SetupActive,
                 hand_choices(state, player, |card| {
-                    is_basic(state, card) || is_starter(state, player, card)
+                    is_basic(state, card) || is_starter(state, goes_second(state, player), card)
                 }),
                 Picks::ONE,
             ),
@@ -320,7 +320,7 @@ impl SetupFrame {
                         PlayerId::P1 => &hand1,
                     };
                     if !named.is_empty() {
-                        stack_opening_hand(state, player, named);
+                        stack_opening_hand(state, player, player != first, named);
                     }
                     draw(state, player, HAND_SIZE)?;
                 }
@@ -718,11 +718,11 @@ fn is_basic(state: &GameState, card: CardIdx) -> bool {
         .is_some_and(|instance| state.catalog().is_basic_pokemon(instance.id()))
 }
 
-/// たねポケモンではないが、対戦準備で `player` がバトル場に出せるカードか。
-fn is_starter(state: &GameState, player: PlayerId, card: CardIdx) -> bool {
+/// たねポケモンではないが、対戦準備でバトル場に出せるカードか。`second` は、後攻プレイヤーのカードか。
+fn is_starter(state: &GameState, second: bool, card: CardIdx) -> bool {
     let id = state.card(card).map(CardInstance::id);
     let mut placed = id.into_iter();
-    placed.any(|id| (state.catalog()).may_start_in_active(id, goes_second(state, player)))
+    placed.any(|id| (state.catalog()).may_start_in_active(id, second))
 }
 
 /// 準備の中で、`player` が後攻に決まっているか。まだ決めていないか、準備のあとなら `false`。
@@ -745,7 +745,8 @@ pub(crate) fn goes_second(state: &GameState, player: PlayerId) -> bool {
 /// 手札に、たねポケモンは無いが、対戦準備でバトル場に出せるカードがあるか。
 fn has_only_starters(state: &GameState, player: PlayerId) -> bool {
     let mut hand = state.zones(player).hand().iter();
-    !has_basic(state, player) && hand.any(|&card| is_starter(state, player, card))
+    let second = goes_second(state, player);
+    !has_basic(state, player) && hand.any(|&card| is_starter(state, second, card))
 }
 
 /// 手札のカードのうち、`may_place` のものの選択肢。同じカードはまとめる（docs/design-decisions.md 5 章）。
@@ -803,8 +804,8 @@ fn take_opening_hands(state: &mut GameState) -> [Vec<CardId>; 2] {
 /// 切った山札の上に、最初の手札にする 7 枚を置く。`named` のほかは無作為に決める。
 ///
 /// 指定した手札を引き直しで失わないように、バトル場に出せるポケモンが無ければ、`named` のほかを
-/// 切り直す。
-fn stack_opening_hand(state: &mut GameState, player: PlayerId, named: &[CardId]) {
+/// 切り直す。`second` は、`player` が後攻か。準備のフレームを取り出してから呼ぶので、[`goes_second`] では分からない。
+fn stack_opening_hand(state: &mut GameState, player: PlayerId, second: bool, named: &[CardId]) {
     let mut rest = state.zones(player).deck().to_vec();
     let mut hand = Vec::with_capacity(HAND_SIZE);
     for &id in named {
@@ -817,7 +818,7 @@ fn stack_opening_hand(state: &mut GameState, player: PlayerId, named: &[CardId])
         }
     }
     let may_start =
-        |state: &GameState, card| is_basic(state, card) || is_starter(state, player, card);
+        |state: &GameState, card| is_basic(state, card) || is_starter(state, second, card);
     let random = HAND_SIZE.saturating_sub(hand.len());
     if random > 0 && !hand.iter().any(|&card| may_start(state, card)) {
         for _ in 0..MAX_REDEALS {
@@ -914,6 +915,7 @@ impl GameState {
     ///
     /// カードを指定したプレイヤーの手札には、バトル場に出せるポケモンが必ず入る。指定したカードに無ければ、
     /// 残りの中に入れるので、自分で引き直しを選ばないかぎり、指定した手札を失うことは無い。
+    /// 7 枚すべてを指定するときは、先攻と後攻が決まる前に確かめるので、後攻だけが出せるカードは数えない。
     ///
     /// # Errors
     ///

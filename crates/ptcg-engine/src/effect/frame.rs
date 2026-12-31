@@ -2275,7 +2275,9 @@ impl EffectFrame {
                     self.mark_performed();
                 }
             }
-            effect @ (Effect::AttachEnergy { .. } | Effect::AttachEnergyToEach { .. }) => {
+            effect @ (Effect::AttachEnergy { .. }
+            | Effect::AttachEnergyToEach { .. }
+            | Effect::AttachThisCard { .. }) => {
                 let waiting = self.needing_coins(state, &effect);
                 if waiting.is_empty() {
                     self.attach_energies(state, &effect, &shielded, &[])?;
@@ -2455,17 +2457,6 @@ impl EffectFrame {
                         self.moved(tool);
                         self.mark_performed();
                     }
-                }
-            }
-            Effect::AttachThisCard { to } => {
-                let card = self.origin.card();
-                let target = self.target_cards(state, to).first().copied();
-                let target = target.filter(|to| !shielded.contains(to));
-                if let Some(to) = target
-                    && attach_this_card(state, card, to)?
-                {
-                    self.moved(card);
-                    self.mark_performed();
                 }
             }
             Effect::SetNumber { value, store } => {
@@ -4157,6 +4148,9 @@ impl EffectFrame {
             let pokemon = self.target_cards(state, Target::Chosen(to));
             let cards = self.vars.cards(cards).iter().copied();
             cards.zip(pokemon).collect()
+        } else if let &Effect::AttachThisCard { to } = effect {
+            let to = self.target_cards(state, to).first().copied();
+            to.map(|to| (self.origin.card(), to)).into_iter().collect()
         } else {
             Vec::new()
         }
@@ -4216,6 +4210,18 @@ impl EffectFrame {
         failed: &[CardIdx],
     ) -> Result<(), InternalError> {
         let attachments = self.attachments(state, effect);
+        if matches!(effect, Effect::AttachThisCard { .. }) {
+            for (card, to) in attachments {
+                if !failed.contains(&card)
+                    && !shielded.contains(&to)
+                    && attach_this_card(state, card, to)?
+                {
+                    self.moved(card);
+                    self.mark_performed();
+                }
+            }
+            return Ok(());
+        }
         let mut attached_all = !attachments.is_empty();
         for (card, pokemon) in attachments {
             if !failed.contains(&card) && self.attach_or_pay(state, card, pokemon, shielded)? {

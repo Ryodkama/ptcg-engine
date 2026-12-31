@@ -4,8 +4,8 @@
 use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, YOU, pokemon};
 use ptcg_engine::{
-    CardId, CardTag, CardTags, Choice, DecisionKind, EnergyType, GameState, PlayerId, PrizeCount,
-    Stage, StepResult, TrainerKind, Zone,
+    CardId, CardTag, CardTags, Choice, CoinFace, DecisionKind, EnergyType, GameState, PlayerId,
+    PrizeCount, Stage, StepResult, TrainerKind, Zone,
 };
 
 use super::more_tests::{
@@ -19,6 +19,7 @@ use crate::testing::{ability, attack, basic, db, trainer};
 
 const EXTRA: CardId = CardId(40);
 const OTHER: CardId = CardId(41);
+const GHOST: CardId = CardId(42);
 
 const LOCK: &str = "この特性は、このポケモンがベンチにいるなら、自分の番に1回使える。このポケモンについているすべてのカードをトラッシュし、このポケモンを「ポケモンのどうぐ」として自分のポケモンにつける。このカードをつけているポケモンは、相手のM進化ポケモンからワザのダメージを受けない。ポケモンについているこのカードは、相手の番の終わりにトラッシュする。";
 const THUNDER: &str = "この特性は、自分の番に1回使える。このポケモンをきぜつさせ、このカードを特殊エネルギーとして自分の雷ポケモンにつける（このカード以外のカードはすべてトラッシュする）。このカードは、ポケモンについているかぎり雷エネルギー2個ぶんとしてはたらく。";
@@ -303,6 +304,59 @@ fn a_battery_cannot_be_attached_while_special_energy_is_locked() {
     assert!(!game.offers(ability));
 }
 
+/// 相手のヌメルゴンがいれば、つける前にコインを投げ、ウラならトラッシュする（「アカシックセンス」などの公式 Q&A からの
+/// 類推）。手札からつけたときのダメカンは、つけたときだけのる。
+#[test]
+fn a_battery_from_the_hand_needs_heads_in_a_slippery_room() {
+    let room = "このポケモンがバトル場にいるかぎり、相手は手札からエネルギーをポケモンにつけるとき、つける前にコインを1回投げる。ウラなら、そのエネルギーはつけたことにならず、トラッシュする。";
+    let curse = "このポケモンがいるかぎり、相手は手札からエネルギーをポケモンにつけるたび、そのポケモンにダメカンを2個のせる。";
+    for (coin, provided) in [(CoinFace::Heads, 2), (CoinFace::Tails, 0)] {
+        let mut slippery = basic(OTHER.0, "すべる", 100);
+        slippery.abilities.push(ability(room));
+        let mut ghost = basic(GHOST.0, "のろう", 100);
+        ghost.abilities.push(ability(curse));
+        let extra = [named(EXTRA, "クワガノン"), slippery, ghost];
+        let you = mine().active(EXTRA).hand([USER]);
+        let foe = theirs().active(OTHER).bench(GHOST);
+        let extra = extra.map(CardData::Pokemon).to_vec();
+        let item = trainer(CARD.0, TrainerKind::Item, "自分の山札を2枚引く。");
+        let mut game = scenario_with(gifted(BATTERY), item, extra, you, foe)
+            .coins([coin])
+            .build();
+        game.apply(ability_of(game.in_hand(YOU, USER)));
+        choose(&mut game, EXTRA);
+        assert_main(&mut game, YOU);
+        assert_eq!(game.coins_left(), 0);
+        assert_eq!(units(&game, YOU, EnergyType::Lightning), provided);
+        let discarded = game.ids(YOU, Zone::Discard).contains(&USER);
+        assert_eq!(discarded, coin == CoinFace::Tails);
+        assert_eq!(u32::from(counters(&mut game, YOU)), provided);
+    }
+}
+
+/// 場からつけるときは、コインを投げない。
+#[test]
+fn a_ball_needs_no_coin_in_a_slippery_room() {
+    let room = "このポケモンがバトル場にいるかぎり、相手は手札からエネルギーをポケモンにつけるとき、つける前にコインを1回投げる。ウラなら、そのエネルギーはつけたことにならず、トラッシュする。";
+    let mut slippery = basic(OTHER.0, "すべる", 100);
+    slippery.abilities.push(ability(room));
+    let you = mine().active(LIGHTNING_POKEMON).bench(USER);
+    let foe = theirs().active(OTHER);
+    let item = trainer(CARD.0, TrainerKind::Item, "自分の山札を2枚引く。");
+    let extra = vec![CardData::Pokemon(slippery)];
+    let mut game = scenario_with(gifted(THUNDER), item, extra, you, foe)
+        .coins([CoinFace::Tails])
+        .build();
+    game.apply(bench_ability(&game, 0));
+    choose(&mut game, LIGHTNING_POKEMON);
+    while game.decision().kind() != DecisionKind::MainAction {
+        let first = game.decision().choices()[0];
+        game.apply(first);
+    }
+    assert_eq!(game.coins_left(), 1);
+    assert_eq!(units(&game, YOU, EnergyType::Lightning), 2);
+}
+
 // --- 対戦準備 ---
 
 /// 準備の間に聞かれたことと、出せるカード。
@@ -360,6 +414,40 @@ fn a_bolt_starts_only_for_the_second_player() {
         active > 0 && bench > 0 && mulligans > 0,
         "{active} {bench} {mulligans}"
     );
+}
+
+/// 最初の手札を指定して始めるとき、後攻なら、このカードだけでもたねポケモンを足さない。先攻なら足す。
+#[test]
+fn a_named_bolt_is_enough_only_for_the_second_player() {
+    let mut starter = evolves(basic(EXTRA.0, "はやい", 100), Stage::Stage1, "ふつう");
+    starter.abilities.push(ability(BOLT_START));
+    let cards = db(vec![
+        CardData::Pokemon(starter),
+        CardData::Pokemon(basic(PLAIN.0, "ふつう", 100)),
+    ]);
+    let mut deck = vec![EXTRA; 59];
+    deck.push(PLAIN);
+    let mut without_basic = [0, 0];
+    for seed in 0..20 {
+        let decks = [deck.clone(), deck.clone()];
+        let hands = [vec![EXTRA], vec![EXTRA]];
+        let mut state =
+            GameState::with_opening_hands(cards.clone(), decks, [seed; 32], hands).unwrap();
+        let StepResult::Decision(decision) = state.step() else {
+            panic!("準備の途中で止まった");
+        };
+        assert_eq!(decision.kind(), DecisionKind::ChooseTurnOrder);
+        let first = decision.player();
+        state.apply(Choice::GoFirst).unwrap();
+        state.step();
+        for (count, player) in without_basic.iter_mut().zip([first, first.opponent()]) {
+            let mut hand = state.zones(player).hand().iter();
+            let has_basic = hand.any(|&card| state.card(card).unwrap().id() == PLAIN);
+            *count += usize::from(!has_basic);
+        }
+    }
+    assert_eq!(without_basic[0], 0);
+    assert!(without_basic[1] > 0);
 }
 
 /// 1 人だけが使えば、その人が先攻。2 人とも使えば、コインで決める。使ったカードはトラッシュする。
