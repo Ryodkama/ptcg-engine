@@ -2,6 +2,10 @@
 resolver = "3"
 members = ["crates/*", "tools/assemble", "tools/carddata", "tools/diff-harness"]
 
+# 出す実行ファイルと Python の拡張モジュールだけが使う（docs/design-runtime.md 4.2）。
+[workspace.dependencies]
+mimalloc = "3.7.3"
+
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
