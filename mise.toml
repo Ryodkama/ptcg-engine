@@ -1,5 +1,5 @@
 [tools]
-rust = { version = "1.100.1", components = "rustfmt,clippy" }
+rust = { version = "1.100.1", components = "rustfmt,clippy,llvm-tools" }
 # 静的解析
 "aqua:EmbarkStudios/cargo-deny" = "0.22.3"
 "github:bnjbvr/cargo-machete" = "0.10.1"
@@ -31,6 +31,11 @@ run = [
   # Windows では .exe が付く
   "if [ -f target/release/ptcg-cli.exe ]; then cp target/release/ptcg-cli.exe bin/; else cp target/release/ptcg-cli bin/; fi",
 ]
+
+[tasks."build:pgo"]
+description = "ptcg-cli と ptcg-py の wheel を、対戦の記録で最適化（PGO）して target/pgo/dist に作る"
+shell = "bash -c"
+run = "scripts/pgo-build.sh"
 
 [tasks.lint]
 description = "静的解析（依存、TOML、シェル、GitHub Actions、綴り）"
