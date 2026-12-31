@@ -5,7 +5,7 @@ use ptcg_cards_macros::effect_test;
 use ptcg_engine::testing::{Game, OPPONENT, YOU, pokemon};
 use ptcg_engine::{
     CardId, CardTag, CardTags, Choice, CoinFace, DecisionKind, EnergyType, GameState, PlayerId,
-    PrizeCount, Stage, StepResult, TrainerKind, Zone,
+    PrizeCount, RetreatCost, Stage, StepResult, TrainerKind, Zone,
 };
 
 use super::more_tests::{
@@ -314,6 +314,26 @@ fn a_battery_is_not_one_of_two_energies() {
     assert_eq!(units(&game, YOU, EnergyType::Lightning), 3);
     let ability = ability_of(game.in_hand(YOU, USER));
     assert!(game.offers(ability));
+}
+
+/// エネルギーとしてついたポケモンのカードも、にげるためにトラッシュできる。
+#[test]
+fn an_attached_battery_pays_for_a_retreat() {
+    let mut holder = named(EXTRA, "クワガノン");
+    holder.retreat = RetreatCost(2);
+    let you = mine().active(EXTRA).bench(DARK).hand([USER]);
+    let mut game = with_extra(gifted(BATTERY), [holder], you, theirs().active(FIGHTER));
+    assert!(!game.offers(Choice::Retreat));
+    let ability = ability_of(game.in_hand(YOU, USER));
+    game.apply(ability);
+    choose(&mut game, EXTRA);
+    game.apply(Choice::Retreat);
+    assert_eq!(offered(&mut game), [USER]);
+    choose(&mut game, USER);
+    choose(&mut game, DARK);
+    assert_main(&mut game, YOU);
+    assert_eq!(active(&game, YOU), DARK);
+    assert_eq!(game.ids(YOU, Zone::Discard), [USER]);
 }
 
 /// 特殊エネルギーをつけられない番には使えない（公式 Q&A のデンヂムシとドンカラスGX）。
