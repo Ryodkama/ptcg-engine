@@ -101,7 +101,7 @@ pub(crate) enum SeenBy {
 }
 
 /// C++ 版が、ダメージの表記の無いワザ `parts`（行う順）を選ばせるかの近似（docs/design.md 7 章
-/// 「C++ 版との互換モード」）。[`may_change`] との違いは [`Reading::CabtAttack`]。
+/// 「互換モード」）。[`may_change`] との違いは [`Reading::CabtAttack`]。
 /// `attacks` は、解決するワザまでに選んだワザ。
 pub(crate) fn cabt_attack_may_change(
     state: &GameState,

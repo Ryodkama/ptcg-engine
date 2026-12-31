@@ -61,4 +61,4 @@ mise exec -- cargo run -p ptcg-api --example json_table
 | [design-cards.md](docs/design-cards.md) | カードのデータと効果の登録 |
 | [design-runtime.md](docs/design-runtime.md) | 保存と再生、対戦の実行、性能 |
 | [rust-guidelines.md](docs/rust-guidelines.md) | Rust の書き方の指針 |
-| [analysis/](docs/analysis/) | 公式ルールと、作り直す前のエンジンの分析 |
+| [analysis/](docs/analysis/) | 公式ルールの要点、確認項目、計測の記録 |

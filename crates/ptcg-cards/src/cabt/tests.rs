@@ -1,4 +1,4 @@
-//! 公式ルールと互換モードで、使えるかの違い（docs/design.md 7 章「C++ 版との互換モード」）。
+//! 公式ルールと互換モードで、使えるかの違い（docs/design.md 7 章「互換モード」）。
 
 use ptcg_engine::testing::{Game, PokemonSpec, Scenario, Side, YOU, pokemon};
 use ptcg_engine::{

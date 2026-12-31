@@ -713,7 +713,7 @@ fn bench_choices_follow_a_bench_capacity_reduced_while_waiting() {
     assert!(error.to_string().contains("NoDecision"), "{error}");
 }
 
-/// C++ 版の手順に合わせる設定（docs/design.md 7 章「C++ 版との互換モード」）。
+/// C++ 版の手順に合わせる設定（docs/design.md 7 章「互換モード」）。
 fn cabt(state: GameState) -> GameState {
     state.with_config(GameConfig {
         rules: RuleSet::CabtCompatible,

@@ -168,8 +168,8 @@ pub trait CardCatalog: Send + Sync {
     }
 
     /// 互換モードで、`id` のカードの `slot` の効果（ワザ、特性、グッズ、サポート）を使える条件。あれば、カードに
-    /// 書かれた使える条件と、何も変わらないかの判定の代わりに、これだけを確かめる（docs/design.md 7 章「C++ 版との
-    /// 互換モード」）。既定では、どの効果にも無い。
+    /// 書かれた使える条件と、何も変わらないかの判定の代わりに、これだけを確かめる（docs/design.md 7 章
+    /// 「互換モード」）。既定では、どの効果にも無い。
     fn cabt_condition(&self, _id: CardId, _slot: EffectSlot) -> Option<&Cond> {
         None
     }

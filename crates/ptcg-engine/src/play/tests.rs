@@ -1015,7 +1015,7 @@ fn a_cost_is_paid_from_the_other_cards_in_hand() {
 
 #[test]
 fn compat_mode_allows_a_draw_from_an_empty_deck_after_a_limited_cost() {
-    // docs/design.md 7 章「C++ 版との互換モード」：C++ 版は、トラッシュするカードを決めたコストのあとに
+    // docs/design.md 7 章「互換モード」：C++ 版は、トラッシュするカードを決めたコストのあとに
     // 決まった枚数を引く効果だけ、山札があるかを使う前に確かめない。
     let scenario = |id| {
         let you = Side::new().active(MON).hand([id, ENERGY, OTHER, OTHER]);

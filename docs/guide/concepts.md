@@ -43,9 +43,9 @@
 | 設定 | 動き |
 | --- | --- |
 | `official`（既定） | 公式ルールに従う |
-| `cabt_compatible` | 作り直す前の C++ 版（cabt Engine）の挙動に合わせる |
+| `cabt_compatible` | コンペで使われる cabt Engine の挙動に合わせる |
 
-`cabt_compatible` は、C++ 版と結果を比べるときと、C++ 版を使うコンペに向けた検証のための設定です。2 つの違いは[設計書の 7 章](../design.md)にあります。
+`cabt_compatible` は、コンペに向けた検証のための設定です。2 つの違いは[設計書の 7 章](../design.md)にあります。
 
 ほかに、次の設定があります。
 
