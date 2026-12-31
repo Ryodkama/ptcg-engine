@@ -569,6 +569,12 @@ impl GameState {
         remembered.is_none_or(|derived| *derived == compute_derived(self, self.phase()))
     }
 
+    /// 対戦のどのカードについても、効果が聞く時期を覚えているか。
+    fn hears_all_cards(&self) -> bool {
+        let mut cards = self.cards().iter();
+        cards.all(|card| self.catalog.hears_all_of(card.id()))
+    }
+
     pub(crate) fn set_turn(&mut self, turn: TurnInfo) {
         self.core.board.turn = Some(turn);
     }
@@ -2985,7 +2991,7 @@ impl GameState {
     /// - 準備の間は番の情報が無く、番の進行の間は番の情報がある。
     /// - フレームが、盤面から導く値と食い違わない。
     /// - 判断待ちなら、今の盤面で選択肢がある。
-    /// - 覚えている派生値と判断が、今の盤面から作り直したものと同じ。
+    /// - 覚えている派生値と判断が、今の盤面から作り直したものと同じ。対戦のカードの効果が聞く時期を、すべて覚えている。
     ///
     /// # Errors
     ///
@@ -3010,7 +3016,6 @@ impl GameState {
                     )
             )
         });
-        debug_assert!((self.cards().iter()).all(|card| self.catalog.hears_all_of(card.id())));
         if self.core.board.cards.len() > MAX_CARDS {
             violations.push(InvariantViolation::TooManyCards {
                 len: self.core.board.cards.len(),
@@ -3244,7 +3249,7 @@ impl GameState {
             violations.push(InvariantViolation::NoDecision);
         }
         // 派生値が古ければ、判断も古い派生値から作り直してしまうので、先に確かめる。
-        if violations.is_empty() && !self.derived_is_current() {
+        if violations.is_empty() && !(self.derived_is_current() && self.hears_all_cards()) {
             violations.push(InvariantViolation::StaleDerived);
         }
         if violations.is_empty() && !self.offered_is_current() {
@@ -3729,7 +3734,7 @@ pub enum InvariantViolation {
     InconsistentFrame,
     /// 判断待ちのフレームが、今の盤面で選択肢を作れない。
     NoDecision,
-    /// 覚えている派生値が、今の盤面から求め直した値と違う。
+    /// 覚えている派生値が、今の盤面から求め直した値と違う。または、対戦のカードの効果が聞く時期を覚えていない。
     StaleDerived,
     /// 覚えている判断が、今の盤面から作り直した判断と違う。
     StaleDecision,
@@ -3807,6 +3812,25 @@ mod tests {
 
     fn loc(player: PlayerId, zone: Zone) -> Location {
         Location::new(player, zone)
+    }
+
+    /// カードが加わったのに聞く時期を足し忘れた状態は、不変条件の違反になる。
+    #[test]
+    fn heard_timings_must_cover_every_card() {
+        use crate::catalog::{EnergyType, TriggerWhen};
+        use crate::effect::Effect;
+        use crate::testing::{TestCatalog, TestPokemon};
+
+        let cards = TestCatalog::new()
+            .add_pokemon(CardId(1), TestPokemon::basic(EnergyType::Fire, 100))
+            .add_tool_trigger(CardId(2), TriggerWhen::Checkup, Effect::Seq(Vec::new()))
+            .build();
+        let decks = [deck(&[1; 10]), deck(&[1, 2])];
+        let mut state = GameState::with_decks(Arc::clone(&cards), decks, [0; 32]).unwrap();
+        assert_eq!(state.check_invariants(), Ok(()));
+        state.catalog = Catalog::new(cards);
+        let stale = vec![InvariantViolation::StaleDerived];
+        assert_eq!(state.check_invariants(), Err(stale));
     }
 
     #[test]
