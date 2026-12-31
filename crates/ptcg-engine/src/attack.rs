@@ -221,7 +221,8 @@ fn alternate_cost(
     pokemon: PokemonId,
     attack: AttackRef,
 ) -> Option<Vec<EnergyType>> {
-    let def = attack_def(state, attack)?;
+    // ダメージの表記だけのワザには無いので、定義を作らずに見る。
+    let def = state.catalog().attack_def(attack.card, attack.attack)?;
     let (cond, cost) = def.alternate_cost.as_ref()?;
     holds_now(state, cond, player, Some(pokemon)).then(|| cost.clone())
 }

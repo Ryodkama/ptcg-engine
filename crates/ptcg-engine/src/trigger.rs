@@ -336,13 +336,14 @@ impl Triggers {
 
     /// `timing` の出来事を、起きた順に取り出す。
     fn take(&mut self, timing: TriggerTiming) -> Vec<TriggerEvent> {
-        if self.events.is_empty() {
+        let in_time = |event: &TriggerEvent| event.timing() == timing;
+        if !self.events.iter().any(in_time) {
             return Vec::new();
         }
-        let (taken, rest) = self
-            .events
-            .iter()
-            .partition(|event| event.timing() == timing);
+        if self.events.iter().all(in_time) {
+            return std::mem::take(&mut self.events);
+        }
+        let (taken, rest) = self.events.iter().partition(|event| in_time(event));
         self.events = rest;
         taken
     }
@@ -576,6 +577,9 @@ fn own_discard_triggers(
 
 /// 番の中の行動か効果で起きた、ポケモンの出入り、エネルギーをつけたこと、山札からトラッシュしたことを照合する。
 pub(crate) fn queue_moves(state: &mut GameState) {
+    if state.triggers().events.is_empty() {
+        return;
+    }
     // あとに積むものを先に行う。
     queue(state, TriggerTiming::OnDiscardedFromDeck);
     if state.catalog().traits_in_game().heard_when_discarded {
@@ -688,9 +692,9 @@ fn collect(state: &GameState, timing: TriggerTiming, occasions: &[Occasion]) -> 
     // 重ならない特性は、持ち主ごとに 1 匹ぶんだけ働く。同じ特性かは、名前で決める。
     let mut worked: Vec<(PlayerId, &str)> = Vec::new();
     let mut same_damage: Vec<TriggerEvent> = Vec::new();
-    occasions
-        .iter()
-        .flat_map(|&occasion| {
+    let mut pending = Vec::new();
+    for &occasion in occasions {
+        if !listeners.is_empty() {
             let event = match occasion {
                 Occasion::Event(event) => Some(event),
                 Occasion::EndOfTurn | Occasion::Checkup => None,
@@ -700,39 +704,35 @@ fn collect(state: &GameState, timing: TriggerTiming, occasions: &[Occasion]) -> 
                 same_damage.clear();
             }
             same_damage.extend(event);
-            let heard: Vec<Pending> = listeners
-                .iter()
-                .filter(|listener| listener.hears(state, occasion, turn))
-                .filter(|listener| {
-                    let (user, holder) = (listener.user, listener.holder);
-                    this_qualifies(state, &listener.trigger.effect, user, holder)
-                })
-                .filter(|listener| {
-                    let Some(name) = listener.once else {
-                        return true;
-                    };
-                    let first = !worked.contains(&(listener.user, name));
-                    worked.push((listener.user, name));
-                    first
-                })
-                .map(|listener| Pending {
-                    origin: listener.origin,
-                    holder: listener.holder,
-                    effect: listener.trigger.effect.clone(),
-                    user: Some(listener.user),
-                    decider: listener.decider,
-                    event: occasion.facts(),
-                    attached_to: occasion.attached_to(state),
-                })
-                .collect();
-            heard
-                .into_iter()
-                .chain(of_discarded_energy(state, occasion))
-                .chain(of_discarded_pokemon(state, occasion))
-                .chain(of_stadium(state, occasion, turn))
-                .collect::<Vec<_>>()
-        })
-        .collect()
+        }
+        for listener in &listeners {
+            let (user, holder) = (listener.user, listener.holder);
+            if !listener.hears(state, occasion, turn)
+                || !this_qualifies(state, &listener.trigger.effect, user, holder)
+            {
+                continue;
+            }
+            if let Some(name) = listener.once {
+                if worked.contains(&(user, name)) {
+                    continue;
+                }
+                worked.push((user, name));
+            }
+            pending.push(Pending {
+                origin: listener.origin,
+                holder,
+                effect: listener.trigger.effect.clone(),
+                user: Some(user),
+                decider: listener.decider,
+                event: occasion.facts(),
+                attached_to: occasion.attached_to(state),
+            });
+        }
+        pending.extend(of_discarded_energy(state, occasion));
+        pending.extend(of_discarded_pokemon(state, occasion));
+        pending.extend(of_stadium(state, occasion, turn));
+    }
+    pending
 }
 
 /// ワザの効果でトラッシュした特殊エネルギーの、ワザのあとに働く効果。もう付いていないので、聞いているものの
@@ -964,6 +964,10 @@ fn listeners(state: &GameState, turn: TurnInfo, timing: TriggerTiming) -> Vec<Li
     let by_tool = heard.trainers.contains(timing);
     let by_energy = heard.energies.contains(timing);
     let mut listeners = Vec::new();
+    let by_effect = state.effects().has_any() || !state.player_listeners().is_empty();
+    if !(by_ability || by_tool || by_energy || by_effect) {
+        return listeners;
+    }
     for player in [turn.player(), turn.player().opponent()] {
         for pokemon in state.zones(player).field() {
             let card = pokemon.card();

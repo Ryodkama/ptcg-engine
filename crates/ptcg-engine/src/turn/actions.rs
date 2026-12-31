@@ -42,6 +42,8 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
     let can_attach =
         !turn.has_used(OncePerTurn::AttachEnergy) || derived.attaches_any_number(player);
     let mut choices = trigger::declared_choices(state, player, derived);
+    // 広げ直さずに済むことが多い数。
+    choices.reserve(24);
     let catalog = state.catalog();
     for DistinctCard { card, id, kind, .. } in state.distinct_kinds(zones.hand(), |_| true) {
         // 化石は、手札ではグッズなので、グッズを出せないなら出せない（公式 Q&A のフリージオ「カチカチロック」）。
