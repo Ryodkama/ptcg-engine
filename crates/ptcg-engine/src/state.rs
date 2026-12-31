@@ -2985,6 +2985,7 @@ impl GameState {
     /// - 準備の間は番の情報が無く、番の進行の間は番の情報がある。
     /// - フレームが、盤面から導く値と食い違わない。
     /// - 判断待ちなら、今の盤面で選択肢がある。
+    /// - 対戦のどのカードについても、定義から先に引いておいたことがあり、今の定義と同じ。
     /// - 覚えている派生値と判断が、今の盤面から作り直したものと同じ。
     ///
     /// # Errors
@@ -3731,7 +3732,7 @@ pub enum InvariantViolation {
     InconsistentFrame,
     /// 判断待ちのフレームが、今の盤面で選択肢を作れない。
     NoDecision,
-    /// 対戦のカードについて定義から先に引いておいたことが、足りないか、今の定義と違う。
+    /// 対戦のカードについて定義から先に引いておいたこと（効果が聞く時期など）が、足りないか、今の定義と違う。
     StaleCatalog,
     /// 覚えている派生値が、今の盤面から求め直した値と違う。
     StaleDerived,
@@ -3811,6 +3812,25 @@ mod tests {
 
     fn loc(player: PlayerId, zone: Zone) -> Location {
         Location::new(player, zone)
+    }
+
+    /// カードが加わったのに聞く時期を足し忘れた状態は、不変条件の違反になる。
+    #[test]
+    fn heard_timings_must_cover_every_card() {
+        use crate::catalog::{EnergyType, TriggerWhen};
+        use crate::effect::Effect;
+        use crate::testing::{TestCatalog, TestPokemon};
+
+        let cards = TestCatalog::new()
+            .add_pokemon(CardId(1), TestPokemon::basic(EnergyType::Fire, 100))
+            .add_tool_trigger(CardId(2), TriggerWhen::Checkup, Effect::Seq(Vec::new()))
+            .build();
+        let decks = [deck(&[1; 10]), deck(&[1, 2])];
+        let mut state = GameState::with_decks(cards, decks, [0; 32]).unwrap();
+        assert_eq!(state.check_invariants(), Ok(()));
+        state.catalog.forget_heard_timings();
+        let stale = vec![InvariantViolation::StaleCatalog];
+        assert_eq!(state.check_invariants(), Err(stale));
     }
 
     #[test]

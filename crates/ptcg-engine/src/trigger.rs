@@ -387,6 +387,7 @@ fn heard_damage(state: &GameState, events: &[TriggerEvent]) -> Vec<TriggerEvent>
     let listeners = listeners(state, turn, TriggerTiming::OnDamaged);
     let mut heard = Vec::new();
     for &event in events {
+        debug_assert!(misses_none(state, turn, &listeners, Occasion::Event(event)));
         let mut origins: Vec<Origin> = Vec::new();
         for listener in &listeners {
             if !origins.contains(&listener.origin)
@@ -432,14 +433,6 @@ enum Occasion {
 }
 
 impl Occasion {
-    fn timing(self) -> TriggerTiming {
-        match self {
-            Occasion::Event(event) => event.timing(),
-            Occasion::EndOfTurn => TriggerTiming::EndOfTurn,
-            Occasion::Checkup => TriggerTiming::Checkup,
-        }
-    }
-
     fn facts(self) -> EventFacts {
         match self {
             Occasion::Event(event) => event.facts(),
@@ -694,6 +687,7 @@ fn collect(state: &GameState, timing: TriggerTiming, occasions: &[Occasion]) -> 
     let mut same_damage: Vec<TriggerEvent> = Vec::new();
     let mut pending = Vec::new();
     for &occasion in occasions {
+        debug_assert!(misses_none(state, turn, &listeners, occasion));
         if !listeners.is_empty() {
             let event = match occasion {
                 Occasion::Event(event) => Some(event),
@@ -956,13 +950,41 @@ struct Listener<'a> {
 ///
 /// ほとんどの出来事は、聞くものが場に無い。聞くものがあるときだけ、なくなっているかを派生値で見る。
 fn listeners(state: &GameState, turn: TurnInfo, timing: TriggerTiming) -> Vec<Listener<'_>> {
-    let phase = state.phase();
-    let in_time = |trigger: &&Trigger| trigger.when.timing() == timing;
+    let in_time = move |trigger: &&Trigger| trigger.when.timing() == timing;
     // 対戦のどのカードも聞かない時期なら、場のカードを調べない。
     let heard = state.catalog().heard_timings();
     let by_ability = heard.abilities.contains(timing);
     let by_tool = heard.trainers.contains(timing);
     let by_energy = heard.energies.contains(timing);
+    listeners_among(state, turn, [by_ability, by_tool, by_energy], in_time)
+}
+
+/// `listeners` が、時期で絞らずに照合したときに `occasion` を聞くものを、すべて含むか。[`TriggerWhen::timing`] の誤りと、
+/// [`HeardTimings`](crate::catalog::HeardTimings) の漏れを見つける。
+fn misses_none(
+    state: &GameState,
+    turn: TurnInfo,
+    listeners: &[Listener<'_>],
+    occasion: Occasion,
+) -> bool {
+    let all = listeners_among(state, turn, [true; 3], |_| true);
+    let hears = |listener: &&Listener<'_>| listener.hears(state, occasion, turn);
+    let same = |(a, b): (&Listener<'_>, &Listener<'_>)| {
+        a.origin == b.origin && a.holder == b.holder && std::ptr::eq(a.trigger, b.trigger)
+    };
+    let (heard, expected) = (listeners.iter().filter(hears), all.iter().filter(hears));
+    heard.clone().count() == expected.clone().count() && heard.zip(expected).all(same)
+}
+
+/// 今聞いているもののうち、`in_time` に当てはまるもの。特性、どうぐ、特殊エネルギーは、調べるものだけを `true` にする。
+#[inline]
+fn listeners_among<'a>(
+    state: &'a GameState,
+    turn: TurnInfo,
+    [by_ability, by_tool, by_energy]: [bool; 3],
+    in_time: impl Fn(&&Trigger) -> bool + Copy,
+) -> Vec<Listener<'a>> {
+    let phase = state.phase();
     let mut listeners = Vec::new();
     let by_effect = state.effects().has_any() || !state.player_listeners().is_empty();
     if !(by_ability || by_tool || by_energy || by_effect) {
@@ -1117,12 +1139,6 @@ impl Listener<'_> {
         {
             return false;
         }
-        let heard = self.hears_when(state, occasion, turn);
-        debug_assert!(!heard || self.trigger.when.timing() == occasion.timing());
-        heard
-    }
-
-    fn hears_when(&self, state: &GameState, occasion: Occasion, turn: TurnInfo) -> bool {
         match self.trigger.when {
             TriggerWhen::Damaged => matches!(
                 occasion,

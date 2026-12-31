@@ -17,6 +17,7 @@ clap = { version = "4.6.10", default-features = false, features = [
   "std",
   "usage",
 ] }
+mimalloc = { workspace = true }
 ptcg-api = { path = "../ptcg-api" }
 ptcg-cards = { path = "../ptcg-cards" }
 ptcg-engine = { path = "../ptcg-engine" }

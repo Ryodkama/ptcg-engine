@@ -835,6 +835,11 @@ impl Catalog {
             })
     }
 
+    #[cfg(test)]
+    pub(crate) fn forget_heard_timings(&mut self) {
+        self.2 = HeardTimings::default();
+    }
+
     /// 対戦のどれかのカードに書かれた効果が、聞く時期。
     #[inline]
     pub(crate) fn heard_timings(&self) -> &HeardTimings {
