@@ -41,7 +41,7 @@ CI は `check`、`py:test`、`ffi:test` と、コミットの件名の検査を�
 | `crates/ptcg-ffi` | C のライブラリ |
 | `tools/carddata` | 公式のデータからカードのデータを作る |
 | `tools/assemble` | 効果文からカードの効果を組み立てる |
-| `tools/diff-harness` | 作り直す前の C++ 版と結果を比べる（[説明](../../tools/diff-harness/README.md)） |
+| `tools/diff-harness` | 互換モードの結果が cabt Engine と同じになるかを確かめる（[説明](../../tools/diff-harness/README.md)） |
 
 ## カードの効果の仕組み
 

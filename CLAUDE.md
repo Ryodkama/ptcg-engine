@@ -1,6 +1,6 @@
 # ptcg-engine
 
-ポケモンカードゲームのシミュレータを Rust で作る。C++ 版（cabt Engine）の移植ではなく、作り直し。
+ポケモンカードゲームのシミュレータを Rust で作る。
 
 ## 重視すること
 
@@ -15,13 +15,13 @@
 | 文書 | 内容 |
 | --- | --- |
 | `docs/design.md` | 全体の設計、マイルストーン |
+| `docs/design-decisions.md` | 判断の受け渡し、見えない情報 |
 | `docs/design-effects.md` | 効果の仕組み |
 | `docs/design-cards.md` | カードの登録 |
 | `docs/design-runtime.md` | 実行時、再生、外部との接続 |
 | `docs/rust-guidelines.md` | Rust の読みやすさと設計の指針（依存の向き、型、書き方、レビューの観点） |
-| `docs/analysis/` | C++ 版と公式ルールの分析 |
+| `docs/analysis/` | 公式ルールの要点、確認項目、計測の記録 |
 
-- 文書の多くは写真から起こしたもので、`design-decisions.md` と一部の章は欠けている。欠けた内容を推測で埋めない。必要になったら聞く。
 - 設計と違う実装をするときは、先に相談し、同じ PR で設計書を直す。
 
 ## ルールの根拠
