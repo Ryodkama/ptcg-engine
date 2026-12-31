@@ -184,9 +184,16 @@ pub(crate) struct Inputs {
     /// 特性をなくす効果などの順。順番で結果が変わるカードが対戦にあるときだけ写し、無ければ場所を取らない形で持つ。
     order: Option<Box<Order>>,
     pub(super) counts: Counts,
+    /// 数を読むかもしれない効果が場にあるか。無ければ `counts` は空のまま。
+    reads_counts: bool,
 }
 
 impl Inputs {
+    /// 山札、手札、トラッシュ、ロストゾーンの枚数や中身と、これまでに起きたことで、変わりうるか。
+    pub(super) fn reads_counts(&self) -> bool {
+        self.reads_counts
+    }
+
     /// 今の盤面のもの。`phase` は、受けている効果のうち働くものを決める。
     pub(crate) fn new(state: &GameState, phase: Phase) -> Self {
         let placed = |card| {
@@ -327,6 +334,7 @@ impl Inputs {
         {
             return;
         }
+        self.reads_counts = true;
         let mut reads = Reads::default();
         let mut discarded: SmallVec<[(PlayerId, CardId); 2]> = SmallVec::new();
         let mut parts: SmallVec<[(PlayerId, NamePartId); 2]> = SmallVec::new();
@@ -552,5 +560,38 @@ mod tests {
             assert_eq!(found, differs, "{passive:?}");
         }
         assert_eq!(base(boost()).1, Counts::default());
+    }
+
+    /// 山札から手札に動かしたとき、手札の枚数を読む効果が場にあるときだけ、覚えた派生値を捨てる。
+    #[test]
+    fn moving_between_piles_forgets_only_when_an_effect_counts_cards() {
+        use std::sync::Arc;
+
+        use crate::catalog::{EnergyType, HandCondition, PassiveCondition, Recipients};
+        use crate::testing::{Scenario, Side, TestCatalog, TestPokemon, pokemon};
+        use crate::zones::Location;
+
+        let (plain, tool, fire) = (CardId(1), CardId(2), CardId(3));
+        let boost = || Passive::new(Recipients::This, ContinuousEffect::MaxHp(10));
+        let by_hand = boost().only_while(PassiveCondition::Hand(HandCondition::Same));
+        for (passive, max_hp) in [(boost(), 110), (by_hand, 100)] {
+            let kept = max_hp == 110;
+            let cards = TestCatalog::new()
+                .add_pokemon(plain, TestPokemon::basic(EnergyType::Fire, 100))
+                .add_energy(fire, EnergyType::Fire)
+                .add_tool(tool, [passive]);
+            let you = Side::new().active(pokemon(plain).tools([tool]));
+            let game = Scenario::new(cards.build());
+            let game = game.you(you.deck([fire, fire]).prizes([fire]));
+            let opponent = Side::new().active(plain).deck([fire]).prizes([fire]);
+            let mut state = game.opponent(opponent).build().state().clone();
+            let active = state.zones(PlayerId::P0).active().unwrap().card();
+            assert_eq!(state.max_hp(active).unwrap().0, 110);
+            let before = Arc::clone(state.derived());
+            let hand = Location::new(PlayerId::P0, Zone::Hand);
+            state.move_deck_top(PlayerId::P0, hand).unwrap();
+            assert_eq!(Arc::ptr_eq(&before, state.derived()), kept);
+            assert_eq!(state.max_hp(active).unwrap().0, max_hp);
+        }
     }
 }

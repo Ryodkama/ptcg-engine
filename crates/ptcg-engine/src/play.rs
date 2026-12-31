@@ -38,9 +38,9 @@ pub(crate) use outside::{
     use_prize,
 };
 pub(crate) use trainer::{
-    PlayWay, attach_tool, hand_choices, has_room_for_tool, play, played_together, replace_stadium,
-    stadium_choice, supporter_usable, trainer_effect_usable, trainer_usage, use_stadium,
-    use_supporter,
+    PlayWay, add_hand_choices, attach_tool, has_room_for_tool, play, played_together,
+    replace_stadium, stadium_choice, supporter_usable, trainer_effect_usable, trainer_usage,
+    use_stadium, use_supporter,
 };
 
 /// 使うときの処理の 1 段。

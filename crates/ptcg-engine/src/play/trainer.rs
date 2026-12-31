@@ -21,25 +21,24 @@ use crate::zones::{FieldPokemon, Location, Zone};
 
 use super::{PlayFrame, User, effect_and_cost, start, usable};
 
-/// 手札のトレーナーズ `card`（種類は `kind`）で選べる行動。
-pub(crate) fn hand_choices(
+/// 手札のトレーナーズ `card`（種類は `kind`）で選べる行動を、`choices` に足す。
+pub(crate) fn add_hand_choices(
     state: &GameState,
     turn: TurnInfo,
     derived: &Derived,
-    card: CardIdx,
-    kind: TrainerKind,
-) -> Vec<Choice> {
+    (card, kind): (CardIdx, TrainerKind),
+    choices: &mut Vec<Choice>,
+) {
     let player = turn.player();
     // 「手札から●●を出して使えない」はプレイヤーが受ける（上級ガイド p.37）。
     if !derived.may_play(player, kind) || !derived.may_play_card(state, player, card) {
-        return Vec::new();
+        return;
     }
     let playable = match kind {
         TrainerKind::Item => {
             let Some(usage) = trainer_usage(state, card) else {
-                return Vec::new();
+                return;
             };
-            let mut choices = Vec::new();
             if usable_from_hand(state, player, card, &usage) {
                 choices.push(Choice::Play { card });
             }
@@ -48,7 +47,7 @@ pub(crate) fn hand_choices(
             {
                 choices.push(Choice::PlayTogether { card });
             }
-            return choices;
+            return;
         }
         // サポートは番に 1 枚で、先攻の最初の番は、使えると書かれたカードのほかは使えない
         // （上級ガイド p.10）。
@@ -66,7 +65,8 @@ pub(crate) fn hand_choices(
                 && (state.card(card))
                     .is_some_and(|card| state.catalog().stadium_has_sides(card.id()))
             {
-                return vec![Choice::Play { card }, Choice::PlayTurned { card }];
+                choices.extend([Choice::Play { card }, Choice::PlayTurned { card }]);
+                return;
             }
             playable
         }
@@ -77,27 +77,24 @@ pub(crate) fn hand_choices(
             } else {
                 player
             };
-            return state
-                .zones(side)
-                .field()
-                .filter(|pokemon| can_attach_tool(state, card, pokemon))
-                .map(|pokemon| Choice::AttachTool {
-                    tool: card,
-                    to: pokemon.card(),
-                })
-                .collect();
+            let field = state.zones(side).field();
+            let holders = field.filter(|pokemon| can_attach_tool(state, card, pokemon));
+            choices.extend(holders.map(|pokemon| Choice::AttachTool {
+                tool: card,
+                to: pokemon.card(),
+            }));
+            return;
         }
     };
     if playable {
-        vec![Choice::Play { card }]
-    } else {
-        Vec::new()
+        choices.push(Choice::Play { card });
     }
 }
 
 /// 手札のグッズかサポート `card` を、同時に使う枚数がそろっていて、定義 `usage` で使えるか。
 fn usable_from_hand(state: &GameState, player: PlayerId, card: CardIdx, usage: &UseEffect) -> bool {
-    copies_in_hand(state, player, card, usize::from(usage.copies)).is_some()
+    let copies = usize::from(usage.copies);
+    (copies == 1 || copies_in_hand(state, player, card, copies).is_some())
         && trainer_usable(state, player, card, Some(card), usage)
 }
 

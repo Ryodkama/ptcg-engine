@@ -314,6 +314,11 @@ impl AppliedEffects {
         self.0.iter().filter_map(|effect| effect.while_active)
     }
 
+    /// 受けている効果があるか。
+    pub(crate) fn has_any(&self) -> bool {
+        !self.0.is_empty()
+    }
+
     /// 効果で特性を持ったポケモンがいるか。
     pub(crate) fn has_abilities(&self) -> bool {
         (self.0.iter()).any(|effect| matches!(effect.kind, AppliedKind::Ability(_)))

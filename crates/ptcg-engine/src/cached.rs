@@ -8,6 +8,11 @@ use std::ops::{Deref, DerefMut};
 /// 覚えた結果を、使えないものにする。
 pub(crate) trait Forget: Default {
     fn forget(&mut self);
+
+    /// 値のうち、結果にほとんど影響しないものだけを変える前に呼ぶ。影響しないと分かっていれば、覚えたままでよい。
+    fn forget_if_minor_matters(&mut self) {
+        self.forget();
+    }
 }
 
 impl<T> Forget for Option<T> {
@@ -36,6 +41,16 @@ impl<T, C: Default> Cached<T, C> {
     /// 覚えた結果。
     pub(crate) fn cache(&self) -> &C {
         &self.cache
+    }
+
+    /// 値を、結果にほとんど影響しないものだけを変えるために借りる
+    /// （[`Forget::forget_if_minor_matters`]）。
+    pub(crate) fn minor_mut(&mut self) -> &mut T
+    where
+        C: Forget,
+    {
+        self.cache.forget_if_minor_matters();
+        &mut self.value
     }
 
     /// 今の値から求めた `result` を覚える。

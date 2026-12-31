@@ -7,6 +7,7 @@
 use std::borrow::Cow;
 
 use serde::{Deserialize, Serialize};
+use smallvec::SmallVec;
 
 use crate::applied::Origin;
 use crate::card::CardInstance;
@@ -220,7 +221,8 @@ fn alternate_cost(
     pokemon: PokemonId,
     attack: AttackRef,
 ) -> Option<Vec<EnergyType>> {
-    let def = attack_def(state, attack)?;
+    // ダメージの表記だけのワザには無いので、定義を作らずに見る。
+    let def = state.catalog().attack_def(attack.card, attack.attack)?;
     let (cond, cost) = def.alternate_cost.as_ref()?;
     holds_now(state, cond, player, Some(pokemon)).then(|| cost.clone())
 }
@@ -294,7 +296,7 @@ pub(crate) fn attack_choices(state: &GameState, turn: TurnInfo, derived: &Derive
         .map(|attack| Choice::Attack { attack })
         .collect();
     // 同じカードのワザは、1 つの選択肢にまとめる。
-    let mut seen = vec![own];
+    let mut seen: SmallVec<[CardId; 4]> = SmallVec::from_slice(&[own]);
     for card in lenders(state, player, active, derived) {
         let Some(id) = state.card(card).map(CardInstance::id) else {
             continue;
