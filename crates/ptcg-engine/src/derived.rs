@@ -414,6 +414,11 @@ impl PokemonDerived {
         self.receives(|received| received.no_gx_attacks)
     }
 
+    /// すでに GX ワザを使っていても、GX ワザが使えるか。
+    pub(crate) fn may_use_gx_attack_again(&self) -> bool {
+        self.receives(|received| received.gx_attack_again)
+    }
+
     /// ワザを 2 回連続で使えるなら、自分のカードに書かれているワザだけか。
     pub(crate) fn attacks_twice(&self) -> Option<TwiceWith> {
         self.received.as_deref()?.attacks_twice
@@ -1014,6 +1019,16 @@ impl Derived {
         }
     }
 
+    /// `player` が手札から次に出すスタジアムを、すぐにトラッシュするか。
+    pub(crate) fn discards_next_stadium(&self, player: PlayerId) -> bool {
+        self.rules(player).discards_next_stadium
+    }
+
+    /// `player` がトレーナーズの効果で入れ替えると、新しいバトルポケモンがどくを引きつぐか。
+    pub(crate) fn poison_follows_switch(&self, player: PlayerId) -> bool {
+        self.rules(player).poison_follows_switch
+    }
+
     /// `player` の山札が、相手のスタジアム以外の効果でトラッシュされないか。
     pub(crate) fn keeps_deck(&self, player: PlayerId) -> bool {
         self.rules(player).keeps_deck
@@ -1321,6 +1336,8 @@ struct PlayerRules {
     /// どのポケモンで投げても、ワザの効果のコインを投げなおせる効果。
     coin_reflips: Vec<CoinReflip>,
     keeps_deck: bool,
+    discards_next_stadium: bool,
+    poison_follows_switch: bool,
     cannot_take_from_discard: bool,
     keeps_trainers_in_discard: bool,
     supporters_only_draw: Option<u8>,
@@ -1348,6 +1365,10 @@ impl PlayerRules {
             });
         } else if effect == ContinuousEffect::KeepsDeck {
             self.keeps_deck = true;
+        } else if effect == ContinuousEffect::DiscardsNextStadium {
+            self.discards_next_stadium = true;
+        } else if effect == ContinuousEffect::PoisonFollowsTrainerSwitch {
+            self.poison_follows_switch = true;
         } else if effect == ContinuousEffect::CannotTakeFromDiscard {
             self.cannot_take_from_discard = true;
         } else if effect == ContinuousEffect::KeepsTrainersInDiscard {
@@ -3256,6 +3277,7 @@ struct Received {
     forbidden_attacks: BTreeSet<AttackIndex>,
     forbidden_borrowed_attacks: BTreeSet<AttackRef>,
     no_gx_attacks: bool,
+    gx_attack_again: bool,
     attack_lenders: BTreeSet<AttackLender>,
     usable_tools: Vec<CardIdx>,
     attacks_twice: Option<TwiceWith>,
@@ -3553,6 +3575,7 @@ impl Received {
                 self.rare_mut().coins_of_attack.push((attack, count));
             }
             ContinuousEffect::CannotUseGxAttacks => self.no_gx_attacks = true,
+            ContinuousEffect::GxAttackAgain => self.gx_attack_again = true,
             ContinuousEffect::UseAttacksOf(lender) => {
                 self.attack_lenders.insert(lender);
                 if let (AttackLender::ThisTool, Source::Tool { tool, .. }) = (lender, entry.source)
@@ -3756,6 +3779,9 @@ impl Received {
             // プレイヤーが受ける。
             ContinuousEffect::BenchCapacity(_)
             | ContinuousEffect::KeepsDeck
+            | ContinuousEffect::DiscardsNextStadium
+            | ContinuousEffect::PoisonFollowsTrainerSwitch
+            | ContinuousEffect::ReturnsFromActiveToDeck
             | ContinuousEffect::CannotTakeFromDiscard
             | ContinuousEffect::KeepsTrainersInDiscard
             | ContinuousEffect::SupportersOnlyDraw(_)

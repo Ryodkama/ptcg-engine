@@ -35,6 +35,15 @@ fn total(parts: impl IntoIterator<Item = Option<u64>>) -> Option<u64> {
     parts.try_fold(1_u64, |sum, part| within(sum.saturating_add(part?)))
 }
 
+fn of_attack_source(from: &AttackSource, depth: u32) -> Option<u64> {
+    let depth = depth.checked_sub(1)?;
+    match from {
+        AttackSource::Pokemon(..) | AttackSource::EvolvedFrom(_) => Some(1),
+        AttackSource::Cards(_, wanted) => total([of_filter(wanted, depth)]),
+        AttackSource::ExceptGx(from) => total([of_attack_source(from, depth)]),
+    }
+}
+
 fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
     let depth = depth.checked_sub(1)?;
     let sub = |effect: &Effect| of_effect(effect, depth);
@@ -71,10 +80,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         } => total([filter(wanted), of_selection(selection, depth)]),
         Effect::CollectCards { filter: wanted, .. } => total([filter(wanted)]),
         Effect::ChoosePokemon { selection, .. } => total([of_selection(selection, depth)]),
-        Effect::ChooseAttack { from, .. } => match from {
-            AttackSource::Pokemon(..) | AttackSource::EvolvedFrom(_) => Some(1),
-            AttackSource::Cards(_, wanted) => total([filter(wanted)]),
-        },
+        Effect::ChooseAttack { from, .. } => of_attack_source(from, depth),
         Effect::LookAtDeckTop { count, .. }
         | Effect::LookAtDeckBottom { count, .. }
         | Effect::Draw { count, .. }
@@ -99,12 +105,14 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::Reveal { .. }
         | Effect::TellName { .. }
         | Effect::AnswerHp { .. }
+        | Effect::AnswerType { .. }
         | Effect::PlayRockPaperScissors { .. }
         | Effect::ShuffleDeck { .. }
         | Effect::PutDeckTopOnBottom { .. }
         | Effect::ShuffleHandIntoDeck { .. }
         | Effect::ShuffleToDeckBottom { .. }
         | Effect::UseAttack(_)
+        | Effect::UseRecordedAttack { .. }
         | Effect::UseTrainerEffect(_)
         | Effect::ReplaceCard { .. }
         | Effect::PutInPlaceOf { .. }
@@ -134,6 +142,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::PutInActive { .. }
         | Effect::DiscardPokemon { .. }
         | Effect::ChangePrizes { .. }
+        | Effect::ChooseNextActive { .. }
         | Effect::ReplacePrizes { .. }
         | Effect::ChooseFaceDownPrize { .. }
         | Effect::ChoosePrizes { .. }
@@ -242,6 +251,7 @@ fn of_cond(cond: &Cond, depth: u32) -> Option<u64> {
         | Cond::HandsShareName
         | Cond::VstarPowerUsed(_)
         | Cond::GxAttackUsed(_)
+        | Cond::UnderEffectThisTurn { .. }
         | Cond::GxAttackedLastTurn(_) => Some(1),
     }
 }

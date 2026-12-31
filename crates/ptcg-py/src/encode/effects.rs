@@ -200,6 +200,9 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::NoCountersFromOpponents
         | E::NoStadiumEffects
         | E::KeepsDeck
+        | E::DiscardsNextStadium
+        | E::PoisonFollowsTrainerSwitch
+        | E::ReturnsFromActiveToDeck
         | E::CannotTakeFromDiscard
         | E::KeepsTrainersInDiscard
         | E::KeepsEnergies { .. }
@@ -227,6 +230,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::CannotPlayPokemonWithAbility { except: None }
         | E::NoSupporterEffectsOnPlayer
         | E::CannotUseGxAttacks
+        | E::GxAttackAgain
         | E::CannotPlayFromHand
         | E::AnyNumberOfEnergiesFromHand
         | E::CalculatesWeaknessOnBench
@@ -474,8 +478,11 @@ fn listener(when: TriggerWhen) -> Detail {
         | TriggerWhen::DamagedByOpponent
         // もどったときにいた場所は `signature` で見分ける。
         | TriggerWhen::OpponentsActiveBenched(_)
+        | TriggerWhen::OpponentRetreated
         | TriggerWhen::DiscardedFromDeckByOpponent
         | TriggerWhen::DiscardedFromHandByOpponent
+        // どの名前かは `signature` で見分ける。
+        | TriggerWhen::DiscardedByOwnTrainer(_)
         | TriggerWhen::BasicPlayedToBench
         | TriggerWhen::OwnActiveBenched
         // どの名前かは `signature` で見分ける。

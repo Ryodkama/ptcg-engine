@@ -6,6 +6,7 @@ use std::fmt;
 
 use super::{DeterminizeError, HandRule, Hidden, InformationSet, of, redeal};
 use crate::card::CardInstance;
+use crate::effect::ToldCard;
 use crate::ids::{CardId, CardIdx, CardName, PlayerId};
 use crate::rng::GameRng;
 use crate::zones::PlayerZones;
@@ -109,6 +110,8 @@ pub enum ZoneProblem {
     BasicPokemon,
     /// 相手が効果で名前を伝えたポケモンが無い。
     NamedCard(CardName),
+    /// 相手が効果でウラにして置いたポケモンが無い。
+    HiddenPokemon,
     /// 指定していないので、相手のデッキのカードが決まらない。
     DeckListNeeded,
 }
@@ -137,6 +140,7 @@ impl fmt::Display for ZoneProblem {
                 "相手が伝えた、カード ID {} と同じ名前のカードが無い",
                 id.0
             ),
+            ZoneProblem::HiddenPokemon => f.write_str("相手がウラにして置いたポケモンが無い"),
             ZoneProblem::DeckListNeeded => {
                 f.write_str("指定しないなら、相手のデッキのカードを渡す")
             }
@@ -291,10 +295,14 @@ impl InformationSet {
 
     fn check_hand(&self, hand: &[CardId]) -> Result<(), DeterminizeError> {
         let catalog = self.base.catalog();
-        if let HandRule::Named(name) = self.hand_rule {
-            let named = hand.iter().any(|&id| catalog.is_named(id, name));
-            let error = AssumedZone::OpponentHand.error(ZoneProblem::NamedCard(name));
-            return if named { Ok(()) } else { Err(error) };
+        if let HandRule::Told(told) = self.hand_rule {
+            let fits = hand.iter().any(|&id| told.fits(catalog, id));
+            let problem = match told {
+                ToldCard::Named(name) => ZoneProblem::NamedCard(name),
+                ToldCard::Pokemon => ZoneProblem::HiddenPokemon,
+            };
+            let error = AssumedZone::OpponentHand.error(problem);
+            return if fits { Ok(()) } else { Err(error) };
         }
         let has_basic = hand.iter().any(|&id| catalog.is_basic_pokemon(id));
         // 引き直すと決めたときの手札には、たねポケモンでなくてもバトル場に出せるカードがあってもよい。
@@ -305,7 +313,7 @@ impl InformationSet {
             (HandRule::HasBasic, false) | (HandRule::NoBasic, true) => {
                 Err(AssumedZone::OpponentHand.error(ZoneProblem::BasicPokemon))
             }
-            (HandRule::Any | HandRule::Named(_), _)
+            (HandRule::Any | HandRule::Told(_), _)
             | (HandRule::HasBasic, true)
             | (HandRule::NoBasic, false) => Ok(()),
         }
@@ -496,13 +504,12 @@ impl InformationSet {
             let face_down = [active, face_down.saturating_sub(active)];
             let hand = needs.hand.is_none().then_some(hand);
             self.follow_setup(&mut order, face_down, hand, &id_of, rng)?;
-            // 名前を伝えられるのは番の中なので、裏向きのポケモンはいない。
-            if let (HandRule::Named(name), Some(hand)) = (self.hand_rule, hand) {
+            // 相手が効果で選ぶのは番の中なので、裏向きのポケモンはいない。
+            if let (HandRule::Told(told), Some(hand)) = (self.hand_rule, hand) {
                 let catalog = self.base.catalog();
-                let is_named =
-                    |card: CardIdx| id_of(card).is_some_and(|card| catalog.is_named(card, name));
-                redeal(&mut order, hand, &is_named, rng)
-                    .map_err(|_| DeterminizeError::NamedCard(name))?;
+                let fits = |card: CardIdx| id_of(card).is_some_and(|card| told.fits(catalog, card));
+                redeal(&mut order, hand, &fits, rng)
+                    .map_err(|_| DeterminizeError::no_told_card(told))?;
             }
         }
         if needs.is_empty() {

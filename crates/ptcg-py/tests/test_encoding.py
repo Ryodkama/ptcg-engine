@@ -177,6 +177,10 @@ EFFECTS = [
     "DiscardedToHand",
     "KnocksOutToLostZone",
     {"NoOwnersTrainerEffects": "item"},
+    "GxAttackAgain",
+    "DiscardsNextStadium",
+    "PoisonFollowsTrainerSwitch",
+    "ReturnsFromActiveToDeck",
 ]
 """ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
 
@@ -208,6 +212,8 @@ LISTENERS = [
     "BasicPlayedToBench",
     "OwnActiveBenched",
     "DiscardedFromHandByOpponent",
+    {"DiscardedByOwnTrainer": 1},
+    "OpponentRetreated",
     {"KnockedOut": {"pokemon": "This", "when": "AttackDamageFromOpponentsAtFullHp"}},
 ]
 

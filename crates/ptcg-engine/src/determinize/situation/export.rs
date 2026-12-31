@@ -10,6 +10,7 @@ use super::{
 };
 use crate::applied::{AppliedKind, Origin};
 use crate::card::CardInstance;
+use crate::history::UsedAttack;
 use crate::ids::{CardId, CardIdx, PlayerId, PokemonId};
 use crate::observe::PokemonEffect;
 use crate::state::GameState;
@@ -268,6 +269,16 @@ impl InformationSet {
         let id = |card: CardIdx| base.card(card).map(CardInstance::id);
         let field = |pokemon| self.pokemon_situation(player, pokemon);
         let history = base.history();
+        let used_attack = |used: UsedAttack| {
+            Some(LastAttackSituation {
+                turn: used.turn.get(),
+                card: id(used.card?)?,
+                attack: used.attack,
+                of: used.of,
+                by_gx_effect: used.by_gx_effect,
+                pokemon: self.field_number(player, used.pokemon),
+            })
+        };
         let effects = base.recorded_player_effects(player);
         let effects = effects.filter_map(|recorded| {
             Some(PlayerEffectSituation {
@@ -345,15 +356,8 @@ impl InformationSet {
             once_per_game: history.once_per_game(player).to_vec(),
             vstar_power_used: history.vstar_power_used(player),
             gx_attack_used: history.gx_attack_used(player),
-            last_attack: history.last_attack(player).and_then(|used| {
-                Some(LastAttackSituation {
-                    turn: used.turn.get(),
-                    card: id(used.card?)?,
-                    attack: used.attack,
-                    of: used.of,
-                    pokemon: self.field_number(player, used.pokemon),
-                })
-            }),
+            last_attack: history.last_attack(player).and_then(used_attack),
+            earlier_attacks: (history.earlier_attacks(player).filter_map(used_attack)).collect(),
             used_abilities: used_abilities.collect(),
             setup: base.setup_report(player),
         })

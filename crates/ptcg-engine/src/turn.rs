@@ -283,6 +283,17 @@ pub(crate) enum TurnFrame {
     /// 手番のプレイヤーが手札の `energy` を `to` につける前に、コインを投げる。オモテならつけ、ウラなら
     /// トラッシュする。
     AttachCoin { energy: CardIdx, to: CardIdx },
+    /// 手札から同時につけるエネルギーについて、1 枚ごとにコインを投げる。
+    AttachCoins {
+        /// コインを投げるカード。
+        energy: CardIdx,
+        /// 次にコインを投げるカード。
+        second: Option<CardIdx>,
+        /// もうオモテが出たカード。
+        passed: Option<CardIdx>,
+        /// つける先のポケモン。
+        to: CardIdx,
+    },
     /// 進化する前の効果のあと、手番のプレイヤーが、手札の `card` を出して `target` を進化させる。カードは手札に
     /// あるまま、相手に見せてある。
     Evolve { card: CardIdx, target: CardIdx },
@@ -396,6 +407,7 @@ impl TurnFrame {
             | TurnFrame::RetreatCoin { .. }
             | TurnFrame::TrainerCoin { .. }
             | TurnFrame::AttachCoin { .. }
+            | TurnFrame::AttachCoins { .. }
             | TurnFrame::Evolve { .. }
             | TurnFrame::End
             | TurnFrame::Ended => None,
@@ -451,6 +463,12 @@ impl TurnFrame {
             TurnFrame::AttachCoin { energy, to } => {
                 return actions::flip_to_attach(state, energy, to);
             }
+            TurnFrame::AttachCoins {
+                energy,
+                second,
+                passed,
+                to,
+            } => return actions::flip_to_attach_together(state, energy, second, passed, to),
             TurnFrame::Evolve { card, target } => {
                 actions::evolve_from_hand(state, turn.player(), card, target)?;
                 trigger::queue_moves(state);
@@ -518,6 +536,7 @@ impl TurnFrame {
             | TurnFrame::RetreatCoin { .. }
             | TurnFrame::TrainerCoin { .. }
             | TurnFrame::AttachCoin { .. }
+            | TurnFrame::AttachCoins { .. }
             | TurnFrame::Evolve { .. }
             | TurnFrame::RetreatSwitch
             | TurnFrame::KnockedOutNewActive { .. }
@@ -569,6 +588,7 @@ impl TurnFrame {
             | TurnFrame::RetreatCoin { .. }
             | TurnFrame::TrainerCoin { .. }
             | TurnFrame::AttachCoin { .. }
+            | TurnFrame::AttachCoins { .. }
             | TurnFrame::Evolve { .. }
             | TurnFrame::End
             | TurnFrame::Ended => Err(InternalError::UnexpectedChoice(choice)),
@@ -582,14 +602,21 @@ fn or_done(player: PlayerId, kind: DecisionKind, choices: Vec<Choice>) -> Option
     PendingDecision::new(player, kind, picks.choices(choices)?, picks)
 }
 
-/// `player` がベンチから新しいバトルポケモンを選ぶ判断。
+/// `player` の新しいバトルポケモンをベンチから選ぶ判断。きぜつのあとは、相手が選ぶことがある
+/// （[`Effect::ChooseNextActive`](crate::effect::Effect::ChooseNextActive)）。
 fn new_active(
     state: &GameState,
     player: PlayerId,
     reason: NewActiveReason,
 ) -> Option<PendingDecision> {
+    let by_opponent =
+        reason == NewActiveReason::KnockedOut && state.zones(player).next_active_by_opponent();
     PendingDecision::new(
-        player,
+        if by_opponent {
+            player.opponent()
+        } else {
+            player
+        },
         DecisionKind::NewActive { reason },
         actions::new_active_choices(state, player),
         Picks::ONE,
@@ -627,6 +654,18 @@ impl TurnFrame {
             TurnFrame::AttachCoin { energy, to } => state.turn().is_some_and(|turn| {
                 let zones = state.zones(turn.player());
                 zones.hand().contains(&energy) && zones.find_pokemon(to).is_some()
+            }),
+            TurnFrame::AttachCoins {
+                energy,
+                second,
+                passed,
+                to,
+            } => state.turn().is_some_and(|turn| {
+                let zones = state.zones(turn.player());
+                let mut others = second.into_iter().chain(passed);
+                zones.hand().contains(&energy)
+                    && others.all(|card| card != energy && zones.hand().contains(&card))
+                    && zones.find_pokemon(to).is_some()
             }),
             TurnFrame::Evolve { card, target } => state.turn().is_some_and(|turn| {
                 let zones = state.zones(turn.player());

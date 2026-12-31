@@ -8,7 +8,7 @@ use crate::catalog::{EnergyType, Hp, Resistance, RetreatCost, Weakness};
 use crate::damage::DamageCounters;
 use crate::derived::PokemonDerived;
 use crate::effect::{ChoicePurpose, EffectFrame, field_pokemon};
-use crate::history::Happening;
+use crate::history::{Happening, UsedAttack};
 use crate::ids::{
     AbilityIndex, AttackIndex, AttackRef, CardId, CardIdx, CardName, PlayerId, PokemonId,
 };
@@ -116,6 +116,8 @@ pub struct LastAttackView {
     attack: AttackIndex,
     of: CardId,
     pokemon: Option<CardIdx>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    by_gx_effect: bool,
 }
 
 impl LastAttackView {
@@ -147,6 +149,12 @@ impl LastAttackView {
     #[must_use]
     pub fn pokemon(self) -> Option<CardIdx> {
         self.pokemon
+    }
+
+    /// その効果で、GX ワザを使ったか。
+    #[must_use]
+    pub fn by_gx_effect(self) -> bool {
+        self.by_gx_effect
     }
 }
 
@@ -399,7 +407,19 @@ impl GameState {
     }
 
     pub(super) fn last_attack_view(&self, player: PlayerId) -> Option<LastAttackView> {
-        let used = self.history().last_attack(player)?;
+        self.history()
+            .last_attack(player)
+            .and_then(|used| self.used_attack_view(used))
+    }
+
+    pub(super) fn earlier_attack_views(&self, player: PlayerId) -> Vec<LastAttackView> {
+        let earlier = self.history().earlier_attacks(player);
+        earlier
+            .filter_map(|used| self.used_attack_view(used))
+            .collect()
+    }
+
+    fn used_attack_view(&self, used: UsedAttack) -> Option<LastAttackView> {
         let card = self.card(used.card?)?.id();
         Some(LastAttackView {
             turn: used.turn.get(),
@@ -407,6 +427,7 @@ impl GameState {
             of: used.of.unwrap_or(card),
             attack: used.attack,
             pokemon: self.top_card(used.pokemon),
+            by_gx_effect: used.by_gx_effect,
         })
     }
 

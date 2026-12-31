@@ -72,7 +72,7 @@ fn decision_kinds() -> Vec<DecisionKind> {
     kinds
 }
 
-const PROMPTS: [EffectPrompt; 10] = [
+const PROMPTS: [EffectPrompt; 11] = [
     EffectPrompt::Cards,
     EffectPrompt::Pokemon,
     EffectPrompt::Order,
@@ -87,9 +87,10 @@ const PROMPTS: [EffectPrompt; 10] = [
         name: CardName(CardId(1)),
     },
     EffectPrompt::RockPaperScissors { round: 2 },
+    EffectPrompt::PokemonType,
 ];
 
-const TIMINGS: [TriggerTiming; 8] = [
+const TIMINGS: [TriggerTiming; 9] = [
     TriggerTiming::OnDamaged,
     TriggerTiming::OnKnockOut,
     TriggerTiming::OnAttachEnergy,
@@ -98,6 +99,7 @@ const TIMINGS: [TriggerTiming; 8] = [
     TriggerTiming::Checkup,
     TriggerTiming::OnBenched,
     TriggerTiming::OnDiscardedFromDeck,
+    TriggerTiming::OnDiscardedByTrainer,
 ];
 
 fn choices(card: CardIdx, target: CardIdx) -> Vec<Choice> {
@@ -462,6 +464,10 @@ fn vocabulary_names_match_the_dictionary() {
             E::CalculatesWeaknessOnBench,
             E::TypesOfOpponentsActive,
             E::NegateStadiums,
+            E::GxAttackAgain,
+            E::DiscardsNextStadium,
+            E::PoisonFollowsTrainerSwitch,
+            E::ReturnsFromActiveToDeck,
         ],
     );
     check_names(
@@ -492,6 +498,8 @@ fn vocabulary_names_match_the_dictionary() {
             TriggerWhen::OwnActiveBenched,
             TriggerWhen::EnergyOfAttachedFromHand(T::Water),
             TriggerWhen::DiscardedFromHandByOpponent,
+            TriggerWhen::DiscardedByOwnTrainer(CardId(1)),
+            TriggerWhen::OpponentRetreated,
         ],
     );
 }

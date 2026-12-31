@@ -401,7 +401,7 @@ fn take_unseen(count: u16, to: Destination, v: &mut Vars) -> Result<Effect, Buil
 }
 
 /// 相手のベンチポケモンを 1 匹選び、バトルポケモンと入れ替える。
-fn call_up(v: &mut Vars) -> Result<Effect, BuildError> {
+pub(super) fn call_up(v: &mut Vars) -> Result<Effect, BuildError> {
     let chosen = v.fresh()?;
     Ok(Effect::seq([
         choose_pokemon(PokemonGroup::Bench(OPPONENT), PokemonFilter::Any, 1, chosen),

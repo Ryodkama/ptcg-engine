@@ -415,6 +415,9 @@ pub struct PlayerZones {
     /// このプレイヤーから行う。
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     trims_first: bool,
+    /// きぜつのあとでバトル場に出すポケモンを、相手が選ぶか。出すまで続く。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    next_active_by_opponent: bool,
     /// このプレイヤーが出したスタジアム。場のスタジアムは両者を合わせて 1 枚まで。
     stadium: Option<CardIdx>,
     /// `stadium` と組み合わせて 1 枚のスタジアムになっているカード。
@@ -462,6 +465,8 @@ pub(crate) struct UncheckedPlayerZones {
     bench_capacity: u8,
     #[serde(default)]
     trims_first: bool,
+    #[serde(default)]
+    next_active_by_opponent: bool,
     // スタジアムと使っている途中のカードを持つ前に保存した状態も読めるようにする。
     #[serde(default)]
     stadium: Option<CardIdx>,
@@ -488,6 +493,7 @@ impl UncheckedPlayerZones {
             bench,
             bench_capacity,
             trims_first,
+            next_active_by_opponent,
             stadium,
             stadium_partner,
             stadium_turned,
@@ -503,6 +509,7 @@ impl UncheckedPlayerZones {
             bench,
             bench_capacity,
             trims_first,
+            next_active_by_opponent,
             stadium,
             stadium_partner,
             stadium_turned,
@@ -565,6 +572,7 @@ impl Default for PlayerZones {
             bench: ArrayVec::new(),
             bench_capacity: DEFAULT_BENCH_CAPACITY,
             trims_first: false,
+            next_active_by_opponent: false,
             stadium: None,
             stadium_partner: None,
             stadium_turned: false,
@@ -938,6 +946,14 @@ impl PlayerZones {
 
     pub(crate) fn trims_first(&self) -> bool {
         self.trims_first
+    }
+
+    pub(crate) fn set_next_active_by_opponent(&mut self, by_opponent: bool) {
+        self.next_active_by_opponent = by_opponent;
+    }
+
+    pub(crate) fn next_active_by_opponent(&self) -> bool {
+        self.next_active_by_opponent
     }
 
     /// ベンチの枠の数を変える。呼ぶ側が範囲（`MAX_BENCH` 以下で、今の枚数以上）を確かめる。

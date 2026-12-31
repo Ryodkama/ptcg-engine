@@ -365,6 +365,15 @@ pub struct RareTraits {
     pub shelters_field: bool,
     /// 使うポケモンの残り HP で、ワザのダメージを変える（[`FieldState::DamagedWithHpAtMost`]）。
     pub strengthens_hurt_user: bool,
+    /// 自分のトレーナーズの効果でトラッシュされたときに働く（[`TriggerWhen::DiscardedByOwnTrainer`]）。
+    pub heard_when_discarded: bool,
+    /// 相手のポケモンがにげたときに働く（[`TriggerWhen::OpponentRetreated`]）。
+    pub hears_retreat: bool,
+    /// 手札からエネルギーを 2 枚同時につけられる（[`ContinuousEffect::TwoEnergiesFromHand`]）。
+    pub two_energies_from_hand: bool,
+    /// ほかのポケモンか、決まったどうぐを手札から出したときに使える特性（[`DeclaredWhen::PlayedWithAttack`]、
+    /// [`DeclaredWhen::ToolAttachedNamed`]）。
+    pub hears_played_cards: bool,
 }
 
 impl RareTraits {
@@ -418,6 +427,7 @@ impl RareTraits {
                 ..
             })
         );
+        self.two_energies_from_hand |= *effect == ContinuousEffect::TwoEnergiesFromHand;
         self.makes_coins_tails |= *effect == ContinuousEffect::CoinsAreTails;
         self.changes_supporters |= matches!(effect, ContinuousEffect::SupportersOnlyDraw(_));
         self.returned_when_discarded |= *effect == ContinuousEffect::DiscardedToHand;
@@ -432,6 +442,19 @@ impl RareTraits {
         Self {
             used_from_discard: used(UseFrom::Discard),
             used_when_drawn: used(UseFrom::Drawn),
+            hears_played_cards: (abilities.iter().filter_map(|a| a.declared.as_ref())).any(
+                |declared| {
+                    let when = declared.when;
+                    matches!(
+                        when,
+                        DeclaredWhen::PlayedWithAttack(_) | DeclaredWhen::ToolAttachedNamed(_)
+                    )
+                },
+            ),
+            heard_when_discarded: (abilities.iter().flat_map(|ability| &ability.triggers))
+                .any(|trigger| matches!(trigger.when, TriggerWhen::DiscardedByOwnTrainer(_))),
+            hears_retreat: (abilities.iter().flat_map(|ability| &ability.triggers))
+                .any(|trigger| trigger.when == TriggerWhen::OpponentRetreated),
             ..self
         }
     }
@@ -479,6 +502,10 @@ impl RareTraits {
             changes_energy_types: self.changes_energy_types || other.changes_energy_types,
             shelters_field: self.shelters_field || other.shelters_field,
             strengthens_hurt_user: self.strengthens_hurt_user || other.strengthens_hurt_user,
+            heard_when_discarded: self.heard_when_discarded || other.heard_when_discarded,
+            hears_retreat: self.hears_retreat || other.hears_retreat,
+            hears_played_cards: self.hears_played_cards || other.hears_played_cards,
+            two_energies_from_hand: self.two_energies_from_hand || other.two_energies_from_hand,
         }
     }
 }
@@ -659,6 +686,23 @@ pub enum EnergyType {
     Fairy,
     /// 無色
     Colorless,
+}
+
+impl EnergyType {
+    /// すべてのタイプ。
+    pub const ALL: [EnergyType; 11] = [
+        EnergyType::Grass,
+        EnergyType::Fire,
+        EnergyType::Water,
+        EnergyType::Lightning,
+        EnergyType::Psychic,
+        EnergyType::Fighting,
+        EnergyType::Darkness,
+        EnergyType::Metal,
+        EnergyType::Dragon,
+        EnergyType::Fairy,
+        EnergyType::Colorless,
+    ];
 }
 
 /// にげるためのエネルギーの数（カードの表記の【無】の数）。
