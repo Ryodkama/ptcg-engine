@@ -179,6 +179,8 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::IgnoresOpponentsActiveEffects
         | E::IgnoresResistance
         | E::IgnoresWeakness
+        | E::DiscardedToHand
+        | E::KnocksOutToLostZone
         | E::NoDamageFromOwnAttacks
         | E::KeepsBasicEnergies
         | E::AddTypesOfOwnBench
@@ -208,6 +210,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::NoOpponentsAbilityEffects
         | E::CountersCannotMove
         | E::StaysInDiscard
+        | E::StadiumIgnoresTrainers
         | E::KnockedOutToLostZone
         | E::PrizesToLostZone
         | E::NoEnergyFromHand
@@ -236,6 +239,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
         | E::EnergiesAre(energy_type)
         | E::EvolveOnEnteredTurn(energy_type)
         | E::WeaknessType(energy_type)
+        | E::WeaknessNotCalculated(energy_type)
         | E::OnlyTypeInPlay(energy_type) => argument(Argument::Type(energy_type)),
         E::MaxHp(change)
         | E::DamageToOpponentsActive(change)
@@ -320,7 +324,7 @@ fn continuous(effect: ContinuousEffect) -> Detail {
                 ..amount(damage)
             }
         }
-        E::NoTrainerEffects(kind) | E::CannotPlay(kind) => argument(Argument::Trainer(kind)),
+        E::NoTrainerEffects(kind) | E::NoOwnersTrainerEffects(kind) | E::CannotPlay(kind) => argument(Argument::Trainer(kind)),
         E::NoCondition(ConditionImmunity::All) | E::RecoversFrom(ConditionImmunity::All) => NOTHING,
         E::NoCondition(ConditionImmunity::Only(condition))
         | E::RecoversFrom(ConditionImmunity::Only(condition)) => {

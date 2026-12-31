@@ -473,7 +473,8 @@ pub enum Effect {
     /// つけ替える先につけられない特殊エネルギーは、すぐトラッシュする（上級ガイド p.30）。
     /// つける先がこの効果を受けないなら、つけずにトラッシュする（公式 Q&A のシンボラー、スイクンと、
     /// テラキオンEX「パンプスマッシュ」、ビクティニEX「エナジーターボ」、メガライボルトEX「ターボボルト」）。
-    /// どこから選んでも行えたことになり、「その後」も行う（つけ替えの扱いから類推）。
+    /// つけたことにならないので、「その後」は行わない（公式 Q&A のアリアドス「トラップスレッド」と溶接工、
+    /// リグレー「ちょっとずらす」とミストエネルギー）。手札からつけられないポケモンも同じ（類推）。
     /// 互換モードでは、場の外のカードは動かさない（#263）。
     /// 相手のポケモンには、自分のカードをつけない。
     /// 「エネルギーをつけるたび」の効果は、効果を解決し終えてから、つけた枚数ぶん働く（上級ガイド p.29、54）。
@@ -672,6 +673,11 @@ pub enum Effect {
         /// 置く枚数。
         count: Expr,
     },
+    /// `player` の山札のいちばん上のカードを、誰も見ずに、山札の下にもどす。
+    PutDeckTopOnBottom {
+        /// 山札の持ち主。
+        player: PlayerSpec,
+    },
     /// `player` の、ウラになっているサイドのオモテを、効果を使ったプレイヤーがすべて見る。見たカードを、並びの順に
     /// `store` に入れる。サイドの並びは変えない。
     LookAtPrizes {
@@ -802,6 +808,8 @@ pub enum PokemonGroup {
     Field(PlayerSpec),
     /// おたがいの場のポケモン全員。自分、相手の順。
     BothFields,
+    /// おたがいのベンチポケモン全員。自分、相手の順。
+    BothBenches,
 }
 
 /// ワザを選ぶ元（[`Effect::ChooseAttack`]）。
@@ -916,6 +924,9 @@ pub struct PokemonTraits {
     /// [`PokemonTraits::energy_type`] の代わりに、このタイプでもよい（「超または鋼ポケモン」）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub or_type: Option<EnergyType>,
+    /// さらに、このタイプでもよい（「草または炎または水タイプ」）。[`PokemonTraits::or_type`] と一緒に使う。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub third_type: Option<EnergyType>,
     /// 「（悪ポケモンをのぞく）」。このタイプのポケモンを除く。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub except_type: Option<EnergyType>,
@@ -947,6 +958,9 @@ pub struct PokemonTraits {
     /// 「ポケモンのどうぐ」を、もう 1 枚つけられる。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tool_room: bool,
+    /// 「ポケモンのどうぐ」がついていない。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub without_tool: bool,
     /// 特性を持つ。特性がなくなっているポケモンは含まない（上級ガイド p.47）。
     pub with_ability: bool,
     /// ついているエネルギー。
@@ -958,6 +972,18 @@ pub struct PokemonTraits {
     pub damaged: bool,
     /// 残り HP。
     pub remaining_hp: Option<(Cmp, Hp)>,
+    /// 最大 HP がこの値以上。増減する効果を反映する。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_hp_at_least: Option<Hp>,
+    /// にげるためのエネルギーが、ちょうどこの個数。増減する効果を反映する。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retreat_cost: Option<RetreatCost>,
+    /// `PlayerSpec` の場のポケモンのどれかと、同じ名前。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same_name_as_field: Option<PlayerSpec>,
+    /// ダメカンがのっているか、特殊状態（[`PokemonFilter::DamagedOrInCondition`]）。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub damaged_or_in_condition: bool,
 }
 
 /// カードを選ぶ元。
@@ -1065,6 +1091,9 @@ pub enum CardFilter {
     /// `PlayerSpec` の場のポケモンのどれかと、同じ名前のポケモン（「相手の場のポケモンと同じ名前の
     /// ポケモン」）。
     SameNameAsField(PlayerSpec),
+    /// `PlayerSpec` の場のポケモンのどれかと、同じタイプのポケモン。場のポケモンのタイプは、タイプを足す効果を
+    /// 反映する。
+    SharesTypeWithField(PlayerSpec),
     /// 変数に入れたカードではないカード（「（このカードの効果でトラッシュしたエネルギーは選べない。）」）。
     NotChosen(Var),
     /// 対象のポケモンのどれかから、そのまま進化するカード（「このポケモンから進化するカード」）。
@@ -1190,6 +1219,8 @@ pub enum Expr {
     CountOf(Var, CardFilter),
     /// 変数に入れたポケモンと基本エネルギーのタイプの数（「見せたポケモンのタイプの数」）。同じタイプは 1 つと数える。
     TypesOf(Var),
+    /// 変数に入れたポケモンのカードに書かれている HP の合計。ポケモンでないカードは 0。
+    PrintedHpOf(Var),
     /// 変数に入れた、場のポケモンについているカードが、このタイプのエネルギーの何個ぶんとして働くか（「トラッシュした
     /// 闘エネルギーの数」。公式 Q&A のボスゴドラ「ロックスタンプ」とダブルマグマエネルギー）。ついている間に数える。
     EnergiesAmong(Var, EnergyType),
@@ -1384,7 +1415,8 @@ pub enum Cond {
     /// [`Cond::EnergiesOverCost`] と同じ。
     EnergiesOverCostOfEach(Vec<EnergyType>),
     /// 変数に入れたワザに必要なエネルギーが、このポケモンについている。カードに書かれたエネルギーで比べ、減らす効果は
-    /// 働かない（公式 Q&A のメタモン「どこでもコピー」とカウンターゲイン）。
+    /// 働かない（公式 Q&A のメタモン「どこでもコピー」とカウンターゲイン）。ワザの効果文の条件でエネルギーが要らない
+    /// なら、ついているとみなす（同じくヤドキング「まるごし」）。
     HasEnergyFor(Var),
     /// 対象のどれかがバトル場にいる（「このカードをつけているポケモンがバトル場にいるなら」）。
     IsActive(Target),
@@ -1402,6 +1434,8 @@ pub enum Cond {
     VstarPowerUsed(PlayerSpec),
     /// この対戦で、`player` が GX ワザを使っていた（「自分がすでにGXワザを使っていたなら」）。
     GxAttackUsed(PlayerSpec),
+    /// 前の `player` の番に、`player` のポケモンが GX ワザを使っていた。
+    GxAttackedLastTurn(PlayerSpec),
     /// `player` の場のポケモンのどれかと同じ名前のポケモンが、効果を使うプレイヤーの山札に残っているかも
     /// しれない。デッキに入れられる枚数が、すべて自分の場とトラッシュに見えている名前は、残っていない
     /// （公式 Q&A のラブラブボール）。
@@ -1520,6 +1554,7 @@ impl Effect {
             | Effect::ReplacePrizes { player }
             | Effect::ShufflePrizes { player }
             | Effect::PutDeckTopInPrizes { player, .. }
+            | Effect::PutDeckTopOnBottom { player }
             | Effect::WinGame { player }
             | Effect::EndAttackEffects { player }
             | Effect::ApplyContinuousToPlayer { player, .. } => Recipient::Player(*player),
@@ -2277,6 +2312,7 @@ impl CardFilter {
             | CardFilter::WithSkill(_)
             | CardFilter::NotChosen(_)
             | CardFilter::SameNameAsField(_)
+            | CardFilter::SharesTypeWithField(_)
             | CardFilter::EvolvesFromCard(_)
             | CardFilter::EvolvesFromNameContains(_)
             | CardFilter::DifferentNameFromPicked
@@ -2321,6 +2357,7 @@ impl CardFilter {
             | CardFilter::WithSkill(_)
             | CardFilter::NotChosen(_)
             | CardFilter::SameNameAsField(_)
+            | CardFilter::SharesTypeWithField(_)
             | CardFilter::EvolvesFromCard(_)
             | CardFilter::EvolvesFromNameContains(_)
             | CardFilter::DifferentNameFromPicked

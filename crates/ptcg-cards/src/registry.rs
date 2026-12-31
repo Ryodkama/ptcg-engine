@@ -20,7 +20,7 @@ use ptcg_engine::{
 use crate::generated::GeneratedEntries;
 
 pub use attack_text::{
-    AttackText, AttackTextError, TextPart, also_damage, also_damage_by,
+    AttackText, AttackTextError, TextPart, aimed_at, also_damage, also_damage_by,
     also_damage_without_weakness, alternate_cost, become_damage, before_damage, bonus_damage,
     damage_weakness, effects, gx_attack, ignoring_effects, minus_damage, times_damage, unprinted,
     usable_asleep, usable_from_bench, usable_on_first_turn, usable_when, vstar_power,
@@ -63,6 +63,8 @@ pub enum TrainerText {
     /// スタジアム：おたがいのプレイヤーが自分の番ごとに 1 回使える効果（「自分の番ごとに1回、
     /// 〜してよい」）。手札から使う効果と取り違えないよう、[`stadium_use`] で作る。
     StadiumUse(Box<UseEffect>),
+    /// スタジアム：おたがいのプレイヤーが自分の番ごとに 1 回使える効果と、場にあるかぎり働く効果。
+    StadiumUseWithPassives(Box<UseEffect>, Vec<Passive>),
     /// ポケモンのどうぐとスタジアム：場にあるかぎり働く効果。
     Passives(Vec<Passive>),
     /// スタジアム：場に出ている `replaces` と同じ名前のスタジアムをトラッシュしなければ場に出せず、それを出した番でも

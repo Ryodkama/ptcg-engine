@@ -18,8 +18,8 @@ use ptcg_engine::{
 use super::{Whole, draw_up_to};
 use crate::phrase::fossils::devolve_all;
 use crate::phrase::{
-    BuildError, Vars, all_cards, at_least_one, at_most, choose_pokemon, discard_all, exactly, hand,
-    hand_of, indicator, look_at_hand, move_chosen, mul, own_deck, units, up_to,
+    Bound, BuildError, Vars, all_cards, at_least_one, at_most, choose_pokemon, discard_all,
+    exactly, hand, hand_of, indicator, look_at_hand, move_chosen, mul, own_deck, units, up_to,
 };
 use crate::slot::{any_energy, name_part};
 
@@ -167,6 +167,41 @@ pub(super) fn spread_counters_of(
             },
         ),
     ])
+}
+
+/// 相手の `among` のポケモンを `{n}` 回選び（1 匹を 2 回以上選べる）、選んだ全員に、選んだ回数×`{n}` ダメージ。
+pub(super) fn repeated_hits(
+    p: &Bound,
+    among: PokemonFilter,
+    v: &mut Vars,
+) -> Result<AttackText, BuildError> {
+    let (picked, field, each) = (v.fresh()?, v.fresh()?, v.fresh()?);
+    let times = Expr::TimesPicked {
+        picked,
+        pokemon: each,
+    };
+    let hit = DamageSpec {
+        weakness: WeaknessRule::Never,
+        ..DamageSpec::new(Target::Chosen(each), mul(times, p.n(1)?))
+    };
+    Ok(effects(Effect::seq([
+        Effect::ChoosePokemon {
+            chooser: YOU,
+            from: PokemonGroup::Field(OPPONENT),
+            filter: among,
+            selection: Selection::Repeated(Expr::Const(p.n(0)?)),
+            store: picked,
+        },
+        Effect::CollectPokemon {
+            target: Target::Chosen(picked),
+            store: field,
+        },
+        Effect::ForEachPokemon {
+            pokemon: field,
+            each,
+            body: Box::new(Effect::Damage(hit)),
+        },
+    ])))
 }
 
 /// ワザの効果文の全体の型。
@@ -319,35 +354,7 @@ pub(crate) const ATTACKS: &[Whole<AttackText>] = &[
     Whole {
         key: "相手のポケモンを{n}回選び、選んだポケモン全員に、弱点・抵抗力を計算せず、選んだ回数×{n}ダメージ。\
               （1匹を2回以上選べる。）",
-        build: |p, v| {
-            let (picked, field, each) = (v.fresh()?, v.fresh()?, v.fresh()?);
-            let times = Expr::TimesPicked {
-                picked,
-                pokemon: each,
-            };
-            let hit = DamageSpec {
-                weakness: WeaknessRule::Never,
-                ..DamageSpec::new(Target::Chosen(each), mul(times, p.n(1)?))
-            };
-            Ok(effects(Effect::seq([
-                Effect::ChoosePokemon {
-                    chooser: YOU,
-                    from: PokemonGroup::Field(OPPONENT),
-                    filter: PokemonFilter::Any,
-                    selection: Selection::Repeated(Expr::Const(p.n(0)?)),
-                    store: picked,
-                },
-                Effect::CollectPokemon {
-                    target: Target::Chosen(picked),
-                    store: field,
-                },
-                Effect::ForEachPokemon {
-                    pokemon: field,
-                    each,
-                    body: Box::new(Effect::Damage(hit)),
-                },
-            ])))
-        },
+        build: |p, v| repeated_hits(p, PokemonFilter::Any, v),
     },
     // トラッシュするのは効果なので、きぜつではなく、サイドもとらない。
     Whole {

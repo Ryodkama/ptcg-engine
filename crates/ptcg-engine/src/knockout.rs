@@ -112,13 +112,19 @@ pub(crate) enum KnockOutFrame {
         /// 続けてきぜつしたときの、それまでにとることになったサイドの枚数。
         owed: Option<Owed>,
     },
-    /// きぜつした `pokemon` を手札にもどす効果と、ロストゾーンに置く効果のどちらを先に行うかを、持ち主が選ぶ
-    /// （公式 Q&A のランクルスとロストシティ）。先に行ったほうだけが働く。
+    /// きぜつした `pokemon` と、ついているカードの行き先を変える効果のどれを先に行うかを、持ち主が選ぶ（公式 Q&A の
+    /// ランクルスとロストシティ、バンギラスGX「ロストアウト」）。
     HandOrLostZone {
-        /// きぜつしたポケモン。
+        /// きぜつしたポケモン。手札にもどす効果は、このポケモンのカードで選ぶ。
         pokemon: PokemonId,
         /// ロストゾーンに置く効果のカード。
         lost_by: CardIdx,
+        /// ほかの効果のカード。ロストゾーンに置くもう 1 つの効果か、トラッシュされるときに手札にもどる、ついているカード。
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        others: Vec<CardIdx>,
+        /// ポケモンを手札にもどす効果は、もう行ったか、働いていないか。
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        only_attached: bool,
     },
     /// 効果できぜつさせた `pokemon` のきぜつの処理を始め、トラッシュするときに、いちばん上のカードを `to` に
     /// つける（マルマイン「エネエネサンダー」）。
@@ -191,6 +197,10 @@ pub(crate) struct AttackKnockOut {
     /// きぜつしたポケモンに、ダメージを受ける前はダメカンがのっていなかったか。
     #[serde(default)]
     pub(crate) at_full_hp: bool,
+    /// ついているカードごとロストゾーンに置くなら、その効果を受けてワザを使ったポケモンのカード。きぜつの処理だけが使い、
+    /// 記録には残さない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) lost_by: Option<CardIdx>,
 }
 
 impl AttackKnockOut {
@@ -233,7 +243,7 @@ impl Survivor {
 }
 
 /// きぜつしたポケモン 1 匹。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct KnockedOut {
     pokemon: PokemonId,
     /// 相手がとるサイドの枚数。きぜつしたときに決まるので、きぜつしたときの効果でどうぐやエネルギーが
@@ -242,11 +252,21 @@ pub(crate) struct KnockedOut {
     /// トラッシュせず、手札にもどすか。`prizes` と同じく、きぜつしたときに決まる。
     to_hand: bool,
     /// 付いている基本エネルギーを、トラッシュせずに手札にもどすか。`to_hand` と同じく、きぜつしたときに決まる。
+    /// `all_lost_by` より先に行う（公式の記述なし）。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     energies_to_hand: bool,
     /// トラッシュせず、ロストゾーンに置く効果のカード。`to_hand` と同じく、きぜつしたときに決まる。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lost_by: Option<CardIdx>,
+    /// ついているカードも、トラッシュせず、ロストゾーンに置く効果のカード（「ロストアウト」）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    all_lost_by: Option<CardIdx>,
+    /// `all_lost_by` の効果より先に、トラッシュされるときに手札にもどる効果を行う、ついているカード。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    returned_first: Vec<CardIdx>,
+    /// 行き先を変える効果の順番のうち、決まったもの。
+    #[serde(default, skip_serializing_if = "FirstMove::is_undecided")]
+    first: FirstMove,
     /// サイドをとれないか。きぜつしたときの効果で多くとることも、できない。
     #[serde(default)]
     no_prizes: bool,
@@ -256,6 +276,23 @@ pub(crate) struct KnockedOut {
     /// いちばん上のカードを、トラッシュする代わりにつける、場のポケモン。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attach_to: Option<PokemonId>,
+}
+
+/// きぜつしたポケモンの行き先を変える効果のうち、先に行うもの。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+enum FirstMove {
+    #[default]
+    Undecided,
+    /// ポケモンを手札にもどす。
+    ToHand,
+    /// ついているカードごとロストゾーンに置く。
+    AllLost,
+}
+
+impl FirstMove {
+    fn is_undecided(&self) -> bool {
+        *self == FirstMove::Undecided
+    }
 }
 
 /// きぜつしたポケモン `pokemon` の、相手がとるサイドの枚数を変える。きぜつしたときの効果が使う。もう処理を
@@ -291,13 +328,35 @@ fn pending(state: &mut GameState, pokemon: PokemonId) -> Option<&mut KnockedOut>
     batches.flatten().find(|ko| ko.pokemon == pokemon)
 }
 
-/// 手札にもどすかロストゾーンに置くかを、持ち主がまだ選んでいない、場のポケモン。
+/// 行き先を変える効果の順番で結果が変わるのに、持ち主がまだ選んでいない、場のポケモン。
 fn undecided_place(state: &GameState, knocked_out: &[KnockedOut]) -> Option<KnockOutFrame> {
     knocked_out.iter().find_map(|ko| {
-        let lost_by = ko.lost_by.filter(|_| ko.to_hand)?;
-        field_card(state, ko.pokemon)?;
-        let pokemon = ko.pokemon;
-        Some(KnockOutFrame::HandOrLostZone { pokemon, lost_by })
+        let mut sources = ko.lost_by.into_iter().chain(ko.all_lost_by);
+        let lost_by = sources.next()?;
+        if ko.first == FirstMove::AllLost {
+            return None;
+        }
+        let card = field_card(state, ko.pokemon)?;
+        let mut others: Vec<CardIdx> = sources.collect();
+        let two_lost = !others.is_empty();
+        let to_hand = ko.to_hand && ko.first.is_undecided();
+        let mut has_attached = false;
+        if ko.all_lost_by.is_some() {
+            let attached = state.cards_attached_to(card);
+            has_attached = attached
+                .iter()
+                .any(|card| !ko.returned_first.contains(card));
+            let returns =
+                |card: &CardIdx| !ko.returned_first.contains(card) && state.returns_to_hand(*card);
+            others.extend(attached.into_iter().filter(returns));
+        }
+        let matters = to_hand || others.len() > usize::from(two_lost) || two_lost && has_attached;
+        matters.then_some(KnockOutFrame::HandOrLostZone {
+            pokemon: ko.pokemon,
+            lost_by,
+            others,
+            only_attached: !to_hand,
+        })
     })
 }
 
@@ -396,7 +455,10 @@ fn begin(
                 owner,
                 card,
                 types: types.unwrap_or_default(),
-                attack,
+                attack: attack.map(|attack| AttackKnockOut {
+                    lost_by: None,
+                    ..attack
+                }),
             });
         }
         state.push_trigger_event(TriggerEvent::KnockedOut {
@@ -421,13 +483,17 @@ fn begin(
         let to_hand = values.is_some_and(|p| p.knocked_out_to_hand(catalog, attack, owner));
         let energies_to_hand =
             values.is_some_and(|p| p.knocked_out_energies_to_hand(catalog, attack, owner));
+        let lost_by = values.and_then(PokemonDerived::knocked_out_to_lost_zone);
         let prizes_discarded = values.is_some_and(|p| p.discards_prizes(catalog, attack, owner));
         knocked_out.push(KnockedOut {
             pokemon,
             prizes: change_once(state, owner, once.unwrap_or_default(), prizes),
             to_hand,
             energies_to_hand,
-            lost_by: values.and_then(PokemonDerived::knocked_out_to_lost_zone),
+            lost_by,
+            all_lost_by: attack.and_then(|attack| attack.lost_by),
+            returned_first: Vec::new(),
+            first: FirstMove::default(),
             no_prizes,
             prizes_discarded,
             attach_to: None,
@@ -638,9 +704,12 @@ fn trash(
         if ko.energies_to_hand {
             return_basic_energies(state, card)?;
         }
+        if ko.all_lost_by.is_some() {
+            state.lose_attached(card, &ko.returned_first)?;
+        }
         if ko.to_hand {
             state.return_pokemon_to_hand(card)?;
-        } else if ko.lost_by.is_some() {
+        } else if ko.lost_by.or(ko.all_lost_by).is_some() {
             state.lose_pokemon(card)?;
         } else {
             state.move_card(card, from, Location::new(owner, Zone::Discard))?;
@@ -1029,13 +1098,21 @@ impl KnockOutFrame {
                 let choices = picks.choices(left.copied().map(Choice::Card).collect())?;
                 PendingDecision::new(player, DecisionKind::TrimTools { count }, choices, picks)
             }
-            KnockOutFrame::HandOrLostZone { pokemon, lost_by } => {
+            KnockOutFrame::HandOrLostZone {
+                pokemon,
+                lost_by,
+                ref others,
+                only_attached,
+            } => {
                 let card = field_card(state, pokemon)?;
                 let owner = state.card(card)?.owner();
                 let kind = DecisionKind::TriggerOrder {
                     timing: TriggerTiming::OnKnockOut,
                 };
-                let choices = vec![Choice::Card(card), Choice::Card(lost_by)];
+                let to_hand = (!only_attached).then_some(card);
+                let sources = to_hand.into_iter().chain([lost_by]);
+                let sources = sources.chain(others.iter().copied());
+                let choices = sources.map(Choice::Card).collect();
                 PendingDecision::new(owner, kind, choices, Picks::ONE)
             }
             KnockOutFrame::Trash { .. }
@@ -1066,10 +1143,27 @@ impl KnockOutFrame {
                 },
             )),
             // `decision` の選択肢と同じ並び。
-            KnockOutFrame::HandOrLostZone { .. } => Some(ChoicePurpose::by_choice_of(vec![
-                Purpose::ToHand,
-                Purpose::ToLostZone,
-            ])),
+            KnockOutFrame::HandOrLostZone {
+                pokemon,
+                ref others,
+                only_attached,
+                ..
+            } => {
+                let attached = field_card(state, pokemon)
+                    .map_or_else(Vec::new, |card| state.cards_attached_to(card));
+                let to_hand = (!only_attached).then_some(Purpose::ToHand);
+                let others = others.iter().map(|other| {
+                    if attached.contains(other) {
+                        Purpose::ToHand
+                    } else {
+                        Purpose::ToLostZone
+                    }
+                });
+                let purposes = to_hand.into_iter().chain([Purpose::ToLostZone]);
+                Some(ChoicePurpose::by_choice_of(
+                    purposes.chain(others).collect(),
+                ))
+            }
             KnockOutFrame::DiscardOrLostZone { .. } => Some(ChoicePurpose::by_choice_of(vec![
                 Purpose::Discard,
                 Purpose::ToLostZone,
@@ -1130,6 +1224,7 @@ impl KnockOutFrame {
                     // 手札にもどす効果などより、つけるこの効果が先に決まっている。
                     ko.to_hand = false;
                     ko.lost_by = None;
+                    ko.all_lost_by = None;
                     ko.attach_to = Some(to);
                 }
             }
@@ -1193,12 +1288,24 @@ impl KnockOutFrame {
             }));
             return Ok(());
         }
-        if let KnockOutFrame::HandOrLostZone { pokemon, lost_by } = self {
+        if let KnockOutFrame::HandOrLostZone { pokemon, .. } = self {
+            let Choice::Card(first) = choice else {
+                return Err(InternalError::UnexpectedChoice(choice));
+            };
+            let top = field_card(state, pokemon);
             if let Some(ko) = pending(state, pokemon) {
-                if choice == Choice::Card(lost_by) {
-                    ko.to_hand = false;
-                } else {
+                if top == Some(first) {
                     ko.lost_by = None;
+                    ko.first = FirstMove::ToHand;
+                } else if ko.lost_by == Some(first) {
+                    ko.to_hand = false;
+                    ko.all_lost_by = None;
+                } else if ko.all_lost_by == Some(first) {
+                    ko.to_hand = false;
+                    ko.lost_by = None;
+                    ko.first = FirstMove::AllLost;
+                } else {
+                    ko.returned_first.push(first);
                 }
             }
             return Ok(());

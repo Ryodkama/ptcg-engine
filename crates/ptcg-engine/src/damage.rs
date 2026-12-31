@@ -349,7 +349,7 @@ pub(crate) fn attack_damage(
     };
     let weakness = calculates_weakness.then(|| {
         let defender = Defender {
-            weakness: defender_values.weakness().filter(|_| {
+            weakness: defender_values.calculated_weakness().filter(|_| {
                 spec.weakness != WeaknessRule::NoWeakness
                     && !(attacker.values()).is_some_and(PokemonDerived::ignores_weakness)
             }),

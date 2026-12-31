@@ -19,7 +19,7 @@ pub use db::{
     CardDb, CardDbError, Coverage, DECK_SIZE, DeckError, DeckProblem, EffectError, EffectSlot,
     EffectSource, MAX_COPIES_PER_NAME, MissingText, ReplacementForm, TextCount,
 };
-pub use name_part::{NAME_PARTS, name_part_id};
+pub use name_part::{NAME_PARTS, name_group, name_part_id, name_part_word};
 pub use owner::{OWNERS, owner_id, owner_of};
 pub use registry::{
     AttackTextError, ParamError, Placeholder, RegistryError, TemplateError, TextKind,
@@ -39,8 +39,8 @@ pub mod parts {
     pub use crate::registry::{
         AttackText, EX_SUFFIXES, NAME_QUOTES, Params, Template, TextPart, TrainerText,
         activated_as_prize, activated_in_discard, activated_in_hand, activated_in_hand_once,
-        activated_when, activated_when_drawn, active_in_setup, also_damage, also_damage_by,
-        also_damage_without_weakness, alternate_cost, become_damage, before_damage,
+        activated_when, activated_when_drawn, active_in_setup, aimed_at, also_damage,
+        also_damage_by, also_damage_without_weakness, alternate_cost, become_damage, before_damage,
         before_evolving, benched_from_hand, benched_only_by, bonus_damage, damage_weakness,
         declared, declared_and_triggered, effects, gx_attack, ignoring_effects, minus_damage,
         name_in_data, normalize, only_by_replacing, passives, placed_going_second, stadium_use,

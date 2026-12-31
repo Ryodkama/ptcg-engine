@@ -1,7 +1,7 @@
 //! BW 期と XY 期の残りのカードの効果文（#364）が、対戦で働くことのテスト。
 
 use ptcg_cards_macros::effect_test;
-use ptcg_engine::testing::{Game, OPPONENT, YOU, pokemon};
+use ptcg_engine::testing::{Game, OPPONENT, Side, YOU, pokemon};
 use ptcg_engine::{
     CardId, CardTag, CardTags, Choice, CoinFace, CoinFace::Heads, CoinFace::Tails, DecisionKind,
     EnergyType, PlayerId, Resistance, RetreatCost, SpecialCondition, Stage, TrainerKind, Weakness,
@@ -148,6 +148,35 @@ fn a_copy_from_the_bench_needs_its_energy() {
     }
 }
 
+/// 効果文の条件でエネルギーが要らないワザは、写すときも要らない（公式 Q&A のメタモンとヤドキング「まるごし」）。
+#[test]
+fn a_copied_attack_may_be_free_by_its_own_text() {
+    let copies = [
+        "相手のバトルポケモンが持っているワザを1つ選ぶ。選んだワザに必要なエネルギーが、このポケモンについているなら、選んだワザをこのワザとして使う。",
+        "相手の場のポケモンが持っているワザを1つ選び、このワザとして使う。選んだワザに必要なエネルギーがこのポケモンについていなければ、このワザは失敗。",
+    ];
+    let empty_hand = "このワザは、自分の手札が1枚もないなら、このワザに必要なエネルギーがこのポケモンについていなくても、使える。";
+    let in_condition = "このワザは、このポケモンが特殊状態なら、このワザを使うためのエネルギーがこのポケモンについていなくても、使える。";
+    let poisoned = || pokemon(USER).condition(SpecialCondition::Poisoned);
+    let dealt = |copy: &str, free: &str, you: Side| {
+        let mut target = named(EXTRA, "うつされる");
+        target.attacks = vec![costly("みず", &[EnergyType::Water; 3], Some(110), free)];
+        let foe = theirs().active(EXTRA).bench(FIGHTER);
+        let mut game = with_extra(attacker(None, copy), [target], you, foe);
+        game.use_attack(0);
+        pick_attack(&mut game, EXTRA, 0);
+        assert_main(&mut game, OPPONENT);
+        counters(&mut game, OPPONENT)
+    };
+    for copy in copies {
+        assert_eq!(dealt(copy, empty_hand, mine().active(USER)), 11);
+        assert_eq!(dealt(copy, empty_hand, mine().active(USER).hand([FIRE])), 0);
+        // 見るのは、写すポケモンの様子。
+        assert_eq!(dealt(copy, in_condition, mine().active(poisoned())), 11);
+        assert_eq!(dealt(copy, in_condition, mine().active(USER)), 0);
+    }
+}
+
 /// 選んだ GX ワザは、GX ワザを使ったことになる。すでに使っていれば選べない（公式 Q&A のメタモン「どこでもコピー」）。
 #[test]
 fn a_copied_gx_attack_counts_as_a_gx_attack() {
@@ -209,6 +238,32 @@ fn a_color_change_follows_the_opponents_active() {
     let mirror = game(USER);
     assert_eq!(types(&mirror, YOU), [EnergyType::Colorless]);
     assert_eq!(types(&mirror, OPPONENT), [EnergyType::Colorless]);
+}
+
+/// 同じ特性どうしでも、ワザで決まったタイプは写す（公式の記述なし。「タイプスイッチ」のアルセウスの公式 Q&A から）。
+#[test]
+fn a_color_change_follows_a_type_set_by_an_attack() {
+    let text = "このポケモンは、バトル場にいるかぎり、相手のバトルポケモンと同じタイプになる。";
+    let switch = "草炎水雷超闘悪鋼フェアリードラゴンの中からタイプを1つ選ぶ。次の自分の番の終わりまで、このポケモンは選ばれたタイプになる。";
+    let mut changer = typed(gifted(text), EnergyType::Colorless);
+    changer.attacks = vec![attack(None, switch)];
+    let (you, foe) = (mine().active(USER), theirs().active(USER));
+    let mut game = with_extra(changer, [], you, foe);
+    game.use_attack(0);
+    game.choose_option(0);
+    assert_main(&mut game, OPPONENT);
+    assert_eq!(types(&game, YOU), [EnergyType::Grass]);
+    assert_eq!(types(&game, OPPONENT), [EnergyType::Grass]);
+    // どちらもワザで決まれば、それぞれのタイプのまま。
+    game.use_attack(0);
+    game.choose_option(1);
+    assert_main(&mut game, YOU);
+    assert_eq!(types(&game, YOU), [EnergyType::Grass]);
+    assert_eq!(types(&game, OPPONENT), [EnergyType::Fire]);
+    // 自分の効果が先に終わり、相手の決まったタイプに合わせる。
+    game.end_turn();
+    assert_main(&mut game, OPPONENT);
+    assert_eq!(types(&game, YOU), [EnergyType::Fire]);
 }
 
 /// ダメージの計算は、入れ替わったあとの相手のタイプで行う（公式 Q&A のカクレオンとシビルドン）。

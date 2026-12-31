@@ -65,6 +65,10 @@ mod status;
 #[cfg(test)]
 mod sun_moon_mechanism_tests;
 #[cfg(test)]
+mod sun_moon_passive_tests;
+#[cfg(test)]
+mod sun_moon_single_tests;
+#[cfg(test)]
 mod trainer_tests;
 mod trainers;
 #[cfg(test)]

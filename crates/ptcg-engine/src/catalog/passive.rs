@@ -205,6 +205,10 @@ impl Passive {
             PassiveCondition::PlayedThisTurn(card) => reads.played = Some(card),
             PassiveCondition::Prizes(_) => reads.prizes = true,
             PassiveCondition::ActiveInOpponentsTurn => reads.turn_player = true,
+            PassiveCondition::HolderWhilePrizes(wanted, _) => {
+                filter(wanted);
+                reads.prizes = true;
+            }
             PassiveCondition::HolderRetreatCost { .. }
             | PassiveCondition::Always
             | PassiveCondition::MorePrizesRemaining
@@ -218,6 +222,7 @@ impl Passive {
             | PassiveCondition::EnergyNamed(_)
             | PassiveCondition::OwnFirstTurn
             | PassiveCondition::OwnFieldNotLarger
+            | PassiveCondition::OwnFieldSmaller
             | PassiveCondition::AllInPlay(_) => {}
         }
         match self.per {
@@ -349,6 +354,10 @@ pub enum PassiveCondition {
     OwnFirstTurn,
     /// 出どころの持ち主の場のポケモンの数が、相手と同じか少ないあいだ。
     OwnFieldNotLarger,
+    /// 出どころの持ち主の場のポケモンの数が、相手より少ないあいだ。
+    OwnFieldSmaller,
+    /// どうぐが付いているポケモンが条件に合い、サイドの残り枚数の条件も満たすあいだ。
+    HolderWhilePrizes(FieldFilter, PrizeCondition),
     /// 相手の番に、特性を持つポケモンがバトル場にいるあいだ。番のあとのポケモンチェックは含まない（公式 Q&A の
     /// カラマネロ「あまのじゃく」）。
     ActiveInOpponentsTurn,
@@ -943,6 +952,9 @@ pub enum ContinuousEffect {
     /// ほかのポケモンやプレイヤーへの部分は行う（上級ガイド p.65〜66）。[`Recipients::Players`] と組み合わせると、
     /// そのプレイヤーと手札が受けない（公式 Q&A のミロカロス「しずくのまもり」）。
     NoTrainerEffects(TrainerKind),
+    /// 層 4：[`ContinuousEffect::NoTrainerEffects`] の逆で、このポケモンの持ち主が手札から出して使ったこの種類の
+    /// トレーナーズの効果を受けない（公式 Q&A のアリアドス「トラップスレッド」）。
+    NoOwnersTrainerEffects(TrainerKind),
     /// 層 4：特殊状態にならない。すでになっている特殊状態は回復しない。
     NoCondition(ConditionImmunity),
     /// 層 4：受けている特殊状態は、すべて回復する。[`ContinuousEffect::NoCondition`] と組み合わせる。
@@ -999,6 +1011,12 @@ pub enum ContinuousEffect {
     IgnoresResistance,
     /// 層 3：このポケモンが使うワザのダメージは、弱点の計算をしない。
     IgnoresWeakness,
+    /// このタイプの弱点を持つなら、ワザのダメージを受けるとき、弱点を計算しない。弱点は、なくならない（公式 Q&A の
+    /// ジラーチGX「サイキックゾーン」）。
+    WeaknessNotCalculated(EnergyType),
+    /// どうぐの「このカードは、場からトラッシュされるとき、トラッシュせず、手札にもどす」。必ずもどす（公式 Q&A の
+    /// Uターンボード）。
+    DiscardedToHand,
     /// 層 4：自身が使うワザのダメージを受けない。ダメカンをのせる効果は受ける（公式 Q&A のプロテクトキューブ）。
     NoDamageFromOwnAttacks,
     /// 層 4：ついている基本エネルギーが、相手のワザ、特性、グッズ、サポートのトラッシュする効果を受けない。
@@ -1138,6 +1156,9 @@ pub enum ContinuousEffect {
     },
     /// 「このカードは、トラッシュにあるかぎり、手札に加えられず、山札にもどせない」。場では何もしない。
     StaysInDiscard,
+    /// 「このスタジアムは、場に出ているかぎり、おたがいのプレイヤーが手札からグッズまたはサポートを出して使ったとき、その
+    /// 効果を受けない」。場から動かない。使うことと選ぶことはできる（公式 Q&A のさぎょういん）。ワザの効果は受ける。
+    StadiumIgnoresTrainers,
     /// 「対戦準備でポケモンを場に出すとき、〜ウラにして場に出してよい。（このカードは、対戦準備以外では場に出せない。）」。
     /// 化石と同じくたねポケモンとして場に出るトレーナーズが持つ。場では何もしない。
     OnlyInSetup,
@@ -1199,6 +1220,10 @@ pub enum ContinuousEffect {
     /// トラッシュする。手札にもどす効果も受けていれば、どちらを先に行うかを持ち主が選ぶ（公式 Q&A のランクルスと
     /// ロストシティ）。
     KnockedOutToLostZone,
+    /// このポケモンのワザのダメージできぜつした相手のポケモンと、ついているすべてのカードを、トラッシュせずロストゾーンに置く。
+    /// ダメージを与えるときに決まり、そのあとワザの効果で進化しても変わらない（公式 Q&A のサナギラスと
+    /// バンギラスGX「ロストアウト」）。
+    KnocksOutToLostZone,
     /// 層 4：プレイヤーがサイドをとるとき、手札に加えず、オモテにしてロストゾーンに置く。とるときに働いているかを
     /// 見る（公式 Q&A のガメノデス「ロストブロック」）。[`Recipients::Players`] と組み合わせる。
     PrizesToLostZone,

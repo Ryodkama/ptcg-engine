@@ -218,6 +218,7 @@ fn knock_out(game: &mut Game, target: CardIdx, by_attack: bool) {
         more_if_still_active: 0,
         user_card: None,
         at_full_hp: false,
+        lost_by: None,
     };
     let damaged: Vec<_> = by_attack
         .then(|| (game.state().pokemon_id(target).unwrap(), attack))
@@ -577,6 +578,9 @@ fn a_saved_trash_frame_with_a_duplicated_pokemon_is_inconsistent() {
         to_hand: false,
         energies_to_hand: false,
         lost_by: None,
+        all_lost_by: None,
+        returned_first: Vec::new(),
+        first: crate::knockout::FirstMove::default(),
         no_prizes: false,
         prizes_discarded: false,
         attach_to: None,
@@ -585,8 +589,8 @@ fn a_saved_trash_frame_with_a_duplicated_pokemon_is_inconsistent() {
         knocked_out,
         owed: Owed::default(),
     };
-    assert!(frame(vec![ko]).is_consistent(game.state()));
-    assert!(!frame(vec![ko, ko]).is_consistent(game.state()));
+    assert!(frame(vec![ko.clone()]).is_consistent(game.state()));
+    assert!(!frame(vec![ko.clone(), ko]).is_consistent(game.state()));
     assert!(!frame(Vec::new()).is_consistent(game.state()));
 }
 

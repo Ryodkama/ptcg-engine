@@ -23,6 +23,8 @@ pub struct AttackText {
     weakness: Option<WeaknessRule>,
     /// 同じダメージで、受けるポケモンにかかっている効果を計算しない。
     ignores_effects: bool,
+    /// 表記のダメージを与えるポケモン。`None` なら相手のバトルポケモン。
+    aim: Option<Target>,
     /// ダメージの表記の無いワザにだけ使える。
     unprinted: bool,
     /// 使える条件。すべてを満たすときだけ使える。
@@ -81,6 +83,8 @@ pub enum TextPart<'a> {
     Weakness(WeaknessRule),
     /// [`ignoring_effects`]
     IgnoringEffects,
+    /// [`aimed_at`]
+    AimedAt(Target),
     /// [`unprinted`]
     Unprinted,
     /// [`usable_when`]
@@ -132,6 +136,7 @@ impl AttackText {
             .chain(cost)
             .chain(before)
             .chain(modifiers)
+            .chain(self.aim.map(TextPart::AimedAt))
             .chain(extra)
             .chain(unprinted)
             .chain(self.weakness.map(TextPart::Weakness))
@@ -151,6 +156,7 @@ impl AttackText {
         self.effects.extend(other.effects);
         self.weakness = other.weakness.or(self.weakness);
         self.ignores_effects |= other.ignores_effects;
+        self.aim = other.aim.or(self.aim);
         self.unprinted |= other.unprinted;
         self.vstar_power |= other.vstar_power;
         self.gx_attack |= other.gx_attack;
@@ -172,6 +178,8 @@ impl AttackText {
     /// 表記の記号と素点の変え方の部品が合わないか、「×{n}ダメージ」の数が表記の数と違うか、表記の無い
     /// ワザだけの部品が表記のあるワザにあるとき。
     pub fn into_def(self, printed: Option<Damage>) -> Result<AttackDef, AttackTextError> {
+        // 「{n}×」の表記のダメージを、効果文が与える先も含めて言うワザ（「相手のポケモン1匹に、〜の数×{n}ダメージ」）。
+        let printed = printed.filter(|printed| !(self.unprinted && self.states_whole(*printed)));
         if self.unprinted && printed.is_some() {
             return Err(AttackTextError::Printed);
         }
@@ -224,7 +232,8 @@ impl AttackText {
             spec.ignores_effects = self.ignores_effects;
         }
         let main = main.map(|base| {
-            let spec = DamageSpec::new(Target::Active(ptcg_engine::PlayerSpec::Opponent), base);
+            let opponents = Target::Active(ptcg_engine::PlayerSpec::Opponent);
+            let spec = DamageSpec::new(self.aim.unwrap_or(opponents), base);
             DamageSpec {
                 weakness: self.weakness.unwrap_or(spec.weakness),
                 ignores_effects: self.ignores_effects,
@@ -245,6 +254,15 @@ impl AttackText {
             usable_asleep: self.asleep,
             ..AttackDef::default()
         })
+    }
+
+    /// 効果文のただ 1 つのダメージが、表記「{n}×」のとおりに、数に `{n}` を掛けたものか。
+    fn states_whole(&self, printed: Damage) -> bool {
+        let [spec] = self.extra_damage.as_slice() else {
+            return false;
+        };
+        let times = matches!(&spec.base, Expr::Mul(_, unit) if **unit == Expr::Const(printed.base));
+        printed.mark == Some(DamageMark::Times) && self.modifiers.is_empty() && times
     }
 }
 
@@ -344,6 +362,15 @@ pub fn also_damage_without_weakness(target: Target, amount: u16) -> AttackText {
     let damage = DamageSpec::new(target, Expr::Const(amount));
     AttackText {
         extra_damage: vec![damage.weakness(WeaknessRule::NoWeakness)],
+        ..AttackText::default()
+    }
+}
+
+/// 表記のダメージを、相手のバトルポケモンではなく `target` に与える。
+#[must_use]
+pub fn aimed_at(target: Target) -> AttackText {
+    AttackText {
+        aim: Some(target),
         ..AttackText::default()
     }
 }

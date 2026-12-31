@@ -322,8 +322,8 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                 paid(card),
                 Effect::seq([
                     choose_pokemon(field, base, 1, pokemon),
-                    Effect::Evolve { card, pokemon },
-                    Effect::when(paid(cost), energize),
+                    // 進化できなければ、エネルギーはつけない（公式 Q&A の「トラップスレッド」）。
+                    Effect::Evolve { card, pokemon }.and_then(Effect::when(paid(cost), energize)),
                 ]),
             );
             let deck = at_least_one(all_cards(own_deck()));

@@ -3,7 +3,7 @@
 use std::sync::LazyLock;
 
 use ptcg_cards::parts::{TrainerText, generated_abilities, generated_trainers};
-use ptcg_cards::skill_name_id;
+use ptcg_cards::{name_group, skill_name_id};
 use ptcg_engine::{
     Ability, AbilityLimit, Activated, AttackerKind, CardTag, ConditionImmunity, CounterChange,
     CounterCondition, Declared, DeclaredWhen, EnergyFilter, FieldFilter, HandCondition, Hp,
@@ -1783,6 +1783,12 @@ fn text_of(key: &str) -> String {
             "選んだ「{card_name}」を出す",
             &format!("選んだ「{}」を出す", NAMED_CARDS[0].0),
         );
+    // 決まった名前の並び
+    for card in ["タケシのトレーニング", "カスミの水さばき"] {
+        let group = name_group(card).unwrap();
+        let written: String = group.iter().map(|name| format!("「{name}」")).collect();
+        text = text.replace(&"「{card_name}」".repeat(group.len()), &written);
+    }
     while text.contains("{card_name}") {
         text = text.replacen("{card_name}", names.next().expect("名前が足りない"), 1);
     }
