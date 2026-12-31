@@ -20330,6 +20330,49 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 自分の手札からポケモンを{n}枚、ウラにして置く。その後、相手はそのポケモンのタイプを答える。そのカードをオモテにして、正解なら、相手は山札を{n}枚引く。不正解なら、自分は山札を{n}枚引く。そして置いたカードを手札にもどす。（値 1、4、4）
+    Entry {
+        key: "自分の手札からポケモンを1枚、ウラにして置く。\
+              その後、相手はそのポケモンのタイプを答える。\
+              そのカードをオモテにして、正解なら、相手は山札を4枚引く。\
+              不正解なら、自分は山札を4枚引く。そして置いたカードを手札にもどす。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                Effect::ChooseCards {
+                    chooser: PlayerSpec::You,
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                    filter: CardFilter::Pokemon,
+                    selection: Selection::Exactly(n(1)),
+                    store: Var(0),
+                },
+                Effect::when(
+                    Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                    Effect::seq([
+                        Effect::AnswerType {
+                            chooser: PlayerSpec::Opponent,
+                            card: Var(0),
+                            store: Var(1),
+                        },
+                        Effect::Reveal { cards: Var(0) },
+                        Effect::If {
+                            cond: Cond::Compare(Expr::Count(Var(1)), Cmp::Ge, n(1)),
+                            then: Box::new(Effect::Draw {
+                                player: PlayerSpec::Opponent,
+                                count: n(4),
+                            }),
+                            otherwise: Some(Box::new(Effect::Draw {
+                                player: PlayerSpec::You,
+                                count: n(4),
+                            })),
+                        },
+                    ]),
+                ),
+            ])))
+        },
+    },
     // 句 自分の手札から{cards}を{n}枚選び、このポケモンにつける。（値 1、基本エネルギー）
     Entry {
         key: "自分の手札から基本エネルギーを1枚選び、このポケモンにつける。",

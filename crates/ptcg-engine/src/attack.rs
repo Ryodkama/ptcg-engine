@@ -423,7 +423,7 @@ impl Declaring<'_> {
             return false;
         };
         let player = self.turn.player();
-        if !limited_use_left(self.state, player, &def)
+        if !limited_use_left(self.state, player, Some(self.derived), &def)
             || (def.gx_attack && self.derived.cannot_use_gx_attacks())
         {
             return false;
@@ -454,17 +454,25 @@ impl Declaring<'_> {
     }
 }
 
-/// ワザ `def` が対戦中に 1 回だけ使えるもの（VSTAR パワーか GX ワザ）なら、`player` がまだ使っていないか。
-/// 2 つは別に数える（公式 Q&A のアルセウスVSTAR）。
-pub(crate) fn limited_use_left(state: &GameState, player: PlayerId, def: &AttackDef) -> bool {
+/// ワザ `def` が対戦中に 1 回だけ使えるもの（VSTAR パワーか GX ワザ）なら、`player` がまだ使っていないか、もう
+/// 1 回使える効果を `user` が受けているか。2 つは別に数える（公式 Q&A のアルセウスVSTAR）。
+pub(crate) fn limited_use_left(
+    state: &GameState,
+    player: PlayerId,
+    user: Option<&PokemonDerived>,
+    def: &AttackDef,
+) -> bool {
+    let again = || user.is_some_and(PokemonDerived::may_use_gx_attack_again);
     !(def.vstar_power && state.history().vstar_power_used(player)
-        || def.gx_attack && state.history().gx_attack_used(player))
+        || def.gx_attack && state.history().gx_attack_used(player) && !again())
 }
 
 /// ワザ `undone` を、使わなかったことにする。`player` がそれより前の `kept` で GX ワザを使っていなければ、また使える。
+/// `user` がもう 1 回使える効果を受けていれば、前にも使っているので、記録は消さない。
 pub(crate) fn restore_gx_attack(
     state: &mut GameState,
     player: PlayerId,
+    user: Option<PokemonId>,
     kept: &[AttackRef],
     undone: &[AttackRef],
 ) {
@@ -472,7 +480,11 @@ pub(crate) fn restore_gx_attack(
         let mut defs = attacks.iter().filter_map(|&used| attack_def(state, used));
         defs.any(|def| def.gx_attack)
     };
-    if has_gx(undone) && !has_gx(kept) {
+    let user = user.and_then(|user| field_pokemon(state, user));
+    let again = user
+        .and_then(|user| state.derived().pokemon(user.card()))
+        .is_some_and(PokemonDerived::may_use_gx_attack_again);
+    if has_gx(undone) && !has_gx(kept) && !again {
         state.history_mut().forget_gx_attack(player);
     }
 }

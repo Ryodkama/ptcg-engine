@@ -105,6 +105,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::Reveal { .. }
         | Effect::TellName { .. }
         | Effect::AnswerHp { .. }
+        | Effect::AnswerType { .. }
         | Effect::PlayRockPaperScissors { .. }
         | Effect::ShuffleDeck { .. }
         | Effect::PutDeckTopOnBottom { .. }
@@ -141,6 +142,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::PutInActive { .. }
         | Effect::DiscardPokemon { .. }
         | Effect::ChangePrizes { .. }
+        | Effect::ChooseNextActive { .. }
         | Effect::ReplacePrizes { .. }
         | Effect::ChooseFaceDownPrize { .. }
         | Effect::ChoosePrizes { .. }
@@ -246,6 +248,7 @@ fn of_cond(cond: &Cond, depth: u32) -> Option<u64> {
         | Cond::HandsShareName
         | Cond::VstarPowerUsed(_)
         | Cond::GxAttackUsed(_)
+        | Cond::UnderEffectThisTurn { .. }
         | Cond::GxAttackedLastTurn(_) => Some(1),
     }
 }

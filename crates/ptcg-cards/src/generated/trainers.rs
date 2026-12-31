@@ -32,6 +32,55 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 「{card_name}」は、{n}枚または{n}枚同時に使え、使った枚数によって効果が変わる。◆{n}枚使ったなら、自分のバトルポケモンの特殊状態を1つ回復する。◆{n}枚同時に使ったなら、自分のバトルポケモンのHPを「{n}」回復し、特殊状態もすべて回復する。（この効果は、{n}枚で1回はたらく。）（値 1、2、1、2、90、2）
+    Entry {
+        key: "「{card_name}」は、1枚または2枚同時に使え、\
+              使った枚数によって効果が変わる。\
+              ◆1枚使ったなら、自分のバトルポケモンの特殊状態を1つ回復する。\
+              ◆2枚同時に使ったなら、自分のバトルポケモンのHPを「90」回復し、\
+              特殊状態もすべて回復する。（この効果は、2枚で1回はたらく。）",
+        build: |_| {
+            Ok(UseEffect::new(Effect::RecoverCondition {
+                target: Target::Active(PlayerSpec::You),
+                condition: None,
+            })
+            .or_together(
+                UseEffect::new(Effect::seq([
+                    Effect::Heal {
+                        target: Target::Active(PlayerSpec::You),
+                        amount: n(90),
+                    },
+                    Effect::RecoverConditions {
+                        target: Target::Active(PlayerSpec::You),
+                    },
+                ]))
+                .played_together(2),
+            )
+            .into())
+        },
+    },
+    // 全体 「{card_name}」は、{n}枚または{n}枚同時に使え、使った枚数によって効果が変わる。◆{n}枚使ったなら、自分の手札が{n}枚になるように、山札を引く。◆{n}枚同時に使ったなら、相手のベンチポケモンを1匹選び、バトルポケモンと入れ替える。（この効果は、{n}枚で1回はたらく。）（値 1、2、1、3、2、2）
+    Entry {
+        key: "「{card_name}」は、1枚または2枚同時に使え、\
+              使った枚数によって効果が変わる。\
+              ◆1枚使ったなら、自分の手札が3枚になるように、山札を引く。\
+              ◆2枚同時に使ったなら、相手のベンチポケモンを1匹選び、\
+              バトルポケモンと入れ替える。（この効果は、2枚で1回はたらく。）",
+        build: |_| {
+            Ok(UseEffect::new(Effect::Draw {
+                player: PlayerSpec::You,
+                count: sub(
+                    n(3),
+                    Expr::CardsIn {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Hand,
+                    },
+                ),
+            })
+            .or_together(UseEffect::new(Effect::gust_opponent(Var(0))).played_together(2))
+            .into())
+        },
+    },
     // 全体 「{card_name}」は、{n}枚または{n}枚同時に使え、使った枚数によって効果が変わる。◆{n}枚使ったなら、自分のバトルポケモンのHPを「{n}」回復する。◆{n}枚同時に使ったなら、自分のポケモン全員のHPを、すべて回復する。（この効果は、{n}枚で1回はたらく。）（値 1、4、1、10、4、4）
     Entry {
         key: "「{card_name}」は、1枚または4枚同時に使え、\
@@ -48,6 +97,29 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 UseEffect::new(Effect::Heal {
                     target: Target::Field(PlayerSpec::You),
                     amount: mul(Expr::DamageCounters(Target::Field(PlayerSpec::You)), n(10)),
+                })
+                .played_together(4),
+            )
+            .into())
+        },
+    },
+    // 全体 「{card_name}」は、{n}枚または{n}枚同時に使え、使った枚数によって効果が変わる。◆{n}枚使ったなら、自分の山札を上から1枚見て、もとにもどす。◆{n}枚同時に使ったなら、自分のサイドを1枚とる。（この効果は、{n}枚で1回はたらく。）（値 1、4、1、4、4）
+    Entry {
+        key: "「{card_name}」は、1枚または4枚同時に使え、\
+              使った枚数によって効果が変わる。\
+              ◆1枚使ったなら、自分の山札を上から1枚見て、もとにもどす。\
+              ◆4枚同時に使ったなら、自分のサイドを1枚とる。\
+              （この効果は、4枚で1回はたらく。）",
+        build: |_| {
+            Ok(UseEffect::new(Effect::LookAtDeckTop {
+                player: PlayerSpec::You,
+                count: n(1),
+                store: Var(0),
+            })
+            .or_together(
+                UseEffect::new(Effect::TakePrizes {
+                    player: PlayerSpec::You,
+                    count: 1,
                 })
                 .played_together(4),
             )
@@ -663,6 +735,33 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                     count: n(3),
                 },
             }
+            .into())
+        },
+    },
+    // 全体 おたがいのプレイヤーが、手札から別の名前のスタジアムを場に出したとき、このスタジアムをトラッシュしたあと、そのスタジアムもトラッシュする。（新しく出たスタジアムの効果ははたらかない。）
+    Entry {
+        key: "おたがいのプレイヤーが、手札から別の名前のスタジアムを場に出したとき、\
+              このスタジアムをトラッシュしたあと、そのスタジアムもトラッシュする。\
+              （新しく出たスタジアムの効果ははたらかない。）",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::Players(Whose::Both),
+                ContinuousEffect::DiscardsNextStadium,
+            )]
+            .into())
+        },
+    },
+    // 全体 おたがいのプレイヤーが、自分のどくのバトルポケモンをトレーナーズの効果でベンチポケモンと入れ替えたとき、新しく出てきたポケモンが、そのどくを引きつぐ。（どくでのせるダメカンの数が増えているなら、その数も引きつぐ。）
+    Entry {
+        key: "おたがいのプレイヤーが、\
+              自分のどくのバトルポケモンをトレーナーズの効果でベンチポケモンと入れ替え\
+              たとき、新しく出てきたポケモンが、そのどくを引きつぐ。\
+              （どくでのせるダメカンの数が増えているなら、その数も引きつぐ。）",
+        build: |_| {
+            Ok(vec![Passive::new(
+                Recipients::Players(Whose::Both),
+                ContinuousEffect::PoisonFollowsTrainerSwitch,
+            )]
             .into())
         },
     },
@@ -4842,6 +4941,29 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
             .into())
         },
     },
+    // 全体 このカードは、HP{n}の{type}タイプのたねポケモンとして、場に出すことができる。自分の番の中でなら、バトル場に出ているこのカードを山札の下にもどしてよい。（ついているカードは、すべてトラッシュする。）このカードは、にげられない。このカードがきぜつしても、相手はサイドをとれない。（値 30、無色）
+    Entry {
+        key: "このカードは、HP30の無色タイプのたねポケモンとして、\
+              場に出すことができる。\
+              自分の番の中でなら、\
+              バトル場に出ているこのカードを山札の下にもどしてよい。\
+              （ついているカードは、すべてトラッシュする。\
+              ）このカードは、にげられない。\
+              このカードがきぜつしても、相手はサイドをとれない。",
+        build: |_| {
+            Ok(TrainerText::Fossil(vec![
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::Cannot(PokemonAction::Retreat),
+                ),
+                Passive::new(
+                    Recipients::This,
+                    ContinuousEffect::NoPrizesTaken(KnockOutCondition::Any),
+                ),
+                Passive::new(Recipients::This, ContinuousEffect::ReturnsFromActiveToDeck),
+            ]))
+        },
+    },
     // 全体 このカードは、HP{n}の{type}タイプのたねポケモンとして、場に出すことができる。自分の番の中でなら、場に出ているこのカードをトラッシュしてよい。このカードは、にげられない。このカードがきぜつしても、相手はサイドをとれない。（値 30、無色）
     Entry {
         key: "このカードは、HP30の無色タイプのたねポケモンとして、\
@@ -5617,6 +5739,46 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 pokemon: PokemonFilter::OfType(EnergyType::Psychic),
                 when: KnockOutCondition::Any,
             })
+            .into())
+        },
+    },
+    // 全体 このカードは、場にスタジアムが出ていなければ使えない。場に出ているスタジアムをトラッシュする。この番、自分の「{card_name}」は、自分がすでにGXワザを使っていても、GXワザが使える。
+    Entry {
+        key: "このカードは、場にスタジアムが出ていなければ使えない。\
+              場に出ているスタジアムをトラッシュする。\
+              この番、自分の「{card_name}」は、\
+              自分がすでにGXワザを使っていても、GXワザが使える。",
+        build: |p| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::seq([
+                    Effect::CollectCards {
+                        from: CardSource::Stadium,
+                        filter: CardFilter::Any,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Discard,
+                    },
+                ]),
+                Effect::ApplyContinuousToPlayer {
+                    player: PlayerSpec::You,
+                    recipients: Recipients::Field(
+                        FieldFilter::new(Whose::Own, Position::Any).named(p.card(0)?),
+                    ),
+                    effect: ContinuousEffect::GxAttackAgain,
+                    duration: Duration::ThisTurn,
+                    per: None,
+                },
+            ]))
+            .when(Cond::Compare(
+                Expr::CardsMatching {
+                    from: CardSource::Stadium,
+                    filter: CardFilter::Any,
+                },
+                Cmp::Ge,
+                n(1),
+            ))
             .into())
         },
     },
@@ -23614,6 +23776,93 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                 Selection::UpTo(n(4)),
                 Destination::Hand,
                 Var(0),
+            ))
+            .into())
+        },
+    },
+    // 全体 自分の山札にある{type}エネルギーを{n}枚まで、相手に見せてから、手札に加える。そして山札を切る。追加で、このカードを使うときに、自分の手札を{n}枚トラッシュしてよい。その場合、この番、自分の{type}ポケモンは、自分がすでにGXワザを使っていても、GXワザが使える。（値 水、3、5、水）
+    Entry {
+        key: "自分の山札にある水エネルギーを3枚まで、相手に見せてから、手札に加える。\
+              そして山札を切る。\
+              追加で、このカードを使うときに、自分の手札を5枚トラッシュしてよい。\
+              その場合、この番、自分の水ポケモンは、\
+              自分がすでにGXワザを使っていても、GXワザが使える。",
+        build: |_| {
+            Ok(UseEffect::new(Effect::seq([
+                Effect::when(
+                    Cond::And(vec![
+                        Cond::Compare(
+                            Expr::CardsIn {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Hand,
+                            },
+                            Cmp::Ge,
+                            n(5),
+                        ),
+                        Cond::And(vec![
+                            Cond::GxAttackUsed(PlayerSpec::You),
+                            Cond::Not(Box::new(Cond::UnderEffectThisTurn {
+                                player: PlayerSpec::You,
+                                recipients: Recipients::Field(
+                                    FieldFilter::new(Whose::Own, Position::Any)
+                                        .of_type(EnergyType::Water),
+                                ),
+                                effect: ContinuousEffect::GxAttackAgain,
+                            })),
+                        ]),
+                    ]),
+                    optional(Effect::take_cards(
+                        CardZone::Hand,
+                        CardFilter::Any,
+                        Selection::Exactly(n(5)),
+                        Destination::Discard,
+                        Var(0),
+                    )),
+                ),
+                Effect::seq([
+                    Effect::seq([
+                        Effect::ChooseCards {
+                            chooser: PlayerSpec::You,
+                            from: CardSource::Zone {
+                                player: PlayerSpec::You,
+                                zone: CardZone::Deck,
+                            },
+                            filter: CardFilter::EnergyOf(EnergyType::Water),
+                            selection: Selection::UpTo(n(3)),
+                            store: Var(1),
+                        },
+                        Effect::MoveCardsRevealed {
+                            cards: Var(1),
+                            to: Destination::Hand,
+                        },
+                    ]),
+                    Effect::ShuffleDeck {
+                        player: PlayerSpec::You,
+                    },
+                ]),
+                Effect::when(
+                    Cond::Compare(Expr::Count(Var(0)), Cmp::Ge, n(1)),
+                    Effect::ApplyContinuousToPlayer {
+                        player: PlayerSpec::You,
+                        recipients: Recipients::Field(
+                            FieldFilter::new(Whose::Own, Position::Any).of_type(EnergyType::Water),
+                        ),
+                        effect: ContinuousEffect::GxAttackAgain,
+                        duration: Duration::ThisTurn,
+                        per: None,
+                    },
+                ),
+            ]))
+            .when(Cond::Compare(
+                Expr::CardsMatching {
+                    from: CardSource::Zone {
+                        player: PlayerSpec::You,
+                        zone: CardZone::Deck,
+                    },
+                    filter: CardFilter::Any,
+                },
+                Cmp::Ge,
+                n(1),
             ))
             .into())
         },

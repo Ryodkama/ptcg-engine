@@ -432,6 +432,7 @@ impl Assembler {
                 whole::sun_moon_mechanisms::ATTACKS,
                 whole::sun_moon_singles::ATTACKS,
                 whole::sun_moon_borrowed::ATTACKS,
+                whole::sun_moon_last::ATTACKS,
                 whole::sun_moon_passives::ATTACKS,
             ])
             .map_err(table_error)?,
@@ -459,6 +460,8 @@ impl Assembler {
                 whole::xy_mechanisms::ABILITIES,
                 whole::sun_moon_mechanisms::ABILITIES,
                 whole::sun_moon_singles::ABILITIES,
+                whole::sun_moon_outside::ABILITIES,
+                whole::sun_moon_last::ABILITIES,
                 whole::sun_moon_passives::ABILITIES,
             ])
             .map_err(table_error)?,
@@ -487,6 +490,8 @@ impl Assembler {
                 whole::xy_mechanisms::TRAINERS,
                 whole::sun_moon_mechanisms::TRAINERS,
                 whole::sun_moon_singles::TRAINERS,
+                whole::sun_moon_outside::TRAINERS,
+                whole::sun_moon_last::TRAINERS,
                 whole::prism_stadiums::TRAINERS,
                 whole::sun_moon_passives::TRAINERS,
             ])
@@ -2083,6 +2088,7 @@ fn settled_before_attack(cond: &Cond) -> bool {
         | Cond::UsedAbilityNamed(..)
         | Cond::VstarPowerUsed(_)
         | Cond::GxAttackUsed(_)
+        | Cond::UnderEffectThisTurn { .. }
         | Cond::GxAttackedLastTurn(_)
         | Cond::Evolved(Target::This)
         | Cond::EvolvedFrom(Target::This, _)
@@ -2204,6 +2210,7 @@ pub(crate) fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -
         | Effect::Reveal { .. }
         | Effect::TellName { .. }
         | Effect::AnswerHp { .. }
+        | Effect::AnswerType { .. }
         | Effect::PlayRockPaperScissors { .. }
         | Effect::Draw { .. }
         | Effect::DrawFromBottom { .. }
@@ -2245,6 +2252,7 @@ pub(crate) fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -
         | Effect::PutInActive { .. }
         | Effect::DiscardPokemon { .. }
         | Effect::ChangePrizes { .. }
+        | Effect::ChooseNextActive { .. }
         | Effect::ReplacePrizes { .. }
         | Effect::ChooseFaceDownPrize { .. }
         | Effect::ChoosePrizes { .. }

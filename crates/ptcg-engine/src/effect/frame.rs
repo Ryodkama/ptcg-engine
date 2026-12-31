@@ -14,13 +14,14 @@ use crate::attachment::{can_attach, can_pay_hand_cost, hand_cost};
 use crate::attack::{AttackPlace, attack_def, restore_gx_attack};
 use crate::card::CardInstance;
 use crate::catalog::{
-    AttackerTraits, CardKind, ContinuousEffect, EnergyType, FieldState, Hp, Passive, Position,
-    Recipients, ReflipLimit, TrainerKind, TriggerWhen, UseCost,
+    AttackerTraits, CardKind, Catalog, ContinuousEffect, CounterCondition, EnergyType, FieldState,
+    Hp, Passive, Position, Recipients, ReflipLimit, TrainerKind, TriggerWhen, UseCost,
 };
 use crate::condition::SpecialCondition;
 use crate::config::RuleSet;
 use crate::damage::{
     self, AttackerEnergy, AttackerHp, Attacking, DamageCounters, DamageResult, DamageSpec,
+    printed_types,
 };
 use crate::decision::{
     Choice, DecisionKind, EffectPrompt, HandSign, InternalError, Outcome, PendingDecision, Picks,
@@ -28,7 +29,7 @@ use crate::decision::{
 use crate::derived::{CoinReflip, Derived, EnergyUnits, PokemonDerived, Source, most_more_cards};
 use crate::event::Event;
 use crate::history::Happening;
-use crate::ids::{AttackRef, CardIdx, CardName, PlayerId, PokemonId};
+use crate::ids::{AttackRef, CardId, CardIdx, CardName, PlayerId, PokemonId};
 use crate::knockout::{self, AttackKnockOut, Survivor};
 use crate::play::{self, has_room_for_tool, trainer_effect_usable, trainer_usage};
 use crate::rng::CoinFace;
@@ -455,12 +456,33 @@ enum AskKind {
         name: CardName,
         store: Var,
     },
+    /// ウラにして置いた `card` のポケモンのタイプを答える。`card` は、[`AskKind::Hp`] と同じに空のことがある。
+    PokemonType { card: Var, store: Var },
     /// ジャンケンの手を選ぶ。効果を使ったプレイヤー、相手の順に聞く。`first` は、先に選んだ手。
     HandSign {
         first: FirstSign,
         round: u32,
         store: Var,
     },
+}
+
+/// 効果が持つ、中身を知らない相手が答えるカードについて、その相手に分かっていること。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ToldCard {
+    /// この名前のポケモン。
+    Named(CardName),
+    /// ポケモン。
+    Pokemon,
+}
+
+impl ToldCard {
+    /// `id` のカードが、分かっていることに合うか。
+    pub(crate) fn fits(self, catalog: &Catalog, id: CardId) -> bool {
+        match self {
+            ToldCard::Named(name) => catalog.is_named(id, name),
+            ToldCard::Pokemon => matches!(catalog.kind(id), Some(CardKind::Pokemon { .. })),
+        }
+    }
 }
 
 /// ジャンケンで、先に聞いたプレイヤーの手。後のプレイヤーには見えない。
@@ -590,7 +612,9 @@ impl Task {
                     let chooser = PlayerSpec::You;
                     unread::of_effect(&Effect::ChooseOne { chooser, options }, var)
                 }
-                AskKind::Hp { card, store, .. } => Use::storing(*card == var, *store, var),
+                AskKind::Hp { card, store, .. } | AskKind::PokemonType { card, store } => {
+                    Use::storing(*card == var, *store, var)
+                }
                 AskKind::HandSign { store, .. } => Use::storing(false, *store, var),
             },
             Task::Reflip { flip, .. } => unread::of_effect(&flip.effect(), var).maybe(),
@@ -642,6 +666,7 @@ impl EffectFrame {
                         | AskKind::Prize { .. }
                         | AskKind::Prizes { .. }
                         | AskKind::Hp { .. }
+                        | AskKind::PokemonType { .. }
                         | AskKind::HandSign { .. } => 1,
                     },
                     Task::Damage { spec, .. } => work(&Effect::Damage(spec.clone()))?,
@@ -864,6 +889,7 @@ impl EffectFrame {
             | AskKind::Reflip { .. }
             | AskKind::Option { .. }
             | AskKind::Hp { .. }
+            | AskKind::PokemonType { .. }
             | AskKind::HandSign { .. } => return None,
         };
         Some((ask.chooser, count, cards))
@@ -907,6 +933,7 @@ impl EffectFrame {
             | AskKind::Reflip { .. }
             | AskKind::Option { .. }
             | AskKind::Hp { .. }
+            | AskKind::PokemonType { .. }
             | AskKind::HandSign { .. } => return None,
         };
         let scope = self.scope(state);
@@ -953,6 +980,7 @@ impl EffectFrame {
             | AskKind::Reflip { .. }
             | AskKind::Option { .. }
             | AskKind::Hp { .. }
+            | AskKind::PokemonType { .. }
             | AskKind::HandSign { .. } => None,
         };
         Some(ChoicePurpose::new(uses, remaining))
@@ -1298,6 +1326,11 @@ impl EffectFrame {
             (&mut AskKind::Hp { card, store, .. }, Choice::OtherNumber) => {
                 self.answer_hp(state, ask.chooser, card, None, store);
             }
+            (&mut AskKind::PokemonType { card, store }, Choice::Option(index)) => {
+                let answer = EnergyType::ALL.get(usize::from(index)).copied();
+                let answer = answer.ok_or(InternalError::UnexpectedChoice(choice))?;
+                self.answer_type(state, ask.chooser, card, answer, store);
+            }
             (
                 &mut AskKind::HandSign {
                     first,
@@ -1320,6 +1353,7 @@ impl EffectFrame {
                 | AskKind::Reflip { .. }
                 | AskKind::Option { .. }
                 | AskKind::Hp { .. }
+                | AskKind::PokemonType { .. }
                 | AskKind::HandSign { .. },
                 _,
             ) => return Err(InternalError::UnexpectedChoice(choice)),
@@ -1395,13 +1429,36 @@ impl EffectFrame {
         self.vars.set(store, Value::Counters(right.into()));
     }
 
-    /// HP を答えるのを待っているなら、伝えられた名前と、そのカードの変数、伝えたプレイヤー。
-    fn told(&self) -> Option<(CardName, Var, PlayerId)> {
+    /// 答えた `answer` が、`card` のポケモンのタイプのどれかかを `store` に入れる。
+    fn answer_type(
+        &mut self,
+        state: &mut GameState,
+        player: PlayerId,
+        card: Var,
+        answer: EnergyType,
+        store: Var,
+    ) {
+        state.emit(Event::TypeAnswered {
+            player,
+            pokemon_type: answer,
+        });
+        // 2 つのタイプを持つポケモンは、どちらを答えても正解（公式 Q&A のボルケニオンEX）。
+        let types = (self.vars.cards(card).first()).and_then(|&card| printed_types(state, card));
+        let right = types.is_some_and(|types| types.contains(&answer));
+        self.vars.set(store, Value::Counters(right.into()));
+    }
+
+    /// 中身を知らない相手が答えるのを待っているなら、そのカードについて分かること、カードの変数、選んだプレイヤー。
+    fn told(&self) -> Option<(ToldCard, Var, PlayerId)> {
         match self.tasks.last()? {
             Task::Ask(Ask {
                 chooser,
                 kind: AskKind::Hp { card, name, .. },
-            }) => Some((*name, *card, chooser.opponent())),
+            }) => Some((ToldCard::Named(*name), *card, chooser.opponent())),
+            Task::Ask(Ask {
+                chooser,
+                kind: AskKind::PokemonType { card, .. },
+            }) => Some((ToldCard::Pokemon, *card, chooser.opponent())),
             Task::Ask(_)
             | Task::Run(_)
             | Task::Repeat { .. }
@@ -1421,16 +1478,24 @@ impl EffectFrame {
 
     /// HP を答えるのを待っているなら、伝えられた名前。
     pub(crate) fn told_name(&self) -> Option<CardName> {
-        self.told().map(|(name, ..)| name)
+        match self.told()? {
+            (ToldCard::Named(name), ..) => Some(name),
+            (ToldCard::Pokemon, ..) => None,
+        }
     }
 
-    /// 名前を伝えたカード。どのカードかを消してあれば `None`。
+    /// 中身を知らない相手が答えるのを待っているなら、そのカードについて分かること。
+    pub(crate) fn told_kind(&self) -> Option<ToldCard> {
+        self.told().map(|(kind, ..)| kind)
+    }
+
+    /// 相手が答えるカード。どのカードかを消してあれば `None`。
     pub(crate) fn told_card(&self) -> Option<CardIdx> {
         let (_, var, _) = self.told()?;
         self.vars.cards(var).first().copied()
     }
 
-    /// 名前を伝えたカードを `card` にする。伝えたプレイヤーだけが、どのカードかを知っている。
+    /// 相手が答えるカードを `card` にする。選んだプレイヤーだけが、どのカードかを知っている。
     pub(crate) fn set_told_card(&mut self, card: CardIdx) {
         if let Some((_, var, teller)) = self.told() {
             self.set_cards(var, vec![card], Watchers::only(teller));
@@ -1543,6 +1608,7 @@ impl EffectFrame {
             | AskKind::Reflip { .. }
             | AskKind::Option { .. }
             | AskKind::Hp { .. }
+            | AskKind::PokemonType { .. }
             | AskKind::HandSign { .. } => false,
         }
     }
@@ -1700,6 +1766,10 @@ impl EffectFrame {
                 let choices = choices.chain([Choice::OtherNumber]).collect();
                 (EffectPrompt::Hp { name }, choices, Picks::ONE)
             }
+            AskKind::PokemonType { .. } => {
+                let choices = (0..len_u8(EnergyType::ALL.len())).map(Choice::Option);
+                (EffectPrompt::PokemonType, choices.collect(), Picks::ONE)
+            }
             &AskKind::HandSign { round, .. } => (
                 EffectPrompt::RockPaperScissors { round },
                 HandSign::ALL.map(Choice::HandSign).to_vec(),
@@ -1739,7 +1809,9 @@ impl EffectFrame {
                 let watchers = watchers_of_prizes(state, &cards);
                 self.set_cards(store, cards, watchers);
             }
-            AskKind::Hp { store, .. } | AskKind::HandSign { store, .. } => self.vars.clear(store),
+            AskKind::Hp { store, .. }
+            | AskKind::PokemonType { store, .. }
+            | AskKind::HandSign { store, .. } => self.vars.clear(store),
             AskKind::YesNo { .. } | AskKind::Reflip { .. } | AskKind::Option { .. } => {}
         }
     }
@@ -2010,6 +2082,16 @@ impl EffectFrame {
                 self.vars.clear(store);
                 if let Some(name) = self.name_of(state, card) {
                     self.ask(chooser, AskKind::Hp { card, name, store });
+                }
+            }
+            Effect::AnswerType {
+                chooser,
+                card,
+                store,
+            } => {
+                self.vars.clear(store);
+                if !self.vars.cards(card).is_empty() {
+                    self.ask(chooser, AskKind::PokemonType { card, store });
                 }
             }
             Effect::PlayRockPaperScissors { store } => {
@@ -2534,6 +2616,11 @@ impl EffectFrame {
                 spec,
                 coins: Vec::new(),
             }),
+            Effect::ChooseNextActive { player } => {
+                let player = self.player(player);
+                state.zones_mut(player).set_next_active_by_opponent(true);
+                self.mark_performed();
+            }
             Effect::ChangePrizes { target, change } => {
                 for card in self.target_cards(state, target) {
                     if let Some(pokemon) = state.pokemon_id(card)
@@ -2876,6 +2963,10 @@ impl EffectFrame {
             Effect::AnswerHp {
                 chooser: PlayerSpec::Opponent,
                 ..
+            }
+            | Effect::AnswerType {
+                chooser: PlayerSpec::Opponent,
+                ..
             } => {
                 self.tasks.clear();
                 true
@@ -2925,6 +3016,7 @@ impl EffectFrame {
             | Effect::Reveal { .. }
             | Effect::TellName { .. }
             | Effect::AnswerHp { .. }
+            | Effect::AnswerType { .. }
             | Effect::Draw { .. }
             | Effect::DrawFromBottom { .. }
             | Effect::DiscardDeckTop { .. }
@@ -2951,6 +3043,7 @@ impl EffectFrame {
             | Effect::RemoveDamageCounters { .. }
             | Effect::KnockOut { .. }
             | Effect::ChangePrizes { .. }
+            | Effect::ChooseNextActive { .. }
             | Effect::TakePrizes { .. }
             | Effect::Heal { .. }
             | Effect::Switch { .. }
@@ -3872,7 +3965,7 @@ impl EffectFrame {
             using.reflipped = true;
             if let Some(first) = using.first_coins.take() {
                 let undone = using.used.split_off(first.used.min(using.used.len()));
-                restore_gx_attack(state, self.owner, &using.used, &undone);
+                restore_gx_attack(state, self.owner, self.pokemon, &using.used, &undone);
                 let passed = first.used.saturating_sub(1);
                 using.restart = using.passed.get(passed).copied();
                 using.passed.truncate(passed);
@@ -4169,6 +4262,11 @@ impl EffectFrame {
         };
         let mut moved_all = true;
         let mut moving = self.scope(state).cards_to_move(cards);
+        let heard = if to == Destination::Discard {
+            trigger::heard_discards(state, &moving, self.owner, self.origin)
+        } else {
+            Vec::new()
+        };
         if to == Destination::Discard && state.catalog().traits_in_game().returned_when_discarded {
             // 同時にトラッシュするスタジアムの効果は、手札にもどるカードにも働く（公式 Q&A の Uターンボードと
             // フラダリラボ）。
@@ -4216,6 +4314,9 @@ impl EffectFrame {
             self.moved(card);
             if let Some(from) = discarded_from.filter(|_| moved) {
                 trigger::discarded_by_effect(state, card, from, self.owner, self.origin);
+            }
+            if let Some(&event) = heard.iter().find(|event| moved && event.is_about(card)) {
+                state.push_trigger_event(event);
             }
             if moved {
                 self.mark_performed();
@@ -4731,7 +4832,19 @@ impl EffectFrame {
         if shielded.contains(&receiving) {
             return Ok(false);
         }
+        let poison = SpecialCondition::Poisoned;
+        let conditions = *active.conditions();
+        let follows = conditions.has(poison)
+            && player == self.owner
+            && matches!(self.origin, Origin::Trainer(_))
+            && state.derived().poison_follows_switch(player);
         state.switch_active(player, card)?;
+        // 引きつぐだけなので、どくにならないポケモンもどくになり、すぐに回復する（公式 Q&A のダストアイランドと
+        // コバルオンGX「メタルシンボル」）。
+        if follows {
+            let counters = conditions.inflicted_counters(CounterCondition::Poisoned);
+            state.apply_condition(card, poison, counters)?;
+        }
         Ok(true)
     }
 
@@ -4773,7 +4886,13 @@ fn usable_effect(state: &GameState, player: PlayerId, card: CardIdx) -> Option<E
         }
         Some(UseCost::LoseFromHand { count }) => (CardFilter::Any, *count, Destination::LostZone),
         // トレーナーズには「このポケモン」が無い。
-        Some(UseCost::KnockOutThis | UseCost::DiscardThis | UseCost::BenchThis) => return None,
+        Some(
+            UseCost::KnockOutThis
+            | UseCost::DiscardThis
+            | UseCost::BenchThis
+            | UseCost::LoseThis
+            | UseCost::ActiveThis,
+        ) => return None,
         None => return Some(usage.effect.clone()),
     };
     let paid = Var(0);
@@ -5043,6 +5162,9 @@ fn move_card(
                     return Ok(false);
                 }
                 move_pile(state, card, from, target, DeckEnd::Top, reveal, sight)?;
+                if from.zone == Zone::Hand {
+                    trigger::open_played_opportunities(state, owner, card);
+                }
             }
         },
         Place::Pokemon(from) => match to {
@@ -5089,7 +5211,7 @@ fn devolve(state: &mut GameState, pokemon: CardIdx, to: Destination) -> Result<b
     }
 }
 
-/// 山札かベンチの `card` を、空いている持ち主のバトル場に出す。出せなければ `false`。
+/// 山札か手札かベンチの `card` を、空いている持ち主のバトル場に出す。出せなければ `false`。
 fn put_in_active(state: &mut GameState, card: CardIdx) -> Result<bool, ZoneError> {
     let Some(instance) = state.card(card) else {
         return Err(ZoneError::UnknownCard(card));
@@ -5110,6 +5232,8 @@ fn put_in_active(state: &mut GameState, card: CardIdx) -> Result<bool, ZoneError
         Zone::Bench
     } else if enters && zones.contains(Zone::Deck, card) {
         Zone::Deck
+    } else if enters && zones.hand().contains(&card) {
+        Zone::Hand
     } else {
         return Ok(false);
     };

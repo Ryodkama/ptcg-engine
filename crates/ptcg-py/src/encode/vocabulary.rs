@@ -343,6 +343,7 @@ names! {
         Prize "Prize" = EffectPrompt::Prize { .. },
         Hp "Hp" = EffectPrompt::Hp { .. },
         RockPaperScissors "RockPaperScissors" = EffectPrompt::RockPaperScissors { .. },
+        PokemonType "PokemonType" = EffectPrompt::PokemonType,
     }
 }
 
@@ -401,6 +402,7 @@ names! {
         Checkup "Checkup" = TriggerTiming::Checkup,
         OnBenched "OnBenched" = TriggerTiming::OnBenched,
         OnDiscardedFromDeck "OnDiscardedFromDeck" = TriggerTiming::OnDiscardedFromDeck,
+        OnDiscardedByTrainer "OnDiscardedByTrainer" = TriggerTiming::OnDiscardedByTrainer,
     }
 }
 
@@ -613,6 +615,10 @@ names! {
         KnocksOutToLostZone "KnocksOutToLostZone" = ContinuousEffect::KnocksOutToLostZone,
         NoOwnersTrainerEffects "NoOwnersTrainerEffects" =
             ContinuousEffect::NoOwnersTrainerEffects(_),
+        GxAttackAgain "GxAttackAgain" = ContinuousEffect::GxAttackAgain,
+        DiscardsNextStadium "DiscardsNextStadium" = ContinuousEffect::DiscardsNextStadium,
+        PoisonFollowsTrainerSwitch "PoisonFollowsTrainerSwitch" = ContinuousEffect::PoisonFollowsTrainerSwitch,
+        ReturnsFromActiveToDeck "ReturnsFromActiveToDeck" = ContinuousEffect::ReturnsFromActiveToDeck,
     }
 }
 
@@ -646,6 +652,8 @@ names! {
             TriggerWhen::EnergyOfAttachedFromHand(_),
         DiscardedFromHandByOpponent "DiscardedFromHandByOpponent" =
             TriggerWhen::DiscardedFromHandByOpponent,
+        DiscardedByOwnTrainer "DiscardedByOwnTrainer" = TriggerWhen::DiscardedByOwnTrainer(_),
+        OpponentRetreated "OpponentRetreated" = TriggerWhen::OpponentRetreated,
     }
 }
 

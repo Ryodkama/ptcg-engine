@@ -77,6 +77,7 @@ impl HandEffect {
             | ContinuousEffect::ResistanceMinus(..)
             | ContinuousEffect::MaxHpAtRetreatCost { .. }
             | ContinuousEffect::CannotUseGxAttacks
+            | ContinuousEffect::GxAttackAgain
             | ContinuousEffect::AnyNumberOfEnergiesFromHand
             | ContinuousEffect::AttackCost(..)
             | ContinuousEffect::AttackCostOf { .. }
@@ -138,6 +139,9 @@ impl HandEffect {
             | ContinuousEffect::NoStadiumEffects
             | ContinuousEffect::NoCountersFromOpponentsAttacks(..)
             | ContinuousEffect::KeepsDeck
+            | ContinuousEffect::DiscardsNextStadium
+            | ContinuousEffect::PoisonFollowsTrainerSwitch
+            | ContinuousEffect::ReturnsFromActiveToDeck
             | ContinuousEffect::CannotTakeFromDiscard
             | ContinuousEffect::KeepsTrainersInDiscard
             | ContinuousEffect::KeepsEnergies { .. }

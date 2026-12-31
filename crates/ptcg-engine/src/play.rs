@@ -27,6 +27,7 @@ use crate::knockout::KnockOutFrame;
 use crate::stack::{Frame, Progress};
 use crate::state::GameState;
 use crate::trigger;
+use crate::turn::TurnFrame;
 use crate::zones::{Location, Zone};
 
 pub(crate) use ability::{
@@ -308,7 +309,7 @@ pub(crate) fn start_attaching(
     to: CardIdx,
 ) {
     if attachment::second_energies(state, player, energy, to).is_empty() {
-        push_attaching(state, player, energy, None, to);
+        attach_together(state, player, energy, None, to);
     } else {
         state.push_frame(Frame::Play(PlayFrame::ChooseSecondEnergy { energy, to }));
     }
@@ -325,12 +326,21 @@ fn attach(
     if let Some(second) = second {
         state.reveal(second, player.opponent())?;
     }
-    push_attaching(state, player, energy, second, to);
+    if state.derived().energy_coin(player).is_some() {
+        state.push_frame(Frame::Turn(TurnFrame::AttachCoins {
+            energy,
+            second,
+            passed: None,
+            to,
+        }));
+    } else {
+        attach_together(state, player, energy, second, to);
+    }
     Ok(())
 }
 
 /// `energy` と `second` をつけるためのコストを払ってから、同時につける。
-fn push_attaching(
+pub(crate) fn attach_together(
     state: &mut GameState,
     player: PlayerId,
     energy: CardIdx,
@@ -441,7 +451,7 @@ fn usable(state: &GameState, usage: &UseEffect, user: User) -> bool {
     let cost = usage.cost.as_ref();
     holds_when_playing(state, &usage.condition, player, pokemon, playing)
         && payable()
-        && (usage.cost == Some(UseCost::BenchThis)
+        && (matches!(usage.cost, Some(UseCost::BenchThis | UseCost::ActiveThis))
             || rule_skips_check(state, usage)
             || may_change(state, &usage.effect, player, pokemon, playing, cost))
 }
@@ -465,8 +475,8 @@ fn can_pay(state: &GameState, cost: &UseCost, user: User) -> bool {
                 >= usize::from(*count)
         }
         UseCost::KnockOutThis => user.pokemon.is_some(),
-        UseCost::DiscardThis => user.playing.is_some(),
-        UseCost::BenchThis => user.playing.is_some_and(|card| {
+        UseCost::DiscardThis | UseCost::LoseThis => user.playing.is_some(),
+        UseCost::BenchThis | UseCost::ActiveThis => user.playing.is_some_and(|card| {
             state.zones(user.player).bench_room() > 0
                 && can_enter_bench(state, card, None)
                 && state.derived().may_play_card(state, user.player, card)
@@ -505,6 +515,22 @@ fn start(
     after: impl IntoIterator<Item = PlayFrame>,
 ) -> Result<(), InternalError> {
     // 相手が出したスタジアムの効果も、使う人から見て「自分」と読む。
+    // このカードを場に出すコストは、「このポケモン」を決める前に払う。
+    let hand = Location::new(player, Zone::Hand);
+    match cost {
+        Some(UseCost::BenchThis) => {
+            state.move_card(origin.card(), hand, Location::new(player, Zone::Bench))?;
+        }
+        Some(UseCost::ActiveThis) => state.enter_active(player, origin.card())?,
+        Some(
+            UseCost::DiscardFromHand { .. }
+            | UseCost::LoseFromHand { .. }
+            | UseCost::KnockOutThis
+            | UseCost::DiscardThis
+            | UseCost::LoseThis,
+        )
+        | None => {}
+    }
     let effect = EffectFrame::new(state, effect, origin)?.used_by(player);
     let cost = match cost {
         Some(UseCost::DiscardFromHand { filter, count }) => Some(PlayFrame::PayCost {
@@ -529,16 +555,14 @@ fn start(
             None
         }
         Some(UseCost::DiscardThis) => {
-            let hand = Location::new(player, Zone::Hand);
             state.move_card(origin.card(), hand, Location::new(player, Zone::Discard))?;
             None
         }
-        Some(UseCost::BenchThis) => {
-            let hand = Location::new(player, Zone::Hand);
-            state.move_card(origin.card(), hand, Location::new(player, Zone::Bench))?;
+        Some(UseCost::LoseThis) => {
+            state.move_card(origin.card(), hand, Location::new(player, Zone::LostZone))?;
             None
         }
-        None => None,
+        Some(UseCost::BenchThis | UseCost::ActiveThis) | None => None,
     };
     let frames = cost
         .map(Frame::Play)

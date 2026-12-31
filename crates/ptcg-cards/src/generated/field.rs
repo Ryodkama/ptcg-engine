@@ -285,6 +285,42 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             ])))
         },
     },
+    // 全体 このポケモンと、ついているすべてのカードを、手札にもどす。その後、のぞむなら、自分の手札にある「{card_name}」を直接バトル場に出す。
+    Entry {
+        key: "このポケモンと、ついているすべてのカードを、手札にもどす。\
+              その後、のぞむなら、\
+              自分の手札にある「{card_name}」を直接バトル場に出す。",
+        build: |p| {
+            Ok(effects(
+                Effect::seq([
+                    Effect::CollectPokemon {
+                        target: Target::This,
+                        store: Var(0),
+                    },
+                    Effect::MoveCards {
+                        cards: Var(0),
+                        to: Destination::Hand,
+                    },
+                ])
+                .and_then(Effect::seq([
+                    Effect::ChooseCards {
+                        chooser: PlayerSpec::You,
+                        from: CardSource::Zone {
+                            player: PlayerSpec::You,
+                            zone: CardZone::Hand,
+                        },
+                        filter: CardFilter::AllOf(vec![
+                            CardFilter::SameName(p.card(0)?),
+                            CardFilter::AttachableFromHand,
+                        ]),
+                        selection: Selection::UpTo(n(1)),
+                        store: Var(1),
+                    },
+                    Effect::PutInActive { card: Var(1) },
+                ])),
+            ))
+        },
+    },
     // 全体 このポケモンについている「{card_name}」を1枚選び、トラッシュする。その場合、相手のバトルポケモンと、ついているすべてのカードを、トラッシュする。
     Entry {
         key: "このポケモンについている「{card_name}」を1枚選び、\
@@ -2583,6 +2619,19 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
         key: "ダメージを与える前に、相手のバトルポケモンをベンチポケモンと入れ替える。\
               ［バトル場に出すポケモンは相手が選ぶ。］",
         build: |_| Ok(before_damage(Effect::switch_opponent_active(Var(0)))),
+    },
+    // 全体 前の相手の番に、相手のポケモンがワザ（GXワザをのぞく）を使っていたなら、そのワザをこのワザとして使う。
+    Entry {
+        key: "前の相手の番に、\
+              相手のポケモンがワザ(GXワザをのぞく)を使っていたなら、\
+              そのワザをこのワザとして使う。",
+        build: |_| {
+            Ok(effects(Effect::UseRecordedAttack {
+                player: PlayerSpec::Opponent,
+                except_gx: true,
+                order: None,
+            }))
+        },
     },
     // 全体 前の相手の番に、相手のポケモンがワザ（GXワザをのぞく）を使っていたなら、そのワザをこのワザとして使う。
     Entry {

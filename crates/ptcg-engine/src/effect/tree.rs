@@ -196,6 +196,16 @@ pub enum Effect {
         /// 正解かを入れる変数。
         store: Var,
     },
+    /// ウラにして置いたポケモンのタイプを、`chooser` が答える（「相手はそのポケモンのタイプを答える」）。カードに
+    /// 書かれているタイプのどれかなら `store` を 1 に、違えば 0 にする。カードは見せない。
+    AnswerType {
+        /// 答えるプレイヤー。
+        chooser: PlayerSpec,
+        /// ウラにして置いたカード。1 枚だけを入れておく。
+        card: Var,
+        /// 正解かを入れる変数。
+        store: Var,
+    },
     /// 勝敗が決まるまで、相手プレイヤーとジャンケンをする。自分が勝ったなら `store` を 1 に、負けたなら 0 にする。
     PlayRockPaperScissors {
         /// 勝ったかを入れる変数。
@@ -318,7 +328,7 @@ pub enum Effect {
         /// 置くポケモン。
         target: Target,
     },
-    /// バトル場が空いていれば、`card` の山札かベンチのポケモン（最初の 1 枚）を、持ち主のバトル場に出す（「このポケモンが
+    /// バトル場が空いていれば、`card` の山札か手札かベンチのポケモン（最初の 1 枚）を、持ち主のバトル場に出す（「このポケモンが
     /// いた場所に、選んだポケモンを出す」）。
     PutInActive {
         /// 出すカード。
@@ -436,6 +446,13 @@ pub enum Effect {
         target: Target,
         /// 変え方。
         change: PrizeChange,
+    },
+    /// きぜつのあとで次にバトル場に出す `player` のポケモンを、`player` の相手が選ぶ（「次にバトル場に出す相手の
+    /// ベンチポケモンは、このポケモンの持ち主が選ぶ」）。プレイヤーが受ける効果なので、ポケモンは防げない（公式 Q&A の
+    /// スリーパー）。
+    ChooseNextActive {
+        /// ポケモンを出すプレイヤー。
+        player: PlayerSpec,
     },
     /// `player` が、自分のサイドを `count` 枚とる。残りより多くはとらない。最後の 1 枚をとれば勝つ。
     TakePrizes {
@@ -1056,7 +1073,7 @@ pub enum CardFilter {
     /// 含む（上級ガイド p.43）。場の外にある特殊エネルギーは、どのタイプでもない（「ポケモンについている
     /// かぎり」。公式 Q&A のビリジオンEX「エメラルドスラッシュ」とプリズムエネルギー）。
     EnergyOf(EnergyType),
-    /// 手札から出してつけられるエネルギー。「手札から「ACE SPEC」のカードを出して使えない」などの効果を
+    /// 手札から出せるカード。「手札から「ACE SPEC」のカードを出して使えない」などの効果を
     /// 受けていると、選べない（公式 Q&A のポリゴンZ「クレイジーコード」とレガシーエネルギー）。
     AttachableFromHand,
     /// ベンチに出せるポケモン。「〜の効果によってしか場に出せない」ポケモンは、選べない（公式 Q&A の
@@ -1414,6 +1431,16 @@ pub enum Cond {
     VstarPowerUsed(PlayerSpec),
     /// この対戦で、`player` が GX ワザを使っていた（「自分がすでにGXワザを使っていたなら」）。
     GxAttackUsed(PlayerSpec),
+    /// `player` の `recipients` が、この番の終わりまで続く `effect` を、もう受けている。同じ効果をもう一度かけても
+    /// 変わらない（公式 Q&A のカスミ&カンナとマチスの作戦）。
+    UnderEffectThisTurn {
+        /// 効果を受けているプレイヤー。
+        player: PlayerSpec,
+        /// 効果を受けるもの。
+        recipients: Recipients,
+        /// 効果。
+        effect: ContinuousEffect,
+    },
     /// 前の `player` の番に、`player` のポケモンが GX ワザを使っていた。
     GxAttackedLastTurn(PlayerSpec),
     /// `player` の場のポケモンのどれかと同じ名前のポケモンが、効果を使うプレイヤーの山札に残っているかも
@@ -1482,6 +1509,7 @@ impl Effect {
             | Effect::Reveal { .. }
             | Effect::TellName { .. }
             | Effect::AnswerHp { .. }
+            | Effect::AnswerType { .. }
             | Effect::PlayRockPaperScissors { .. }
             | Effect::ChoosePokemon { .. }
             | Effect::ChooseReceiver { .. }
@@ -1496,6 +1524,7 @@ impl Effect {
             | Effect::CollectPrizes { .. }
             | Effect::LookAtPrizes { .. }
             | Effect::SetNumber { .. }
+            | Effect::ChooseNextActive { .. }
             | Effect::ChangePrizes { .. } => Recipient::Nobody,
             Effect::MoveCards { cards, .. }
             | Effect::PutInActive { card: cards }

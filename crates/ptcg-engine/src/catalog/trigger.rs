@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{CardTag, EnergyType, KnockOutCondition, Position, Whose};
 use crate::effect::{Cond, Effect, Var};
-use crate::ids::{CardId, NamePartId};
+use crate::ids::{CardId, NamePartId, Skill};
 
 /// 出来事に合わせて働く効果 1 つ。特性が持つほか、期限付きのリスナーとして場のポケモンにかける。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +40,9 @@ pub enum TriggerWhen {
     /// このポケモンがいた場所。そのあとで入れ替わっても変わらない（同じカードの Q&A のパルキア「ワームホール」と、
     /// ロケット団のサカキ）。
     OpponentsActiveBenched(Position),
+    /// 相手の番に、相手のバトルポケモンがにげるたび。出来事のポケモンは、新しいバトルポケモン。入れ替えでは働かない
+    /// （公式 Q&A のドヒドイデ「どくびし」）。
+    OpponentRetreated,
     /// 手札からエネルギーをポケモンにつけるたび。効果で手札からつけたときも働く。
     EnergyAttachedFromHand(TriggerPokemon),
     /// 自分の手札から、このエネルギーをこのポケモンにつけるたび。効果で手札からつけたときも働く。
@@ -71,6 +74,10 @@ pub enum TriggerWhen {
     DiscardedFromDeckByOpponent,
     /// [`TriggerWhen::DiscardedFromDeckByOpponent`] と同じで、山札ではなく手札からトラッシュされたとき。
     DiscardedFromHandByOpponent,
+    /// 自分の番に、このカードが、自分が使ったこの名前のトレーナーズの効果で、手札か場からトラッシュされたとき。
+    /// その効果のあとに働く。ワザか別のカードの効果として使ったときは働かない（公式 Q&A のドガース「ぶっとびボム」と
+    /// ミミッキュ「なりすます」、ディグダ「ちかこうさく」とナツメの暗示）。
+    DiscardedByOwnTrainer(CardId),
     /// `Whose` の番の終わり（p.62）。
     EndOfTurn(Whose),
     /// ポケモンチェックのたび。特殊状態を確かめる前か後に行う（p.14）。
@@ -172,6 +179,11 @@ pub enum DeclaredWhen {
     /// 手札からこのポケモンに、このタイプとして働くエネルギーをつけるたび（公式 Q&A のフシギバナ&ツタージャGX
     /// 「かがやくつる」とユニットエネルギー草炎水）。
     EnergyOfAttached(EnergyType),
+    /// 手札からこのポケモンに、名前に「●●」とつく「ポケモンのどうぐ」をつけるたび。
+    ToolAttachedNamed(NamePartId),
+    /// 手札から、このワザ（[`Skill::Attack`]）が書かれているポケモンを場に出すたび。進化させたときもふくむ（公式 Q&A の
+    /// モロバレル「ぼうはつほうし」とキノガッサ）。
+    PlayedWithAttack(Skill),
     /// 自分の番に、ポケモンがベンチからバトル場に出たとき。にげる、入れ替え、きぜつのあとに出したときの
     /// どれでも。番に 1 回だけ使える（公式 Q&A のテツノブジンex「タキオンビット」）。
     MovedToActive(MovedPokemon),

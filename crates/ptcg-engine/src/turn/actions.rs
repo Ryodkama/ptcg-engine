@@ -24,7 +24,7 @@ use crate::play::{self, PlayWay};
 use crate::rng::CoinFace;
 use crate::stack::{Frame, Progress};
 use crate::state::{GameState, ZoneError};
-use crate::trigger;
+use crate::trigger::{self, TriggerEvent};
 use crate::zones::{FieldPokemon, Location, Pile, Zone};
 
 use super::{OncePerTurn, TurnFrame, TurnInfo};
@@ -111,7 +111,7 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
         zones
             .field()
             .map(FieldPokemon::card)
-            .filter(|&pokemon| is_fossil(state, pokemon))
+            .filter(|&pokemon| may_leave_play(state, player, pokemon))
             .map(|pokemon| Choice::DiscardFossil { pokemon }),
     );
     choices.extend(play::stadium_choice(state, turn));
@@ -127,6 +127,20 @@ pub(super) fn main_actions(state: &GameState, turn: TurnInfo) -> Vec<Choice> {
 fn is_fossil(state: &GameState, card: CardIdx) -> bool {
     let id = state.card(card).map(CardInstance::id);
     id.is_some_and(|id| state.catalog().is_fossil(id))
+}
+
+/// 場の `card` が、自分の番にいつでもトラッシュできる化石か、バトル場から山札の下にもどせる人形か。
+fn may_leave_play(state: &GameState, player: PlayerId, card: CardIdx) -> bool {
+    let is_active = || state.zones(player).contains(Zone::Active, card);
+    is_fossil(state, card) && (!returns_to_deck(state, card) || is_active())
+}
+
+/// 場に出したトレーナーズ `card` が、トラッシュする代わりに山札の下にもどせるか。
+fn returns_to_deck(state: &GameState, card: CardIdx) -> bool {
+    let id = state.card(card).map(CardInstance::id);
+    let passives = id.map(|id| state.catalog().trainer_passives(id));
+    let mut passives = passives.unwrap_or_default().iter();
+    passives.any(|passive| passive.effect == ContinuousEffect::ReturnsFromActiveToDeck)
 }
 
 /// 手札の `card` で、場の `pokemon` を進化させられるか（上級ガイド p.8、あそびかた
@@ -262,6 +276,13 @@ pub(super) fn answer_main(state: &mut GameState, choice: Choice) -> Result<(), I
         && state.derived().energy_coin(player).is_some()
     {
         state.reveal(energy, player.opponent())?;
+        // 同時につけるなら、2 枚とも選んでから、1 枚ごとにコインを投げる。
+        if !attachment::second_energies(state, player, energy, to).is_empty() {
+            state.push_frame(Frame::Turn(TurnFrame::Main));
+            state.push_frame(Frame::KnockOut(KnockOutFrame::Check));
+            play::start_attaching(state, player, energy, to);
+            return Ok(());
+        }
         state.push_frame(Frame::Turn(TurnFrame::AttachCoin { energy, to }));
         return Ok(());
     }
@@ -321,6 +342,7 @@ fn perform(state: &mut GameState, player: PlayerId, choice: Choice) -> Result<()
         Choice::PlayBasic { card } => {
             state.move_card(card, hand, Location::new(player, Zone::Bench))?;
             trigger::open_opportunities(state, card, DeclaredWhen::PlayedToBench);
+            trigger::open_played_opportunities(state, player, card);
         }
         Choice::Play { card } => return play::play(state, player, card, PlayWay::Plain),
         Choice::PlayTogether { card } => {
@@ -366,6 +388,9 @@ fn perform(state: &mut GameState, player: PlayerId, choice: Choice) -> Result<()
         }
         Choice::UseInDiscard { card } => return play::use_in_discard(state, player, card),
         Choice::UseStadium => return play::use_stadium(state, player),
+        Choice::DiscardFossil { pokemon } if returns_to_deck(state, pokemon) => {
+            state.return_doll_to_deck(pokemon)?;
+        }
         // きぜつではないので、サイドはとられない（公式 Q&A の「めずらしい化石」）。
         Choice::DiscardFossil { pokemon } => {
             let from = state
@@ -663,6 +688,54 @@ pub(super) fn flip_to_attach(
     Ok(Progress::Running)
 }
 
+/// 手札の `energy` と `second` を同時に `to` につける前のコインを、1 枚ごとに投げる。ウラのカードだけをトラッシュし、
+/// どちらもウラなら、この番にもう一度つけられる（公式 Q&A のアシレーヌとヌメルゴン「ぬるぬるルーム」）。`passed` は、
+/// もうオモテが出たカード。
+pub(super) fn flip_to_attach_together(
+    state: &mut GameState,
+    energy: CardIdx,
+    second: Option<CardIdx>,
+    passed: Option<CardIdx>,
+    to: CardIdx,
+) -> Result<Progress, InternalError> {
+    let player = state.turn().ok_or(InternalError::NotInTurn)?.player();
+    let source = state.derived().energy_coin(player);
+    let Some(face) = state.flip_coin() else {
+        state.push_frame(Frame::Turn(TurnFrame::AttachCoins {
+            energy,
+            second,
+            passed,
+            to,
+        }));
+        return Ok(Progress::Flipping);
+    };
+    if let Some(source) = source.and_then(|source| state.card_view(source.card())) {
+        state.emit(Event::EffectCoinFlipped { source, face });
+    }
+    let heads = match face {
+        CoinFace::Heads => Some(energy),
+        CoinFace::Tails => {
+            let hand = Location::new(player, Zone::Hand);
+            state.move_card(energy, hand, Location::new(player, Zone::Discard))?;
+            None
+        }
+    };
+    if let Some(next) = second {
+        state.push_frame(Frame::Turn(TurnFrame::AttachCoins {
+            energy: next,
+            second: None,
+            passed: heads,
+            to,
+        }));
+        return Ok(Progress::Running);
+    }
+    let mut kept = passed.into_iter().chain(heads);
+    if let Some(first) = kept.next() {
+        play::attach_together(state, player, first, kept.next(), to);
+    }
+    Ok(Progress::Running)
+}
+
 /// `player` のバトルポケモンがにげるときに、コインを投げさせる効果の出どころ。
 fn retreat_coin(state: &GameState, player: PlayerId) -> Option<Source> {
     let active = state.zones(player).active()?;
@@ -740,12 +813,19 @@ pub(super) fn answer_new_active(
                 history.record(turn, active, Happening::Retreated);
             }
             state.switch_active(player, card)?;
+            if let Some(pokemon) = state.pokemon_id(card) {
+                let owner = player;
+                state.push_trigger_event(TriggerEvent::Retreated { pokemon, owner });
+            }
         }
         NewActiveReason::KnockedOut => state.move_card(
             card,
             Location::new(player, Zone::Bench),
             Location::new(player, Zone::Active),
         )?,
+    }
+    if reason == NewActiveReason::KnockedOut {
+        state.zones_mut(player).set_next_active_by_opponent(false);
     }
     // おたがいが続けてバトル場に出すときは、先に出たほうを先とする。
     state.update_sheltered();

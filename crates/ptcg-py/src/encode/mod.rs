@@ -690,7 +690,8 @@ impl Encoding {
                     | EffectPrompt::Pokemon
                     | EffectPrompt::Order
                     | EffectPrompt::Attack
-                    | EffectPrompt::YesNo => 0,
+                    | EffectPrompt::YesNo
+                    | EffectPrompt::PokemonType => 0,
                     EffectPrompt::RockPaperScissors { round } => number(round),
                     EffectPrompt::Hp { name } => {
                         row.decision_name = card_number(db, name.0);

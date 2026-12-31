@@ -105,6 +105,8 @@ pub(crate) fn open_attached_opportunities(
         }
         DeclaredWhen::Evolved
         | DeclaredWhen::PlayedToBench
+        | DeclaredWhen::ToolAttachedNamed(_)
+        | DeclaredWhen::PlayedWithAttack(_)
         | DeclaredWhen::MovedToActive(_)
         | DeclaredWhen::MovedToBench => false,
     });
@@ -114,19 +116,48 @@ pub(crate) fn open_attached_opportunities(
     add(state, opened);
 }
 
+/// 場のポケモン `pokemon`（いちばん上のカード）に、手札からどうぐ `tool` をつけたので使えるようになった特性を記録する。
+pub(crate) fn open_tool_opportunities(state: &mut GameState, pokemon: CardIdx, tool: CardIdx) {
+    let Some(tool) = state.card(tool).map(CardInstance::id) else {
+        return;
+    };
+    let opened = matching(state, pokemon, |when| {
+        matches!(when, DeclaredWhen::ToolAttachedNamed(part)
+            if state.catalog().name_contains(tool, part))
+    });
+    add(state, opened);
+}
+
+/// `player` が手札から場に出したポケモン `played`（いちばん上のカード）で使えるようになった、場のポケモンの特性を
+/// 記録する。
+pub(crate) fn open_played_opportunities(state: &mut GameState, player: PlayerId, played: CardIdx) {
+    if !state.catalog().traits_in_game().hears_played_pokemon {
+        return;
+    }
+    let field = state.zones(player).field().map(FieldPokemon::card);
+    let holders: Vec<CardIdx> = field.collect();
+    for holder in holders {
+        let opened = matching(state, holder, |when| {
+            matches!(when, DeclaredWhen::PlayedWithAttack(skill)
+                if matches_filter(state, played, &CardFilter::WithSkill(skill)))
+        });
+        add(state, opened);
+    }
+}
+
 /// 場のカード `pokemon` の `ability` 番目の特性を、使えるようになる出来事。
 fn when_of(state: &GameState, pokemon: CardIdx, ability: AbilityIndex) -> Option<DeclaredWhen> {
     let abilities = state.catalog().abilities(state.card(pokemon)?.id());
     declared_when(abilities.get(usize::from(ability.0))?)
 }
 
-/// `player` のポケモン `promoted` がベンチからバトル場に出て、`benched` がバトル場からベンチにもどったので
+/// `player` のポケモン `promoted` がベンチからバトル場に出るか、`benched` がバトル場からベンチにもどったので
 /// 使えるようになった特性を記録する。相手の番とポケモンチェックで得た機会は、使うかを聞く前に次の番の始まりで
 /// 消える（公式 Q&A のテツノブジンex「タキオンビット」）。
 pub(crate) fn open_move_opportunities(
     state: &mut GameState,
     player: PlayerId,
-    promoted: CardIdx,
+    promoted: Option<CardIdx>,
     benched: Option<CardIdx>,
 ) {
     let field: Vec<CardIdx> = state
@@ -137,11 +168,12 @@ pub(crate) fn open_move_opportunities(
     let mut opened = Vec::new();
     for holder in field {
         opened.extend(matching(state, holder, |when| match when {
-            DeclaredWhen::MovedToActive(MovedPokemon::This) => holder == promoted,
+            DeclaredWhen::MovedToActive(MovedPokemon::This) => promoted == Some(holder),
             DeclaredWhen::MovedToActive(MovedPokemon::OwnNamed(name)) => {
-                same_name(state, promoted, name)
+                promoted.is_some_and(|promoted| same_name(state, promoted, name))
             }
             DeclaredWhen::MovedToBench => benched == Some(holder),
+            DeclaredWhen::ToolAttachedNamed(_) | DeclaredWhen::PlayedWithAttack(_) => false,
             DeclaredWhen::Evolved
             | DeclaredWhen::PlayedToBench
             | DeclaredWhen::EnergyAttached
@@ -281,7 +313,9 @@ fn choices_seen_by(
                             | DeclaredWhen::EnergyAttached
                             | DeclaredWhen::EnergyAttachedNamed(_)
                             | DeclaredWhen::BasicEnergyAttached(_)
-                            | DeclaredWhen::EnergyOfAttached(_) => false,
+                            | DeclaredWhen::EnergyOfAttached(_)
+                            | DeclaredWhen::ToolAttachedNamed(_)
+                            | DeclaredWhen::PlayedWithAttack(_) => false,
                         };
                         if once
                             && state.used_abilities().used(

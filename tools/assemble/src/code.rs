@@ -259,6 +259,14 @@ impl<'a> Writer<'a> {
                     self.name_part(part)?
                 )
             }
+            DeclaredWhen::ToolAttachedNamed(part) => {
+                self.engine("DeclaredWhen");
+                format!("DeclaredWhen::ToolAttachedNamed({})", self.name_part(part)?)
+            }
+            DeclaredWhen::PlayedWithAttack(name) => {
+                self.engine("DeclaredWhen");
+                format!("DeclaredWhen::PlayedWithAttack({})", self.skill(name)?)
+            }
             DeclaredWhen::MovedToActive(moved) => {
                 self.engine("DeclaredWhen");
                 self.engine("MovedPokemon");
@@ -388,7 +396,9 @@ impl<'a> Writer<'a> {
                 cost @ (UseCost::LoseFromHand { .. }
                 | UseCost::KnockOutThis
                 | UseCost::DiscardThis
-                | UseCost::BenchThis),
+                | UseCost::BenchThis
+                | UseCost::LoseThis
+                | UseCost::ActiveThis),
             ) => {
                 let _ = write!(code, ".cost({}::{cost:?})", self.engine("UseCost"));
             }
@@ -596,6 +606,7 @@ impl<'a> Writer<'a> {
             | TriggerWhen::DamagedByOpponent
             | TriggerWhen::DiscardedFromDeckByOpponent
             | TriggerWhen::DiscardedFromHandByOpponent
+            | TriggerWhen::OpponentRetreated
             | TriggerWhen::BasicPlayedToBench
             | TriggerWhen::OwnActiveBenched
             | TriggerWhen::StayedAsleep
@@ -630,6 +641,9 @@ impl<'a> Writer<'a> {
                 self.card(name)?,
                 self.card(or_name)?
             ),
+            TriggerWhen::DiscardedByOwnTrainer(name) => {
+                format!("DiscardedByOwnTrainer({})", self.card(name)?)
+            }
             TriggerWhen::EnergyAttachedFromHand(pokemon) => {
                 format!("EnergyAttachedFromHand({})", self.trigger_pokemon(pokemon)?)
             }
@@ -1012,6 +1026,16 @@ impl<'a> Writer<'a> {
                 "Effect::PlayRockPaperScissors {{ store: {} }}",
                 self.var(*store)
             ),
+            Effect::AnswerType {
+                chooser,
+                card,
+                store,
+            } => format!(
+                "Effect::AnswerType {{ chooser: {}, card: {}, store: {} }}",
+                self.name("PlayerSpec", chooser),
+                self.var(*card),
+                self.var(*store)
+            ),
             Effect::AnswerHp {
                 chooser,
                 card,
@@ -1299,6 +1323,10 @@ impl<'a> Writer<'a> {
             Effect::PutInActive { card } => {
                 format!("Effect::PutInActive {{ card: {} }}", self.var(*card))
             }
+            Effect::ChooseNextActive { player } => format!(
+                "Effect::ChooseNextActive {{ player: {} }}",
+                self.name("PlayerSpec", player)
+            ),
             Effect::ChangePrizes { target, change } => format!(
                 "Effect::ChangePrizes {{ target: {}, change: {} }}",
                 self.target(*target),
@@ -1713,6 +1741,18 @@ impl<'a> Writer<'a> {
             Cond::GxAttackUsed(player) => {
                 format!("Cond::GxAttackUsed({})", self.name("PlayerSpec", player))
             }
+            Cond::UnderEffectThisTurn {
+                player,
+                recipients,
+                effect,
+            } => {
+                let effect = self.continuous(*effect)?;
+                format!(
+                    "Cond::UnderEffectThisTurn {{ player: {}, recipients: {}, effect: {effect} }}",
+                    self.name("PlayerSpec", player),
+                    self.recipients(*recipients)?
+                )
+            }
             Cond::UsedAbilityNamed(player, name) => {
                 let position = self.names.iter().position(|n| n == name);
                 let position = position.ok_or(CodeError::UnnamedCard)?;
@@ -2075,6 +2115,9 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::NoCountersFromOpponents
             | ContinuousEffect::NoStadiumEffects
             | ContinuousEffect::KeepsDeck
+            | ContinuousEffect::DiscardsNextStadium
+            | ContinuousEffect::PoisonFollowsTrainerSwitch
+            | ContinuousEffect::ReturnsFromActiveToDeck
             | ContinuousEffect::CannotTakeFromDiscard
             | ContinuousEffect::KeepsTrainersInDiscard
             | ContinuousEffect::KeepsEnergies { .. }
@@ -2107,6 +2150,7 @@ impl<'a> Writer<'a> {
             | ContinuousEffect::MaxHpAtRetreatCost { .. }
             | ContinuousEffect::ResistanceMinus(_)
             | ContinuousEffect::CannotUseGxAttacks
+            | ContinuousEffect::GxAttackAgain
             | ContinuousEffect::CannotPlayFromHand
             | ContinuousEffect::AnyNumberOfEnergiesFromHand
             | ContinuousEffect::HealsDouble

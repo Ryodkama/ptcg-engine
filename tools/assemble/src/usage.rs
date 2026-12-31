@@ -1602,6 +1602,7 @@ impl Assembler {
             | TriggerWhen::DiscardedByHoldersAttack(_)
             | TriggerWhen::EndOfTurn(_)
             | TriggerWhen::OpponentsActiveBenched(_)
+            | TriggerWhen::OpponentRetreated
             | TriggerWhen::DiscardedFromDeckByOpponent
             | TriggerWhen::BasicPutOnBench { .. }
             | TriggerWhen::EnergyAttachedFromHand(_)
@@ -1609,6 +1610,7 @@ impl Assembler {
             | TriggerWhen::BasicPlayedToBench
             | TriggerWhen::OwnActiveBenched
             | TriggerWhen::DiscardedFromHandByOpponent
+            | TriggerWhen::DiscardedByOwnTrainer(_)
             | TriggerWhen::EvolvedFromHand(_)
             | TriggerWhen::StayedAsleep
             | TriggerWhen::Checkup => {}

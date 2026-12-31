@@ -400,10 +400,15 @@ impl<'a> Scope<'a> {
             .collect()
     }
 
+    /// 効果を使っているポケモンの、今の値。
+    fn user_values(&self) -> Option<&'a PokemonDerived> {
+        let user = self.pokemon.and_then(|id| field_pokemon(self.state, id))?;
+        self.state.derived().pokemon(user.card())
+    }
+
     /// 効果を使っているポケモンが、GX ワザを使えない効果を受けているか。
     fn cannot_use_gx(&self) -> bool {
-        let user = self.pokemon.and_then(|id| field_pokemon(self.state, id));
-        user.and_then(|user| self.state.derived().pokemon(user.card()))
+        self.user_values()
             .is_some_and(PokemonDerived::cannot_use_gx_attacks)
     }
 
@@ -422,7 +427,7 @@ impl<'a> Scope<'a> {
         // 「トリックスターGX」と「れいとうビームGX」）。ほかのワザを選ぶ VSTAR パワーのワザは無い。
         let mut using = self.attacks.used.iter();
         def.gx_attack && using.any(|&used| attack_def(state, used).is_some_and(|def| def.gx_attack))
-            || limited_use_left(state, self.owner, def)
+            || limited_use_left(state, self.owner, self.user_values(), def)
     }
 
     /// 設定のルールで、このワザとして使うワザに `attack` を選ばせるか。C++ 版は、宣言するときに選んだワザまで
@@ -1340,6 +1345,14 @@ impl<'a> Scope<'a> {
                 self.state.history().vstar_power_used(self.player(player))
             }
             &Cond::GxAttackUsed(player) => self.state.history().gx_attack_used(self.player(player)),
+            &Cond::UnderEffectThisTurn {
+                player,
+                ref recipients,
+                effect,
+            } => {
+                let player = self.player(player);
+                (self.state).has_effect_this_turn(player, recipients, effect)
+            }
             &Cond::GxAttackedLastTurn(player) => {
                 let any = Cond::AttackedLastTurn {
                     player,
@@ -1666,7 +1679,9 @@ impl Scope<'_> {
             },
             CardFilter::AttachableFromHand => state.card(card).is_some_and(|instance| {
                 let derived = state.derived();
-                derived.may_play_card(state, instance.owner(), card)
+                let owner = instance.owner();
+                derived.may_play_card(state, owner, card)
+                    && (kind.trainer()).is_none_or(|kind| derived.may_play(owner, kind))
             }),
             CardFilter::CanBeBenched => {
                 can_enter_bench(state, card, self.source)

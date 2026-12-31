@@ -1131,7 +1131,7 @@ impl GameState {
             }
         }
         if from.zone == Zone::Bench && to.zone == Zone::Active {
-            trigger::open_move_opportunities(self, to.player, card, None);
+            trigger::open_move_opportunities(self, to.player, Some(card), None);
         }
         if to.zone == Zone::Bench && !is_field(from.zone) && turn_number.is_some() {
             let basic = self
@@ -1659,6 +1659,37 @@ impl GameState {
         self.core.board.turn.map(TurnInfo::number_nonzero)
     }
 
+    /// `player` の手札の `card` を、直接バトル場に出す。バトルポケモンがいれば、空いているベンチにもどす。
+    ///
+    /// # Errors
+    ///
+    /// [`GameState::move_card`] と同じ。
+    pub(crate) fn enter_active(
+        &mut self,
+        player: PlayerId,
+        card: CardIdx,
+    ) -> Result<(), ZoneError> {
+        let place = |zone| Location::new(player, zone);
+        let active = self.zones(player).active();
+        let benched = active.map(|active| (active.id(), active.card()));
+        if let Some((_, benched)) = benched {
+            self.move_card(benched, place(Zone::Active), place(Zone::Bench))?;
+        }
+        self.move_card(card, place(Zone::Hand), place(Zone::Active))?;
+        if let Some((pokemon, benched)) = benched {
+            let facing = self.zones(player.opponent()).active();
+            let facing = facing.map(FieldPokemon::id);
+            self.push_trigger_event(TriggerEvent::Benched {
+                pokemon,
+                owner: player,
+                facing,
+            });
+            self.update_sheltered();
+            trigger::open_move_opportunities(self, player, None, Some(benched));
+        }
+        Ok(())
+    }
+
     /// `player` のバトルポケモンと、ベンチの `bench_card` が上にあるポケモンを入れ替える。
     /// 付いているカードは、それぞれのポケモンに付いたまま。ベンチが満員でも入れ替えられる。
     /// ベンチにもどるポケモンは、受けていた効果を解除する。
@@ -1725,7 +1756,7 @@ impl GameState {
         }
         // 守る特性を持つポケモンが下がったら、出たポケモンの特性を使えるかを決める前に、効果を受ける。
         self.update_sheltered();
-        trigger::open_move_opportunities(self, player, bench_card, benched);
+        trigger::open_move_opportunities(self, player, Some(bench_card), benched);
         Ok(())
     }
 
@@ -1850,6 +1881,16 @@ impl GameState {
         self.move_only_pokemon(pokemon, Zone::Hand)
     }
 
+    /// バトル場の `card`（場に出したトレーナーズ）を持ち主の山札の下にもどし、ついているカードをすべてトラッシュする。
+    ///
+    /// # Errors
+    ///
+    /// `card` が場のポケモンでない：[`ZoneError::NotInPlay`]
+    pub(crate) fn return_doll_to_deck(&mut self, card: CardIdx) -> Result<(), ZoneError> {
+        let from = self.discard_attached(card)?;
+        self.move_to_deck(card, from, DeckEnd::Bottom, Sight::default())
+    }
+
     /// [`GameState::return_pokemon_to_hand`] と同じだが、手札にもどさず、ロストゾーンに置く。
     ///
     /// # Errors
@@ -1888,6 +1929,12 @@ impl GameState {
 
     /// 場のポケモン `pokemon` のポケモンのカードだけを持ち主の `to` に動かし、ほかのカードをトラッシュする。
     fn move_only_pokemon(&mut self, pokemon: CardIdx, to: Zone) -> Result<(), ZoneError> {
+        let from = self.discard_attached(pokemon)?;
+        self.move_card(pokemon, from, Location::new(from.player, to))
+    }
+
+    /// 場のポケモン `pokemon` についているカードをすべてトラッシュし、`pokemon` のいる場所を返す。
+    fn discard_attached(&mut self, pokemon: CardIdx) -> Result<Location, ZoneError> {
         let from = self
             .find_pokemon(pokemon)
             .ok_or(ZoneError::NotInPlay(pokemon))?;
@@ -1902,7 +1949,7 @@ impl GameState {
         for tool in tools {
             self.discard_tool(pokemon, tool)?;
         }
-        self.move_card(pokemon, from, Location::new(from.player, to))
+        Ok(from)
     }
 
     /// `player` のサイドをすべて、切って山札の下にもどし、同じ枚数を山札の上から、裏のままサイドに置く。サイドが

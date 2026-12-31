@@ -171,7 +171,7 @@ fn more_prizes(p: &Bound) -> Result<i8, BuildError> {
 }
 
 /// 自分の手札が `n` 枚になるまでに足りない枚数。
-fn short_of(n: u16) -> Expr {
+pub(crate) fn short_of(n: u16) -> Expr {
     Expr::Sub(Box::new(Expr::Const(n)), Box::new(hand(YOU)))
 }
 
@@ -3726,6 +3726,7 @@ pub(crate) fn indicator(cond: &Cond) -> Expr {
         | Cond::UsedAbilityNamed(..)
         | Cond::VstarPowerUsed(_)
         | Cond::GxAttackUsed(_)
+        | Cond::UnderEffectThisTurn { .. }
         | Cond::GxAttackedLastTurn(_) => Expr::Holds(Box::new(cond.clone())),
     }
 }

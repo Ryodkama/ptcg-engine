@@ -7,6 +7,7 @@ use crate::card::CardInstance;
 use crate::catalog::{Hp, TrainerKind, UseEffect};
 use crate::damage::DamageCounters;
 use crate::determinize::{AssumedZone, Assumption, DeterminizeError, InformationSet, ZoneProblem};
+use crate::effect::ToldCard;
 use crate::ids::CardName;
 use crate::rng::GameRng;
 use crate::state::GameState;
@@ -263,7 +264,7 @@ fn a_known_card_can_be_the_told_one() {
     for _ in 0..60 {
         let built = info.determinize(&deck, &mut rng).unwrap();
         let told = built.told_card().unwrap();
-        let only_one = built.named_in_hand(YOU, NAME).len() == 1;
+        let only_one = built.told_in_hand(YOU, ToldCard::Named(NAME)).len() == 1;
         found.insert((told == known, only_one));
         // どのカードかは、伝えたプレイヤーだけに分かる。
         assert_eq!(held_by_effects(&built, OPPONENT), []);
@@ -304,10 +305,144 @@ fn an_attack_can_tell_a_name() {
     for _ in 0..20 {
         let mut built = info.determinize(&deck, &mut rng).unwrap();
         let told = built.told_card().unwrap();
-        assert!(built.named_in_hand(YOU, NAME).contains(&told));
+        assert!(
+            built
+                .told_in_hand(YOU, ToldCard::Named(NAME))
+                .contains(&told)
+        );
         built.step();
         built.apply(Choice::OtherNumber).unwrap();
         built.step();
         assert!(built.is_known(told, OPPONENT));
     }
+}
+
+/// ウラにして置いたポケモンのタイプを、相手が答える効果。外れなら、相手にダメカンを 1 個のせる。
+fn type_quiz() -> Effect {
+    let wrong = Cond::Compare(Expr::Count(V1), Cmp::Eq, Expr::Const(0));
+    let counter = Effect::PlaceDamageCounters {
+        target: Target::Active(PlayerSpec::Opponent),
+        count: Expr::Const(1),
+    };
+    Effect::seq([
+        Effect::ChooseCards {
+            chooser: PlayerSpec::You,
+            from: CardSource::Zone {
+                player: PlayerSpec::You,
+                zone: CardZone::Hand,
+            },
+            filter: CardFilter::Pokemon,
+            selection: Selection::Exactly(Expr::Const(1)),
+            store: V0,
+        },
+        Effect::AnswerType {
+            chooser: PlayerSpec::Opponent,
+            card: V0,
+            store: V1,
+        },
+        Effect::Reveal { cards: V0 },
+        Effect::when(wrong, counter),
+    ])
+}
+
+/// 2 つのタイプのポケモン。
+const DUAL: CardId = CardId(36);
+
+/// 炎と水のポケモンか [`OTHER`] を選び、相手がタイプを答えるのを待っている場面。
+fn asked_for_a_type(chosen: CardId, known: bool) -> Game {
+    let dual = TestPokemon::basic(EnergyType::Fire, 60).also_type(EnergyType::Water);
+    let cards = catalog().add_pokemon(DUAL, dual).build();
+    let you = Side::new()
+        .active(MON)
+        .hand([DUAL, OTHER, FIRE_ENERGY])
+        .deck([FIRE_ENERGY, OTHER, FIRE_ENERGY])
+        .prizes([OTHER]);
+    let opponent = Side::new().active(MON).prizes([OTHER]);
+    let mut game = Scenario::new(cards).you(you).opponent(opponent).build();
+    if known {
+        let card = game.in_hand(YOU, OTHER);
+        game.state_mut().reveal(card, OPPONENT).unwrap();
+    }
+    game.resolve(type_quiz());
+    let card = game.in_hand(YOU, chosen);
+    game.choose(card);
+    assert_eq!(game.decision().player(), OPPONENT);
+    game
+}
+
+/// どのタイプも答えられ、2 つのタイプのポケモンは、どちらを答えても正解。
+#[test]
+fn any_printed_type_is_right() {
+    let all = EnergyType::ALL.len();
+    for index in 0..u8::try_from(all).unwrap() {
+        let mut game = asked_for_a_type(DUAL, false);
+        let decision = game.decision();
+        assert_eq!(decision.choices().len(), all);
+        let DecisionKind::EffectChoice { prompt, .. } = decision.kind() else {
+            panic!("効果の判断ではない");
+        };
+        assert_eq!(prompt, EffectPrompt::PokemonType);
+        game.state_mut().take_events();
+        game.apply(Choice::Option(index));
+        assert_resolved(&mut game);
+        let pokemon_type = EnergyType::ALL[usize::from(index)];
+        let right = [EnergyType::Fire, EnergyType::Water].contains(&pokemon_type);
+        let counters = DamageCounters(u16::from(!right));
+        assert_eq!(game.damage_counters(OPPONENT), counters);
+        let events = game.state_mut().take_events().view(OPPONENT);
+        let player = OPPONENT;
+        let answered = Event::TypeAnswered {
+            player,
+            pokemon_type,
+        };
+        assert_eq!(events[0], answered);
+        assert!(matches!(events[1], Event::CardRevealed { card, .. } if card.id() == DUAL));
+    }
+}
+
+/// 相手には、ポケモンであることのほかは分からない。作り直した状態でも、手札のポケモンのどれか。
+#[test]
+fn a_face_down_pokemon_stays_unknown_until_the_answer() {
+    let mut rng = GameRng::from_seed([7; 32]);
+    for known in [false, true] {
+        let mut seen = [DUAL, OTHER].map(|chosen| {
+            let game = asked_for_a_type(chosen, known);
+            let state = game.state();
+            for viewer in PlayerId::ALL {
+                let theirs = deck_of(state, viewer.opponent());
+                let checked = check_information_set(state, viewer, &theirs, &mut rng);
+                assert_eq!(checked, Checked::Ok);
+            }
+            let deck = deck_of(state, YOU);
+            let info = state.information_set(OPPONENT).unwrap();
+            for _ in 0..20 {
+                let built = info.determinize(&deck, &mut rng).unwrap();
+                let told = built.told_card().unwrap();
+                assert!(built.told_in_hand(YOU, ToldCard::Pokemon).contains(&told));
+                assert_eq!(held_by_effects(&built, OPPONENT), []);
+            }
+            assert_eq!(state.observe(YOU).resolving()[0].held().len(), 1);
+            (state.observe(OPPONENT), info)
+        });
+        let first = seen[0].clone();
+        assert!(seen.iter_mut().all(|other| *other == first));
+    }
+    // ポケモンが無い手札やデッキは、仮定できない。
+    let game = asked_for_a_type(DUAL, false);
+    let info = game.state().information_set(OPPONENT).unwrap();
+    let deck = deck_of(game.state(), YOU);
+    let energies = [FIRE_ENERGY; 3];
+    let assumption = Assumption {
+        opponent_deck_list: Some(&deck),
+        opponent_hand: Some(&energies),
+        ..Assumption::default()
+    };
+    let error = DeterminizeError::Zone {
+        zone: AssumedZone::OpponentHand,
+        problem: ZoneProblem::HiddenPokemon,
+    };
+    assert_eq!(
+        info.determinize_with(&assumption, &mut rng).err(),
+        Some(error)
+    );
 }
