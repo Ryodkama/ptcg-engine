@@ -182,6 +182,7 @@ const OTHER_ARGUMENTS: &[&str] = &[
     "own_discarded_basics_of_any_kind",
     "own_benched_or_discarded_gx_or_ex",
     "gx_attack",
+    "v_union",
 ];
 
 /// [`ARGUMENT`] の値。
@@ -253,6 +254,7 @@ impl Argument {
             Argument::AttacksOf(AttackLender::OwnDiscardedBasicsOfAnyKind) => 29,
             Argument::AttacksOf(AttackLender::OwnBenchedOrDiscardedGxOrEx) => 30,
             Argument::GxAttack => 31,
+            Argument::Stage(Stage::VUnion) => 32,
             Argument::Type(energy_type) => types + energy_type_code(energy_type),
             Argument::Condition(condition) => conditions + condition_code(condition),
             Argument::Trainer(kind) => trainers + trainer_code(kind),
@@ -282,6 +284,7 @@ names! {
         Deck "deck" = Zone::Deck,
         Prizes "prizes" = Zone::Prizes,
         Lost "lost_zone" = Zone::Lost,
+        United "united_with" = Zone::United,
     }
 }
 
@@ -300,6 +303,7 @@ pub(super) enum Zone {
     Deck,
     Prizes,
     Lost,
+    United,
 }
 
 names! {
@@ -696,6 +700,7 @@ names! {
         Restored "restored" = Stage::Restored,
         Mega "mega" = Stage::Mega,
         Break "break" = Stage::Break,
+        VUnion "v_union" = Stage::VUnion,
     }
 }
 

@@ -255,6 +255,18 @@ def with_trainers():
     return ptcg_py.CardDb.from_json(json.dumps(data))
 
 
+def with_union():
+    """4 枚を組み合わせて 1 匹になるポケモン（ID は 501 から 504）を足したカード。"""
+    data = json.loads((DATA / "cards.json").read_text(encoding="utf-8"))
+    pokemon = next(card for card in data["cards"] if card["kind"] == "pokemon")
+    parts = [501, 502, 503, 504]
+    for card_id in parts:
+        card = {"id": card_id, "name": "架空の合体", "stage": "v_union", "union_parts": parts}
+        tags = {"tags": ["rule_box", "v", "v_union"], "evolves_from": None, "prizes": 3}
+        data["cards"].append(pokemon | card | tags)
+    return ptcg_py.CardDb.from_json(json.dumps(data))
+
+
 def with_special_energies():
     """特殊エネルギー（ID は 401 と 402）を足したカードと、それを入れたデッキ。"""
     data = json.loads((DATA / "cards.json").read_text(encoding="utf-8"))
@@ -753,6 +765,28 @@ class SameAsTheDictionary(unittest.TestCase):
             stadium = [e for e in entities if e["zone"] == "stadium"]
             self.assertEqual([e["slot"] for e in stadium], [0, 1])
             self.assertNotEqual(stadium[0]["card"], stadium[1]["card"])
+
+    def test_a_united_pokemon_has_a_row_for_each_card(self):
+        cards = with_union()
+        game = self.main_phase(cards)
+        me = game.player
+
+        def change(state):
+            own = state["players"][me]
+            active = own["active"]
+            others = [own["hand"].pop() for _ in range(3)]
+            own["discard"] += active["evolved_from"]
+            active |= {"evolved_from": others, "united": True, "damage": 0}
+            for card, card_id in zip([active["card"], *others], (501, 502, 503, 504)):
+                state["cards"][card] |= {"id": card_id, "known": [True, True]}
+
+        other = edited(game, change, cards)
+        self.check(other, cards)
+        for player in (0, 1):
+            entities = rows(other.encode(player))["entities"]
+            united = [e for e in entities if e["zone"] == "united_with"]
+            self.assertEqual([e["slot"] for e in united], [0, 1, 2])
+            self.assertEqual(len({e["card"] for e in united}), 3)
 
     def test_hand_limits_are_only_in_the_dictionary(self):
         """場のカードのために手札から出せないものは、辞書の観測にだけ出る。"""

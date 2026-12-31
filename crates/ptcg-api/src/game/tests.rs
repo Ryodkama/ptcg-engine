@@ -497,12 +497,12 @@ fn a_restored_game_continues_the_same_way() {
 fn an_ability_used_in_the_hand_is_seen_by_both_and_can_be_saved() {
     const WING: CardId = CardId(5);
     let json = include_str!("../../examples/json_table/cards.json");
-    let wing = r#"{"v": 15, "cards": [
+    let wing = r#"{"v": 16, "cards": [
   {"kind": "pokemon", "id": 5, "name": "テストどり", "expansion": "SV1S", "regulations": [], "stage": "basic",
    "hp": 60, "type": "colorless", "weakness": null, "resistance": null, "retreat": 1, "attacks": [],
    "abilities": [{"name": "のぞき見", "text": "このカードが手札にあるなら、自分の番に1回使えて、使ったなら、このカードをトラッシュする。自分の山札を上から1枚見て、もとにもどす。"}],
    "evolves_from": null, "prizes": 1},"#;
-    let json = json.replacen(r#"{"v": 15, "cards": ["#, wing, 1);
+    let json = json.replacen(r#"{"v": 16, "cards": ["#, wing, 1);
     let catalog: Arc<dyn CardCatalog> = Arc::new(CardDb::from_json(&json).unwrap());
     let decks = [
         deck(&[(20, BASIC), (20, WING), (20, FIRE)]),
@@ -540,9 +540,9 @@ fn saves_in_earlier_formats_can_be_read() {
     let mut game = new_game(9, GameConfig::default());
     Player(9).play(&mut game, 10);
     let saved = String::from_utf8(game.save().unwrap()).unwrap();
-    assert!(saved.starts_with(r#"{"format":19"#) && !saved.contains("solo"));
-    for format in 1..=18 {
-        let old = saved.replacen(r#""format":19"#, &format!(r#""format":{format}"#), 1);
+    assert!(saved.starts_with(r#"{"format":20"#) && !saved.contains("solo"));
+    for format in 1..=19 {
+        let old = saved.replacen(r#""format":20"#, &format!(r#""format":{format}"#), 1);
         assert_eq!(Game::restore(catalog(), old.as_bytes()).unwrap(), game);
     }
 }
@@ -562,7 +562,7 @@ fn a_save_with_abilities_that_negated_each_other_can_be_read() {
     let pokemon = attached.unwrap().clone();
     kept.push(json!({"AbilitiesNegatedEachOther": {"pokemon": [pokemon, pokemon]}}));
     session["reported_negations"] = json!([[0, 60]]);
-    lines[0] = lines[0].replacen(r#""format":19"#, r#""format":8"#, 1);
+    lines[0] = lines[0].replacen(r#""format":20"#, r#""format":8"#, 1);
     lines[1] = session.to_string();
     let restored = Game::restore(catalog(), lines.join("\n").as_bytes()).unwrap();
     let view = restored.view(PlayerId::P0, 0);
@@ -577,8 +577,8 @@ fn a_save_that_does_not_fit_is_an_error() {
     let version = format!(r#""version":"{}""#, env!("CARGO_PKG_VERSION"));
     for (from, to) in [
         (version.as_str(), r#""version":"0.0.0""#),
-        (r#""format":19"#, r#""format":0"#),
-        (r#""format":19"#, r#""format":20"#),
+        (r#""format":20"#, r#""format":0"#),
+        (r#""format":20"#, r#""format":21"#),
     ] {
         assert!(text.contains(from));
         let error = Game::restore(catalog(), text.replacen(from, to, 1).as_bytes()).unwrap_err();

@@ -326,7 +326,8 @@ pub struct PublicSide {
     /// 今の番に、このプレイヤーが手札から出して使ったトレーナーズ。使った順。
     #[serde(default)]
     pub played: Vec<CardId>,
-    /// このプレイヤーの、もう働いた「対戦中、1回しかはたらかない」効果のカード。
+    /// このプレイヤーの、もう働いた「対戦中、1回しかはたらかない」効果のカードと、もう場に出したポケモン V-UNION。
+    /// 今、場にいる V-UNION は、省いても補う。
     #[serde(default)]
     pub once_per_game: Vec<CardId>,
     /// このプレイヤーが、この対戦で VSTAR パワーを使ったか。
@@ -388,6 +389,10 @@ pub struct PokemonSituation {
     /// 下に重なっているカード。下から順。
     #[serde(default)]
     pub evolved_from: Vec<CardId>,
+    /// `card` と組み合わせて 1 匹になっているカード（ポケモン V-UNION）。種類の順。空なら、`card` と同じ刷りのカードと
+    /// 組み合わせていると見る。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub united_with: Vec<CardId>,
     /// 付いているエネルギー。つけた順。
     #[serde(default)]
     pub energies: Vec<CardId>,
@@ -440,6 +445,7 @@ impl PokemonSituation {
         Self {
             card,
             evolved_from: Vec::new(),
+            united_with: Vec::new(),
             energies: Vec::new(),
             tools: Vec::new(),
             damage_counters: DamageCounters::default(),

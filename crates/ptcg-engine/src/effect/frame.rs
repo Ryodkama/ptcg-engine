@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::applied::{AppliedKind, Duration, Exempt, Origin};
 use crate::attachment::{can_attach, can_pay_hand_cost, hand_cost};
-use crate::attack::{AttackPlace, attack_def};
+use crate::attack::{AttackPlace, attack_def, restore_gx_attack};
 use crate::card::CardInstance;
 use crate::catalog::{
     AttackerTraits, CardKind, ContinuousEffect, EnergyType, FieldState, Hp, Passive, Position,
@@ -284,6 +284,8 @@ fn changes_nothing(effect: &Effect) -> bool {
             | Effect::Optional { .. }
             | Effect::FlipCoins { .. }
             | Effect::FlipCoinForEach { .. }
+            | Effect::ChoosePokemon { .. }
+            | Effect::OrderForCoins { .. }
             | Effect::ChooseAttack { .. }
             | Effect::UseAttack(_)
     )
@@ -3844,7 +3846,8 @@ impl EffectFrame {
         if let Some(using) = &mut self.using {
             using.reflipped = true;
             if let Some(first) = using.first_coins.take() {
-                using.used.truncate(first.used);
+                let undone = using.used.split_off(first.used.min(using.used.len()));
+                restore_gx_attack(state, self.owner, &using.used, &undone);
                 let passed = first.used.saturating_sub(1);
                 using.restart = using.passed.get(passed).copied();
                 using.passed.truncate(passed);

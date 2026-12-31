@@ -384,6 +384,7 @@ impl InformationSet {
         Some(PokemonSituation {
             card: self.base.card(pokemon.card())?.id(),
             evolved_from: self.ids_of(pokemon.evolved_from()),
+            united_with: self.ids_of(pokemon.united_with()),
             energies: self.ids_of(pokemon.energies()),
             tools: self.ids_of(pokemon.tools()),
             damage_counters: pokemon.damage_counters(),

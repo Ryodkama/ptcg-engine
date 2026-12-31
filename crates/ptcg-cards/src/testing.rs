@@ -115,6 +115,7 @@ pub(crate) fn basic(id: u32, name: &str, hp: u16) -> Pokemon {
         attacks: Vec::new(),
         evolves_from: None,
         prizes: PrizeCount(1),
+        union_parts: Vec::new(),
         tags: CardTags::default(),
     }
 }

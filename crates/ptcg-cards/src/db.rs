@@ -165,6 +165,7 @@ impl CardDb {
         check_tags(&cards)?;
         check_pokemon(&cards)?;
         check_stadium_partners(&cards)?;
+        check_union_parts(&cards)?;
         let groups = group(&cards)?;
         let effects = effects::resolve(&cards, registry)?;
         let stage1_bases = stage1_bases(&cards, &groups);
@@ -238,6 +239,14 @@ impl CardDb {
             CardData::Trainer(t) => t.stadium_partner,
             CardData::Pokemon(_) | CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) => None,
         }
+    }
+
+    /// `id` のカードが、組み合わせて 1 匹のポケモンになるなら、同じ刷りのすべての種類。はじめの 1 枚が公式のカード ID で、
+    /// 場のポケモンを表す。1 枚で 1 匹になるか、無ければ空。
+    #[must_use]
+    pub fn union_parts(&self, id: CardId) -> &[CardId] {
+        let pokemon = self.get(id).and_then(pokemon_of);
+        pokemon.map_or(&[], |p| p.union_parts.as_slice())
     }
 
     /// すべてのカード。ID の昇順。
@@ -433,6 +442,10 @@ impl CardCatalog for CardDb {
         CardDb::stadium_partner(self, id)
     }
 
+    fn union_parts(&self, id: CardId) -> &[CardId] {
+        CardDb::union_parts(self, id)
+    }
+
     fn name_contains(&self, id: CardId, part: NamePartId) -> bool {
         self.groups(id)
             .is_some_and(|groups| groups.name_parts.contains(part))
@@ -598,8 +611,8 @@ fn check_pokemon(cards: &[CardData]) -> Result<(), CardDbError> {
             return Err(CardDbError::ZeroPrizes(p.id));
         }
         match (p.stage, &p.evolves_from) {
-            (Stage::Basic | Stage::Restored, None) => {}
-            (Stage::Basic | Stage::Restored, Some(_)) => {
+            (Stage::Basic | Stage::Restored | Stage::VUnion, None) => {}
+            (Stage::Basic | Stage::Restored | Stage::VUnion, Some(_)) => {
                 return Err(CardDbError::BasicWithEvolvesFrom(p.id));
             }
             (
@@ -663,6 +676,44 @@ fn check_stadium_partners(cards: &[CardData]) -> Result<(), CardDbError> {
         }
     }
     Ok(())
+}
+
+/// 組み合わせて 1 匹になるカードが、すべての種類を同じ順に指し合い、ID と刷りのほかが同じことを確かめる。V-UNION は、
+/// 必ず組み合わせるカード。`cards` は ID の昇順。
+fn check_union_parts(cards: &[CardData]) -> Result<(), CardDbError> {
+    let find = |id: CardId| {
+        let index = cards.binary_search_by_key(&id, CardData::id).ok()?;
+        pokemon_of(cards.get(index)?)
+    };
+    for p in cards.iter().filter_map(pokemon_of) {
+        let parts = &p.union_parts;
+        let fits = |&part: &CardId| {
+            find(part).is_some_and(|other| {
+                let same = Pokemon {
+                    id: other.id,
+                    ..p.clone()
+                };
+                same == *other
+            })
+        };
+        let distinct: BTreeSet<CardId> = parts.iter().copied().collect();
+        let united = parts.contains(&p.id)
+            && parts.len() > 1
+            && distinct.len() == parts.len()
+            && parts.iter().all(fits);
+        let single = parts.is_empty() && p.stage != Stage::VUnion;
+        if !(united || single) {
+            return Err(CardDbError::WrongUnionParts(p.id));
+        }
+    }
+    Ok(())
+}
+
+fn pokemon_of(card: &CardData) -> Option<&Pokemon> {
+    match card {
+        CardData::Pokemon(p) => Some(p),
+        CardData::BasicEnergy(_) | CardData::SpecialEnergy(_) | CardData::Trainer(_) => None,
+    }
 }
 
 /// 名前の ID、名前と効果が同じカードの ID、進化元の名前の ID を振る。`cards` は ID の昇順で、
@@ -796,9 +847,15 @@ fn same_effects(a: &CardData, b: &CardData) -> bool {
                 attacks,
                 evolves_from: _,
                 prizes: _,
+                union_parts,
                 tags: _,
             } = a;
-            *attacks == b.attacks && *abilities == b.abilities && *ancient_trait == b.ancient_trait
+            // 組み合わせる種類は、効果が同じでも、たがいの代わりにならない。
+            let part = |id: CardId, parts: &[CardId]| parts.iter().position(|&part| part == id);
+            part(a.id, union_parts) == part(b.id, &b.union_parts)
+                && *attacks == b.attacks
+                && *abilities == b.abilities
+                && *ancient_trait == b.ancient_trait
         }
         (CardData::BasicEnergy(a), CardData::BasicEnergy(b)) => {
             let BasicEnergy {
@@ -888,6 +945,8 @@ pub enum CardDbError {
     },
     /// 組み合わせて出すスタジアムの相手が、たがいに組み合わせる、同じ名前と効果文のスタジアムでない
     WrongStadiumPartner(CardId),
+    /// 組み合わせて 1 匹になるカードの種類が、たがいに指し合う、同じポケモンのカードでない
+    WrongUnionParts(CardId),
     /// 名前か定義の種類が多すぎて ID を振れない
     TooManyCards,
     /// 効果の登録の一覧が誤っている
@@ -939,6 +998,9 @@ impl fmt::Display for CardDbError {
                     id.0
                 )
             }
+            CardDbError::WrongUnionParts(id) => {
+                write!(f, "カード ID {} と組み合わせるカードが正しくない", id.0)
+            }
             CardDbError::TooManyCards => f.write_str("カードの名前か定義の種類が多すぎる"),
             CardDbError::Registry(e) => write!(f, "効果の登録: {e}"),
             CardDbError::Effect { id, slot, error } => {
@@ -965,6 +1027,7 @@ impl std::error::Error for CardDbError {
             | CardDbError::UnresolvedEvolvesFrom { .. }
             | CardDbError::MisplacedTag { .. }
             | CardDbError::WrongStadiumPartner(_)
+            | CardDbError::WrongUnionParts(_)
             | CardDbError::TooManyCards
             | CardDbError::Effect { .. }
             | CardDbError::TooManyEffects(_) => None,
@@ -987,7 +1050,7 @@ mod tests {
 
     /// 架空のたね「アカネズミ」（ID 10）、その 1 進化「アカラット」（ID 20）、基本エネルギー（ID 30）。
     fn file() -> Value {
-        json!({"v": 15, "cards": [
+        json!({"v": 16, "cards": [
             {
                 "kind": "pokemon", "id": 20, "name": "アカラット", "expansion": "M1L",
                 "regulations": ["standard", "extra"], "stage": "stage1", "hp": 90,
@@ -1467,6 +1530,50 @@ mod tests {
         ] {
             let error = with(broken).unwrap_err();
             let expected = matches!(error, CardDbError::WrongStadiumPartner(CardId(40)));
+            assert!(expected, "{reason}: {error}");
+        }
+    }
+
+    /// 組み合わせて 1 匹になる種類は、名前は同じだが、たがいの代わりにならないので定義を分ける。別の刷りでも、同じ
+    /// 種類なら定義は同じ。
+    #[test]
+    fn parts_of_a_union_share_the_name_but_not_the_definition() {
+        let part = |id: u32, parts: &[u32]| {
+            json!({"kind": "pokemon", "id": id, "name": "合体", "expansion": "S8b", "regulations": [],
+                   "stage": "v_union", "hp": 300, "type": "fire", "weakness": null,
+                   "resistance": null, "retreat": 1, "attacks": [], "evolves_from": null,
+                   "prizes": 3, "union_parts": parts, "tags": ["rule_box", "v", "v_union"]})
+        };
+        let print = |parts: [u32; 4]| parts.map(|id| part(id, &parts));
+        let with = |cards: &[Value]| {
+            let mut f = file();
+            f["cards"].as_array_mut().unwrap().extend_from_slice(cards);
+            load(&f)
+        };
+        let [one, two] = [print([40, 60, 80, 90]), print([41, 61, 81, 91])];
+        let db = with(&[one.clone(), two].concat()).unwrap();
+        let names = [40, 60, 80, 90, 41].map(|id| db.name_id(CardId(id)));
+        assert!(names[0].is_some() && names.iter().all(|&name| name == names[0]));
+        let defs = |ids: [u32; 4]| ids.map(|id| db.def_id(CardId(id)).unwrap());
+        assert_eq!(BTreeSet::from(defs([40, 60, 80, 90])).len(), 4);
+        assert_eq!(defs([40, 60, 80, 90]), defs([41, 61, 81, 91]));
+        let parts = [40, 60, 80, 90].map(CardId);
+        assert_eq!(db.union_parts(CardId(80)), parts);
+        assert_eq!(db.union_parts(CardId(10)), []);
+
+        let mut stronger = one.clone();
+        stronger[3]["hp"] = json!(310);
+        let mut reordered = one.clone();
+        reordered[1]["union_parts"] = json!([60, 40, 80, 90]);
+        for (broken, reason) in [
+            (one[..3].to_vec(), "種類が足りない"),
+            (stronger.to_vec(), "HP が違う"),
+            (reordered.to_vec(), "並びが違う"),
+            (vec![part(40, &[40, 40])], "同じ種類が 2 つある"),
+            (vec![part(40, &[])], "組み合わせるカードが無い"),
+        ] {
+            let error = with(&broken).unwrap_err();
+            let expected = matches!(error, CardDbError::WrongUnionParts(CardId(40)));
             assert!(expected, "{reason}: {error}");
         }
     }

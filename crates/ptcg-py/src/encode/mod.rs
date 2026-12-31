@@ -356,6 +356,7 @@ impl Encoding {
     fn add_attached(&mut self, db: &CardDb, side: i32, holder: i32, pokemon: &PokemonView) {
         for (zone, cards) in [
             (Zone::EvolvedFrom, pokemon.evolved_from()),
+            (Zone::United, pokemon.united_with()),
             (Zone::Energy, pokemon.energies()),
             (Zone::Tool, pokemon.tools()),
         ] {

@@ -483,6 +483,10 @@ fn passives_on_this_pokemon() {
             vec![E::NoAttackEffects(FROM_OPPONENT)],
         ),
         (
+            "このポケモンは、相手が手札からグッズを出して使ったとき、その効果を受けない。",
+            vec![E::NoTrainerEffects(TrainerKind::Item)],
+        ),
+        (
             "このポケモンは、相手が手札からグッズまたはサポートを出して使ったとき、その効果を受けない。",
             vec![
                 E::NoTrainerEffects(TrainerKind::Item),

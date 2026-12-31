@@ -76,6 +76,7 @@ fn conditions_text(pokemon: &FieldPokemon) -> String {
 fn pokemon_text(state: &GameState, pokemon: &FieldPokemon) -> String {
     let card = ids(state, &[pokemon.card()]);
     let placed = pokemon.damage_counters().0;
+    let below = [pokemon.evolved_from(), pokemon.united_with()].concat();
     // C++ 版は、ダメージを受けて残り HP がなくなると、ダメカンを最大 HP のぶんで止める。きぜつの処理の
     // 前に次のバトルポケモンを出すときにだけ見える。
     let counters = match state.max_hp(pokemon.card()) {
@@ -85,7 +86,7 @@ fn pokemon_text(state: &GameState, pokemon: &FieldPokemon) -> String {
     format!(
         "{}/{}/{}/{}/{}",
         id_list(&card),
-        sorted_id_list(&ids(state, pokemon.evolved_from())),
+        sorted_id_list(&ids(state, &below)),
         sorted_id_list(&ids(state, pokemon.energies())),
         sorted_id_list(&ids(state, pokemon.tools())),
         counters,

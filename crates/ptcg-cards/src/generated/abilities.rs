@@ -10022,6 +10022,17 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             ]))
         },
     },
+    // 句 このポケモンは、相手が手札からグッズを出して使ったとき、その効果を受けない。
+    Entry {
+        key: "このポケモンは、相手が手札からグッズを出して使ったとき、\
+              その効果を受けない。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::NoTrainerEffects(TrainerKind::Item),
+            )]))
+        },
+    },
     // 句 このポケモンは、相手が手札からサポートを出して使ったとき、その効果を受けない。
     Entry {
         key: "このポケモンは、相手が手札からサポートを出して使ったとき、\
@@ -10591,6 +10602,16 @@ pub(super) const ABILITIES: &[Entry<Ability>] = &[
             Ok(passives(vec![Passive::new(
                 Recipients::This,
                 ContinuousEffect::NoCondition(ConditionImmunity::Only(SpecialCondition::Confused)),
+            )]))
+        },
+    },
+    // 句 このポケモンは{condition}にならない。（値 どく）
+    Entry {
+        key: "このポケモンはどくにならない。",
+        build: |_| {
+            Ok(passives(vec![Passive::new(
+                Recipients::This,
+                ContinuousEffect::NoCondition(ConditionImmunity::Only(SpecialCondition::Poisoned)),
             )]))
         },
     },

@@ -119,7 +119,7 @@ impl Pile {
 pub struct FieldPokemon {
     card: CardIdx,
     id: PokemonId,
-    /// 下から順。進化（#18）で重なる。
+    /// 下から順。進化（#18）で重なる。`united` なら、組み合わせているほかのカードを種類の順に持つ。
     evolved_from: EvolvedFrom,
     /// つけた順。
     energies: AttachedEnergies,
@@ -139,6 +139,9 @@ pub struct FieldPokemon {
     /// 効果できぜつさせられ、きぜつの処理を待っているか。
     #[serde(default)]
     knocked_out: bool,
+    /// 何枚かを組み合わせて 1 匹になっているか（ポケモン V-UNION）。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    united: bool,
 }
 
 // 2 進化の下に重なるのは 2 枚。エネルギーは 4 個までなら、ヒープを確保せずに複製できる。
@@ -176,6 +179,7 @@ impl FieldPokemon {
             damage: DamageCounters::default(),
             conditions: SpecialConditions::default(),
             knocked_out: false,
+            united: false,
         }
     }
 
@@ -209,7 +213,19 @@ impl FieldPokemon {
     /// 下に重なっている進化前のカード。下から順。
     #[must_use]
     pub fn evolved_from(&self) -> &[CardIdx] {
-        &self.evolved_from
+        if self.united { &[] } else { &self.evolved_from }
+    }
+
+    /// [`FieldPokemon::card`] と組み合わせて、1 匹のポケモンになっているカード。種類の順。1 枚で 1 匹なら空。
+    #[must_use]
+    pub fn united_with(&self) -> &[CardIdx] {
+        if self.united { &self.evolved_from } else { &[] }
+    }
+
+    /// `card` を組み合わせる。
+    pub(crate) fn unite(&mut self, card: CardIdx) {
+        self.united = true;
+        self.evolved_from.push(card);
     }
 
     /// 付いているエネルギー。並びはつけた順。
@@ -278,6 +294,9 @@ impl FieldPokemon {
     /// いちばん上の進化カードをはがし、下のカードを上にする。その番には進化できない。進化前のカードが無ければ
     /// `None`。
     pub(crate) fn devolve(&mut self, turn: NonZeroU32) -> Option<CardIdx> {
+        if self.united {
+            return None;
+        }
         let base = self.evolved_from.pop()?;
         self.entered_turn = Some(turn);
         self.devolved = true;
@@ -286,7 +305,7 @@ impl FieldPokemon {
 
     /// 進化していて、最後に場に出てから退化していないか。
     pub(crate) fn was_evolved(&self) -> bool {
-        !self.evolved_from.is_empty() && !self.devolved
+        !self.evolved_from().is_empty() && !self.devolved
     }
 
     pub(crate) fn set_devolved(&mut self, devolved: bool) {
@@ -299,12 +318,18 @@ impl FieldPokemon {
         self.devolved
     }
 
-    /// いちばん上のカードを `card` に替える。ほかはすべて残る。
-    pub(crate) fn replace_card(&mut self, card: CardIdx) {
+    /// いちばん上のカードを `card` に替える。組み合わせていたカードははずして返し、1 枚で 1 匹のポケモンになる。
+    /// ほかはすべて残る。
+    pub(crate) fn replace_card(&mut self, card: CardIdx) -> Vec<CardIdx> {
         self.card = card;
+        if std::mem::take(&mut self.united) {
+            self.evolved_from.drain(..).collect()
+        } else {
+            Vec::new()
+        }
     }
 
-    /// このポケモンのすべてのカード。上のカード、進化前（上から順）、エネルギー、どうぐの順。
+    /// このポケモンのすべてのカード。上のカード、進化前（上から順）か組み合わせているカード、エネルギー、どうぐの順。
     /// 場を離れるときは、この順に移る。
     pub(crate) fn cards(&self) -> impl Iterator<Item = CardIdx> + '_ {
         std::iter::once(self.card)

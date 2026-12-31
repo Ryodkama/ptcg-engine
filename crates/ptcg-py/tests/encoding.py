@@ -136,6 +136,7 @@ def decode(cards, encoded, index=0):
         return {
             "id": ids[e["card"]] or None,
             "evolved_from": inside(e["side"], "evolved_from", row),
+            "united_with": inside(e["side"], "united_with", row),
             "energies": inside(e["side"], "energy", row),
             "tools": inside(e["side"], "tool", row),
             "hp": e["hp"],
@@ -368,6 +369,7 @@ def expected(cards, observation):
         return {
             "id": card and card["id"],
             "evolved_from": place(view["evolved_from"], path, "evolved_from"),
+            "united_with": place(view.get("united_with", []), path, "united_with"),
             "energies": place(view["energies"], path, "energy"),
             "tools": place(view["tools"], path, "tool"),
             "hp": printed_hp(cards.card(card["id"])) if card else 0,

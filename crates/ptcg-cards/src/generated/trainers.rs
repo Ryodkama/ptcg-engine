@@ -26959,7 +26959,10 @@ pub(super) const TRAINERS: &[Entry<TrainerText>] = &[
                         player: PlayerSpec::You,
                         zone: CardZone::Hand,
                     },
-                    filter: CardFilter::Pokemon,
+                    filter: CardFilter::AllOf(vec![
+                        CardFilter::Pokemon,
+                        CardFilter::Not(Box::new(CardFilter::WithTag(CardTag::VUnion))),
+                    ]),
                     selection: Selection::Exactly(n(1)),
                     store: Var(0),
                 },

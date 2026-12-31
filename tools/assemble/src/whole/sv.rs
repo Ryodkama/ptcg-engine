@@ -494,7 +494,9 @@ pub(crate) const TRAINERS: &[Whole<TrainerText>] = &[
                         player: YOU,
                         zone: CardZone::Hand,
                     },
-                    filter: CardFilter::Pokemon,
+                    // 場に出ていないポケモンV-UNION は、HP を調べられない（公式 Q&A のアローラ ガラガラと、
+                    // カツラのクイズショー）。
+                    filter: CardFilter::Pokemon.except(CardFilter::WithTag(CardTag::VUnion)),
                     selection: exactly(1),
                     store: card,
                 },
