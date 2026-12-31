@@ -10,7 +10,7 @@ CardImpl.h、CreateCard.h、InitializeCard.h、Api.h、ApiData.h、ApiJson.h、A
 
 ### 定義の方法
 
-カードは、データとコードを 1 本のつなげて書くビルダーの呼び出しに混ぜて書いています。`CardImpl()` という 1 つの関数の中に、`CreateCard(id, 日本語名, CardType, no).nameEn(..).pokemon(..).weakness(..).attack(..).textEn(..).setPostEffect().effect(..)...` が並んでいます（CardImpl.h:11 から）。
+カードは、データとコードを 1 本のつなげて書くビルダーの呼び出しに混ぜて書いています。`CardImpl()` という 1 つの関数の中に、カードの作成、英語名、基本データ、弱点、ワザ、効果文、効果をつなげた呼び出しが、カードの枚数だけ並んでいます（CardImpl.h:11 から）。
 
 - `CreateCard` はグローバルの `CardTable[cardId]` に書き込み、グローバルの `ChainInstance` に placement-new し直して返します（CreateCard.h:2024-2039）。
 - `Chain` はカーソルとして `sk/at/ef/tgt` のポインタを持ちます。後に続く `.targetXxx()` は、直前に作った Effect に適用されます。
