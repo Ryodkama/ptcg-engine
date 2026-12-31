@@ -721,6 +721,8 @@ impl<'a> Walker<'a> {
             Effect::PutDeckTopInPrizes { player, count } => {
                 self.count(count) != Some(0) && !self.deck(*player).is_empty()
             }
+            // 1 枚だけなら、動かしても変わらない。
+            Effect::PutDeckTopOnBottom { player } => self.deck(*player).len() > 1,
             // 見れば、知識が変わる。見る前には、どのカードがあるか分からない。
             Effect::LookAtPrizes { player, store } => {
                 let any = self.scope.eval(&Expr::FaceDownPrizes(*player)) > 0;
@@ -1243,6 +1245,7 @@ impl<'a> Walker<'a> {
             | Expr::Count(_)
             | Expr::CountOf(..)
             | Expr::TypesOf(_)
+            | Expr::PrintedHpOf(_)
             | Expr::EnergiesAmong(..)
             | Expr::PokemonCount(_)
             | Expr::PokemonMatching { .. }
@@ -1281,7 +1284,8 @@ impl<'a> Walker<'a> {
             | Cond::EnergiesOverCostOfEach(_)
             | Cond::UsedAbilityNamed(..)
             | Cond::VstarPowerUsed(_)
-            | Cond::GxAttackUsed(_) => Some(self.scope.holds(cond)),
+            | Cond::GxAttackUsed(_)
+            | Cond::GxAttackedLastTurn(_) => Some(self.scope.holds(cond)),
             // 与えるダメージは、使う前には求めない。
             Cond::KnockedOutByThisAttack(_) => None,
             // 相手の手札は見えない。選ぶワザも、使う前には決まらない。
@@ -1394,6 +1398,7 @@ fn depends_on_chosen(filter: &CardFilter) -> bool {
         | CardFilter::PokemonWithAbility
         | CardFilter::WithSkill(_)
         | CardFilter::SameNameAsField(_)
+        | CardFilter::SharesTypeWithField(_)
         | CardFilter::EvolvesFromCard(_)
         | CardFilter::EvolvesFromNameContains(_)
         | CardFilter::DifferentNameFromPicked
@@ -1450,6 +1455,7 @@ fn uses_vars(expr: &Expr, emptied: VarSet) -> bool {
         Expr::Count(var)
         | Expr::CountOf(var, _)
         | Expr::TypesOf(var)
+        | Expr::PrintedHpOf(var)
         | Expr::EnergiesAmong(var, _) => !emptied.contains(*var),
         Expr::EnergiesOverCostOf(_) => false,
         Expr::TimesPicked { .. } => true,

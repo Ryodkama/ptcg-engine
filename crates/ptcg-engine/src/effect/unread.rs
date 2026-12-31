@@ -231,7 +231,8 @@ pub(super) fn of_effect(effect: &Effect, var: Var) -> Use {
             Use::reading(*card == var || in_target(*pokemon, var))
         }
         Effect::Evolve { card, pokemon } => Use::reading(*card == var || *pokemon == var),
-        Effect::ShuffleDeck { .. }
+        Effect::PutDeckTopOnBottom { .. }
+        | Effect::ShuffleDeck { .. }
         | Effect::ShuffleHandIntoDeck { .. }
         | Effect::EndAttackEffects { .. }
         | Effect::ApplyContinuousToPlayer { .. }
@@ -371,6 +372,7 @@ pub(super) fn in_card_filter(filter: &CardFilter, var: Var) -> bool {
         | CardFilter::PokemonWithAbility
         | CardFilter::WithSkill(_)
         | CardFilter::SameNameAsField(_)
+        | CardFilter::SharesTypeWithField(_)
         | CardFilter::EvolvesFromCard(_)
         | CardFilter::EvolvesFromNameContains(_)
         | CardFilter::DifferentNameFromPicked
@@ -399,6 +401,7 @@ pub(super) fn in_expr(expr: &Expr, var: Var) -> bool {
         | Expr::Tails(read)
         | Expr::Count(read)
         | Expr::TypesOf(read)
+        | Expr::PrintedHpOf(read)
         | Expr::EnergiesAmong(read, _) => *read == var,
         Expr::CountOf(read, filter) => *read == var || in_card_filter(filter, var),
         Expr::CardsMatching { from, filter } | Expr::SelectableCards { from, filter } => {
@@ -467,7 +470,8 @@ pub(super) fn in_cond(cond: &Cond, var: Var) -> bool {
         | Cond::UsedAbilityNamed(..)
         | Cond::HandsShareName
         | Cond::VstarPowerUsed(_)
-        | Cond::GxAttackUsed(_) => false,
+        | Cond::GxAttackUsed(_)
+        | Cond::GxAttackedLastTurn(_) => false,
     }
 }
 

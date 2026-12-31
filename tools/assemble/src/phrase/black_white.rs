@@ -65,8 +65,23 @@ fn redistribute(
     filter: CardFilter,
     vars: &mut Vars,
 ) -> Result<Piece, BuildError> {
+    effect(redistribute_among(
+        player,
+        filter,
+        PokemonFilter::Any,
+        vars,
+    )?)
+}
+
+/// `player` の場のポケモンについている `filter` のエネルギーを好きなだけ選び、`among` のポケモンに好きなようにつけ替える。
+pub(crate) fn redistribute_among(
+    player: PlayerSpec,
+    filter: CardFilter,
+    among: PokemonFilter,
+    vars: &mut Vars,
+) -> Result<Effect, BuildError> {
     let (cards, one, pokemon) = (vars.fresh()?, vars.fresh()?, vars.fresh()?);
-    effect(Effect::seq([
+    Ok(Effect::seq([
         Effect::ChooseCards {
             chooser: YOU,
             from: CardSource::Attached(Target::Field(player)),
@@ -74,13 +89,7 @@ fn redistribute(
             selection: Selection::AnyNumber,
             store: cards,
         },
-        Effect::attach_freely_among(
-            cards,
-            PokemonGroup::Field(player),
-            PokemonFilter::Any,
-            one,
-            pokemon,
-        ),
+        Effect::attach_freely_among(cards, PokemonGroup::Field(player), among, one, pokemon),
     ]))
 }
 

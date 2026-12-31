@@ -271,7 +271,8 @@ fn protection_gained_later_keeps_effects_already_received() {
 
 /// 効果を受けないポケモンにつけようとした、手札（公式 Q&A のシンボラーとテラキオンEX「パンプスマッシュ」）、
 /// 山札（同じくビクティニEX「エナジーターボ」）、トラッシュ（スイクンとメガライボルトEX「ターボボルト」）の
-/// エネルギーは、トラッシュする。どこから選んでも「その後」を行う（類推）。互換モードでは動かさず、行わない。
+/// エネルギーは、トラッシュする。つけたことにならないので「その後」は行わない（アリアドス「トラップスレッド」と
+/// 溶接工）。互換モードでは動かさず、行わない。
 #[test]
 fn energy_for_a_pokemon_that_does_not_receive_the_effect_is_discarded() {
     let always = ContinuousEffect::NoAttackEffects(DamageCondition::Always);
@@ -335,7 +336,7 @@ fn energy_for_a_pokemon_that_does_not_receive_the_effect_is_discarded() {
         };
         let official = game(RuleSet::Official);
         assert_eq!(official.ids(YOU, Zone::Discard), [ENERGY], "{zone:?}");
-        assert_eq!(official.ids(YOU, Zone::Hand), [FILL], "{zone:?}");
+        assert!(official.ids(YOU, Zone::Hand).is_empty(), "{zone:?}");
         let compatible = game(RuleSet::CabtCompatible);
         assert!(compatible.ids(YOU, place).contains(&ENERGY), "{zone:?}");
         let drawn = compatible.ids(YOU, Zone::Hand).contains(&FILL);

@@ -172,6 +172,11 @@ EFFECTS = [
     "NegateStadiums",
     {"NegateAbilitiesOutOfPlay": "Any"},
     {"NegateAbilitiesOutOfPlay": "AnyInDiscard"},
+    "StadiumIgnoresTrainers",
+    {"WeaknessNotCalculated": "psychic"},
+    "DiscardedToHand",
+    "KnocksOutToLostZone",
+    {"NoOwnersTrainerEffects": "item"},
 ]
 """ポケモンが受ける継続効果。種類ごとに 1 つ以上。"""
 

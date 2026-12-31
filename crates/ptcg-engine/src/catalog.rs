@@ -352,7 +352,8 @@ pub struct RareTraits {
     pub attached_to_opponent: bool,
     /// 古代能力（[`CardCatalog::ancient_trait`]）。
     pub ancient_trait: bool,
-    /// 場からトラッシュに行く代わりに、手札にもどる（[`SpecialEnergyDef::returned_when_discarded`]）。
+    /// 場からトラッシュに行く代わりに、手札にもどる（[`SpecialEnergyDef::returned_when_discarded`]、
+    /// [`ContinuousEffect::DiscardedToHand`]）。
     pub returned_when_discarded: bool,
     /// BREAK進化ポケモン（[`Stage::Break`]、[`CardTag::Break`]）。
     pub break_evolution: bool,
@@ -419,6 +420,7 @@ impl RareTraits {
         );
         self.makes_coins_tails |= *effect == ContinuousEffect::CoinsAreTails;
         self.changes_supporters |= matches!(effect, ContinuousEffect::SupportersOnlyDraw(_));
+        self.returned_when_discarded |= *effect == ContinuousEffect::DiscardedToHand;
         self.shields_player |= *effect == ContinuousEffect::NoSupporterEffectsOnPlayer;
     }
 
@@ -451,7 +453,8 @@ impl RareTraits {
     #[must_use]
     pub fn with_energy(self, energy: Option<&SpecialEnergyDef>) -> Self {
         Self {
-            returned_when_discarded: energy.is_some_and(|def| def.returned_when_discarded),
+            returned_when_discarded: self.returned_when_discarded
+                || energy.is_some_and(|def| def.returned_when_discarded),
             ..self
         }
     }
@@ -747,6 +750,13 @@ impl Catalog {
     pub(crate) fn stays_in_discard(&self, id: CardId) -> bool {
         let stays = |passive: &Passive| passive.effect == ContinuousEffect::StaysInDiscard;
         self.trainer_passives(id).iter().any(stays)
+    }
+
+    /// `id` が、手札から使ったグッズとサポートの効果を受けないスタジアムか。
+    pub(crate) fn stadium_ignores_trainers(&self, id: CardId) -> bool {
+        let ignores =
+            |passive: &Passive| passive.effect == ContinuousEffect::StadiumIgnoresTrainers;
+        self.trainer_passives(id).iter().any(ignores)
     }
 
     /// `id` が、効果でベンチに出せるポケモンか化石か。化石を出せるのは、化石を選べる効果だけ。場への出し方を限る特性は

@@ -445,6 +445,11 @@ fn vocabulary_names_match_the_dictionary() {
             E::CannotUseGxAttacks,
             E::CannotPlayFromHand,
             E::AnyNumberOfEnergiesFromHand,
+            E::StadiumIgnoresTrainers,
+            E::WeaknessNotCalculated(T::Psychic),
+            E::DiscardedToHand,
+            E::KnocksOutToLostZone,
+            E::NoOwnersTrainerEffects(TrainerKind::Item),
             E::OnlyAttackOf(AttackRef {
                 card: CardId(1),
                 attack: AttackIndex(0),

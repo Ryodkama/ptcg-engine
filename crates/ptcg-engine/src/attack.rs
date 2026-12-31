@@ -854,6 +854,9 @@ impl AttackFrame {
                             self.attack,
                             self.of,
                         );
+                        if self.ctx.resolver.borrows_gx_attack(state) {
+                            state.history_mut().mark_gx_by_effect(player);
+                        }
                     }
                     // 段階 6。ワザのダメージを受けたポケモンの効果を、きぜつの確認の前に行う（上級ガイド p.5、51〜52）。
                     self.stage = AttackStage::FillActive;

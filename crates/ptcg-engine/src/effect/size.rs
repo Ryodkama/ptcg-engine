@@ -101,6 +101,7 @@ fn of_effect(effect: &Effect, depth: u32) -> Option<u64> {
         | Effect::AnswerHp { .. }
         | Effect::PlayRockPaperScissors { .. }
         | Effect::ShuffleDeck { .. }
+        | Effect::PutDeckTopOnBottom { .. }
         | Effect::ShuffleHandIntoDeck { .. }
         | Effect::ShuffleToDeckBottom { .. }
         | Effect::UseAttack(_)
@@ -199,6 +200,7 @@ fn of_expr(expr: &Expr, depth: u32) -> Option<u64> {
         | Expr::CountersReceived
         | Expr::AttackDamageTaken(_)
         | Expr::TypesOf(_)
+        | Expr::PrintedHpOf(_)
         | Expr::EnergiesAmong(..)
         | Expr::TimesPicked { .. } => Some(1),
     }
@@ -239,7 +241,8 @@ fn of_cond(cond: &Cond, depth: u32) -> Option<u64> {
         | Cond::UsedAbilityNamed(..)
         | Cond::HandsShareName
         | Cond::VstarPowerUsed(_)
-        | Cond::GxAttackUsed(_) => Some(1),
+        | Cond::GxAttackUsed(_)
+        | Cond::GxAttackedLastTurn(_) => Some(1),
     }
 }
 
@@ -284,7 +287,8 @@ fn of_filter(filter: &CardFilter, depth: u32) -> Option<u64> {
         | CardFilter::DifferentNameFromPicked
         | CardFilter::SameNameAsDiscarded(_)
         | CardFilter::OtherStadium(_)
-        | CardFilter::SameNameAsField(_) => Some(1),
+        | CardFilter::SameNameAsField(_)
+        | CardFilter::SharesTypeWithField(_) => Some(1),
     }
 }
 
@@ -302,6 +306,7 @@ fn most(expr: &Expr) -> u64 {
         | Expr::Count(_)
         | Expr::CountOf(..)
         | Expr::TypesOf(_)
+        | Expr::PrintedHpOf(_)
         | Expr::EnergiesAmong(..)
         | Expr::CardsIn { .. }
         | Expr::CardsMatching { .. }

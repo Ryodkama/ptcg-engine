@@ -267,6 +267,7 @@ impl<'a> Tracer<'a> {
             Expr::Count(_)
             | Expr::CountOf(..)
             | Expr::TypesOf(_)
+            | Expr::PrintedHpOf(_)
             | Expr::EnergiesAmong(..)
             | Expr::CardsIn { .. }
             | Expr::CardsMatching { .. }
@@ -569,6 +570,7 @@ impl<'a> Tracer<'a> {
             | Effect::TakePrizes { .. }
             | Effect::ShufflePrizes { .. }
             | Effect::PutDeckTopInPrizes { .. }
+            | Effect::PutDeckTopOnBottom { .. }
             | Effect::ReplacePrizes { .. } => {}
             Effect::Custom(_) => self.unknown(),
         }

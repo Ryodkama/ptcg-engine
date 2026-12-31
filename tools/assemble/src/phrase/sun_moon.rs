@@ -1448,7 +1448,13 @@ pub(crate) const PHRASES: &[Phrase] = &[
         key: "相手の{kind}を{n}匹選び、きぜつさせる。",
         build: |p, v| {
             let field = PokemonGroup::Field(OPPONENT);
-            super::knock_out_chosen(field, single_kind(p, 0)?, p.n(0)?, v)
+            let store = v.fresh()?;
+            effect(super::knock_out_chosen(
+                field,
+                single_kind(p, 0)?,
+                p.n(0)?,
+                store,
+            ))
         },
         follow: Follow::Nothing,
     },

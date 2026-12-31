@@ -1969,6 +1969,26 @@ pub(super) const ATTACKS: &[Entry<AttackText>] = &[
             )))
         },
     },
+    // 全体 次の相手の番、このワザを受けたポケモンは、相手が手札からグッズまたはサポートを出して使ったとき、その効果を受けない。
+    Entry {
+        key: "次の相手の番、このワザを受けたポケモンは、\
+              相手が手札からグッズまたはサポートを出して使ったとき、\
+              その効果を受けない。",
+        build: |_| {
+            Ok(effects(Effect::seq([
+                continuous(
+                    Target::Active(PlayerSpec::Opponent),
+                    ContinuousEffect::NoOwnersTrainerEffects(TrainerKind::Item),
+                    Duration::OpponentsNextTurn,
+                ),
+                continuous(
+                    Target::Active(PlayerSpec::Opponent),
+                    ContinuousEffect::NoOwnersTrainerEffects(TrainerKind::Supporter),
+                    Duration::OpponentsNextTurn,
+                ),
+            ])))
+        },
+    },
     // 句 次の相手の番、このワザを受けた{type}または{type}ポケモンは、ワザが使えない。（値 悪、フェアリー）
     Entry {
         key: "次の相手の番、このワザを受けた悪またはフェアリーポケモンは、\

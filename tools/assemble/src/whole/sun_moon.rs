@@ -22,7 +22,7 @@ use super::sword_shield::{
     replace_from_discard, reveal_to, sub, swap_counters, times,
 };
 use super::sword_shield_large::bench_this;
-use super::violet::{inherit_energy, one_more_prize};
+use super::violet::inherit_energy;
 use crate::phrase::cards::rearrange;
 use crate::phrase::field::own_discard;
 use crate::phrase::usage::{draw, heal_all};
@@ -903,7 +903,11 @@ pub(crate) const ABILITIES: &[Whole<Ability>] = &[
               自分のベンチに空きがあるなら、手札に加える前に使える。\
               このポケモンを自分のベンチに出し、さらにサイドを1枚とる。",
         build: |_, v| {
-            let usage = bench_this(v.fresh()?, [one_more_prize(v)?]);
+            let more = Effect::TakePrizes {
+                player: YOU,
+                count: 1,
+            };
+            let usage = bench_this(v.fresh()?, [more]);
             Ok(activated_as_prize(usage))
         },
     },

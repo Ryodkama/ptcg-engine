@@ -430,6 +430,8 @@ impl Assembler {
                 whole::xy::ATTACKS,
                 whole::xy_mechanisms::ATTACKS,
                 whole::sun_moon_mechanisms::ATTACKS,
+                whole::sun_moon_singles::ATTACKS,
+                whole::sun_moon_passives::ATTACKS,
                 whole::bw_xy_rest::ATTACKS,
             ])
             .map_err(table_error)?,
@@ -456,6 +458,8 @@ impl Assembler {
                 whole::xy::ABILITIES,
                 whole::xy_mechanisms::ABILITIES,
                 whole::sun_moon_mechanisms::ABILITIES,
+                whole::sun_moon_singles::ABILITIES,
+                whole::sun_moon_passives::ABILITIES,
                 whole::bw_xy_rest::ABILITIES,
             ])
             .map_err(table_error)?,
@@ -483,6 +487,9 @@ impl Assembler {
                 whole::xy_trainers::TRAINERS,
                 whole::xy_mechanisms::TRAINERS,
                 whole::sun_moon_mechanisms::TRAINERS,
+                whole::sun_moon_singles::TRAINERS,
+                whole::prism_stadiums::TRAINERS,
+                whole::sun_moon_passives::TRAINERS,
                 whole::bw_xy_rest::TRAINERS,
             ])
             .map_err(table_error)?,
@@ -2078,6 +2085,7 @@ fn settled_before_attack(cond: &Cond) -> bool {
         | Cond::UsedAbilityNamed(..)
         | Cond::VstarPowerUsed(_)
         | Cond::GxAttackUsed(_)
+        | Cond::GxAttackedLastTurn(_)
         | Cond::Evolved(Target::This)
         | Cond::EvolvedFrom(Target::This, _)
         | Cond::ToolAttachedFromHand(Target::This) => true,
@@ -2244,6 +2252,7 @@ pub(crate) fn any_instruction(effect: &Effect, pred: &dyn Fn(&Effect) -> bool) -
         | Effect::ChoosePrizes { .. }
         | Effect::CollectPrizes { .. }
         | Effect::PutDeckTopInPrizes { .. }
+        | Effect::PutDeckTopOnBottom { .. }
         | Effect::PutInPrizes { .. }
         | Effect::LookAtPrizes { .. }
         | Effect::ShufflePrizes { .. }

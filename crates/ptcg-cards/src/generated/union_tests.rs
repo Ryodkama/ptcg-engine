@@ -15,7 +15,7 @@ use crate::data::{CardData, Pokemon};
 use crate::testing::{ability, attack, basic, trainer};
 
 /// 「左上」「右上」「左下」「右下」。
-const PARTS: [CardId; 4] = [CardId(101), CardId(102), CardId(103), CardId(104)];
+pub(super) const PARTS: [CardId; 4] = [CardId(101), CardId(102), CardId(103), CardId(104)];
 
 const GAIN: &str = "自分のトラッシュから水エネルギーを2枚まで選び、このポケモンにつける。";
 const WHEEL: &str =
@@ -25,7 +25,7 @@ const NANU: &str = "自分のトラッシュにある悪タイプのたねポケ
 const SHELL: &str = "このポケモンが受けるワザのダメージは「-30」される。";
 const COLOGNE: &str = "この番の終わりまで、相手のバトルポケモンの特性は、すべてなくなる。（新しくバトル場に出したポケモンもふくむ。）";
 
-fn parts() -> Vec<CardData> {
+pub(super) fn parts() -> Vec<CardData> {
     let part = |id: CardId| {
         let pokemon = Pokemon {
             stage: Stage::VUnion,

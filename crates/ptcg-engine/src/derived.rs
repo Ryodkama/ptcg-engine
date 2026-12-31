@@ -720,14 +720,21 @@ impl PokemonDerived {
     }
 
     /// `user` が手札から出して使った `kind` のトレーナーズの効果を、`owner` のこのポケモンが
-    /// 受けないか。相手のトレーナーズだけを防ぐ（上級ガイド p.65〜66）。
+    /// 受けないか（上級ガイド p.65〜66）。
     pub(crate) fn blocks_trainer_effects(
         &self,
         kind: TrainerKind,
         user: PlayerId,
         owner: PlayerId,
     ) -> bool {
-        user != owner && self.receives(|received| received.no_trainer_effects.contains(&kind))
+        self.receives(|received| {
+            let blocked = if user == owner {
+                &received.no_owners_trainer_effects
+            } else {
+                &received.no_trainer_effects
+            };
+            blocked.contains(&kind)
+        })
     }
 
     /// 使うワザのダメージで、相手のバトルポケモンにかかっている効果を計算しないか。
@@ -743,6 +750,22 @@ impl PokemonDerived {
     /// 使うワザのダメージで、弱点の計算をしないか。
     pub(crate) fn ignores_weakness(&self) -> bool {
         self.receives(|received| received.ignores_weakness)
+    }
+
+    /// 使うワザのダメージできぜつさせた相手のポケモンを、ついているカードごとロストゾーンに置くか。
+    pub(crate) fn knocks_out_to_lost_zone(&self) -> bool {
+        self.receives(|received| received.knocks_out_to_lost_zone)
+    }
+
+    /// ワザのダメージを受けるときに計算する弱点。
+    pub(crate) fn calculated_weakness(&self) -> Option<Weakness> {
+        self.weakness.filter(|weakness| {
+            !self.receives(|received| {
+                received
+                    .weakness_not_calculated
+                    .contains(&weakness.energy_type)
+            })
+        })
     }
 
     /// 使うワザの、相手のベンチポケモンへのダメージも、弱点・抵抗力の計算をするか。
@@ -1919,6 +1942,7 @@ fn needs_remaining_hp(entry: &Entry) -> bool {
     };
     let condition = match entry.condition {
         PassiveCondition::Holder(filter)
+        | PassiveCondition::HolderWhilePrizes(filter, _)
         | PassiveCondition::FewerThan { filter, .. }
         | PassiveCondition::AtLeast { filter, .. } => by_hp(filter),
         PassiveCondition::Always
@@ -1931,6 +1955,7 @@ fn needs_remaining_hp(entry: &Entry) -> bool {
         | PassiveCondition::EnergyNamed(_)
         | PassiveCondition::OwnFirstTurn
         | PassiveCondition::OwnFieldNotLarger
+        | PassiveCondition::OwnFieldSmaller
         | PassiveCondition::ActiveInOpponentsTurn
         | PassiveCondition::HolderRetreatCost { .. }
         | PassiveCondition::AllInPlay(_)
@@ -2539,6 +2564,10 @@ fn holds(
             let of = |player| field.iter().filter(|p| p.player == player).count();
             of(entry.owner) <= of(entry.owner.opponent())
         }
+        PassiveCondition::OwnFieldSmaller => {
+            let of = |player| field.iter().filter(|p| p.player == player).count();
+            of(entry.owner) < of(entry.owner.opponent())
+        }
         PassiveCondition::ActiveInOpponentsTurn => {
             let mut holder = field.iter().filter(|on| entry.anchor == Some(on.card));
             board.inputs.counts.is_turn_of(entry.owner.opponent())
@@ -2592,15 +2621,13 @@ fn holds(
             board.inputs.counts.discarded_trainers(entry.owner, kind) >= usize::from(count)
         }
         PassiveCondition::PlayedThisTurn(card) => board.inputs.counts.has_played(entry.owner, card),
-        PassiveCondition::Prizes(condition) => {
-            let prizes = |player| board.inputs.counts.prizes_left(player);
-            let (own, opponents) = (prizes(entry.owner), prizes(entry.owner.opponent()));
-            match condition {
-                PrizeCondition::OwnExactly(count) => own == usize::from(count),
-                PrizeCondition::OpponentsAtMost(count) => opponents <= usize::from(count),
-                PrizeCondition::OpponentsAtLeast(count) => opponents >= usize::from(count),
-                PrizeCondition::OpponentsMore => opponents > own,
-            }
+        PassiveCondition::Prizes(condition) => prizes_meet(board, entry, condition),
+        PassiveCondition::HolderWhilePrizes(filter, condition) => {
+            let holder = field.iter().find(|p| entry.anchor == Some(p.card));
+            prizes_meet(board, entry, condition)
+                && holder.is_some_and(|holder| {
+                    matches(board, filter, entry, holder, ability_active, known)
+                })
         }
         PassiveCondition::AnyStadiumInPlay(whose) => {
             let mut stadiums = board.inputs.stadiums.iter();
@@ -2724,6 +2751,18 @@ fn blocks_entry(
 fn same_name(board: Board<'_>, card: CardId, other: CardId) -> bool {
     let name = |id| board.catalog.name_id(id);
     name(card).is_some_and(|own| name(other) == Some(own))
+}
+
+/// サイドの残り枚数が `condition` を満たすか。「自分」は、`entry` の出どころの持ち主。
+fn prizes_meet(board: Board<'_>, entry: &Entry, condition: PrizeCondition) -> bool {
+    let prizes = |player| board.inputs.counts.prizes_left(player);
+    let (own, opponents) = (prizes(entry.owner), prizes(entry.owner.opponent()));
+    match condition {
+        PrizeCondition::OwnExactly(count) => own == usize::from(count),
+        PrizeCondition::OpponentsAtMost(count) => opponents <= usize::from(count),
+        PrizeCondition::OpponentsAtLeast(count) => opponents >= usize::from(count),
+        PrizeCondition::OpponentsMore => opponents > own,
+    }
 }
 
 fn matches(
@@ -3238,6 +3277,7 @@ struct Received {
     heals_double: bool,
     attack_damage: Vec<(AttackIndex, BaseDamageChange)>,
     no_trainer_effects: Vec<TrainerKind>,
+    no_owners_trainer_effects: Vec<TrainerKind>,
     no_conditions: Vec<ConditionImmunity>,
     recovers: Vec<ConditionImmunity>,
     poison_counters: CounterChanges,
@@ -3245,6 +3285,8 @@ struct Received {
     ignores_opponents_active_effects: bool,
     ignores_resistance: bool,
     ignores_weakness: bool,
+    weakness_not_calculated: Vec<EnergyType>,
+    knocks_out_to_lost_zone: bool,
     no_damage_from_own_attacks: bool,
     weakness_on_bench: bool,
     keeps_basic_energies: bool,
@@ -3582,6 +3624,9 @@ impl Received {
                 self.no_attack_effects.push((when, spread));
             }
             ContinuousEffect::NoTrainerEffects(kind) => self.no_trainer_effects.push(kind),
+            ContinuousEffect::NoOwnersTrainerEffects(kind) => {
+                self.no_owners_trainer_effects.push(kind);
+            }
             ContinuousEffect::NoCondition(immunity) => self.no_conditions.push(immunity),
             ContinuousEffect::RecoversFrom(immunity) => self.recovers.push(immunity),
             ContinuousEffect::DamageDealt { amount, when } => {
@@ -3617,6 +3662,9 @@ impl Received {
             }
             ContinuousEffect::IgnoresResistance => self.ignores_resistance = true,
             ContinuousEffect::IgnoresWeakness => self.ignores_weakness = true,
+            ContinuousEffect::WeaknessNotCalculated(of_type) => {
+                self.weakness_not_calculated.push(of_type);
+            }
             ContinuousEffect::NoDamageFromOwnAttacks => self.no_damage_from_own_attacks = true,
             ContinuousEffect::CalculatesWeaknessOnBench => self.weakness_on_bench = true,
             ContinuousEffect::KeepsBasicEnergies => self.keeps_basic_energies = true,
@@ -3687,6 +3735,7 @@ impl Received {
                 self.replacements.survive_attack.push((full_hp, when));
             }
             ContinuousEffect::KnockedOutToHand(when) => self.replacements.to_hand.push(when),
+            ContinuousEffect::KnocksOutToLostZone => self.knocks_out_to_lost_zone = true,
             ContinuousEffect::KnockedOutToLostZone => {
                 let first = self.replacements.to_lost_zone;
                 self.replacements.to_lost_zone = first.or(Some(entry.source.printed_on()));
@@ -3728,6 +3777,8 @@ impl Received {
             }
             // 場の外で働く。
             ContinuousEffect::StaysInDiscard | ContinuousEffect::OnlyInSetup => {}
+            // スタジアムを動かすときと、カードをトラッシュするときに見る。
+            ContinuousEffect::StadiumIgnoresTrainers | ContinuousEffect::DiscardedToHand => {}
             ContinuousEffect::RetreatEnergyToHand => {
                 self.replacements.retreat_energy_to_hand = true;
             }

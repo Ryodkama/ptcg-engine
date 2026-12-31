@@ -115,6 +115,7 @@ impl HandEffect {
             | ContinuousEffect::EvolvesFromHandInto(..)
             | ContinuousEffect::NoHeal
             | ContinuousEffect::NoTrainerEffects(..)
+            | ContinuousEffect::NoOwnersTrainerEffects(..)
             | ContinuousEffect::NoCondition(..)
             | ContinuousEffect::RecoversFrom(..)
             | ContinuousEffect::DamageDealt { .. }
@@ -147,6 +148,7 @@ impl HandEffect {
             | ContinuousEffect::CountersCannotMove
             | ContinuousEffect::BasicEnergyUnits { .. }
             | ContinuousEffect::StaysInDiscard
+            | ContinuousEffect::StadiumIgnoresTrainers
             | ContinuousEffect::BenchCapacity(..)
             | ContinuousEffect::ToolCapacity(..)
             | ContinuousEffect::ReflipAttackCoins { .. }
@@ -158,6 +160,7 @@ impl HandEffect {
             | ContinuousEffect::SurviveAttackOnHeads
             | ContinuousEffect::KnockedOutToHand(..)
             | ContinuousEffect::KnockedOutToLostZone
+            | ContinuousEffect::KnocksOutToLostZone
             | ContinuousEffect::PrizesToLostZone
             | ContinuousEffect::PrizesTaken { .. }
             | ContinuousEffect::PrizesTakenOncePerGame { .. }
@@ -172,6 +175,8 @@ impl HandEffect {
             | ContinuousEffect::DamageToOpponentsBench(..)
             | ContinuousEffect::IgnoresResistance
             | ContinuousEffect::IgnoresWeakness
+            | ContinuousEffect::WeaknessNotCalculated(..)
+            | ContinuousEffect::DiscardedToHand
             | ContinuousEffect::NoDamageFromOwnAttacks
             | ContinuousEffect::KeepsBasicEnergies
             | ContinuousEffect::EnergiesAre(..)

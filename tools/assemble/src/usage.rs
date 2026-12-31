@@ -1058,8 +1058,16 @@ impl Assembler {
         let mut made = EnergyReading::default();
         let mut rest = units.as_slice();
         while let Some((unit, tail)) = rest.split_first() {
-            let Unit::Sentence(sentence) = unit else {
-                return Err(rule(text, "特殊エネルギーに注記がある"));
+            let sentence = match unit {
+                Unit::Sentence(sentence) => sentence,
+                // ほかのカードのワザも、いつもの手順で必要なエネルギーを確かめる。
+                Unit::Note(note) if *note == COST_NOTE && made.def.passives.iter().any(borrows) => {
+                    let steps = vec![Rule::Note((*note).to_owned())];
+                    made.steps.push(framed(&format!("［{note}］"), steps));
+                    rest = tail;
+                    continue;
+                }
+                Unit::Note(_) => return Err(rule(text, "前の句に付けられない注記")),
             };
             if self.energy_sentence(&mut made, sentence, name, card)? {
                 rest = tail;
@@ -1680,7 +1688,6 @@ impl Assembler {
             phrase: Some(use_of(matched.phrase.key, &matched)),
         }];
         for unit in rest {
-            let borrows = |p: &Passive| matches!(p.effect, ContinuousEffect::UseAttacksOf(_));
             let changes = |p: &Passive| matches!(p.effect, ContinuousEffect::WeaknessType(_));
             let weakens = |p: &Passive| {
                 matches!(
@@ -1789,6 +1796,11 @@ fn occasions<'a>(
     occasions
         .iter()
         .filter_map(|occasion| Some((occasion, sentence.strip_prefix(occasion.text)?)))
+}
+
+/// ほかのカードのワザを使えるようにする効果か。
+fn borrows(passive: &Passive) -> bool {
+    matches!(passive.effect, ContinuousEffect::UseAttacksOf(_))
 }
 
 /// 「おたがいの」ポケモンが受けるか。

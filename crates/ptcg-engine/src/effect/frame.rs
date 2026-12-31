@@ -2473,7 +2473,9 @@ impl EffectFrame {
                 else {
                     return Ok(());
                 };
-                if !shielded.contains(&target) && self.evolve(state, card, target)? {
+                if shielded.contains(&target) {
+                    self.discard_evolution(state, card)?;
+                } else if self.evolve(state, card, target)? {
                     self.mark_performed();
                 }
             }
@@ -2586,6 +2588,21 @@ impl EffectFrame {
                         break;
                     }
                     state.move_deck_top(player, Location::new(player, Zone::Prizes))?;
+                    self.mark_performed();
+                }
+            }
+            Effect::PutDeckTopOnBottom { player } => {
+                let player = self.player(player);
+                self.looked = None;
+                if let [_, .., top] = *state.zones(player).deck() {
+                    // どの位置のカードが動くかは、両者に分かる。
+                    let among = [top];
+                    let sight = Sight {
+                        among: Some(&among),
+                        ..Sight::default()
+                    };
+                    let from = Location::new(player, Zone::Deck);
+                    state.move_to_deck(top, from, DeckEnd::Bottom, sight)?;
                     self.mark_performed();
                 }
             }
@@ -2987,6 +3004,7 @@ impl EffectFrame {
             | Effect::ChoosePrizes { .. }
             | Effect::CollectPrizes { .. }
             | Effect::PutDeckTopInPrizes { .. }
+            | Effect::PutDeckTopOnBottom { .. }
             | Effect::PutInPrizes { .. }
             | Effect::LookAtPrizes { .. }
             | Effect::ShufflePrizes { .. }
@@ -3153,6 +3171,12 @@ impl EffectFrame {
     fn uses_gx_attack(&self, state: &GameState) -> bool {
         let mut used = self.using.iter().flat_map(|using| &using.used);
         used.any(|&attack| attack_def(state, attack).is_some_and(|def| def.gx_attack))
+    }
+
+    /// 宣言したワザの効果で、GX ワザを使ったか。
+    pub(crate) fn borrows_gx_attack(&self, state: &GameState) -> bool {
+        let used = self.using.as_ref().map(|using| using.used.len());
+        used.is_some_and(|used| used > 1) && self.uses_gx_attack(state)
     }
 
     /// `card` が、手札からカードを出せないプレイヤーの手札にあるか。
@@ -3330,6 +3354,24 @@ impl EffectFrame {
             trigger::evolved_from_hand(state, card, owner);
         }
         Ok(true)
+    }
+
+    /// 効果を受けないポケモンにのせようとした進化カード `card` をトラッシュする（公式 Q&A のアリアドス
+    /// 「トラップスレッド」とやみのいし、レッド&グリーン）。互換モードでは、C++ 版と同じく、元の場所に残す。
+    fn discard_evolution(&mut self, state: &mut GameState, card: CardIdx) -> Result<(), ZoneError> {
+        if state.config().rules == RuleSet::CabtCompatible {
+            return Ok(());
+        }
+        let among = self.range_of(&[card]);
+        let sight = Sight {
+            watchers: Watchers::NOBODY,
+            among: among.as_deref(),
+        };
+        if move_card(state, card, Destination::Discard, false, sight, None)? {
+            self.moved(card);
+            self.mark_change();
+        }
+        Ok(())
     }
 
     /// ワザのダメージを、`spec` の対象に同時に与える。ワザを使ったポケモンが、このワザの効果で場を離れていても与える。
@@ -3700,6 +3742,8 @@ impl EffectFrame {
                 .card(attacker.unwrap_or(self.origin.card()))
                 .map(CardInstance::id),
             at_full_hp: false,
+            lost_by: attacker
+                .filter(|_| attacking.is_some_and(PokemonDerived::knocks_out_to_lost_zone)),
         }
     }
 
@@ -4183,18 +4227,20 @@ impl EffectFrame {
             let moving = from != pokemon;
             if moving {
                 state.detach_energy(card, Pile::Discard)?;
-                self.moved(card);
+                self.mark_change();
             }
-            return Ok(moving);
+            return Ok(moving && state.config().rules == RuleSet::CabtCompatible);
         }
         let among = self.range_of(&[card]);
         let sight = Sight {
             watchers: Watchers::NOBODY,
             among: among.as_deref(),
         };
+        let before = locate(state, card);
         let attached = attach_energy(state, card, pokemon, refused, sight)?;
-        if attached {
+        if attached || locate(state, card) != before {
             self.moved(card);
+            self.mark_change();
         }
         Ok(attached)
     }
@@ -4214,7 +4260,15 @@ impl EffectFrame {
             self.watchers_of(cards)
         };
         let mut moved_all = true;
-        for card in self.scope(state).cards_to_move(cards) {
+        let mut moving = self.scope(state).cards_to_move(cards);
+        if to == Destination::Discard && state.catalog().traits_in_game().returned_when_discarded {
+            // 同時にトラッシュするスタジアムの効果は、手札にもどるカードにも働く（公式 Q&A の Uターンボードと
+            // フラダリラボ）。
+            moving.sort_by_key(|&card| {
+                matches!(locate(state, card), Some(Place::Pile(from)) if from.zone == Zone::Stadium)
+            });
+        }
+        for card in moving {
             let blocked = self.stays(state, card, Some(to), shielded);
             let among = self.range_of(&[card]);
             let sight = Sight {
@@ -4233,6 +4287,7 @@ impl EffectFrame {
                 .map(|from| from.zone);
             let kept = pile.is_some_and(|from| {
                 from_deck && self.keeps_deck(state, from.player)
+                    || from.zone == Zone::Stadium && self.keeps_stadium(state, card)
                     || from.zone == Zone::Discard
                         && match to {
                             Destination::Hand => self.keeps_discard(state, from.player),
@@ -4269,6 +4324,18 @@ impl EffectFrame {
             self.watchers.insert(cards, Watchers::EVERYONE);
         }
         Ok(())
+    }
+
+    /// 場のスタジアム `card` が、この効果を受けないか。
+    fn keeps_stadium(&self, state: &GameState, card: CardIdx) -> bool {
+        let Origin::Trainer(used) = self.origin else {
+            return false;
+        };
+        let kind = trainer_kind(state, used);
+        matches!(kind, Some(TrainerKind::Item | TrainerKind::Supporter))
+            && !state.derived().stadiums_negated()
+            && (state.card(card))
+                .is_some_and(|stadium| state.catalog().stadium_ignores_trainers(stadium.id()))
     }
 
     /// トラッシュしようとしている `card` が、「このカードをつけているポケモンが使うワザの効果で、このカードが
@@ -5310,9 +5377,10 @@ fn attach_energy(
             let refuses =
                 (state.derived().pokemon(pokemon)).is_some_and(PokemonDerived::no_energy_from_hand);
             if refused || (from.zone == Zone::Hand && refuses) {
-                // トラッシュから選んで動かなくても、行えたことにする。
+                // つけたことにならないので、行えなかったことにする（公式 Q&A のアリアドス「トラップスレッド」と
+                // 溶接工）。
                 move_card(state, card, Destination::Discard, false, sight, None)?;
-                return Ok(true);
+                return Ok(false);
             }
             state.attach_energy_seen(card, from, pokemon, sight)?;
         }
@@ -5360,6 +5428,7 @@ fn in_hand(state: &GameState, card: CardIdx) -> bool {
 }
 
 /// カードのある場所。
+#[derive(PartialEq, Eq)]
 enum Place {
     /// 山札、手札、トラッシュ、ロストゾーン、サイド、場のスタジアム、使っているトレーナーズ。
     Pile(Location),
